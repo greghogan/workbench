@@ -1,0 +1,190 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
+import { afterEach, expect, test, vi } from "vitest";
+import { publishCheckedFiles } from "../scripts/file-publication.mjs";
+import { managedRegistry } from "../src/managed-registry.ts";
+import { npmRegistrySnapshot } from "../scripts/refresh-managed-inputs.mjs";
+const temporary: string[] = [];
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "workbench-managed-registry-"));
+  temporary.push(root);
+  return root;
+}
+afterEach(() => {
+  for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test("the loopback registry serves only declared metadata and closes its listener", async () => {
+  const directory = fixture();
+  const metadata = { "@scope/example": { name: "@scope/example", versions: { "1.0.0": {} } } };
+  const bytes = brotliCompressSync(Buffer.from(JSON.stringify(metadata)));
+  writeFileSync(join(directory, "registry.json.br"), bytes);
+  const repository = {
+    directory,
+    declaration: {
+      schema_version: 1,
+      source_hashes: { "managed-registry.json.br": createHash("sha256").update(bytes).digest("hex") },
+      inputs: [],
+    },
+  };
+  const server = await managedRegistry(repository);
+  try {
+    expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    expect(existsSync(server.cacheDirectory)).toBe(true);
+    writeFileSync(join(server.cacheDirectory, "metadata"), "temporary");
+    expect(await (await fetch(server.url + "@scope%2Fexample")).json()).toEqual(metadata["@scope/example"]);
+    const head = await fetch(server.url + "@scope%2Fexample", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await fetch(server.url + "undeclared")).status).toBe(404);
+    expect((await fetch(server.url + "%")).status).toBe(400);
+    expect((await fetch(server.url, { method: "POST" })).status).toBe(405);
+  } finally {
+    await server.close();
+  }
+  await expect(fetch(server.url)).rejects.toThrow();
+  expect(existsSync(server.cacheDirectory)).toBe(false);
+  writeFileSync(join(directory, "registry.json.br"), "changed");
+  await expect(managedRegistry(repository)).rejects.toThrow(/does not match/);
+});
+
+test("registry snapshots preserve all publication times and historical trust evidence and full locked manifests", () => {
+  const directory = fixture();
+  const integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`;
+  writeFileSync(
+    join(directory, "pnpm-lock.yaml"),
+    `packages:\n  example@2.0.0:\n    resolution: {integrity: ${integrity}}\n`,
+  );
+  const metadata = {
+    example: {
+      name: "example",
+      time: { "1.0.0": "2000-01-01T00:00:00Z", "2.0.0": "2001-01-01T00:00:00Z" },
+      "dist-tags": { latest: "2.0.0" },
+      versions: {
+        "1.0.0": {
+          name: "example",
+          version: "1.0.0",
+          readme: "unneeded history",
+          _npmUser: { trustedPublisher: { id: "publisher" }, approver: { name: "reviewer" } },
+          dist: {
+            tarball: "https://example.test/old.tgz",
+            attestations: { provenance: { predicateType: "slsa" } },
+            revisions: [{ revision: 1 }],
+            signatures: [{ sig: "unused historical signature" }],
+          },
+        },
+        "2.0.0": {
+          name: "example",
+          version: "2.0.0",
+          license: "Apache-2.0",
+          dist: { integrity, tarball: "https://example.test/new.tgz", signatures: [{ sig: "locked signature" }] },
+        },
+      },
+    },
+  };
+  const snapshot = JSON.parse(
+    brotliDecompressSync(npmRegistrySnapshot(directory, metadata)).toString("utf8"),
+  ) as typeof metadata;
+  expect(snapshot.example.time).toEqual(metadata.example.time);
+  expect(Object.keys(snapshot.example.versions)).toEqual(["1.0.0", "2.0.0"]);
+  expect(snapshot.example.versions["2.0.0"]).toEqual(metadata.example.versions["2.0.0"]);
+  expect(snapshot.example.versions["1.0.0"]).toMatchObject({
+    _npmUser: metadata.example.versions["1.0.0"]._npmUser,
+    dist: { attestations: metadata.example.versions["1.0.0"].dist.attestations, revisions: [{ revision: 1 }] },
+  });
+  expect(snapshot.example.versions["1.0.0"].dist.signatures).toBeUndefined();
+  expect(snapshot.example.versions["1.0.0"].readme).toBeUndefined();
+  expect(() => npmRegistrySnapshot(directory, {})).toThrow(/Incomplete/);
+  metadata.example.versions["2.0.0"].dist.integrity = "wrong";
+  expect(() => npmRegistrySnapshot(directory, metadata)).toThrow(/locked integrity/);
+  expect(readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")).toContain(integrity);
+});
+
+test("a scoped lock refresh preserves unrelated registry history, rejects racing locks, and retries", async () => {
+  const { refreshLockedNpmInputs } = await import("../scripts/refresh-managed-inputs.mjs");
+  const root = fixture();
+  mkdirSync(join(root, "workbench"));
+  writeFileSync(
+    join(root, "workbench/projects.toml"),
+    '[[language_root]]\npath="."\n[[language_root]]\npath="unselected"\n',
+  );
+  const lock = join(root, "pnpm-lock.yaml");
+  const registry = join(root, "managed-registry.json.br");
+  const declaration = join(root, "managed-check-inputs.json");
+  const integrity = (name: string) => `sha512-${createHash("sha512").update(name).digest("base64")}`;
+  const graph = (version: string) =>
+    `packages:\n  stable@1.0.0:\n    resolution: {integrity: ${integrity("stable")}}\n  changing@${version}:\n    resolution: {integrity: ${integrity(version)}}\n`;
+  writeFileSync(lock, graph("1.0.0"));
+  let release = "1.0.0",
+    replaceLock = false;
+  const requests: string[] = [];
+  const fetchMetadata = vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+    const name = new URL(url instanceof Request ? url.url : url).pathname.slice(1);
+    requests.push(name);
+    if (replaceLock) writeFileSync(lock, graph("3.0.0"));
+    const version = name === "stable" ? "1.0.0" : release;
+    return Promise.resolve(
+      Response.json({
+        name,
+        time: { [version]: "2026-01-01" },
+        versions: {
+          [version]: {
+            name,
+            version,
+            license: "MIT",
+            dist: { integrity: integrity(name === "stable" ? name : version) },
+          },
+        },
+      }),
+    );
+  });
+  try {
+    await refreshLockedNpmInputs(root, ".");
+    const original = readFileSync(registry),
+      originalDeclaration = readFileSync(declaration);
+    const metadata = (bytes: Buffer) =>
+      JSON.parse(brotliDecompressSync(bytes).toString("utf8")) as Record<string, unknown>;
+    requests.length = 0;
+    release = "2.0.0";
+    replaceLock = true;
+    writeFileSync(lock, graph(release));
+    await expect(refreshLockedNpmInputs(root, ".")).rejects.toThrow(/changed during managed input refresh/);
+    expect(readFileSync(registry)).toEqual(original);
+    expect(readFileSync(declaration)).toEqual(originalDeclaration);
+    replaceLock = false;
+    writeFileSync(lock, graph(release));
+    await expect(
+      refreshLockedNpmInputs(root, ".", (files, check) => {
+        publishCheckedFiles(files, check, (path) => {
+          if (path === declaration) throw new Error("fixture stopped after publishing declaration");
+        });
+      }),
+    ).rejects.toThrow(/fixture stopped after publishing declaration/);
+    const interrupted = readFileSync(declaration);
+    expect(interrupted).not.toEqual(originalDeclaration);
+    expect(readFileSync(registry)).toEqual(original);
+    fetchMetadata.mockRejectedValue(new Error("offline during recovery"));
+    writeFileSync(registry, "intervening change");
+    await expect(refreshLockedNpmInputs(root, ".")).rejects.toThrow(/registry differs from its declaration/);
+    expect(readFileSync(registry, "utf8")).toBe("intervening change");
+    writeFileSync(registry, original);
+    await refreshLockedNpmInputs(root, ".");
+    expect(readFileSync(declaration)).toEqual(interrupted);
+    const current = readFileSync(registry);
+    expect(requests).toEqual(["changing", "changing"]);
+    expect(metadata(current).stable).toEqual(metadata(original).stable);
+    expect(JSON.parse(readFileSync(declaration, "utf8"))).toMatchObject({
+      registry: true,
+      source_hashes: {
+        "pnpm-lock.yaml": createHash("sha256").update(readFileSync(lock)).digest("hex"),
+        "managed-registry.json.br": createHash("sha256").update(current).digest("hex"),
+      },
+    });
+    expect(existsSync(join(root, "unselected"))).toBe(false);
+  } finally {
+    fetchMetadata.mockRestore();
+  }
+});
