@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { writeAtomic } from "./file-publication.mjs";
-import { isRecord } from "./values.mjs";
-import { bundleEntries, bundles } from "./bundle-layout.mts";
+import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
+import { readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
+import { InvalidInput } from "../app/src/core/runtime/input-errors.ts";
+import { isRecord } from "../app/src/core/runtime/values.mjs";
+import { bundleEntries, bundles } from "../app/src/core/distribution/bundle-layout.mts";
 
 export const bundleCacheFile = "bundle/.workbench-build.json";
-const roots = ["src", "tests", "scripts", "bin"];
+const roots = ["app/src", "app/test", "scripts", "bin"];
 const configuration = [
   "package.json",
   "pnpm-lock.yaml",
@@ -76,13 +78,12 @@ export function reuseBundles(source: string, destination = source, receiptFile =
   let value: unknown;
   try {
     const path = join(source, receiptFile);
-    const metadata = lstatSync(path);
-    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 65536) return false;
-    value = JSON.parse(readFileSync(path, "utf8"));
+    value = JSON.parse(readBoundedFile(path, 65536, "bundle build receipt").toString("utf8"));
   } catch (error) {
     if (
       error instanceof SyntaxError ||
-      (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code)))
+      error instanceof InvalidInput ||
+      (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code)))
     )
       return false;
     throw error;
