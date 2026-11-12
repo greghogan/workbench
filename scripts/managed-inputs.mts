@@ -1,12 +1,12 @@
 import { isMainScript } from "./script-entry.mjs";
-import { required, record, records, string } from "./values.mjs";
+import { required, record, records, string } from "../app/src/core/runtime/values.mjs";
 
 import { replaceManagedFiles } from "./managed-files.mjs";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { parseToml, parseAllDocuments } from "./runtime-parsers.mjs";
-import { managedCheckInputs } from "./managed-check-inputs.mjs";
+import { parseToml, parseAllDocuments } from "../app/src/core/configuration/runtime-parsers.mjs";
+import { managedCheckInputs } from "../app/src/core/execution/environments/managed/managed-check-inputs.mjs";
 import { guixCheckInputs, nixCheckInputs } from "./managed-input-recipes.mjs";
 
 // Derive builder acquisition inputs from language locks; never resolve package versions here.
@@ -90,6 +90,14 @@ export function managedInputRoots(root: string): string[] {
   ];
 }
 
+export function deriveManagedCheckInputs(directory: string, registryBytes?: Buffer): [string, string][] {
+  return [
+    ["managed-check-inputs.json", `${JSON.stringify(managedCheckInputs(directory, registryBytes), null, 2)}\n`],
+    ["check-inputs.scm", guixCheckInputs],
+    ["check-inputs.nix", nixCheckInputs],
+  ];
+}
+
 export function deriveManagedInputs(root: string, selected?: string, registryBytes?: Buffer): [string, string][] {
   const outputs: [string, string][] = [];
   const roots = managedInputRoots(root);
@@ -105,14 +113,7 @@ export function deriveManagedInputs(root: string, selected?: string, registryByt
   }
   for (const directory of roots) {
     if (selected !== undefined && selected !== directory) continue;
-    for (const [file, expected] of [
-      [
-        "managed-check-inputs.json",
-        `${JSON.stringify(managedCheckInputs(join(root, directory), registryBytes), null, 2)}\n`,
-      ],
-      ["check-inputs.scm", guixCheckInputs],
-      ["check-inputs.nix", nixCheckInputs],
-    ] as const) {
+    for (const [file, expected] of deriveManagedCheckInputs(join(root, directory), registryBytes)) {
       const location = join(root, directory, file);
       outputs.push([location, expected]);
     }

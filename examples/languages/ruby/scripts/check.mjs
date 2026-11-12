@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 if (!process.argv[3]) throw new Error("Supply the pinned Workbench directory through the configured command");
 const distribution = resolve(process.argv[3]);
 const { cpuBudget } = await import(pathToFileURL(join(distribution, "scripts/cpu-budget.mjs")).href);
+const workers = String(cpuBudget());
 const { writeRubyCoverage } = await import(pathToFileURL(join(distribution, "scripts/ruby-coverage.mjs")).href);
 const role = process.argv[2];
 if (!role) throw new Error("Specify the Ruby check role");
@@ -21,8 +22,8 @@ const environment = {
   BUNDLE_APP_CONFIG: join(build, "bundle-config"),
   BUNDLE_USER_HOME: join(build, "bundle-user"),
   BUNDLE_FROZEN: role === "dependency-lock" ? "false" : "true",
-  MAKEFLAGS: `-j${String(cpuBudget())}`,
-  WORKBENCH_JOB_CPUS: String(cpuBudget()),
+  MAKEFLAGS: `-j${workers}`,
+  WORKBENCH_JOB_CPUS: workers,
 };
 mkdirSync(build, { recursive: true });
 function bundle(args, cwd = source) {
@@ -68,7 +69,7 @@ switch (role) {
     ]);
     break;
   case "setup":
-    bundle(["install", "--jobs", String(cpuBudget())]);
+    bundle(["install", "--jobs", workers]);
     break;
   case "format":
   case "lint":
@@ -78,7 +79,7 @@ switch (role) {
     bundle(["exec", "rubocop", "--autocorrect", "--cache-root", join(build, "rubocop")]);
     break;
   case "type":
-    bundle(["exec", "steep", "check", "--jobs", String(cpuBudget())]);
+    bundle(["exec", "steep", "check", "--jobs", workers]);
     break;
   case "test":
     runTests();

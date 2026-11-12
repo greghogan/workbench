@@ -130,6 +130,14 @@ requiring repeated JAR output merely to calculate expected hashes. Normal releas
 shipped; they are not a separate human approval of a generated source JAR. Application distributions include the current
 invocation's source JARs and Maven-selected frozen external runtime closure.
 
+Source providers build as thin libraries for that invocation, even when their own `.mvn/runtime.json` selects an
+application. The enclosing application owns the complete runtime closure. The helper sets each staged module's
+`workbench.application` property independently; the starter's manifest configuration uses it to include application
+classpaths only in the selected application. Project-owned POMs must honor that distinction. Building a provider
+directly retains its standalone role and runtime configuration; embedding never rewrites its authoritative POM or
+repackages a verified dependency JAR. Release verification includes strict external-consumer compilation as well as
+execution, so broken manifest paths cannot hide behind an otherwise working launcher.
+
 Each operation captures its input metadata once and uses those same bytes for staging and final change detection.
 Cancellation prevents proposal and build publication; it interrupts artifact verification and repository-lock waits.
 Each invocation owns its source copy, outputs, and private repository. Formatting publishes changes only for the
@@ -175,6 +183,15 @@ point: declare it in the project build before delegating.
 Internal source moves preserve this entry point. An intentional contract change belongs to a selected release update,
 with consumer changes and verification included. Other language suites likewise prefer configured tool commands and
 documented helpers over application-source imports.
+
+Use `decodeJavaRuntime` and `javaRuntimeArguments` from the same module for a custom release verifier. Test roles
+run one Maven module at a time and give JUnit the command's worker budget. The runner owns test selection, worker
+settings and coverage instrumentation.
+
+Test and dependency verification retain Surefire reports under `coverage/surefire`. Coverage writes its own reports
+under `coverage/java-coverage`. Each run records the active profiles, module totals, failures, errors and skip reasons
+in `.workbench-run.json`. A successful Maven exit still requires valid test evidence from the selected module. The
+coverage log keeps the test summary with its matching JaCoCo report so a later invocation cannot replace that evidence.
 
 ### Diagnose a selected test
 
