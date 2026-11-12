@@ -1,6 +1,5 @@
 import { isMainScript } from "../script-entry.mjs";
 import { type MaintenanceRunner, MaintenanceKind, MaintenanceState } from "./contract.mjs";
-import { createHash } from "node:crypto";
 import {
   MaintenanceJournal,
   withMaintenanceOperation,
@@ -10,7 +9,7 @@ import {
   verifyJavaWorkspaceConsumerDistribution,
 } from "./operation.mjs";
 import { managedInputRoots } from "../managed-inputs.mjs";
-import { maintenanceLockCommands, maintenanceLockSelection, pnpmLockCommand } from "./locks.mjs";
+import { maintenanceLockCommands, maintenanceLockSelection, maintenanceLockSteps, pnpmLockCommand } from "./locks.mjs";
 export { maintenanceLockCommands } from "./locks.mjs";
 import { maintenanceTargets, developmentDiscovery, discoverMaintenance } from "./plan.mjs";
 import { replaceManagedFiles } from "../managed-files.mjs";
@@ -20,9 +19,14 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { MaintenanceSources, metadataRequests, configureMetadataProxy } from "./sources.mjs";
 import { applyMaintenance, readMaintenancePlan } from "./apply.mjs";
-import { captureOwnedChild, processCancellation, runOwnedChild } from "../owned-child.mjs";
-import { processFailure } from "../process-outcome.mjs";
-import { diagnostic, LogLevel, DiagnosticOperation, DiagnosticOutcome } from "../diagnostics.mjs";
+import { captureOwnedChild, processCancellation, runOwnedChild } from "../../app/src/core/runtime/owned-child.mjs";
+import { processFailure } from "../../app/src/core/runtime/process-outcome.mjs";
+import {
+  diagnostic,
+  LogLevel,
+  DiagnosticOperation,
+  DiagnosticOutcome,
+} from "../../app/src/core/diagnostics/diagnostics.mjs";
 
 export async function maintenanceMain(
   args: string[],
@@ -123,7 +127,7 @@ export async function maintenanceMain(
               : undefined;
             const nixDocker = options.nixDocker ?? journal?.value.nixDocker ?? false;
             if (journal) journal.value.nixDocker = nixDocker;
-            if (journal?.value.phase === "complete") {
+            if (journal?.completeOutputs()) {
               console.log("Maintenance already completed for this plan.");
               return;
             }
@@ -180,7 +184,7 @@ export async function maintenanceMain(
               return;
             }
             const inventory = maintenanceTargets(root);
-            const commands = maintenanceLockCommands(
+            const steps = maintenanceLockSteps(
               root,
               maintenanceLockSelection(
                 root,
@@ -190,16 +194,9 @@ export async function maintenanceMain(
               journal.value.upgradePaths,
               { nixDocker },
             );
-            const occurrences = new Map<string, number>();
-            for (const command of commands) {
+            for (const { command, id, outputs } of steps) {
               signal?.throwIfAborted();
-              const key = JSON.stringify(command);
-              const occurrence = occurrences.get(key) ?? 0;
-              occurrences.set(key, occurrence + 1);
-              const id = createHash("sha256")
-                .update(occurrence ? JSON.stringify([key, occurrence]) : key)
-                .digest("hex");
-              if (journal.value.completed.includes(id)) continue;
+              if (journal.completed(id, outputs)) continue;
               try {
                 journal.verifyDeclarations();
                 if (command.checksums) requireAcceptedMavenInputs(command.checksums.project);
@@ -209,8 +206,7 @@ export async function maintenanceMain(
                   throw new Error(
                     `Frozen Maven qualification changed reviewed checksums (${command.checksums.environment})`,
                   );
-                journal.value.completed.push(id);
-                journal.checkpoint("locks");
+                journal.complete(id, outputs);
               } catch (error) {
                 const failures = [error];
                 try {
