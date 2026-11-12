@@ -1,19 +1,20 @@
+import { createHash } from "node:crypto";
 import { isMainScript } from "./script-entry.mjs";
-import { emitCheckDetail } from "./check-detail-data.mjs";
-import { clipped } from "./diagnostic-text.mjs";
-import { required, record, records } from "./values.mjs";
+import { emitCheckDetail } from "../app/src/core/execution/checks/check-detail-data.mjs";
+import { clipped } from "../app/src/core/diagnostics/diagnostic-text.mjs";
+import { required, record, records } from "../app/src/core/runtime/values.mjs";
 import {
   type Summary,
   type FileSummary,
   coverageMetrics,
   reportSummaryChange,
   readCoverageSummary as parseSummary,
-} from "./coverage-summary.mjs";
+} from "../app/src/core/execution/checks/coverage-summary.mjs";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { readBoundedFile } from "../src/file-reads.js";
-import { writeNew } from "./file-publication.mjs";
-import { ownedPath } from "../src/paths.js";
+import { readBoundedFile } from "../app/src/core/runtime/file-reads.js";
+import { writeNew } from "../app/src/core/runtime/file-publication.mjs";
+import { ownedPath } from "../app/src/core/runtime/paths.js";
 
 export function retainCoverageReports(root: string, directory: string, step: string, freshSince: number): void {
   if (!/^[1-9]\d*$/.test(step)) throw new Error("Invalid coverage report step");
@@ -23,6 +24,17 @@ export function retainCoverageReports(root: string, directory: string, step: str
     const bytes = readBoundedFile(path, 64 * 1024 ** 2, "coverage report");
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     writeNew(ownedPath(directory, `coverage-${step}.${name}`), bytes, 0o600);
+    if (name === "jacoco.xml") {
+      const tests = ownedPath(root, "coverage/java-coverage/.workbench-run.json");
+      if (!existsSync(tests) || statSync(tests).mtimeMs < freshSince) continue;
+      const contents = readBoundedFile(tests, 64 * 1024 ** 2, "Java coverage test evidence");
+      if (
+        record(JSON.parse(contents.toString("utf8")), "Java test evidence").jacocoSha256 !==
+        createHash("sha256").update(bytes).digest("hex")
+      )
+        throw new Error("JaCoCo report and test evidence belong to different runs");
+      writeNew(ownedPath(directory, `coverage-${step}.tests.json`), contents, 0o600);
+    }
   }
 }
 

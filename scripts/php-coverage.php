@@ -5,6 +5,8 @@ declare(strict_types=1);
 require $argv[3];
 $coverage = require $argv[1];
 $root = realpath($argv[2]);
+require_once __DIR__ . '/php-coverage-scope.php';
+$sourcePaths = workbenchPhpCoveragePaths($root);
 if (!is_array($coverage) || ($coverage['buildInformation']['phpCodeCoverage']['serializationFormat'] ?? null) !== 4) {
     throw new RuntimeException('Unsupported PHP coverage serialization format');
 }
@@ -20,7 +22,7 @@ $metric = static function (array $hits): array {
 foreach ($data->lineCoverage() as $relative => $lines) {
     $absolute = realpath($base . '/' . $relative);
     if ($absolute === false) throw new RuntimeException('Missing covered source file');
-    if (!str_starts_with($absolute, $root . '/src/')) {
+    if (!str_starts_with($absolute, $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR) && !in_array($absolute, $sourcePaths, true)) {
         throw new RuntimeException('PHP coverage source outside production directory');
     }
     $hits = ['lines' => [], 'branches' => [], 'functions' => []];
