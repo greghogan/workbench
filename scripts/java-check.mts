@@ -1,32 +1,32 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
-import { cpuBudget } from "./cpu-budget.mjs";
-import { processCancellation, runOwnedChild } from "./owned-child.mjs";
-import { processFailure } from "./process-outcome.mjs";
-import { createOwnedScratch } from "./owned-scratch.mjs";
-import { combineFailures, settleCleanup } from "./diagnostic-errors.mjs";
-import { publishDirectory } from "./directory-publication.mjs";
+import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
+import { processCancellation, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
+import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
+import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
+import { combineFailures, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
+import { publishDirectory } from "../app/src/core/runtime/directory-publication.mjs";
 import { writeJavaCoverage } from "./java-coverage.mjs";
-import { readBoundedFile } from "../src/file-reads.js";
-import { writeAtomic } from "./file-publication.mjs";
-import { ownedPath } from "../src/paths.js";
+import { readBoundedFile } from "../app/src/core/runtime/file-reads.js";
+import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
+import { ownedPath } from "../app/src/core/runtime/paths.js";
 import { retainJavaTestReports } from "./java-test-reports.mjs";
-import { mavenTestSelectionPom } from "../src/maven-test-selection.js";
+import { mavenTestSelectionPom } from "../app/src/core/toolchains/maven/maven-test-selection.js";
 import { isMainScript } from "./script-entry.mjs";
 import { canonicalJavaSources, snapshotJavaSources, publishJavaFormatting } from "./java-sources.mjs";
-import { commandInvocation } from "../src/tool-execution.js";
+import { commandInvocation } from "../app/src/core/toolchains/tool-execution.js";
 import {
   javaRuntime,
   javaRuntimeArguments,
   packageJavaRelease,
   type JavaRuntime,
   type JavaSourceArtifacts,
-} from "../src/java-release.js";
-import { decodeMavenAcquisition } from "../src/maven-policy.js";
-import { mavenChecksums } from "../src/maven-artifacts.js";
-import { readMavenMetadata, assertMavenFiles } from "../src/maven-files.js";
-import { isolatedMavenEnvironment } from "../src/maven-environment.js";
+} from "../app/src/core/toolchains/java-release.js";
+import { decodeMavenAcquisition } from "../app/src/core/toolchains/maven/maven-policy.js";
+import { mavenChecksums } from "../app/src/core/toolchains/maven/maven-artifacts.js";
+import { readMavenMetadata, assertMavenFiles } from "../app/src/core/toolchains/maven/maven-files.js";
+import { isolatedMavenEnvironment } from "../app/src/core/toolchains/maven/maven-environment.js";
 import {
   assertMavenWorkspaceExternalCoordinates,
   mavenInvocationPom,
@@ -34,11 +34,17 @@ import {
   mavenWorkspaceExternalChecksums,
   prepareMavenCheckRepository,
   readMavenWorkspace,
-  type MavenSourceProject,
-} from "../src/maven-workspace.js";
-import { withCacheLock } from "../src/cache-lock.js";
-import { required } from "./values.mjs";
-import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "./diagnostics.mjs";
+} from "../app/src/core/toolchains/maven/maven-workspace.js";
+import { withCacheLock } from "../app/src/core/storage/cache-lock.js";
+import { required } from "../app/src/core/runtime/values.mjs";
+import {
+  diagnostic,
+  DiagnosticOperation,
+  DiagnosticOutcome,
+  LogLevel,
+} from "../app/src/core/diagnostics/diagnostics.mjs";
+
+export { decodeJavaRuntime, javaRuntimeArguments } from "../app/src/core/toolchains/java-release.js";
 
 export interface JavaCheckOptions {
   distribution: string;
@@ -53,13 +59,13 @@ export interface JavaCheckOptions {
 }
 const goals: Readonly<Record<string, readonly string[]>> = {
   setup: ["validate"],
-  "dependency-verify": ["fmt:check", "-Pcoverage", "package", "jacoco:report", "jacoco:check", "spotbugs:check"],
+  "dependency-verify": ["fmt:check", "package", "jacoco:report", "jacoco:check", "spotbugs:check"],
   format: ["fmt:check"],
   "format-write": ["fmt:format"],
   type: ["compile"],
   lint: ["compile", "spotbugs:check"],
   test: ["test"],
-  coverage: ["-Pcoverage", "test", "jacoco:report", "jacoco:check"],
+  coverage: ["test", "jacoco:report", "jacoco:check"],
   build: ["package", "-DskipTests"],
   docs: ["compile"],
   release: ["package", "-DskipTests"],
@@ -96,11 +102,20 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       : options.tests !== undefined
   )
     throw new Error("Supply a bounded test selector only with the diagnostic Java role");
+  const runsTests = ["test", "coverage", "dependency-verify", "diagnostic"].includes(role);
+  const profiles = [
+    ...new Set([
+      ...(role === "coverage" || role === "dependency-verify" ? ["coverage"] : []),
+      ...(options.profiles ?? []),
+    ]),
+  ];
   const properties = options.properties ?? {};
   for (const name of Object.keys(properties))
     if (
       !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(name) ||
-      /^(?:aether\.|maven\.|workbench\.(?:build|application|runtimeArgs|cpus)$)/.test(name)
+      /^(?:aether\.|maven\.|surefire\.|jacoco\.|junit\.|(?:test|skipTests|skipITs|failIfNoTests|groups|excludedGroups|argLine|forkCount|parallel|threadCount|testFailureIgnore)$|workbench\.(?:build|application|runtimeArgs|cpus)$)/.test(
+        name,
+      )
     )
       throw new Error(`Java check properties cannot replace owned verification/build settings: ${name}`);
   if (options.profiles?.some((profile) => !/^[A-Za-z0-9_+.][A-Za-z0-9_+.-]*$/.test(profile)))
@@ -136,46 +151,44 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
   try {
     const runtime = javaRuntime(source),
       cpus = cpuBudget();
-    const stage = (root: string, directory: string, module?: MavenSourceProject) => {
-      if (existsSync(join(root, "src"))) snapshotJavaSources(join(root, "src"));
-      mkdirSync(directory);
-      for (const name of ["pom.xml", ".mvn", "src", "LICENSE", "LICENSE.workbench-example"])
-        if (existsSync(join(root, name)))
-          cpSync(join(root, name), join(directory, name), { recursive: true, preserveTimestamps: true });
-      writeFileSync(join(directory, "pom.xml"), module?.pom ?? pom);
-      writeFileSync(join(directory, ".mvn/checksums/checksums.sha256"), module?.checksums ?? index);
-      if (module) {
-        const selectedRuntime: JavaRuntime =
-          root === source
-            ? runtime
-            : existsSync(join(root, ".mvn/runtime.json"))
-              ? javaRuntime(root)
-              : { kind: "library", nativeAccess: [], modules: [] };
-        writeFileSync(
-          join(directory, "pom.xml"),
-          mavenInvocationPom(module.pom, {
-            "workbench.build": "target",
-            "workbench.application": String(selectedRuntime.kind === "application"),
-            "workbench.runtimeArgs": javaRuntimeArguments(selectedRuntime).join(" "),
-          }),
-        );
-      }
-      if (role === "diagnostic") {
-        const path = join(directory, "pom.xml");
-        writeFileSync(path, mavenTestSelectionPom(readFileSync(path), root === source ? options.tests : undefined));
-      }
-    };
+    const providers = (workspace?.sources ?? []).map((module, index) => {
+      const id = `provider-${String(index)}`;
+      return { id, root: module.root, directory: join(scratch.directory, id), module };
+    });
+    const staged = [{ id: "java", root: source, directory: consumer, module: workspace?.consumer }, ...providers];
     const originals = role === "format-write" ? snapshotJavaSources(join(source, "src")) : undefined;
-    stage(source, consumer, workspace?.consumer);
+    for (const { root, directory, module } of staged) {
+      mkdirSync(directory);
+      // Copy each input once. Only formatter writeback needs a snapshot of original source bytes.
+      for (const name of [".mvn", "src", "LICENSE", "LICENSE.workbench-example"]) {
+        const input = join(root, name);
+        if (!lstatSync(input, { throwIfNoEntry: false })) continue;
+        cpSync(input, join(directory, name), {
+          recursive: true,
+          preserveTimestamps: true,
+          filter: (file) => {
+            if (lstatSync(file).isSymbolicLink()) throw new Error("Java inputs must not be symbolic links: " + file);
+            return file !== join(root, ".mvn/checksums/checksums.sha256");
+          },
+        });
+      }
+      writeFileSync(join(directory, ".mvn/checksums/checksums.sha256"), module?.checksums ?? index);
+      let invocation = module?.pom ?? pom;
+      if (module) {
+        const selectedRuntime: JavaRuntime = root === source ? runtime : { ...javaRuntime(root), kind: "library" };
+        invocation = mavenInvocationPom(module.pom, {
+          "workbench.build": "target",
+          "workbench.application": String(selectedRuntime.kind === "application"),
+          "workbench.runtimeArgs": javaRuntimeArguments(selectedRuntime).join(" "),
+        });
+      }
+      if (role === "diagnostic")
+        invocation = mavenTestSelectionPom(invocation, root === source ? options.tests : undefined);
+      writeFileSync(join(directory, "pom.xml"), invocation);
+    }
     if (workspace) {
-      workspace.sources.forEach((module, i) => {
-        stage(module.root, join(scratch.directory, `provider-${String(i)}`), module);
-      });
-      cpSync(join(source, ".mvn"), join(scratch.directory, ".mvn"), { recursive: true });
-      writeFileSync(
-        join(scratch.directory, "pom.xml"),
-        mavenReactorPom([...workspace.sources.map((_, i) => `provider-${String(i)}`), "java"]),
-      );
+      cpSync(join(consumer, ".mvn"), join(scratch.directory, ".mvn"), { recursive: true });
+      writeFileSync(join(scratch.directory, "pom.xml"), mavenReactorPom([...providers.map(({ id }) => id), "java"]));
     }
     if (selectedGoals.some((goal) => goal === "fmt:check" || goal === "fmt:format"))
       canonicalJavaSources(join(consumer, "src"), role === "format-write");
@@ -190,13 +203,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
                 ? { tools: readMavenMetadata(join(source, ".tool-versions")).toString("utf8").trim() }
                 : {}),
             },
-            modules: [
-              { root: source, directory: consumer },
-              ...(workspace?.sources.map((module, index) => ({
-                root: module.root,
-                directory: join(scratch.directory, `provider-${String(index)}`),
-              })) ?? []),
-            ].map((module) => {
+            modules: staged.map((module) => {
               const digest = createHash("sha256");
               for (const entry of readdirSync(module.directory, { recursive: true, withFileTypes: true })
                 .filter((entry) => entry.isFile())
@@ -222,8 +229,9 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       "--batch-mode",
       "--strict-checksums",
       "--no-transfer-progress",
+      // JUnit already has the full grant. Concurrent reactor modules would each spend it.
       "-T",
-      String(cpus),
+      String(workspace && runsTests ? 1 : cpus),
       `-Dmaven.repo.local=${repository}`,
       `-Dworkbench.cpus=${String(cpus)}`,
     ];
@@ -259,7 +267,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       );
     common.push(
       ...Object.entries(properties).map(([name, value]) => `-D${name}=${value}`),
-      ...(options.profiles?.length ? [`-P${options.profiles.join(",")}`] : []),
+      ...(profiles.length ? [`-P${profiles.join(",")}`] : []),
     );
     const env = workspace
       ? isolatedMavenEnvironment(process.env, cwd, `-XX:ActiveProcessorCount=${String(cpus)}`)
@@ -289,50 +297,39 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
         cause: problem,
       });
     }
-    if (["test", "coverage", "dependency-verify", "diagnostic"].includes(role))
+    let coverage: Buffer | undefined;
+    if (runsTests) {
       try {
+        const report = join(consumer, "target/site/jacoco/jacoco.xml");
+        if (role === "coverage" && existsSync(report)) {
+          coverage = readBoundedFile(report, 64 * 1024 ** 2, "JaCoCo coverage report");
+          mkdirSync(ownedPath(source, "coverage"), { recursive: true });
+          writeAtomic(ownedPath(source, "coverage/jacoco.xml"), coverage);
+        }
         const failures = retainJavaTestReports(
           join(consumer, "target/surefire-reports"),
           source,
           {
             role,
             startedAt,
+            profiles,
             status: result.status,
             signal: result.signal,
+            ...(coverage ? { jacocoSha256: createHash("sha256").update(coverage).digest("hex") } : {}),
             ...(result.error ? { error: result.error.message } : {}),
             ...(options.tests ? { tests: options.tests } : {}),
             ...(diagnosticContext ? { context: diagnosticContext } : {}),
           },
-          workspace
-            ? [
-                {
-                  id: "java",
-                  path: `${workspace.consumer.artifact} (.)`,
-                  reports: join(consumer, "target/surefire-reports"),
-                },
-                ...workspace.sources.map((module, index) => ({
-                  id: `provider-${String(index)}`,
-                  path: `${module.artifact} (${relative(source, module.root).replaceAll("\\", "/")})`,
-                  reports: join(scratch.directory, `provider-${String(index)}`, "target/surefire-reports"),
-                })),
-              ]
-            : [],
+          staged.map(({ id, directory, module, root }) => ({
+            id,
+            path: module ? module.artifact + " (" + (relative(source, root).replaceAll("\\", "/") || ".") + ")" : ".",
+            reports: join(directory, "target/surefire-reports"),
+          })),
         );
         if (problem && failures.length)
-          problem = new Error(`${problem.message}\n${failures.slice(0, 8).join("\n")}`, { cause: problem });
+          problem = new Error(`${problem.message}\n${failures.join("\n")}`, { cause: problem });
       } catch (error) {
         if (problem) throw combineFailures(problem, error, "Maven execution and report retention failed");
-        throw error;
-      }
-    const report = join(consumer, "target/site/jacoco/jacoco.xml");
-    let coverage: Buffer | undefined;
-    if (role === "coverage" && existsSync(report)) {
-      try {
-        coverage = readBoundedFile(report, 64 * 1024 ** 2, "JaCoCo coverage report");
-        mkdirSync(ownedPath(source, "coverage"), { recursive: true });
-        writeAtomic(ownedPath(source, "coverage/jacoco.xml"), coverage);
-      } catch (error) {
-        if (problem) throw combineFailures(problem, error, "Maven execution and coverage retention failed");
         throw error;
       }
     }
@@ -346,11 +343,11 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       if (!name || !/^[A-Za-z0-9_+.-]+\.jar$/.test(name))
         throw new Error("Supply the project's portable Java artifact name");
       const artifacts: JavaSourceArtifacts = new Map(
-        workspace?.sources.flatMap(
-          (module, i) =>
+        providers.flatMap(
+          ({ module, directory }) =>
             [
-              [module.pomPath, join(scratch.directory, `provider-${String(i)}`, "pom.xml")],
-              [module.jarPath, join(scratch.directory, `provider-${String(i)}`, "target", module.jar)],
+              [module.pomPath, join(directory, "pom.xml")],
+              [module.jarPath, join(directory, "target", module.jar)],
             ] as [string, string][],
         ),
       );

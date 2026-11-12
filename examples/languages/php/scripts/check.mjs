@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 if (!process.argv[3]) throw new Error("Supply the pinned Workbench directory through the configured command");
 const distribution = resolve(process.argv[3]);
 const { cpuBudget } = await import(pathToFileURL(join(distribution, "scripts/cpu-budget.mjs")).href);
+const workers = String(cpuBudget());
 const role = process.argv[2];
 if (!role) throw new Error("Specify the PHP check role");
 const source = process.cwd();
@@ -17,9 +18,9 @@ const environment = {
   ...process.env,
   COMPOSER_HOME: join(build, "composer-home"),
   COMPOSER_CACHE_DIR: process.env.WORKBENCH_COMPOSER_CACHE ?? join(build, "composer-downloads"),
-  COMPOSER_MAX_PARALLEL_PROCESSES: String(cpuBudget()),
-  COMPOSER_MAX_PARALLEL_HTTP: String(cpuBudget()),
-  WORKBENCH_JOB_CPUS: String(cpuBudget()),
+  COMPOSER_MAX_PARALLEL_PROCESSES: workers,
+  COMPOSER_MAX_PARALLEL_HTTP: workers,
+  WORKBENCH_JOB_CPUS: workers,
   WORKBENCH_PHPSTAN_CACHE: join(build, "phpstan"),
 };
 mkdirSync(build, { recursive: true });
@@ -115,7 +116,7 @@ switch (role) {
   case "compatibility-test":
     tool("paratest", [
       "--processes",
-      String(cpuBudget()),
+      workers,
       "--configuration",
       compatibility ? "phpunit-compat.xml" : "phpunit.xml",
       "--cache-directory",
@@ -129,7 +130,7 @@ switch (role) {
       "--",
       join(dependencies, toolRoot, "bin/paratest"),
       "--processes",
-      String(cpuBudget()),
+      workers,
       "--cache-directory",
       join(build, "phpunit"),
       "--configuration",
