@@ -9,6 +9,7 @@ const distribution = resolve(process.argv[3]);
 const { cpuBudget } = (await import(
   pathToFileURL(join(distribution, "scripts/cpu-budget.mjs")).href
 )) as typeof import("../../../../scripts/cpu-budget.mjs");
+const workers = String(cpuBudget());
 const { writeRubyCoverage } = (await import(
   pathToFileURL(join(distribution, "scripts/ruby-coverage.mjs")).href
 )) as typeof import("../../../../scripts/ruby-coverage.mjs");
@@ -27,8 +28,8 @@ const environment: NodeJS.ProcessEnv = {
   BUNDLE_APP_CONFIG: join(build, "bundle-config"),
   BUNDLE_USER_HOME: join(build, "bundle-user"),
   BUNDLE_FROZEN: role === "dependency-lock" ? "false" : "true",
-  MAKEFLAGS: `-j${String(cpuBudget())}`,
-  WORKBENCH_JOB_CPUS: String(cpuBudget()),
+  MAKEFLAGS: `-j${workers}`,
+  WORKBENCH_JOB_CPUS: workers,
 };
 mkdirSync(build, { recursive: true });
 function bundle(args: string[], cwd = source) {
@@ -75,7 +76,7 @@ switch (role) {
     ]);
     break;
   case "setup":
-    bundle(["install", "--jobs", String(cpuBudget())]);
+    bundle(["install", "--jobs", workers]);
     break;
   case "format":
   case "lint":
@@ -85,7 +86,7 @@ switch (role) {
     bundle(["exec", "rubocop", "--autocorrect", "--cache-root", join(build, "rubocop")]);
     break;
   case "type":
-    bundle(["exec", "steep", "check", "--jobs", String(cpuBudget())]);
+    bundle(["exec", "steep", "check", "--jobs", workers]);
     break;
   case "test":
     runTests();

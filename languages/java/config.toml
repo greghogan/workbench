@@ -25,7 +25,6 @@ starter = [
   ".mvn/jvm.config",
   "src/main/java/org/example/workbench/Count.java",
   "src/test/java/org/example/workbench/CountTest.java",
-  "workbench/quality.json",
 ]
 
 # Caller settings accepted by native checks; tool and storage selections are supplied by Workbench.

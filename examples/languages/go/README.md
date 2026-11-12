@@ -11,6 +11,11 @@ go run -mod=readonly ./cmd/count a banana
 
 The result is `3`.
 
+## Starter checks
+
+Keep module dependencies in `go.mod` and `go.sum` and Staticcheck policy in `staticcheck.conf`. The coverage check
+instruments the ordinary Go package tests. Set its floors in `workbench/quality.json`.
+
 ## Workbench workflow
 
 The Go reference uses gofmt, go vet, all Staticcheck checks, uncached tests, coverage, and the race detector on all
