@@ -1,4 +1,8 @@
 schema_version = 1
+
+[tool]
+repository = "git+https://github.com/greghogan/workbench.git"
+revision = "6d028209ca2574977037b7ceb1f88e3eaed3d8c4"
 [markdown]
 wrap_width = 120
 [compatibility]

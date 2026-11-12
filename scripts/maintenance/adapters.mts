@@ -5,27 +5,18 @@ import { satisfies, validRange, gte, valid, compare as compareSemver } from "sem
 import { discoverGoModules } from "./go.mjs";
 import {
   ReleaseConstraint,
-  MaintenanceKind,
   MaintenanceProvider,
   requestedVersion,
+  revisionTarget,
   type MaintenanceTarget,
   type Release,
 } from "./contract.mjs";
 import { compareVersions, stableVersion, latestRelease, MaintenanceSources } from "./sources.mjs";
 
-import { record, records, string, strings } from "../values.mjs";
+import { record, records, string, strings } from "../../app/src/core/runtime/values.mjs";
 export class MaintenanceConstraint extends ReleaseConstraint {}
 export function compareMaintenanceVersions(target: MaintenanceTarget, left: string, right: string): number {
   return target.provider === MaintenanceProvider.Go ? compareSemver(left, right) : compareVersions(left, right);
-}
-export function revisionTarget(target: MaintenanceTarget): boolean {
-  return (
-    target.kind === MaintenanceKind.Environments ||
-    target.name === "miri" ||
-    target.name === "vcpkg" ||
-    (target.provider === MaintenanceProvider.Tool && target.name === "cross") ||
-    target.provider === MaintenanceProvider.Image
-  );
 }
 export function releaseEligible(target: MaintenanceTarget, release: Release): boolean {
   if (revisionTarget(target)) return true;

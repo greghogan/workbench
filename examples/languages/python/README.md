@@ -11,6 +11,11 @@ uv run --locked --no-dev python -c 'from workbench_python_reference.arithmetic i
 
 The result is `3`.
 
+## Starter checks
+
+Keep lint, type checking, test and coverage configuration in `pyproject.toml`. The coverage variant runs the
+pytest suite with instrumentation.
+
 ## Workbench workflow
 
 This standalone project is Workbench's executable reference for Python configuration. It is not a registered Workbench

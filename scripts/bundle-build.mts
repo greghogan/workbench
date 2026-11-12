@@ -1,9 +1,10 @@
+import { parse } from "acorn";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { combineFailures } from "./diagnostic-errors.mjs";
-import { stageFile, writeAtomic, type StagedFile } from "./file-publication.mjs";
+import { combineFailures } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
+import { stageFile, writeAtomic, type StagedFile } from "../app/src/core/runtime/file-publication.mjs";
 import {
   bundleArtifacts,
   bundleCompression,
@@ -12,11 +13,11 @@ import {
   bundles,
   decodeBundle,
   type BundleCompression,
-} from "./bundle-artifacts.mjs";
+} from "../app/src/core/distribution/bundle-artifacts.mjs";
 import { bundleLicenses, noticesPath, verifyBundleRuntime } from "./bundle-licenses.mjs";
 import { bundleOptions, bundleRuntime } from "./bundle-options.mjs";
 import { bundleInputDigest, saveBundleCache } from "./bundle-cache.mts";
-export { bundleEntries, compressedBundles } from "./bundle-artifacts.mjs";
+export { bundleEntries, compressedBundles } from "../app/src/core/distribution/bundle-artifacts.mjs";
 
 export interface BundleOutput {
   path: string;
@@ -29,6 +30,20 @@ export interface BundleSet {
   obsolete: string[];
   scripts: { path: string; contents: string }[];
   references: { origin: string; path: string }[];
+}
+
+// A compressed entry executes via vm.compileFunction without a module loader.
+// Parse the emitted script only when it might contain a surviving dynamic import.
+function verifyCompressedScript(name: string, source: string) {
+  if (!/\bimport\b/.test(source)) return;
+  const tree = parse(source, { ecmaVersion: "latest", sourceType: "commonjs" });
+  function hasImport(value: unknown): boolean {
+    if (value === null || typeof value !== "object") return false;
+    if ("type" in value && value.type === "ImportExpression") return true;
+    return Object.values(value).some(hasImport);
+  }
+  if (hasImport(tree))
+    throw new Error(`Bundle '${name}' needs Node's module loader for dynamic import. Set compression to "none".`);
 }
 
 /** Build and verify consume the same complete candidates; compilation never publishes files. */
@@ -52,6 +67,7 @@ export async function compileBundles(root: string, signal?: AbortSignal): Promis
       for (const extension of Object.values(bundleFormats)) set.obsolete.push(`${path}.${extension}`);
       continue;
     }
+    verifyCompressedScript(name, output.text);
     const selected = bundles[name].compression === "brotli" ? "brotli" : compression;
     for (const [file, contents] of bundleArtifacts(name, output.contents, selected))
       set.outputs.push({ path: `bundle/${file}`, contents, kind: file.endsWith(".cjs") ? "loader" : "payload" });

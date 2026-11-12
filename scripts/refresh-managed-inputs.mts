@@ -1,17 +1,18 @@
+import { sha256Integrity } from "../app/src/core/toolchains/dependency-identity.mjs";
 import { isMainScript } from "./script-entry.mjs";
-import { required, record, records, string, strings } from "./values.mjs";
+import { required, record, records, string, strings } from "../app/src/core/runtime/values.mjs";
 import {
   managedDeclaration,
   type ManagedSource,
-} from "./managed-source-contract.mjs";
+} from "../app/src/core/execution/environments/managed/managed-source-contract.mjs";
 import {
   registryPin,
   prepareNpmRegistry,
   registryJSON,
   npmManifest,
   type NpmMetadata,
-} from "./npm-registry.mjs";
-import { publishCheckedFiles } from "./file-publication.mjs";
+} from "../app/src/core/execution/environments/managed/npm-registry.mjs";
+import { publishCheckedFiles } from "../app/src/core/runtime/file-publication.mjs";
 import { deriveManagedInputs, managedInputRoots } from "./managed-inputs.mjs";
 import { parseArgs } from "node:util";
 import { replaceManagedFiles } from "./managed-files.mjs";
@@ -143,7 +144,7 @@ export async function refreshPythonBuildInputs(directory: string) {
       if (!/^[a-f0-9]{64}$/.test(file.digests.sha256)) throw new Error("PyPI build input has no strong integrity");
       inputs.push({
         url: file.url,
-        hash: `sha256-${Buffer.from(file.digests.sha256, "hex").toString("base64")}`,
+        hash: sha256Integrity(file.digests.sha256),
         destination: `python/${file.filename}`,
       });
     }
@@ -266,7 +267,7 @@ export async function refreshComposerBootstrap(directory: string, distribution: 
     inputs: [
       {
         url: asset.url,
-        hash: `sha256-${Buffer.from(asset.sha256, "hex").toString("base64")}`,
+        hash: sha256Integrity(asset.sha256),
         destination: "bootstrap/composer.phar",
       },
       {
@@ -342,7 +343,7 @@ export async function collectManagedRefresh(
     if (existsSync(join(directory, ".composer-version")))
       extras.push(await (acquire.composer ?? refreshComposerBootstrap)(directory, root));
     if (extras.length) {
-      const hashes: Record<string, string> = Object.create(null) as Record<string, string>;
+      const hashes = Object.create(null) as Record<string, string>;
       const inputs = new Map<string, ManagedSource>();
       for (const extra of extras) {
         const declaration = managedDeclaration(extra);

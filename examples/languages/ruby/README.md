@@ -11,6 +11,11 @@ gem build workbench-ruby-reference.gemspec
 
 The CLI prints `3`.
 
+## Starter checks
+
+Keep RuboCop policy in `.rubocop.yml`. Steep checks the RBS signatures under `sig/`. The instrumented run
+measures the Minitest suite and applies the floors in `workbench/quality.json`.
+
 ## Workbench workflow
 
 A standalone Ruby gem and byte-counting executable. `.ruby-version` pins development Ruby; the gemspec declares the

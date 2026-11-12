@@ -1,19 +1,23 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, mkdirSync } from "node:fs";
-import { userDirectory } from "../../src/storage.js";
+import { userDirectory } from "../../app/src/core/storage/storage.js";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { acquireProcessLock, type ProcessLock } from "../../src/process-lock.js";
-import { withToolCacheAdmissionAsync } from "../../src/tool-cache-lock.js";
+import { acquireProcessLock, type ProcessLock } from "../../app/src/core/storage/process-lock.js";
+import { withToolCacheAdmissionAsync } from "../../app/src/core/toolchains/tool-cache-lock.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { replaceManagedFiles } from "../managed-files.mjs";
-import { publishCheckedFiles } from "../file-publication.mjs";
+import { publishCheckedFiles } from "../../app/src/core/runtime/file-publication.mjs";
 import { maintenanceInputs, maintenanceTargets } from "./plan.mjs";
-import { record, string } from "../values.mjs";
-import { developmentRoots } from "./workspace.mjs";
-import { requireAcceptedMavenInputs } from "../../src/maven-proposal.js";
-export { requireMavenProposalAcceptance, requireAcceptedMavenInputs } from "../../src/maven-proposal.js";
-export { verifyJavaWorkspaceConsumerDistribution } from "../../src/consumer-integration-java.js";
+import { record, string } from "../../app/src/core/runtime/values.mjs";
+import { developmentRoots, fileDigest } from "./workspace.mjs";
+import { ownedPath } from "../../app/src/core/runtime/paths.js";
+import { requireAcceptedMavenInputs } from "../../app/src/core/toolchains/maven/maven-proposal.js";
+export {
+  requireMavenProposalAcceptance,
+  requireAcceptedMavenInputs,
+} from "../../app/src/core/toolchains/maven/maven-proposal.js";
+export { verifyJavaWorkspaceConsumerDistribution } from "./maven-consumer.mjs";
 
 const operations = new WeakSet();
 export interface MaintenanceOperation {
@@ -101,7 +105,7 @@ export function publishDeclarations(
   }
 }
 export interface MaintenanceProgress {
-  schema_version: 2;
+  schema_version: 3;
   plan: string;
   root: string;
   scope: "changed" | "selected";
@@ -109,7 +113,7 @@ export interface MaintenanceProgress {
   changedPaths: string[];
   authorities: string[];
   upgradePaths: string[];
-  completed: string[];
+  completed: Record<string, Record<string, string | null>>;
   declarations?: Record<string, string>;
   goMinima?: Record<string, string>;
   nixDocker?: boolean;
@@ -129,14 +133,15 @@ export class MaintenanceJournal {
     if (resume) {
       const value = record(JSON.parse(readFileSync(path, "utf8")), "Invalid maintenance progress");
       if (
-        value.schema_version !== 2 ||
+        value.schema_version !== 3 ||
         value.plan !== identity ||
         value.root !== realpathSync(root) ||
         value.scope !== scope ||
         (value.nixDocker !== undefined && typeof value.nixDocker !== "boolean") ||
         !["declarations", "locks", "complete"].includes(string(value.phase, "Missing maintenance phase")) ||
-        !Array.isArray(value.completed) ||
-        !value.completed.every((entry) => typeof entry === "string") ||
+        !value.completed ||
+        typeof value.completed !== "object" ||
+        Array.isArray(value.completed) ||
         !Array.isArray(value.changedPaths) ||
         !value.changedPaths.every((entry) => typeof entry === "string") ||
         !Array.isArray(value.authorities) ||
@@ -170,7 +175,7 @@ export class MaintenanceJournal {
       if (existsSync(path))
         throw new Error(`Maintenance progress already exists: ${path}; use --resume or choose a new plan path`);
       this.value = {
-        schema_version: 2,
+        schema_version: 3,
         plan: identity,
         root: realpathSync(root),
         scope,
@@ -178,13 +183,34 @@ export class MaintenanceJournal {
         changedPaths: [],
         authorities: [],
         upgradePaths: [],
-        completed: [],
+        completed: {},
         inputs: snapshot(),
       };
     }
   }
   save() {
     replaceManagedFiles([[this.path, `${JSON.stringify(this.value, null, 2)}\n`]]);
+  }
+  outputs(paths: readonly string[]) {
+    return Object.fromEntries(
+      paths.map((path) => [path, existsSync(ownedPath(this.root, path)) ? fileDigest(this.root, path) : null]),
+    );
+  }
+  completed(id: string, paths: readonly string[]) {
+    return Object.hasOwn(this.value.completed, id) && isDeepStrictEqual(this.value.completed[id], this.outputs(paths));
+  }
+  completeOutputs(): boolean {
+    return (
+      this.value.phase === "complete" &&
+      Object.entries(this.value.completed).every(([id, outputs]) => this.completed(id, Object.keys(outputs)))
+    );
+  }
+  complete(id: string, paths: readonly string[]) {
+    const outputs = this.outputs(paths);
+    for (const earlier of Object.values(this.value.completed))
+      for (const path of Object.keys(outputs)) if (Object.hasOwn(earlier, path)) earlier[path] = outputs[path] ?? null;
+    this.value.completed[id] = outputs;
+    this.checkpoint("locks");
   }
   protectedInputs() {
     const declarations: Record<string, string> = {},
