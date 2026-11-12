@@ -1,10 +1,10 @@
 import { isMainScript } from "./script-entry.mjs";
-import { hashFile, readBoundedFile } from "../src/file-reads.ts";
+import { hashFile, readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { record, string, required } from "./values.mjs";
+import { record, string, required } from "../app/src/core/runtime/values.mjs";
 import { bundleCacheFile, readPreparedBundles, reuseBundles } from "./bundle-cache.mts";
 
 export interface CICandidate {

@@ -1,11 +1,11 @@
-import { acquireCommand } from "./network-command.mts";
+import { acquireCommand } from "../app/src/core/toolchains/acquisition/network-command.mts";
 import { homedir } from "node:os";
-import { readAcquiredCIImage } from "./ci-image-contract.mjs";
-import { capturedText, record, string, isRecord, isStringArray } from "./values.mjs";
+import { readAcquiredCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import { capturedText, record, string, isRecord, isStringArray } from "../app/src/core/runtime/values.mjs";
 
-import { runOwnedChild, captureOwnedChild, processCancellation } from "./owned-child.mjs";
-import { processFailure } from "./process-outcome.mjs";
-import { describeError, settleCleanup } from "./diagnostic-errors.mjs";
+import { runOwnedChild, captureOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
+import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
+import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 import {
   copyFileSync,
   existsSync,
@@ -19,7 +19,9 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { cpuBudget } from "./cpu-budget.mjs";
+import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
+import { rustDoctestSelection } from "./rust-doctests.mjs";
+import { describeError } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 
 const { values } = parseArgs({ options: { target: { type: "string" }, "image-profile": { type: "string" } } });
 const root = process.cwd();
@@ -159,7 +161,8 @@ try {
   const build = resolve(process.env.CARGO_TARGET_DIR ?? join(process.env.WORKBENCH_BUILD_DIR ?? root, "target"));
   const selection = ["--release", "--locked", "--target", target, "--target-dir", build];
   await run(runner, [...prefix, "test", "--workspace", "--all-targets", "--no-fail-fast", ...selection]);
-  await run(runner, [...prefix, "test", "--workspace", "--doc", ...selection]);
+  const doctests = rustDoctestSelection();
+  if (doctests.length) await run(runner, [...prefix, "test", "--doc", ...doctests, ...selection]);
   const messages = await run(
     runner,
     [...prefix, "build", "--workspace", "--bins", "--message-format=json-render-diagnostics", ...selection],
