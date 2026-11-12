@@ -14,13 +14,13 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { withManagedProcesses } from "./managed-process.mjs";
-import { isRecord } from "./values.mjs";
-import { nativeCheckEnvironment } from "../src/check-environment.ts";
-import { buildPaths, prepareBuild } from "../src/builds.ts";
-import { pruneRustCache, inspectRustCache, RustArtifactKind } from "../src/rust-cache.ts";
-import { selectedToolRequirements } from "../src/tool-references.ts";
-import { withToolCacheUseAsync } from "../src/tool-cache-lock.ts";
-import { settleCleanup } from "../src/diagnostics.ts";
+import { isRecord } from "../app/src/core/runtime/values.mjs";
+import { nativeCheckEnvironment } from "../app/src/core/execution/checks/check-environment.ts";
+import { buildPaths, prepareBuild } from "../app/src/core/artifacts/builds.ts";
+import { pruneRustCache, inspectRustCache, RustArtifactKind } from "../app/src/core/storage/rust-cache.ts";
+import { selectedToolRequirements } from "../app/src/core/toolchains/tool-references.ts";
+import { withToolCacheUseAsync } from "../app/src/core/toolchains/tool-cache-lock.ts";
+import { settleCleanup } from "../app/src/core/diagnostics/diagnostics.mts";
 
 /** Actual Cargo output qualifies both artifact selection and reuse after cleanup; all Rust source is disposable test data. */
 async function main(): Promise<void> {
@@ -33,11 +33,13 @@ async function main(): Promise<void> {
   mkdirSync(report, { recursive: true });
   // A complete pinned installation must be reusable without querying a release server.
   await withManagedProcesses(async (scope) => {
-    const output = await scope.run(
-      process.execPath,
-      [join(distribution, "bin/workbench.mjs"), "tools", "install", "--path", examplePath, "--tool", "rust"],
-      { cwd: distribution, env: { ...env, RUSTUP_DIST_SERVER: "http://127.0.0.1:1" }, capture: true },
-    );
+    const args = [join(distribution, "bin/workbench.mjs"), "tools", "install", "--path", examplePath, "--tool", "rust"];
+    await scope.run(process.execPath, args, { cwd: distribution, env, capture: true });
+    const output = await scope.run(process.execPath, args, {
+      cwd: distribution,
+      env: { ...env, RUSTUP_DIST_SERVER: "http://127.0.0.1:1" },
+      capture: true,
+    });
     writeFileSync(join(report, "tool-install.log"), output);
   });
   await withToolCacheUseAsync(async () => {

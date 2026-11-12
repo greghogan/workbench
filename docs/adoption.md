@@ -126,9 +126,12 @@ Noninteractive subprocesses do not trigger direnv's prompt hook, even after appr
 
 ## Update a consuming project
 
-[Executable installation and updates](installations.md) use npm-backed exact tool pins.
-[Collection updates](collections.md) reconcile original Git objects against edited project policies. These operations
-are independent and neither stages nor commits changes. Review changed ADRs before accepting them.
+From a clean project checkout, run `workbench update FULL_COMMIT` with a launcher that follows the project pin.
+The update validates the new revision and leaves a diff to review and commit. An archive-managed service keeps its own
+release selection. See [updating the project pin](installations.md#update-a-project-pin).
+
+[Collection updates](collections.md) reconcile the upstream Git revision with project policy edits. Review changed
+ADRs before accepting them.
 
 ## Projects and subprojects
 
@@ -197,6 +200,17 @@ and link to their source ADRs. Agents read root and adopted collection maps, the
 `[[language_root]]` entries in `workbench/projects.toml` select a language and its relative check root independently of
 record scopes. Select a workspace root when its build tool covers members; select independent roots when it does not.
 Setup detects conventional manifests such as `tsconfig.json`, `Cargo.toml`, and `pyproject.toml`.
+`package.json` alone does not distinguish JavaScript from TypeScript. Use an explicit language when adopting such
+a project. For example, to connect two existing applications from the repository root:
+
+```sh
+workbench init --adopt --language javascript --root ui --check "npm test"
+workbench init --adopt --language python --root api --check "python3 -m unittest"
+workbench check --list
+```
+
+Each check runs in its own language root. If the API also needs its own charter and records, run
+`workbench subproject add api api`. Its language settings and checks stay in place.
 `workbench language roots` reports configured roots and detected manifests. For any bundled language in an empty root,
 `workbench language init LANGUAGE [PATH]` seeds the declared locked starter without overwriting existing files; projects
 may then adapt it. Checks run project-configured commands, not a permanent comparison with starter defaults.
@@ -216,10 +230,10 @@ decision for the environment being used.
 
 ## Personal skills
 
-Shared skills stay in the project's pinned Workbench distribution. Users enable or disable skills once in user
+Workbench-supplied skills stay with the application distribution. Users enable or disable skills once in user
 configuration, without project overrides. New skills start disabled. Project configuration limits applicability:
 language skills require matching registered roots, and Nix/Guix update skills require configured checks using that
-environment. Skills still verify their target root.
+environment locally or in CI. Skills still verify their target root.
 
 ```sh
 workbench skills                         # Interactive checklist; a status table without a terminal
@@ -248,12 +262,15 @@ Applicability follows the skill's location in the distribution:
 
 Language names match the registered identifiers exactly; applicability is not inferred from source filenames. A mixed
 language project exposes selected skills for all its registered languages. Workbench creates no user-level agent
-discovery links; independently installed global skills are outside its selection and filtering.
+discovery links; independently installed global skills are outside its selection and filtering. For each harness,
+synchronization omits its managed project link when the user-level skill has identical contents, including metadata and
+supporting files. Removing or changing that user-level copy restores the project link on the next synchronization.
 
-Discovery links are local and ignored, pointing into the pinned distribution; no upstream skill copies are committed.
-Setup requires that distribution locally, and cleared caches may require reacquisition and synchronization before
-opening the agent. Synchronization preserves unrelated skills and rejects ownership collisions. Independently authored
-project skills may still be committed. Shared validation and CI do not require anyone's personal discovery links.
+Discovery links are local and ignored, pointing into the application distribution; no upstream skill copies are
+committed. Setup requires that distribution locally, and cleared caches may require reacquisition and synchronization
+before opening the agent. Synchronization preserves unrelated skills and rejects ownership collisions. Independently
+authored project skills may still be committed. Shared validation and CI do not require anyone's personal discovery
+links.
 
 Executable updates report added, removed, and changed skills, including supporting files, and refresh local links using
 the new pin. Personal choices survive updates; added skills remain disabled. User preferences select names across
@@ -269,6 +286,12 @@ These are the supported adapters. Use recent harnesses with native instruction d
 create `CLAUDE.md` or change user settings. Claude's instruction settings or existing Claude instruction files can
 affect native `AGENTS.md` loading; see its [memory documentation](https://code.claude.com/docs/en/memory). Other
 harnesses may recognize the shared format or directories, but that alone does not establish tested support.
+
+### Supplied workflows
+
+The table describes the current catalog; `workbench skills --json` lists its exact names, sources, and applicability.
+Dependency-maintenance workflows can combine deterministic tooling with skill guidance; a separate skill per language is
+not a policy requirement. Toolchain and environment updates follow workbench:ADR-A and workbench:ADR-P.
 
 | Skill                                       | Selection                                                                                       |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -290,6 +313,10 @@ action, package, and image pins. Targeted and inspection-only requests retain th
 require checking the actual package build and recording reproducible inputs; independently pinned CI environments may
 differ from native patch versions. Guix and Nix pins change only when the request covers those environments. Version
 updates preserve the configured compatibility matrix and language support boundaries.
+
+Language dependency-update skills consider current stable releases, including major upgrades, for a general update
+request. A targeted or inspection-only request retains its stated scope. Their definitions are part of the Workbench
+application distribution; support boundaries and environment pins change only when requested.
 
 Enable `fetch-and-rebase-onto` with `workbench skills enable fetch-and-rebase-onto`, then invoke it as
 `$fetch-and-rebase-onto origin/main` in a supporting harness. It refuses before fetching when staged, unstaged, or
