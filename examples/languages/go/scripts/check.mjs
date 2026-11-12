@@ -1,10 +1,6 @@
 // Generated from check.mts; edit the TypeScript source.
 import { pathToFileURL } from "node:url";
 import { join, relative, resolve, sep } from "node:path";
-const emitCheckDetail = process.env.WORKBENCH_DISTRIBUTION_ROOT
-  ? (await import(pathToFileURL(join(process.env.WORKBENCH_DISTRIBUTION_ROOT, "scripts/check-detail-data.mjs")).href))
-      .emitCheckDetail
-  : () => void 0;
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -16,6 +12,10 @@ import {
   lstatSync,
   readdirSync,
 } from "node:fs";
+const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+const helpers = distribution
+  ? await import(pathToFileURL(join(distribution, "scripts/check-helpers.mjs")).href)
+  : void 0;
 const role = process.argv[2];
 const builds = process.env.WORKBENCH_BUILD_DIR ?? "build";
 const policy = JSON.parse(readFileSync("workbench/quality.json", "utf8"));
@@ -57,10 +57,8 @@ ${files}`);
   run("go", ["vet", "./..."]);
   run("go", ["tool", "staticcheck", "-checks=all", "./..."]);
 } else if (role === "fuzz") {
-  const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
-  if (!distribution) throw new Error("Run Go fuzzing through a configured Workbench check or shell");
-  const { withEngineeringRun } = await import(pathToFileURL(join(distribution, "scripts/engineering-run.mjs")).href);
-  const { processFailure } = await import(pathToFileURL(join(distribution, "scripts/process-outcome.mjs")).href);
+  if (!helpers) throw new Error("Run Go fuzzing through a configured Workbench check or shell");
+  const { withEngineeringRun, processFailure } = helpers;
   await withEngineeringRun(resolve(builds), "go-fuzz", async (job) => {
     const scratch = job.directory,
       source = process.cwd();
@@ -137,7 +135,7 @@ ${files}`);
       process.stdout.write(event.Output);
     }
     if (role === "test" && event.Test && event.Elapsed !== void 0 && event.Elapsed > policy.slow_test_seconds) {
-      emitCheckDetail({
+      helpers?.emitCheckDetail({
         version: 1,
         kind: "slow",
         scope: "test",

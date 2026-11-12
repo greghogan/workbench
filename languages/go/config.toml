@@ -13,6 +13,7 @@ starter = [
   ".go-version",
   "go.mod",
   "go.sum",
+  "staticcheck.conf",
   "count.go",
   "count_test.go",
   "count_fuzz_test.go",

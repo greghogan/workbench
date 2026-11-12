@@ -1,13 +1,5 @@
 import { pathToFileURL } from "node:url";
 import { join, relative, resolve, sep } from "node:path";
-const emitCheckDetail: typeof import("../../../../scripts/check-detail-data.mjs").emitCheckDetail = process.env
-  .WORKBENCH_DISTRIBUTION_ROOT
-  ? (
-      (await import(
-        pathToFileURL(join(process.env.WORKBENCH_DISTRIBUTION_ROOT, "scripts/check-detail-data.mjs")).href
-      )) as typeof import("../../../../scripts/check-detail-data.mjs")
-    ).emitCheckDetail
-  : () => undefined;
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -20,6 +12,12 @@ import {
   readdirSync,
 } from "node:fs";
 
+const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+const helpers = distribution
+  ? ((await import(
+      pathToFileURL(join(distribution, "scripts/check-helpers.mjs")).href
+    )) as typeof import("../../../../scripts/check-helpers.mjs"))
+  : undefined;
 const role = process.argv[2];
 const builds = process.env.WORKBENCH_BUILD_DIR ?? "build";
 const policy = JSON.parse(readFileSync("workbench/quality.json", "utf8")) as {
@@ -62,14 +60,8 @@ if (role === "format") {
   run("go", ["vet", "./..."]);
   run("go", ["tool", "staticcheck", "-checks=all", "./..."]);
 } else if (role === "fuzz") {
-  const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
-  if (!distribution) throw new Error("Run Go fuzzing through a configured Workbench check or shell");
-  const { withEngineeringRun } = (await import(
-    pathToFileURL(join(distribution, "scripts/engineering-run.mjs")).href
-  )) as typeof import("../../../../scripts/engineering-run.mjs");
-  const { processFailure } = (await import(
-    pathToFileURL(join(distribution, "scripts/process-outcome.mjs")).href
-  )) as typeof import("../../../../scripts/process-outcome.mjs");
+  if (!helpers) throw new Error("Run Go fuzzing through a configured Workbench check or shell");
+  const { withEngineeringRun, processFailure } = helpers;
   await withEngineeringRun(resolve(builds), "go-fuzz", async (job) => {
     const scratch = job.directory,
       source = process.cwd();
@@ -152,7 +144,7 @@ if (role === "format") {
       process.stdout.write(event.Output);
     }
     if (role === "test" && event.Test && event.Elapsed !== undefined && event.Elapsed > policy.slow_test_seconds) {
-      emitCheckDetail({
+      helpers?.emitCheckDetail({
         version: 1,
         kind: "slow",
         scope: "test",

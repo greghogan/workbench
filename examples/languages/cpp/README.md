@@ -13,6 +13,11 @@ cmake --build build/native --target count
 
 The result is `3`. The executable is `count.exe` on Windows.
 
+## Starter checks
+
+Keep formatting and lint policy in `.clang-format` and `.clang-tidy`. CMake selects the build targets and tests.
+The instrumented test run uses the coverage floors in `workbench/quality.json`.
+
 ## Workbench workflow
 
 The C and C++ references use CMake/Ninja, strict compiler warnings, broad clang-tidy groups, LLVM coverage, and separate

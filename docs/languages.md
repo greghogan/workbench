@@ -76,8 +76,9 @@ The reference configurations implement that policy with language-specific rule s
 | [C++](../examples/languages/cpp/.clang-tidy)                     | C baseline plus modernization and C++ Core Guidelines, with documented style exclusions.                                                                    |
 | [Go](../examples/languages/go/scripts/check.mjs)                 | Module integrity and tidy checks, go vet, and all Staticcheck checks.                                                                                       |
 
-Rust uses Nextest for ordinary tests, with separate documentation tests and source-based coverage. Its exact tool pins
-and release recipes remain in the reference project.
+Rust uses Nextest for ordinary tests, with separate documentation tests, API documentation with warnings denied, and
+source-based coverage. Supported Cargo manifest checks treat findings as errors. Its exact tool pins and release recipes
+remain in the reference project.
 
 The [reference CI coverage](ci.md#reference-coverage) uses each example's selected development release on the native
 platforms and independently pinned Nix/Guix tools. Workbench's own Node profiles test the CLI's runtime compatibility;
@@ -186,13 +187,35 @@ sample identities, and compatibility adapters invoke fixed ecosystem runners. Co
 change ordinary checks, but do not replace those compatibility adapters. Review those adapters before reusing shared
 roles in a consuming project.
 
-`workbench init --language LANGUAGE` and `workbench language init LANGUAGE [PATH]` supply starters for all ten bundled
+`workbench init --language LANGUAGE` and `workbench language init LANGUAGE [PATH]` supply starters for the bundled
 languages, including separate C and C++ starters. The public initializer can create the project and register its checks
-in one operation. Native pins and dependency locks are included; managed environment definitions remain separate,
-project-owned choices. Use `workbench init --adopt --language LANGUAGE --check COMMAND` for an existing application;
-this preserves its manifests and does not impose the reference's source layout or artifact names.
+in one operation. Starters include native pins, dependency locks, and instructions for their own files and commands.
+The reference projects document additional Workbench repository and managed-environment workflows.
 
-Starter asset mappings use neutral source names so npm installation cannot rename their destination templates. The
-bundled `starter.gitignore` assets are generated from reference ignore files by `pnpm run tooling:build`; the tooling
-check rejects stale copies. `starter_root` carries a starter's compiler and language settings. Local language
-replacements may declare their own complete starter file list and asset mappings.
+For an existing application, use `workbench init --adopt --language LANGUAGE --check COMMAND` with the project's
+current test command. Adoption preserves the project's manifests and layout. Use `workbench check --list` to see
+the selected commands. Add individual roles to `workbench/automation.toml` as needed, keeping rules in the language's
+own configuration. For example, a Rust workspace that already uses rustfmt can set up the formatting action with
+
+```toml
+[[check]]
+name = "Format Rust sources"
+role = "format-write"
+command = ["cargo", "fmt", "--all"]
+stages = []
+```
+
+Run `workbench check --role format-write` to apply it. A project can explicitly opt in to a complete shared
+`[[check_suite]]` when it has the files and settings that suite expects. Keep existing test runners and preparation
+commands when adding a coverage variant. Check that it measures the same suite, retain a compact report Workbench can
+compare, and measure a baseline before setting project-specific floors.
+
+Use the language's structured errors or status types for decisions such as retrying a write. For operations that
+persist state, exercise interruption at the command boundary and verify what a fresh invocation can recover.
+
+Starter asset mappings use neutral source names so npm installation cannot rename their destination templates.
+`pnpm run tooling:build` mirrors reference ignore files to the bundled `starter.gitignore` assets.
+The README copies the reference guide's Native build and run, Native use, Starter checks, and Starter examples
+sections. Its Workbench commands use the actual subproject path. `starter_root` carries compiler and language
+settings. Local language replacements may
+declare their own complete starter file list and asset mappings.

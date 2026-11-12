@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:f
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prepareNpmRegistry, registryPin } from "../scripts/npm-registry.mjs";
-import { readBoundedFile } from "./file-reads.js";
-import { userDirectory } from "./storage.js";
-import { writeAtomic } from "../scripts/file-publication.mjs";
+import { prepareNpmRegistry, registryPin } from "./managed/npm-registry.mjs";
+import { readBoundedFile } from "../../runtime/file-reads.js";
+import { userDirectory } from "../../storage/storage.js";
+import { writeAtomic } from "../../runtime/file-publication.mjs";
 import type { ManagedInputRepository } from "./managed-inputs.js";
 
 // The same projection is used by both stores and all Linux architectures. Only connected
