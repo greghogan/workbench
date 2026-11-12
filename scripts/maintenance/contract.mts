@@ -1,4 +1,4 @@
-import type { ProcessLock } from "../../src/process-lock.js";
+import type { ProcessLock } from "../../app/src/core/storage/process-lock.js";
 /** Publications may expose a digest without a download URL; a name alone is not an identity. */
 export type ReleaseAsset = { name: string } & ({ url: string; sha256?: string } | { url?: string; sha256: string });
 export enum NativeCatalog {
@@ -114,9 +114,20 @@ export function requestedVersion(current: string): string {
 }
 
 export function declaredVersion(target: MaintenanceTarget): string {
+  if (revisionTarget(target)) return target.current;
   return target.provider === MaintenanceProvider.Go
     ? target.current.replace(/^v/, "")
     : requestedVersion(target.current);
+}
+
+export function revisionTarget(target: MaintenanceTarget): boolean {
+  return (
+    target.kind === MaintenanceKind.Environments ||
+    target.name === "miri" ||
+    target.name === "vcpkg" ||
+    (target.provider === MaintenanceProvider.Tool && target.name === "cross") ||
+    target.provider === MaintenanceProvider.Image
+  );
 }
 
 export interface MaintenanceCommand {

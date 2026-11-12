@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, readdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
@@ -36,9 +36,9 @@ try {
   artifact(".jar");
   const distribution = process.argv[4] ?? process.env.WORKBENCH_DISTRIBUTION_ROOT;
   if (!distribution) throw new Error("Release verification needs the selected Workbench distribution");
-  const { decodeJavaRuntime, javaRuntimeArguments } = createRequire(import.meta.url)(
-    join(distribution, "bundle/package.cjs"),
-  ) as typeof import("../../../../src/java-release.js");
+  const { decodeJavaRuntime, javaRuntimeArguments } = (await import(
+    pathToFileURL(join(distribution, "scripts/java-check.mjs")).href
+  )) as typeof import("../../../../scripts/java-check.mjs");
   const runtime = decodeJavaRuntime(JSON.parse(readFileSync(join(temporary, "runtime.json"), "utf8")), true);
   const flags = javaRuntimeArguments(runtime);
   if (runtime.kind === "library") {
@@ -47,7 +47,7 @@ try {
       consumer,
       "import org.example.workbench.Count; class Consumer { public static void main(String[] args) { System.out.println(new Count().countByte(new byte[]{97, 0, 97}, 97)); } }\n",
     );
-    run("javac", ["-cp", jar, "-d", temporary, consumer]);
+    run("javac", ["-Xlint:all", "-Werror", "-cp", jar, "-d", temporary, consumer]);
     assert.equal(run("java", [...flags, "-cp", `${temporary}${delimiter}${jar}`, "Consumer"]).trim(), "2");
   } else {
     assert.equal(run("java", [...flags, "-jar", jar, "97", "banana"]).trim(), "3");

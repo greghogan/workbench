@@ -1,6 +1,15 @@
-import { record } from "./values.mjs";
+import { record } from "../app/src/core/runtime/values.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, mkdirSync } from "node:fs";
+import { rustDoctestSelection } from "./rust-doctests.mjs";
+
+if (process.argv[2] === "--doctests") {
+  const packages = rustDoctestSelection();
+  if (!packages.length) process.exit(0);
+  const result = spawnSync("cargo", ["test", "--doc", "--locked", ...packages], { stdio: "inherit" });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 // Managed environments provide Rust's LLVM family as separate packages.
 // rustup installations use their matching llvm-tools-preview component instead.

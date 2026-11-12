@@ -10,6 +10,12 @@ php bin/count 97 banana
 
 The result is `3`. The CLI loads its arithmetic library directly.
 
+## Starter checks
+
+Keep PHPStan and formatting policy in `phpstan.neon` and `.php-cs-fixer.dist.php`. PHPUnit reads its source and
+test selection from `phpunit.xml`. When coverage is available, the check enforces the floors in
+`workbench/quality.json`.
+
 ## Workbench workflow
 
 A standalone Composer package with a byte-counting CLI and a small arithmetic library. Development uses PHP 8.5.12. The
