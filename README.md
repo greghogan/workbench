@@ -28,7 +28,7 @@ originals. Reading or editing records requires neither Workbench nor upstream ac
 | Adopted ADRs and supporting files                                     | Editable project-owned copies; original Git objects supply three-way reconciliation.                            |
 | Project charter and other records                                     | Project-owned; retained collection charters supply context rather than governing intent.                        |
 | Maps and `AGENTS.md`                                                  | Committed outputs referencing authoritative project records.                                                    |
-| Skills                                                                | Personally selected, locally linked to definitions from the project's pinned executable.                        |
+| Skills                                                                | Personally selected, locally linked to definitions from the Workbench application distribution.                 |
 | Example source, environment files, Makefiles, hooks, and CI workflows | Copied starters, owned and adapted by the project.                                                              |
 | Language definitions                                                  | A complete project definition replaces the executable distribution's equivalent; project additions are allowed. |
 | Project settings, root registrations, and custom automation           | Project-owned; Workbench repository settings are not consumer defaults.                                         |
@@ -50,10 +50,11 @@ workbench record add task "First project task"
 workbench sync
 ```
 
-Configure the executable pin, adopt selected collections, and review the generated context. For a new application, use
-`workbench init --language LANGUAGE`; all bundled languages have starters. Use `workbench init --adopt` to connect an
-existing application without replacing it. Language and build-environment adoption is optional. Ordinary application
-builds remain independently usable.
+Initialization records the executable pin when the installed package identifies its revision. Review the generated
+context and choose which collections to adopt. For a new application, use `workbench init --language LANGUAGE`.
+For an existing application, connect its own check command, for example
+`workbench init --adopt --language javascript --check "npm test"`. Preview with `--plan`, then inspect the result with
+`workbench check --list`. The project's original build and test commands remain usable on their own.
 
 ## Documentation
 
@@ -89,14 +90,14 @@ Usage: workbench docs [options] <file>
 Verify executable console examples
 
 Options:
-  --log-level <level>    Diagnostic severity (choices: "debug", "info", "warn",
-                         "error")
-  --log-format <format>  Diagnostic rendering on stderr (choices: "text",
-                         "json")
-  --log-save             Retain this command's diagnostics in native state/log
-                         storage
-  --plain                Use stable plain text and line-oriented prompts
-  --no-plain             Override a saved or inherited plain presentation
-                         preference
-  -h, --help             display help for command
+  --log-level <level>       Diagnostic severity on stderr (choices: "debug",
+                            "info", "warn", "error")
+  --log-file-level <level>  Diagnostic severity in retained logs (choices:
+                            "debug", "info", "warn", "error")
+  --log-format <format>     Diagnostic rendering on stderr (choices: "text",
+                            "json")
+  --plain                   Use stable plain text and line-oriented prompts
+  --no-plain                Override a saved or inherited plain presentation
+                            preference
+  -h, --help                display help for command
 ```
