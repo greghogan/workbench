@@ -1,5 +1,5 @@
-import { bundleInputDigest, reuseBundles, bundleCacheFile } from "../../../../scripts/bundle-cache.mts";
 import { bundleSource, lazyBundles } from "../../../src/core/distribution/bundle-artifacts.mts";
+import { bundleInputDigest, reuseBundles, bundleCacheFile } from "../../../../scripts/bundle-cache.mts";
 import { afterEach, expect, test } from "vitest";
 import {
   cpSync,
@@ -161,6 +161,32 @@ test("compressed entries reject runtime imports but allow documentation and bund
   writeFileSync(join(entry, "../helper.ts"), 'export const note = "use import(name)";');
   writeFileSync(entry, 'export const load = () => import("./helper");');
   await compileBundles(root);
+});
+
+test("native entry points load the CLI and import installed ESM helpers from the consumer bundle", async () => {
+  const root = fixture();
+  writeFileSync(join(root, bundleSource("consumer")), "export const load = (path: string) => import(path);\n");
+  writeFileSync(join(root, "scripts/helper.mjs"), "export const value = await Promise.resolve(17);\n");
+  const candidates = await compileBundles(root);
+  publishBundles(root, candidates);
+  expect(existsSync(join(root, "bundle/main.cjs.br"))).toBe(false);
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `
+        require("node:vm").compileFunction = () => { throw Error("custom loader used"); };
+        console.log(require("./bundle/main.cjs").value);
+        require("./bundle/consumer.cjs").load("../scripts/helper.mjs").then(helper => console.log(helper.value));
+      `,
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim().split(/\r?\n/)).toEqual(["42", "17"]);
 });
 
 test.each([false, true])(
