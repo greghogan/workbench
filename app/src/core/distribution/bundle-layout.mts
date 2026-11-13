@@ -8,7 +8,7 @@ interface BundleDefinition {
 export const releaseArchiveByteLimit = 512 * 1024 * 1024;
 
 export const bundles = {
-  main: { source: "app/src/cli/main.ts", lazy: false, runtime: "cli", compression: "configured" },
+  main: { source: "app/src/cli/main.ts", lazy: false, runtime: "cli", compression: "none" },
   launcher: { source: "app/src/cli/launcher.ts", lazy: false, runtime: "bootstrap", compression: "none" },
   bootstrap: {
     source: "app/src/core/distribution/bootstrap.ts",
