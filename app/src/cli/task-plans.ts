@@ -68,6 +68,7 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
             title: view.document?.title ?? view.name,
             contents: view.contents,
             status: view.document?.metadata.status,
+            added_at: view.document?.metadata.added_at,
             draft: view.draft,
             conflict: view.conflict,
             problem: view.problem,
@@ -113,6 +114,7 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
             reference: view.reference,
             title: view.document?.title ?? view.name,
             status,
+            added_at: view.document?.metadata.added_at,
             digest: view.digest,
             draft: view.draft,
             conflict: view.conflict,
@@ -125,11 +127,12 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
     else
       console.log(
         terminalTable(
-          ["PLAN", "STATE", "TITLE", "STATUS"],
+          ["PLAN", "STATE", "TITLE", "ADDED", "STATUS"],
           views.map(({ view, status, problem }) => [
             view.reference,
             status ?? "Draft",
             view.document?.title ?? view.name,
+            view.document?.metadata.added_at?.slice(0, 10) ?? "Unknown",
             problem ??
               (view.conflict ? "Concurrent edits need resolution" : view.draft ? "Local draft" : "Checkpointed"),
           ]),

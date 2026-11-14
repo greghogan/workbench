@@ -81,6 +81,7 @@ function sourceContents(view: PlanView, number: string, mapping: ReadonlyMap<str
     return target;
   };
   const contents = editRecordMetadata(view.contents, {
+    added_at: undefined,
     status: view.approval?.current ? "Approved" : "Planned",
     ...(view.document.metadata.parent ? { parent: map(view.document.metadata.parent) } : {}),
     ...(view.document.metadata.depends_on ? { depends_on: view.document.metadata.depends_on.map(map) } : {}),
