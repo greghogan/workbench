@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { addFeedback, resolveFeedback } from "../../../src/core/feedback/feedback.ts";
+import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { git } from "../../fixtures/adoption.mjs";
 import { updatedReviewTree, writeRawReviewObjects } from "../../../src/core/git/git-snapshot.ts";
@@ -71,9 +72,26 @@ test("pinned orphan archives preserve bytes and modes through later tips, disabl
   expect(readInventoryRecords(root, inventory).get(join(root, task))?.toString()).toBe(body);
 });
 
+test("feedback resolution can cite a task held only in the pinned archive", () => {
+  const root = repository();
+  const revision = archive(root, { [task]: { body: "---\nstatus: Accepted\n---\n\n# TSK-0: Delivered\n" } });
+  updateProjectState(root, (state) => {
+    state.archive = { revision };
+  });
+  vi.stubEnv("WORKBENCH_DATA_HOME", join(root, ".git", "data"));
+  try {
+    const file = addFeedback("Cite the archived delivery");
+    resolveFeedback(root, basename(file, ".md"), "accepted", "Delivered", ["sample:TSK-0"]);
+    expect(readFileSync(file, "utf8")).toContain("Records: sample:TSK-0");
+    expect(existsSync(join(root, task))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test("one inventory deduplicates identical copies but refuses different content or executable modes", () => {
   const root = repository(),
-    body = "# TSK-0: Existing\n";
+    body = "---\nstatus: Accepted\n---\n\n# TSK-0: Existing\n";
   const revision = archive(root, { [task]: { body } });
   updateProjectState(root, (state) => {
     state.archive = { revision };
@@ -88,6 +106,22 @@ test("one inventory deduplicates identical copies but refuses different content 
     chmodSync(join(root, task), 0o755);
     expect(() => recordInventory(root, ".", "TSK")).toThrow(/contents differ/);
   }
+});
+
+test("an archived record and a Git-converted working copy share one inventory entry", () => {
+  const root = repository();
+  const body = "---\nstatus: Accepted\n---\n\n# TSK-0: Existing\n";
+  const revision = archive(root, { [task]: { body } });
+  updateProjectState(root, (state) => {
+    state.archive = { revision };
+  });
+  writeFileSync(join(root, ".gitattributes"), "*.md text eol=crlf\n");
+  mkdirSync(join(root, "workbench/tasks"));
+  writeFileSync(join(root, task), body.replaceAll("\n", "\r\n"));
+
+  const inventory = recordInventory(root, ".", "TSK");
+  expect(inventory).toHaveLength(1);
+  expect(readInventoryRecords(root, inventory).get(join(root, task))?.toString()).toBe(body);
 });
 
 test("unavailable archives and configuration removal never become empty inventories", () => {
@@ -117,12 +151,13 @@ test.each([
 test("archive updates and record allocation preserve each other's fields and comments", () => {
   const root = repository();
   writeFileSync(join(root, "workbench/state.toml"), '# Keep this\n[next]\nTSK="A"\n');
+  const revision = archive(root, { [task]: { body: "---\nstatus: Accepted\n---\n\n# TSK-0: Completed\n" } });
   updateProjectState(root, (state) => {
-    state.archive = { revision: "a".repeat(40) };
+    state.archive = { revision };
   });
   expect(reserveRecordNumber(root, "TSK")).toBe("A");
   const state = parse(readFileSync(join(root, "workbench/state.toml"), "utf8"));
-  expect(state.archive).toEqual({ revision: "a".repeat(40) });
+  expect(state.archive).toEqual({ revision });
   expect(state.next).toMatchObject({ TSK: "B" });
   expect(readFileSync(join(root, "workbench/state.toml"), "utf8")).toContain("# Keep this");
 });
