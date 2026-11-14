@@ -34,6 +34,7 @@ function fixture(storage = true) {
   return root;
 }
 const service = planIdentity("demo", "service");
+const addedAt = "2026-11-10T12:34:56.000Z";
 function stageImplementation(root: string, task: string) {
   git(root, "add", "workbench");
   // Git's executable flag is independent of the permissions Windows exposes for the working file.
@@ -66,7 +67,7 @@ function approved(root: string, name = service, metadata = "") {
 }
 test("starting an approved plan creates its numeric task, preserves exact approval and assets, and leaves source history and unrelated edits alone", async () => {
   const root = fixture(),
-    original = approved(root),
+    original = approved(root, service, `added_at: ${addedAt}\n`),
     head = git(root, "rev-parse", "HEAD");
   writeFileSync(join(root, "unrelated.txt"), "Keep this staged change.\n");
   git(root, "add", "unrelated.txt");
@@ -77,6 +78,7 @@ test("starting an approved plan creates its numeric task, preserves exact approv
   expect(reference).toBe("demo:TSK-0");
   expect(task.contents).toContain("# TSK-0: Background service");
   expect(task.metadata.status).toBe("Approved");
+  expect(task.metadata.added_at).toBe(addedAt);
   expect(task.contents).toContain("[Notes](TSK-00/notes.md)");
   expect(task.contents).toContain("[Multiline](TSK-00/notes.md#details)");
   expect(task.contents).toContain("[Self](TSK-00.md#tsk-0-background-service)");
@@ -225,11 +227,11 @@ test("a rewritten implementation base still retires the matching plan with its a
   expect(readPlanOperations(root)).toEqual([]);
 });
 
-test("renaming a queued plan preserves approval, relationships, order, and recovery without checkpointing unrelated drafts", () => {
+test("renaming a queued plan preserves its approval and relationships through recovery and transfer", async () => {
   const root = fixture(),
     renamed = planIdentity("demo", "background-service"),
     dependent = planIdentity("demo", "consumer");
-  const original = approved(root),
+  const original = approved(root, service, `added_at: ${addedAt}\n`),
     child = savePlanDraft(
       root,
       dependent,
@@ -252,6 +254,7 @@ test("renaming a queued plan preserves approval, relationships, order, and recov
   git(root, "gc", "--prune=now");
   expect(resumePlanRename(root, operation.operation.id)).toBe(renamed.reference);
   const next = readPlan(root, renamed);
+  expect(next.document?.metadata.added_at).toBe(addedAt);
   expect(next.approval?.at).toBe(original.approval?.at);
   expect(next.approval?.current).toBe(true);
   expect(readTaskQueue(root).entries.map((entry) => entry.reference)).toEqual([renamed.reference, dependent.reference]);
@@ -261,6 +264,12 @@ test("renaming a queued plan preserves approval, relationships, order, and recov
   expect(readPlanOperations(root)).toEqual([]);
   expect(git(root, "rev-parse", "HEAD")).toBe(head);
   expect(git(root, "rev-parse", "future")).toBe(saved);
+  const reference = await startPlan(root, dependent.reference);
+  const graph = readTaskGraph(root);
+  const parent = graph.require("demo:TSK-0");
+  expect(graph.require(reference).parent).toBe(parent.reference);
+  expect(parent.metadata.added_at).toBe(addedAt);
+  expect(parent.approval?.current).toBe(true);
 });
 
 test("draft-only transfers retire safely before planning storage is enabled and retain rewritten sibling context", async () => {
