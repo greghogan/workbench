@@ -66,13 +66,19 @@ export function planTreeEntries(root: string, tree: string): ReadonlyMap<string,
   trees.set(key, entries, entries.size);
   return entries;
 }
-export function indexPlanningRevision(root: string, tip: string): ReadonlyMap<string, SavedPlan> {
+export function indexPlanningRevision(
+  root: string,
+  tip: string,
+  selected?: readonly string[],
+): ReadonlyMap<string, SavedPlan> {
   const key = root + ":" + tip,
     cached = branchIndexes.get(key);
-  if (cached) return cached;
+  if (cached && !selected) return cached;
   const directories = new Map<string, string>(),
     files = new Map<string, GitEntry>();
-  for (const row of gitBytes(root, ["ls-tree", "-r", "-t", "-z", tip]).toString().split("\0")) {
+  const paths = selected ? ["--", planningPaths.scopes, ...selected] : [];
+  const listing = gitBytes(root, ["--literal-pathspecs", "ls-tree", "-r", "-t", "-z", tip, ...paths]);
+  for (const row of listing.toString().split("\0")) {
     if (!row) continue;
     const tab = row.indexOf("\t"),
       [mode, type, oid] = row.slice(0, tab).split(" "),
@@ -111,6 +117,6 @@ export function indexPlanningRevision(root: string, tip: string): ReadonlyMap<st
     result.set(reference, { ...group, tree });
     trees.set(root + ":" + tree, group.entries, group.entries.size);
   }
-  branchIndexes.set(key, result, files.size);
+  if (!selected) branchIndexes.set(key, result, files.size);
   return result;
 }
