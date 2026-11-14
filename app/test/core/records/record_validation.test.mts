@@ -75,14 +75,17 @@ test("task hierarchy and duplicate dependencies are validated", () => {
     run(root, true, "validate");
     const parent = join(root, "workbench/tasks/TSK-00.md");
     const child = join(root, "workbench/tasks/TSK-01.md");
-    assert.deepEqual(recordDocument("TSK", readFileSync(parent, "utf8"), parent).metadata, { status: "Planned" });
-    assert.deepEqual(recordDocument("TSK", readFileSync(child, "utf8"), child).metadata, {
+    const parentMetadata = recordDocument("TSK", readFileSync(parent, "utf8"), parent).metadata;
+    assert.deepEqual(parentMetadata, { status: "Planned" });
+    const childMetadata = recordDocument("TSK", readFileSync(child, "utf8"), child).metadata;
+    assert.deepEqual(childMetadata, {
       status: "Planned",
       parent: "demo:TSK-0",
     });
     run(root, true, "record", "add", "task", "Dependent", "--depends-on", "demo:TSK-1");
     const dependent = join(root, "workbench/tasks/TSK-02.md");
-    assert.deepEqual(recordDocument("TSK", readFileSync(dependent, "utf8"), dependent).metadata, {
+    const dependentMetadata = recordDocument("TSK", readFileSync(dependent, "utf8"), dependent).metadata;
+    assert.deepEqual(dependentMetadata, {
       status: "Planned",
       depends_on: ["demo:TSK-1"],
     });
