@@ -13,25 +13,25 @@ vi.mock("node:child_process", async (original) => {
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
 });
 const records = new RecordLookup([]);
+const decision = (number: string) => ({
+  id: `demo:ADR-${number}`,
+  type: "ADR" as const,
+  scope: "demo",
+  title: `Decision ${number}`,
+  summary: "The review contract.",
+  status: "",
+  path: `workbench/decisions/ADR-0${number}.md`,
+  directory: "/fixture",
+  local: false,
+  collection: false,
+  editable: true,
+});
 
 test.each([false, true])(
   "bare references retain links and preview metadata throughout review differences (%s)",
   (split) => {
-    const record = (number: string) => ({
-      id: `demo:ADR-${number}`,
-      type: "ADR" as const,
-      scope: "demo",
-      title: `Decision ${number}`,
-      summary: "The review contract.",
-      status: "",
-      path: `workbench/decisions/ADR-0${number}.md`,
-      directory: "/fixture",
-      local: false,
-      collection: false,
-      editable: true,
-    });
-    const owner = record("8"),
-      lookup = new RecordLookup([owner, record("0"), record("1")]);
+    const owner = decision("8"),
+      lookup = new RecordLookup([owner, decision("0"), decision("1")]);
     const before = "Follow ADR-0. Keep `ADR-1` literal and [the review contract](ADR-01.md).\n",
       after =
         "Follow ADR-1. Keep `ADR-1` literal and [the review contract](ADR-01.md).\n\nADR-1 defines shared review.\n";
@@ -55,6 +55,36 @@ test.each([false, true])(
     ] as const) {
       const expected = parseDOM(renderToString(markdown(contents, owner, lookup))).window.document.body;
       expect(projection(document, side, split)).toBe(normalize(readable(expected)));
+    }
+  },
+);
+
+test.each([false, true])(
+  "a new commit changes where references open without highlighting them as edits (%s)",
+  (split) => {
+    const owner = decision("8");
+    const cited = [decision("0"), decision("1")];
+    const lookup = new RecordLookup([owner, ...cited]);
+    const paths = new Set(cited.map(({ path }) => path));
+    const historical = (commit: string) => ({ ...owner, history: { commit, paths } });
+    const references = "Follow demo:ADR-0 and demo:ADR-1.";
+    const before = `Old policy.\n\n${references}\n`;
+    const after = `New policy.\n\n${references}\n`;
+    const document = parseDOM(
+      renderToString(
+        sourceDiffView(
+          { before, after },
+          { record: historical("b".repeat(40)), previousRecord: historical("a".repeat(40)), records: lookup },
+          split,
+        ),
+      ),
+    ).window.document;
+    expect([...document.querySelectorAll("del,ins")].map((node) => node.textContent)).toEqual(["Old", "New"]);
+    const links = [...document.querySelectorAll("a[data-record-reference]")];
+    expect(links).toHaveLength(split ? 4 : 2);
+    for (const link of links) {
+      const url = new URL(link.getAttribute("href") ?? "", "https://workbench.invalid");
+      expect(url.searchParams.get("commit")).toBe((link.closest('[data-diff-side="before"]') ? "a" : "b").repeat(40));
     }
   },
 );
