@@ -5,6 +5,7 @@ import { decodeCheckoutOwner, ownedByCheckout, type CheckoutOwner } from "../../
 import {
   gitBytes,
   readGitObjects,
+  readGitPaths,
   readGitTree,
   updatedReviewTree,
   writeReviewBlobs,
@@ -63,7 +64,7 @@ export function readPlanOperations(root: string): StoredPlanOperation[] {
   const refs = rows.map((row) => {
     const [ref, tree] = row.split(" ");
     if (!ref || !tree) throw new InvalidInput("Invalid planning operation reference");
-    const entry = readGitTree(root, tree).get(metadataPath);
+    const entry = readGitPaths(root, tree, [metadataPath]).get(metadataPath);
     if (entry?.mode !== "100644") throw new InvalidInput("Planning recovery metadata is missing");
     return { ref, tree, entry };
   });
@@ -80,10 +81,10 @@ export function readPlanOperations(root: string): StoredPlanOperation[] {
   });
 }
 /** One ref activates the complete immutable recovery payload and its supporting Git trees. */
-export function writePlanOperation(
+function preparePlanOperation(
   root: string,
   operation: PlanOperation,
-  attachments: ReadonlyMap<string, GitEntry> = new Map(),
+  attachments: ReadonlyMap<string, GitEntry>,
   expected?: string,
 ): StoredPlanOperation {
   const ref = planningPaths.operations + operation.id,
@@ -101,6 +102,17 @@ export function writePlanOperation(
       .map(([path, entry]) => ({ path, entry }))
       .concat([{ path: metadataPath, entry: { mode: "100644", oid: body } }]),
   );
+  return { ref, tree, operation: checked };
+}
+
+export function writePlanOperation(
+  root: string,
+  operation: PlanOperation,
+  attachments: ReadonlyMap<string, GitEntry> = new Map(),
+  expected?: string,
+): StoredPlanOperation {
+  const prepared = preparePlanOperation(root, operation, attachments, expected);
+  const { ref, tree } = prepared;
   try {
     gitBytes(root, ["update-ref", "--create-reflog", ref, tree, expected ?? "0".repeat(tree.length)]);
   } catch (cause) {
@@ -110,7 +122,7 @@ export function writePlanOperation(
       });
     throw cause;
   }
-  return { ref, tree, operation: checked };
+  return prepared;
 }
 export function removePlanOperation(root: string, stored: StoredPlanOperation): void {
   if (stored.ref !== planningPaths.operations + stored.operation.id)
@@ -143,6 +155,22 @@ export function planClaims(root: string): PlanClaim[] {
 export function planClaim(root: string, reference: string): PlanClaim | undefined {
   parsePlanReference(reference);
   return planClaims(root).find((claim) => claim.reference === reference);
+}
+
+/** Retain the original transfer while releasing only the deleted plan's claim. */
+export function discardPlanClaim(root: string, claim: PlanClaim, recovery: string): string[] {
+  const { operation, ref, tree } = claim.operation;
+  if (operation.kind !== "transfer" || !operation.completed) throw new StateConflict("Finish the interrupted transfer");
+  const { payload } = operation;
+  const plans = payload.plans.filter((plan) => plan.reference !== claim.reference);
+  const archive = `create ${recovery}-transfer ${tree}`;
+  if (!plans.length) return [archive, `delete ${ref} ${tree}`];
+
+  const files = payload.files.filter((file) =>
+    plans.some((plan) => file.path === plan.path || file.path.startsWith(plan.path.slice(0, -3) + "/")),
+  );
+  const prepared = preparePlanOperation(root, { ...operation, payload: { ...payload, plans, files } }, new Map(), tree);
+  return [archive, `update ${ref} ${prepared.tree} ${tree}`];
 }
 
 /** Preserve the intended Git mode before an unstaged handoff can be represented in an index. */
