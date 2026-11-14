@@ -1,6 +1,7 @@
 import { parseDocument, parse as yamlParse, stringify } from "yaml";
 import { isRecord } from "../runtime/values.mjs";
 import { normalizedNumber, type Kind } from "./record-identity.js";
+import { observeRecord } from "./record-observation.js";
 
 export type ProseKind = Exclude<Kind, "CIT" | "REL">;
 export const taskStatuses = ["Planned", "Approved", "Accepted", "Canceled"] as const;
@@ -15,12 +16,13 @@ interface MetadataFields {
   parent?: never;
   depends_on?: never;
   environment?: never;
+  added_at?: never;
   extensions?: Record<string, unknown>;
 }
 type Fields<T> = Omit<MetadataFields, keyof T> & T;
 export interface MetadataByKind {
   ADR: Fields<{ summary: string; agent_instruction?: string }>;
-  TSK: Fields<{ status: TaskStatus; parent?: string | null; depends_on?: string[] }>;
+  TSK: Fields<{ status: TaskStatus; parent?: string | null; depends_on?: string[]; added_at?: string }>;
   EXP: Fields<{ status: ExperimentStatus; environment: string | null }>;
   ENV: MetadataFields;
 }
@@ -33,11 +35,15 @@ export interface MetadataDraft {
   parent?: string | null;
   depends_on?: string[];
   environment?: string | null;
+  added_at?: string;
   extensions?: Record<string, unknown>;
 }
 
 function oneLine(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && !/[\r\n]/.test(value);
+}
+export function recordTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 function reference(value: unknown, kind: Kind): boolean {
   return typeof value === "string" && new RegExp(`^[a-z][a-z0-9_-]*:${kind}-[0-9a-z_]+$`, "i").test(value);
@@ -57,6 +63,7 @@ const fields: Record<ProseKind, Record<string, Field>> = {
     agent_instruction: { valid: oneLine, description: "one nonempty logical line" },
   },
   TSK: {
+    added_at: { valid: recordTimestamp, description: "a UTC ISO timestamp" },
     status: {
       required: true,
       valid: (value) => typeof value === "string" && new Set<string>(taskStatuses).has(value),
@@ -91,6 +98,14 @@ export function splitFrontmatter(contents: string): { yaml: string; body: string
 
 /** Syntax parsing is independent of completeness: incomplete drafts can still be formatted. */
 export function parseProseRecord(contents: string, path: string): { metadata: Record<string, unknown>; body: string } {
+  return observeRecord(
+    `prose:${contents}`,
+    () => parseProse(contents, path),
+    () => contents.length * 4,
+  );
+}
+
+function parseProse(contents: string, path: string): { metadata: Record<string, unknown>; body: string } {
   const parts = splitFrontmatter(contents);
   if (!parts) throw new Error(`${path}: expected YAML frontmatter delimited by ---`);
   const document = parseDocument(parts.yaml);
