@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import {
   gitBytes,
   readGitObjects,
+  readGitPaths,
   readGitTree,
   updatedReviewTree,
   writeReviewBlobs,
@@ -64,7 +65,7 @@ export function readPlanOperations(root: string): StoredPlanOperation[] {
   const refs = rows.map((row) => {
     const [ref, tree] = row.split(" ");
     if (!ref || !tree) throw new InvalidInput("Invalid planning operation reference");
-    const entry = readGitTree(root, tree).get(metadataPath);
+    const entry = readGitPaths(root, tree, [metadataPath]).get(metadataPath);
     if (entry?.mode !== "100644") throw new InvalidInput("Planning recovery metadata is missing");
     return { ref, tree, entry };
   });
