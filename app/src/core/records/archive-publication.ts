@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { parse } from "smol-toml";
 import { gitBytes, readGitObjects, readGitPaths, readGitTree } from "../git/git-snapshot.js";
+import { withRepositoryReads } from "../git/repository-reads.js";
 import { repositoryStatePath } from "../git/repository-state.js";
 import { validateBranch } from "../git/refs.js";
 import { projectPaths } from "../projects/project-paths.js";
@@ -9,13 +10,7 @@ import { InvalidInput } from "../runtime/input-errors.js";
 import { record } from "../runtime/values.mjs";
 import { readArchiveTree } from "./archive-index.js";
 
-interface PushUpdate {
-  localRef: string;
-  tip: string;
-  remoteRef: string;
-  previous: string;
-}
-const zero = (id: string) => /^0+$/.test(id);
+import { pushUpdates, zeroRevision as zero, type PushUpdate } from "../git/push-updates.js";
 function ancestor(root: string, previous: string, tip: string): boolean {
   const result = spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", previous, tip], { encoding: "utf8" });
   if (result.error || (result.status !== 0 && result.status !== 1))
@@ -33,7 +28,7 @@ function stateRevision(bytes: Buffer | undefined): string | undefined {
   const revision = record(parse(bytes.toString()).archive ?? {}, "Invalid archive state").revision;
   return typeof revision === "string" ? revision : undefined;
 }
-function publishedTip(root: string, ref: string, updates: PushUpdate[], remote: string): string | undefined {
+function publishedTip(root: string, ref: string, updates: readonly PushUpdate[], remote: string): string | undefined {
   const proposed = updates.find((update) => update.remoteRef === ref);
   if (proposed) return zero(proposed.tip) ? undefined : proposed.tip;
   if (!remote || remote.startsWith("-")) throw new InvalidInput("Cannot verify the archive publication destination");
@@ -72,25 +67,11 @@ function restorationPublished(
 }
 
 /** Check every proposed ref together, before project gates or registry requests. */
-export function checkArchivePublication(root: string, input: string, remote: string): string[] {
-  const updates: PushUpdate[] = input
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => {
-      const fields = line.split(/\s+/),
-        [localRef, tip, remoteRef, previous] = fields;
-      if (
-        fields.length !== 4 ||
-        !localRef ||
-        !remoteRef ||
-        !tip ||
-        !previous ||
-        ![tip, previous].every((oid) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid))
-      )
-        throw new InvalidInput("Invalid pre-push ref update");
-      return { localRef, tip, remoteRef, previous };
-    });
+export function checkArchivePublication(root: string, input: string | readonly PushUpdate[], remote: string): string[] {
+  const updates = typeof input === "string" ? pushUpdates(input) : input;
+  return withRepositoryReads(() => inspectArchivePublication(root, updates, remote));
+}
+function inspectArchivePublication(root: string, updates: readonly PushUpdate[], remote: string): string[] {
   const archives: string[] = [],
     checked = new Set<string>();
   const destinations = new Map<string, string | undefined>();
@@ -175,33 +156,43 @@ export function checkArchivePublication(root: string, input: string, remote: str
         .split("\n")
         .filter(Boolean),
     ]);
-    for (const commit of commits) {
-      const tree = readGitTree(root, commit),
-        stateEntry = tree.get(projectPaths.state);
-      if (!stateEntry) continue;
-      const stateBytes = readGitObjects(root, [stateEntry.oid]).get(stateEntry.oid);
-      if (!stateBytes) throw new InvalidInput("Missing outgoing project state");
-      const state = parse(stateBytes.toString()),
-        revision = record(state.archive ?? {}, "Invalid archive state").revision;
-      if (revision === undefined) continue;
-      if (typeof revision !== "string") throw new InvalidInput("Invalid outgoing archive revision");
-      readArchiveTree(root, revision);
-      const configEntry = tree.get(projectPaths.config);
-      const configBytes = configEntry ? readGitObjects(root, [configEntry.oid]).get(configEntry.oid) : undefined;
-      if (!configBytes) throw new InvalidInput("Missing outgoing archive configuration");
-      const config = parse(configBytes.toString()),
-        branch = record(config.records ?? {}, "Invalid records configuration").archive_branch;
-      if (typeof branch !== "string") throw new InvalidInput("Outgoing archive references require an archive branch");
-      validateBranch(root, branch);
-      const identity = `${branch}:${revision}`;
-      if (checked.has(identity)) continue;
-      const archiveRef = `refs/heads/${branch}`,
-        available = destination(archiveRef);
-      if (!available || zero(available) || !ancestor(root, revision, available))
-        throw new InvalidInput(
-          `Publish and verify ${archiveRef} before pushing commits that reference archive ${revision.slice(0, 12)}, or push both branches atomically`,
-        );
-      checked.add(identity);
+    const outgoing = [...commits];
+    for (let offset = 0; offset < outgoing.length; offset += 32) {
+      const batch = outgoing.slice(offset, offset + 32);
+      const states = readGitObjects(
+        root,
+        batch.map((commit) => `${commit}:${projectPaths.state}`),
+      );
+      const pinned = batch.flatMap((commit) => {
+        const state = states.get(`${commit}:${projectPaths.state}`);
+        if (!state) return [];
+        const revision = record(parse(state.toString()).archive ?? {}, "Invalid archive state").revision;
+        if (revision === undefined) return [];
+        if (typeof revision !== "string") throw new InvalidInput("Invalid outgoing archive revision");
+        return [{ commit, revision }];
+      });
+      const configs = readGitObjects(
+        root,
+        pinned.map(({ commit }) => `${commit}:${projectPaths.config}`),
+      );
+      for (const { commit, revision } of pinned) {
+        readArchiveTree(root, revision);
+        const configBytes = configs.get(`${commit}:${projectPaths.config}`);
+        if (!configBytes) throw new InvalidInput("Missing outgoing archive configuration");
+        const config = parse(configBytes.toString()),
+          branch = record(config.records ?? {}, "Invalid records configuration").archive_branch;
+        if (typeof branch !== "string") throw new InvalidInput("Outgoing archive references require an archive branch");
+        validateBranch(root, branch);
+        const identity = `${branch}:${revision}`;
+        if (checked.has(identity)) continue;
+        const archiveRef = `refs/heads/${branch}`,
+          available = destination(archiveRef);
+        if (!available || zero(available) || !ancestor(root, revision, available))
+          throw new InvalidInput(
+            `Publish and verify ${archiveRef} before pushing commits that reference archive ${revision.slice(0, 12)}, or push both branches atomically`,
+          );
+        checked.add(identity);
+      }
     }
   }
   return archives;

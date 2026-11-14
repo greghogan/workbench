@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { join } from "node:path";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { webFixture } from "../../../fixtures/web.mjs";
-import { git } from "../../../fixtures/adoption.mjs";
+import { git, distribution } from "../../../fixtures/adoption.mjs";
 import { planIdentity } from "../../../../src/core/tasks/planning/plan-model.ts";
 import {
   configurePlanning,
@@ -12,6 +12,7 @@ import {
 } from "../../../../src/core/tasks/planning/planning-operations.ts";
 import { readPlan, readPlans } from "../../../../src/core/tasks/planning/planning-store.ts";
 import { readPlanOperations } from "../../../../src/core/tasks/planning/plan-operation-store.ts";
+import { deletePlan, planDeletion } from "../../../../src/core/tasks/planning/plan-disposition.ts";
 import { finishPlanTransfers } from "../../../../src/core/tasks/planning/plan-retirement.ts";
 import { renamePlan, resumePlanRename } from "../../../../src/core/tasks/planning/plan-rename.ts";
 import { startPlan, resumePlanTransfer } from "../../../../src/core/tasks/planning/plan-transfer.ts";
@@ -26,6 +27,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function fixture(storage = true) {
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
   const root = webFixture();
   roots.push(root);
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/private-state"));
@@ -206,6 +208,21 @@ test("a changed first source plan stays recoverable while another plan retires",
   expect(readPlan(root, service).approval?.current).toBe(true);
   expect(readPlans(root).map((plan) => plan.reference)).toEqual([service.reference]);
   expect(readPlanOperations(root)).toHaveLength(1);
+
+  const transfer = readPlanOperations(root)[0];
+  const saved = readPlan(root, service).tree;
+  const retainedTask = readFileSync(file);
+  const head = git(root, "rev-parse", "HEAD");
+  const preview = planDeletion(root, service);
+  expect(preview).toMatchObject({ linkedTask: "demo:TSK-0", problems: [] });
+  expect(() => deletePlan(root, service, "stale")).toThrow(/Deletion changed|deletion changed/);
+  const recovery = deletePlan(root, service, preview.digest);
+  expect(git(root, "rev-parse", recovery + "-transfer")).toBe(transfer?.tree);
+  expect(git(root, "rev-parse", recovery)).toBe(saved);
+  expect(readPlanOperations(root)).toEqual([]);
+  expect(readPlans(root)).toEqual([]);
+  expect(readFileSync(file)).toEqual(retainedTask);
+  expect(git(root, "rev-parse", "HEAD")).toBe(head);
 });
 
 test("a rewritten implementation base still retires the matching plan with its attachments", async () => {
