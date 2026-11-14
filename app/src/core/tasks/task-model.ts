@@ -1,14 +1,14 @@
+import { recordInventory, readInventoryRecords } from "../records/archive-store.js";
 import { createHash } from "node:crypto";
-import { readProjects, selectProject } from "../projects/project-configuration.js";
-import { rootOf } from "../projects/project-context.js";
-import { scan, parseReference } from "../records/record-files.js";
+import { readProjects, projectIn } from "../projects/project-configuration.js";
+import { scopedReference } from "../records/record-files.js";
 import { recordTitle, recordDocument, type MetadataByKind } from "../records/record-document.js";
-import { readBoundedFile } from "../runtime/file-reads.js";
 import { InvalidInput, MissingResource } from "../runtime/input-errors.js";
 
 import { attachTaskImplementations, type ApplicableTaskImplementation } from "./task-implementations.js";
 
 export interface TaskRecord {
+  archived?: boolean;
   implementation?: ApplicableTaskImplementation;
   reference: string;
   title: string;
@@ -22,18 +22,24 @@ export interface TaskRecord {
 }
 export const taskDigest = (contents: string): string => createHash("sha256").update(contents).digest("hex");
 
-export function taskReference(root: string, value: string, project?: string): string {
+export function taskReference(root: string, value: string, project?: string, projects = readProjects(root)): string {
   const scoped = value.includes(":")
     ? value
-    : `${selectProject(root, project).id}:${value.includes("-") ? value : `TSK-${value}`}`;
-  const parsed = parseReference(root, scoped);
+    : `${projectIn(projects, project).id}:${value.includes("-") ? value : `TSK-${value}`}`;
+  const parsed = scopedReference(projects, scoped);
   if (parsed.kind !== "TSK") throw new InvalidInput("Expected a task reference");
-  if (project && selectProject(root, project).id !== parsed.project.id)
+  if (project && projectIn(projects, project).id !== parsed.project.id)
     throw new InvalidInput(`Task ${value} conflicts with --project ${project}`);
   return `${parsed.project.id}:TSK-${parsed.number}`;
 }
 
-export function parseTask(root: string, reference: string, path: string, contents: string): TaskRecord {
+export function parseTask(
+  root: string,
+  reference: string,
+  path: string,
+  contents: string,
+  projects = readProjects(root),
+): TaskRecord {
   const { metadata, body } = recordDocument("TSK", contents, path);
   const plan = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "status"));
   return {
@@ -42,8 +48,8 @@ export function parseTask(root: string, reference: string, path: string, content
     path,
     contents,
     metadata,
-    ...(metadata.parent ? { parent: taskReference(root, metadata.parent) } : {}),
-    dependencies: (metadata.depends_on ?? []).map((value) => taskReference(root, value)),
+    ...(metadata.parent ? { parent: taskReference(root, metadata.parent, undefined, projects) } : {}),
+    dependencies: (metadata.depends_on ?? []).map((value) => taskReference(root, value, undefined, projects)),
     digest: taskDigest(contents),
     planDigest: taskDigest(
       JSON.stringify([
@@ -125,12 +131,18 @@ export class TaskGraph {
 }
 
 export function readTaskGraph(root: string): TaskGraph {
-  const tasks = readProjects(root).flatMap((project) =>
-    scan(rootOf(root, project), "TSK").map((file) => {
-      const contents = readBoundedFile(file.path, 2 * 1024 * 1024, "task record").toString("utf8");
-      return parseTask(root, `${project.id}:TSK-${file.number}`, file.path, contents);
-    }),
-  );
+  const tasks = readProjects(root).flatMap((project) => {
+    const files = recordInventory(root, project.path, "TSK");
+    const bodies = readInventoryRecords(root, files);
+    return files.map((file) => {
+      const contents = bodies.get(file.path)?.toString("utf8");
+      if (contents === undefined) throw new MissingResource(`Missing task: ${file.path}`);
+      return {
+        ...parseTask(root, `${project.id}:TSK-${file.number}`, file.path, contents),
+        ...(file.archive ? { archived: true } : {}),
+      };
+    });
+  });
   const graph = new TaskGraph(tasks).validate();
   attachTaskImplementations(root, tasks);
   return graph;
