@@ -297,6 +297,7 @@ not a policy requirement. Toolchain and environment updates follow workbench:ADR
 | `plan-work`                                 | Requested iterative planning, including material questions, answers, and newly discovered work  |
 | `review-plan`                               | Requested plan review against requirements, project constraints, and relevant source            |
 | `review-changes`                            | Before commit or task completion; reviews accumulated work and fixes in-scope issues            |
+| `migrate-project-history`                   | Explicit commit-by-commit history migration or audit in a separate worktree                     |
 | `review-project`                            | Explicit project or scoped review; human selection of follow-ups, with authorized local commits |
 | `find-bugs`                                 | Requested defect investigation within the selected scope                                        |
 | `run-experiment`                            | Requested comparisons; human review of completed EXP and changed ENV records and support        |
