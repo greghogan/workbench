@@ -10,16 +10,26 @@ import {
   type Kind,
   type RecordFile,
 } from "./record-identity.js";
-import { readProjects, selectProject } from "../projects/project-configuration.js";
+import { readProjects, projectIn } from "../projects/project-configuration.js";
 import { rootOf } from "../projects/project-context.js";
 import { publicationTarget } from "../runtime/file-publication.mjs";
 import type { Project } from "../projects/project-model.js";
-export function scan(projectDirectory: string, kind: Kind): RecordFile[] {
-  return scanRecordDirectory(ownedPath(projectDirectory, "workbench"), kind);
+import { observeRecord } from "./record-observation.js";
+export function scan(projectDirectory: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
+  return scanRecordDirectory(ownedPath(projectDirectory, "workbench"), kind, committedRecords);
 }
 
 /** Collections own records directories without acquiring a project charter. */
 export function scanRecordDirectory(base: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
+  if (committedRecords) return inspectRecordDirectory(base, kind, committedRecords);
+  return observeRecord(
+    `records:${kind}:${base}`,
+    () => inspectRecordDirectory(base, kind),
+    (records) => records.reduce((size, item) => size + item.path.length * 2 + 80, 0),
+  );
+}
+
+function inspectRecordDirectory(base: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
   const directory = join(base, detail(kind).directory);
   if (!existsSync(directory)) return [];
   const found: RecordFile[] = [];
@@ -65,12 +75,23 @@ export function parseReference(
   root: string,
   reference: string,
 ): { project: Project; kind: Kind; number: string; path: string } {
+  const parsed = scopedReference(readProjects(root), reference);
+  return {
+    ...parsed,
+    path: ownedPath(
+      rootOf(root, parsed.project),
+      ["workbench", relativeRecordPath(parsed.kind, parsed.number)].join("/"),
+    ),
+  };
+}
+
+export function scopedReference(projects: readonly Project[], reference: string) {
   const match = /^([^:]+):([A-Za-z]+)-([0-9A-Za-z_]+)$/.exec(reference);
   if (!match?.[1] || !match[2] || !match[3])
     throw new Error(
-      `invalid record reference: ${reference}; expected SCOPE:TYPE-ID, for example ${readProjects(root)[0]?.id ?? "project"}:TSK-0`,
+      `invalid record reference: ${reference}; expected SCOPE:TYPE-ID, for example ${projects[0]?.id ?? "project"}:TSK-0`,
     );
-  const project = selectProject(root, match[1]);
+  const project = projectIn(projects, match[1]);
   const kind = match[2].toUpperCase() as Kind;
   if (!kinds.includes(kind)) throw new Error(`unknown record type: ${match[2]}`);
   const number = normalizedNumber(match[3]);
@@ -78,6 +99,5 @@ export function parseReference(
     project,
     kind,
     number,
-    path: ownedPath(rootOf(root, project), ["workbench", relativeRecordPath(kind, number)].join("/")),
   };
 }
