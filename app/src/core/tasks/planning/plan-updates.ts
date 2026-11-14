@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
-import { gitBytes, readGitObjects, writeReviewBlobs, type GitEntry } from "../../git/git-snapshot.js";
+import { readGitObjects, writeReviewBlobs, type GitEntry } from "../../git/git-snapshot.js";
+import { gitWorktrees } from "../../git/worktrees.js";
 import { projectPaths } from "../../projects/project-paths.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { TaskExecution, readTaskQueue, withTaskLock, writeTaskQueue } from "../task-queue.js";
@@ -8,12 +9,8 @@ import { planningPaths } from "./plan-model.js";
 import { rewritePlanReferences } from "./plan-references.js";
 
 export function updatePlanQueueReferences(root: string, mapping: ReadonlyMap<string, string>): void {
-  const checkouts = gitBytes(root, ["worktree", "list", "--porcelain", "-z"])
-    .toString()
-    .split("\0")
-    .filter((row) => row.startsWith("worktree "))
-    .map((row) => row.slice(9));
-  for (const checkout of checkouts) {
+  for (const { directory: checkout, bare, prunable } of gitWorktrees(root)) {
+    if (bare || prunable) continue;
     if (!existsSync(join(checkout, projectPaths.projects))) continue;
     withTaskLock(checkout, () => {
       const queue = readTaskQueue(checkout);

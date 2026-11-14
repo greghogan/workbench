@@ -8,7 +8,7 @@ import {
 } from "./planning-index.js";
 import { existsSync } from "node:fs";
 import { parse } from "smol-toml";
-import { gitBytes, readGitObjects, readGitTree, type GitEntry } from "../../git/git-snapshot.js";
+import { gitBytes, readGitObjects, readGitPaths, type GitEntry } from "../../git/git-snapshot.js";
 import { repositoryStatePath } from "../../git/repository-state.js";
 import { gitRevision, validateBranch } from "../../git/refs.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
@@ -78,7 +78,7 @@ export function planningScopes(root: string): PlanScope[] {
     return readProjects(root).map(({ id, path, name }) => ({ id, path, ...(name ? { name } : {}) }));
   const branch = planningSettings(root).branch,
     tip = branch ? gitRevision(root, `refs/heads/${branch}`) : undefined;
-  const entry = tip ? readGitTree(root, tip).get(planningPaths.scopes) : undefined,
+  const entry = tip ? readGitPaths(root, tip, [planningPaths.scopes]).get(planningPaths.scopes) : undefined,
     bytes = entry ? readGitObjects(root, [entry.oid]).get(entry.oid) : undefined;
   if (!bytes) throw new InvalidInput("Open a configured project checkout before creating plans");
   return decodePlanScopes(JSON.parse(bytes.toString()) as unknown);
