@@ -134,7 +134,10 @@ export function languageRootsFromData(value: unknown, path: string): LanguageRoo
 }
 
 export function selectProject(root: string, id?: string): Project {
-  const projects = readProjects(root);
+  return projectIn(readProjects(root), id);
+}
+
+export function projectIn(projects: readonly Project[], id?: string): Project {
   const project = id ? projects.find((entry) => entry.id.toLowerCase() === id.toLowerCase()) : projects[0];
   if (!project) throw new Error(`unknown project: ${String(id)}`);
   return project;
