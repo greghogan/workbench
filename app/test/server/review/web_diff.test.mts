@@ -13,25 +13,25 @@ vi.mock("node:child_process", async (original) => {
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
 });
 const records = new RecordLookup([]);
+const decision = (number: string) => ({
+  id: `demo:ADR-${number}`,
+  type: "ADR" as const,
+  scope: "demo",
+  title: `Decision ${number}`,
+  summary: "The review contract.",
+  status: "",
+  path: `workbench/decisions/ADR-0${number}.md`,
+  directory: "/fixture",
+  local: false,
+  collection: false,
+  editable: true,
+});
 
 test.each([false, true])(
   "bare references retain links and preview metadata throughout review differences (%s)",
   (split) => {
-    const record = (number: string) => ({
-      id: `demo:ADR-${number}`,
-      type: "ADR" as const,
-      scope: "demo",
-      title: `Decision ${number}`,
-      summary: "The review contract.",
-      status: "",
-      path: `workbench/decisions/ADR-0${number}.md`,
-      directory: "/fixture",
-      local: false,
-      collection: false,
-      editable: true,
-    });
-    const owner = record("8"),
-      lookup = new RecordLookup([owner, record("0"), record("1")]);
+    const owner = decision("8"),
+      lookup = new RecordLookup([owner, decision("0"), decision("1")]);
     const before = "Follow ADR-0. Keep `ADR-1` literal and [the review contract](ADR-01.md).\n",
       after =
         "Follow ADR-1. Keep `ADR-1` literal and [the review contract](ADR-01.md).\n\nADR-1 defines shared review.\n";
@@ -58,6 +58,7 @@ test.each([false, true])(
     }
   },
 );
+
 // Matching semantics must not depend on host load. Budget exhaustion has its own injected-clock regressions.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "performance"] }));
 afterEach(() => vi.useRealTimers());
