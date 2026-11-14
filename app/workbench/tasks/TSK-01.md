@@ -98,7 +98,7 @@ separation before deletion.
 ## Delivery checklist
 
 - [x] Add optional planning storage, durable drafts, explicit checkpoints, and approval checkpoints.
-- [ ] Integrate named plans with CLI/browser editing, approval diffs, queue ordering, and transfer into implementation.
+- [x] Integrate named plans with CLI/browser editing, approval diffs, queue ordering, and transfer into implementation.
 - [ ] Add per-commit review and finalization, extending rebase and merge coordination for plan and review continuity.
 - [ ] Validate planning pushes and provide unpublished-history inspection and cancel/delete/revert workflows.
 - [ ] Record and display when named plans joined the backlog.
@@ -148,3 +148,8 @@ separation before deletion.
 Named plans use independent Git history. Drafts survive cache cleanup and Git garbage collection. A checkpoint saves
 selected drafts in one commit. Workbench detects concurrent changes and can recover an interrupted checkpoint. Approval
 saves the exact plan and supporting files before implementation.
+
+The CLI and browser expose named plans and their supporting files. Starting work assigns a numeric ID and transfers the
+plan's approval and relationships. The planning copy stays in place until the first implementation commit is verified.
+Renaming preserves approval and updates related plans and queue entries. Tests exercised transfers, interruption
+recovery, and linked checkouts.
