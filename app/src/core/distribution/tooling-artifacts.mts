@@ -195,6 +195,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
     "refresh-managed-inputs",
     "setup-development",
     "skill-evaluation-cases",
+    "skill-evaluation-interface",
     "skill-evaluation-policy",
     "skill-evaluation-rebase",
 
@@ -206,6 +207,7 @@ const bundledSources = new Set<string>([
   "scripts/release-rust.mts",
   "scripts/check-coverage-summary.mts",
   "scripts/check-web-browser.mts",
+  "scripts/evaluate-skills.mts",
   "scripts/java-sources.mts",
   "app/src/core/execution/ci/support/ci-browser-timings.mts",
   // Sent as a standalone program into managed shells; no checkout-relative imports may remain.

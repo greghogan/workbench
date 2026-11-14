@@ -102,6 +102,57 @@ export function readGitObjects(
   }
   return new Map([...identities].map(([request, oid]) => [request, oid ? objects.get(oid) : undefined]));
 }
+const objectId = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+
+export interface GitDelta {
+  path: string;
+  mode: string;
+  oid: string;
+}
+const rawDiffOptions = ["--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-z"];
+
+function delta(header: string, path: string | undefined): GitDelta {
+  const [, mode, , oid, status] = header.slice(1).split(" ");
+  if (!header.startsWith(":") || !mode || !oid || !path) throw new Error("invalid changed Git entry");
+  if (status === "U") throw new Error(`resolve the conflicted index entry: ${path}`);
+  return { path, mode, oid };
+}
+
+/** Batch root and single-parent commits. Merge callers supply their explicit parent comparisons. */
+export function readCommitDeltas(
+  root: string,
+  commits: readonly { revision: string; parents: readonly string[] }[],
+  includeTrees = false,
+): ReadonlyMap<string, GitDelta[]> {
+  const result = new Map(commits.map(({ revision }) => [revision, [] as GitDelta[]]));
+  if (
+    commits.some(
+      ({ revision, parents }) => parents.length > 1 || [revision, ...parents].some((oid) => !objectId.test(oid)),
+    )
+  )
+    throw new Error("Invalid commit delta identity");
+  if (!commits.length) return result;
+  const capture = spawnSync(
+    "git",
+    ["-C", root, "diff-tree", "--stdin", "--root", "-r", ...(includeTrees ? ["-t"] : []), ...rawDiffOptions],
+    {
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
+      input: commits.map(({ revision, parents }) => [revision, ...parents].join(" ")).join("\n") + "\n",
+    },
+  );
+  if ((capture.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS") return new Map();
+  if (capture.error || capture.status !== 0)
+    throw new Error(`cannot inspect Git snapshot: ${capture.error?.message ?? capture.stderr.toString().trim()}`);
+  const fields = capture.stdout.toString().split("\0");
+  let current: GitDelta[] | undefined;
+  for (let i = 0; i < fields.length - 1; i++) {
+    const field = required(fields[i], "Missing Git delta field");
+    if (objectId.test(field)) current = required(result.get(field), "Unexpected Git commit delta");
+    else required(current, "Missing Git delta identity").push(delta(field, fields[++i]));
+  }
+  return result;
+}
 function headAt(root: string): string {
   const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], { encoding: "utf8" });
   if (result.error || (result.status !== 0 && result.status !== 1)) throw new Error("cannot inspect committed records");
