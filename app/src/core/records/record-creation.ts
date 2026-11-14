@@ -27,8 +27,9 @@ export async function createRecord(
   const number = reserveRecordNumber(rootOf(root, project), kind, root);
   const path = join(rootOf(root, project), "workbench", relativeRecordPath(kind, number));
   const prepared = contents(number, project);
+  const document = typeof prepared === "string" ? prepared : prepared.record;
   const formatted = await formatDocument(
-    typeof prepared === "string" ? prepared : prepared.record,
+    document,
     path,
     required(
       required(readConfig(root).markdown, "expected readConfig(root).markdown").wrap_width,
