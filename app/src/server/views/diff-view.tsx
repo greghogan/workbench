@@ -7,13 +7,30 @@ import { isDeepStrictEqual } from "node:util";
 import { metadataLabel } from "../../core/records/record-metadata.js";
 import type { RecordLookup } from "../../core/records/record-lookup.js";
 import { metadataSection, metadataValue } from "./record-content.js";
-import { markdownParser, markdownTokens, type MarkdownRecord } from "./markdown-view.js";
+import { markdownParser, markdownTokens, type MarkdownRecord, type RenderedImages } from "./markdown-view.js";
 import { reviewAnnotations, type TextPart } from "../review/document-comparison.js";
 import type { ComparisonResult } from "../review/comparison-result.js";
 export interface DifferenceContext {
   record?: MarkdownRecord | undefined;
+  previousRecord?: MarkdownRecord;
   records: RecordLookup;
   pageTitle?: string;
+  renderedImages?: RenderedImages;
+}
+
+export function showsImageChange(
+  images: RenderedImages,
+  path: string,
+  change: "added" | "changed" | "removed",
+  before: string | undefined,
+  after: string | undefined,
+): boolean {
+  const shown = images.get(path);
+  if (!shown || before === after) return false;
+  return (
+    (change === "added" || (before !== undefined && shown.has(before))) &&
+    (change === "removed" || (after !== undefined && shown.has(after)))
+  );
 }
 /** Creation and removal have their own file status; describe meaningful changes to existing files. */
 export function fileModeChange(before: string | undefined, after: string | undefined): string | undefined {
@@ -58,7 +75,7 @@ export function sourceDiffView(
 ): JSX.Element {
   if (!difference) return <p class="empty">No changes.</p>;
   const parser = markdownParser(context.record, context.records),
-    previous = markdownParser(context.record, context.records, "previous-"),
+    previous = markdownParser(context.previousRecord ?? context.record, context.records, "previous-"),
     current = markdownParser(context.record, context.records, "current-");
   const {
     old,
@@ -125,12 +142,13 @@ export function sourceDiffView(
     return description ? [<p class="diff-header">{description}</p>] : [];
   });
   const sourceChanged = difference.before !== difference.after || modeChanges.length > 0;
+  const environment = context.renderedImages ? { renderedImages: context.renderedImages } : undefined;
   const blocks = [
     ...rows,
     ...compared.rows.map((row) => ({
-      unified: split ? null : markdownTokens(parser, row.unified),
-      previous: split ? markdownTokens(previous, row.previous) : null,
-      current: split ? markdownTokens(current, row.current) : null,
+      unified: split ? null : markdownTokens(parser, row.unified, "", environment),
+      previous: split ? markdownTokens(previous, row.previous, "", environment) : null,
+      current: split ? markdownTokens(current, row.current, "", environment) : null,
     })),
   ];
   const classes = "document-diff" + (split ? " split" : "");
