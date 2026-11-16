@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-0
 ---
@@ -102,7 +102,7 @@ separation before deletion.
 - [x] Add per-commit review and finalization, extending rebase and merge coordination for plan and review continuity.
 - [x] Validate planning pushes and provide unpublished-history inspection and cancel/delete/revert workflows.
 - [x] Record and display when named plans joined the backlog.
-- [ ] Show commit messages and inline file diffs from task outcomes.
+- [x] Show commit messages and inline file diffs from task outcomes.
 
 ## Implementing-agent detail
 
@@ -145,30 +145,43 @@ separation before deletion.
 
 ## Implementation account
 
-Named plans use independent Git history. Drafts survive cache cleanup and Git garbage collection. A checkpoint saves
-selected drafts in one commit. Workbench detects concurrent changes and can recover an interrupted checkpoint. Approval
-saves the exact plan and supporting files before implementation.
+Saving a named plan keeps its draft in the local Git repository without creating a commit. A checkpoint puts selected
+drafts together in one ordinary commit on the planning branch. Approval also commits the approved version when that
+branch is configured. Plan reads group related refs, and unchanged settings reuse branch validation. Planning operations
+share recovery reads under the repository lock. Checkpoints and transfers recheck the affected refs before applying
+changes. Workbench stops a checkpoint if the branch or a draft changes during preparation, or if the planning checkout
+has uncommitted edits. Only the configured destination accepts planning-only pushes. Cleanup preserves work in progress
+and commits still awaiting a push.
 
-The CLI and browser expose named plans and their supporting files. Starting work assigns a numeric ID and transfers the
-plan's approval and relationships. The planning copy stays in place until the first implementation commit is verified.
-Renaming preserves approval and updates related plans and queue entries. Tests exercised transfers, interruption
-recovery, and linked checkouts.
+Recording agent review captures the selected tree once. The receipt preserves that version, and the commit gate compares
+it with the actual staged tree.
 
-Retained commits have independent review units. Finalization preserves source and authorship and keeps the original
-history recoverable. A fresh clone can recover review evidence from finalized history when the compared versions still
-match. Mechanical renumbering preserves approval when identity and meaning are proven unchanged. Immutable comparisons
-are cached separately from live review decisions. Verification exercised browser progression and review continuity
-across clones and rebases.
+Plans appear in order of when they were added. Approval adds a plan to the queue and saves the exact plan and supporting
+files. Reapproval preserves the queue position and progress. Starting work assigns a task ID and carries over the plan's
+approval, relationships, and files. The backlog date applies only to the named plan. Workbench removes the planning copy
+after matching it to the first implementation commit, including after a history rewrite. An unresolved handoff preserves
+its saved plan while other verified plans can retire. The browser shows readiness and progress. The CLI claims work and
+records verification. Canceling saves the reason, deleting previews the unpublished work it removes, and reverting
+prepares an inverse change for review. In recovery tests, an interrupted transfer resumed without allocating a second
+task ID.
 
-The CLI creates and checkpoints plans. The browser edits and reviews existing plans, with queue controls attached to the
-task they affect. Task outcome pages link to related document reviews and delivered commits across scopes. Cancellation
-keeps a supplied reason, deletion previews affected unpublished work, and reversion prepares an inverse for renewed
-review.
+Each retained commit is reviewed against its parent. History inspection batches immutable commit reads and reuses
+changed paths for task ownership on linear history. It also reuses unchanged record metadata across adjacent commits
+within each project, under a shared cache budget. Staged reviews use a private copy of the active index. Receipt cleanup
+builds additional trees only when an older receipt needs them. Refs and acknowledgments are read fresh. Finalizing
+preserves the source and authorship and keeps the old history recoverable. Rebase and merge can carry a document review
+forward from finalized history when both sides of the comparison still match. This works in a fresh clone without the
+original local receipt. Confirmed ID renumbering can preserve approval when the task's identity and meaning stay the
+same. An explicitly scoped task review attests only to its selected tasks. Publication checks evidence for every
+associated task.
 
-The planning-only push exception applies to the configured destination. Cleanup preserves unpushed checkpoints and
-unfinished work. Existing plans moved into named storage with their order and supporting material intact. Tests
-exercised publication boundaries, pruning, and interrupted deletion.
+Plan and task diffs use the saved approval as their baseline and show delivery progress. Formatting preserves that
+approval. Protected record reviews show full-document comparisons, including diagrams. Named plan reviews display
+sandboxed SVG attachments from the exact Git versions being reviewed. Browser tests cover plan decisions separately from
+backlog discovery and ordering.
 
-Plans awaiting approval are sorted by date added. Approval appends work to the local queue, and reapproval preserves
-position and progress. Renaming keeps the date the plan joined the backlog. Numbered tasks omit that date. The browser
-shows readiness and progress. The CLI handles claiming work and recording implementation.
+Task outcomes link to their commits, with the commit message and unified or side-by-side source diffs. The searchable
+file list stays open and scrolls independently. Choosing a file jumps to it in the full diff list, and the sidebar
+highlights the file in view or under the pointer. The URL preserves the commit, layout, and selected file for reloads
+and shared links. Small diffs load automatically and large diffs load on request. Workbench reads both versions of a
+file together and reuses recent file contents and syntax highlighting.
