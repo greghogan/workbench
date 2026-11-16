@@ -59,6 +59,35 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "a new commit changes where references open without highlighting them as edits (%s)",
+  (split) => {
+    const owner = decision("8");
+    const cited = [decision("0"), decision("1")];
+    const lookup = new RecordLookup([owner, ...cited]);
+    const paths = new Set(cited.map(({ path }) => path));
+    const historical = (commit: string) => ({ ...owner, history: { commit, paths } });
+    const references = "Follow demo:ADR-0 and demo:ADR-1.";
+    const before = `Old policy.\n\n${references}\n`;
+    const after = `New policy.\n\n${references}\n`;
+    const document = parseDOM(
+      renderToString(
+        sourceDiffView(
+          { before, after, patch: "" },
+          { record: historical("b".repeat(40)), previousRecord: historical("a".repeat(40)), records: lookup },
+          split,
+        ),
+      ),
+    ).window.document;
+    expect([...document.querySelectorAll("del,ins")].map((node) => node.textContent)).toEqual(["Old", "New"]);
+    const links = [...document.querySelectorAll("a[data-record-reference]")];
+    expect(links).toHaveLength(split ? 4 : 2);
+    for (const link of links) {
+      const url = new URL(link.getAttribute("href") ?? "", "https://workbench.invalid");
+      expect(url.searchParams.get("commit")).toBe((link.closest('[data-diff-side="before"]') ? "a" : "b").repeat(40));
+    }
+  },
+);
 // Matching semantics must not depend on host load. Budget exhaustion has its own injected-clock regressions.
 beforeEach(() => vi.useFakeTimers({ toFake: ["Date", "performance"] }));
 afterEach(() => vi.useRealTimers());
