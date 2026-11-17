@@ -19,14 +19,14 @@ export function renamePlan(
 ): PlanView {
   const stored = withRepositoryOperation(
     root,
-    () => {
+    (operations) => {
       if (before.scope !== after.scope || before.reference === after.reference)
         throw new InvalidInput("Rename to a different plan name in the same project scope");
       const views = readPlans(root),
         selected = views.find((view) => view.reference === before.reference);
       if (selected?.digest !== expected) throw new StateConflict("Plan changed; inspect it before renaming");
       if (selected.conflict) throw new StateConflict("Resolve concurrent plan edits before renaming");
-      const claimed = new Set(planClaims(root).map(({ reference }) => reference));
+      const claimed = new Set(planClaims(root, operations).map(({ reference }) => reference));
       if (views.some((view) => view.reference === after.reference) || claimed.has(after.reference))
         throw new StateConflict("The new plan name is already in use");
       const mapping = new Map([[before.reference, after.reference]]),
@@ -110,7 +110,7 @@ export function resumePlanRename(root: string, id: string, options: { onApplied?
           );
         });
       if (!applied) {
-        const commands = preparePlanDraftUpdates(root, changes, stored.ref);
+        const commands = preparePlanDraftUpdates(root, changes, stored.ref, operations);
         transaction(root, commands);
       }
       options.onApplied?.();
