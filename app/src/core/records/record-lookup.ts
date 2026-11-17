@@ -23,6 +23,16 @@ export class RecordLookup {
   record(id: string): BrowserRecord | undefined {
     return this.ids.get(id.toUpperCase());
   }
+  exact(id: string): BrowserRecord | undefined {
+    const record = this.record(id);
+    return record?.id === id ? record : undefined;
+  }
+  get size(): number {
+    return this.ids.size;
+  }
+  values(): IterableIterator<BrowserRecord> {
+    return this.ids.values();
+  }
   path(path: string): BrowserRecord | undefined {
     return this.paths.get(resolve(path));
   }
