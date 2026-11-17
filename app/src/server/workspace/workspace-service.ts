@@ -1,4 +1,12 @@
-import { historyFiles } from "../../core/git/history.js";
+import { withRepositoryReads } from "../../core/git/repository-reads.js";
+import {
+  reviewTaskPaths,
+  reviewTaskOwner,
+  reviewTasksByPath,
+  workingReviewTaskOwners,
+} from "../review/task-review-groups.js";
+import { taskLifecycle, TaskLifecycle, taskPhase, TaskPhase } from "../../core/tasks/task-workflow.js";
+import { observeTaskVerifications, treeTasks } from "../../core/tasks/task-snapshot.js";
 import { allCommitReviews, reviewRecordGroups } from "../../core/review/review-units.js";
 import { readPlanOperations } from "../../core/tasks/planning/plan-operation-store.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
@@ -8,36 +16,43 @@ import {
   planningBrowserRecord,
   type PlanningRecord,
 } from "../../core/tasks/planning/planning-read-model.js";
-import { attachTaskPlanApprovals } from "../../core/tasks/task-approvals.js";
+import { taskRecordState } from "./task-state.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
-import { pendingRecordOutputs, reviewPreparationPath } from "../../core/review/review-preparation-state.js";
+import { pendingRecordOutputs } from "../../core/review/review-preparation-state.js";
+import { existingParentResolver } from "./input-watch.js";
 import type { ReviewPreparation } from "../review/review-state.js";
 import { retainedBytes } from "../../core/runtime/retained-bytes.js";
 import { workerFailure } from "../http/error-response.js";
 import { withConfigurationSnapshot } from "../../core/configuration/configuration-snapshot.js";
-import { attachTaskImplementations, taskImplementationPath } from "../../core/tasks/task-implementations.js";
+import { taskImplementationPath } from "../../core/tasks/task-implementations.js";
 import { taskDecisionPath } from "../../core/tasks/task-decisions.js";
-import { experimentIsResult } from "../../core/experiments/experiment-workflow.js";
+import {
+  latestTaskReviews,
+  taskFileChanges,
+  taskPlanFiles,
+  taskReviewedVersion,
+  type TaskApprovalView,
+} from "../../core/tasks/task-approvals.js";
+import { terminalTask } from "../../core/records/record-document.js";
 import {
   policyCompatibility,
   policyCompatibilityReceipt,
   compatibilityFindingsPath,
   type PolicyCompatibilityReport,
 } from "../../core/collections/policy-compatibility.js";
-import { parseTask, TaskGraph, type TaskRecord } from "../../core/tasks/task-model.js";
+import { type TaskGraph, type TaskRecord } from "../../core/tasks/task-model.js";
 import {
   taskQueuePath,
   readTaskQueue,
   inspectQueue,
+  taskStarted,
   TaskReadiness,
-  TaskExecution,
   type TaskQueue,
 } from "../../core/tasks/task-queue.js";
-import { GitSnapshot } from "../../core/git/git-snapshot.js";
-import { spawnSync } from "node:child_process";
+import { GitSnapshot, gitBytes } from "../../core/git/git-snapshot.js";
+import { reviewText } from "../../core/review/review-snapshot.js";
 import { inputStamp, observeGitInputs } from "../../core/projects/workspace-inputs.js";
-import { existsSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { citationDocumentSources, type CitationDocumentSource } from "../../core/citations/citations.js";
 import type { CollectionPin } from "../../core/collections/collection-schema.js";
 import {
@@ -53,26 +68,29 @@ import { MissingResource, StateConflict } from "../../core/runtime/input-errors.
 import { ProjectHierarchy, projectName } from "../../core/projects/project-hierarchy.js";
 import {
   contentDigest,
+  previewLimit,
   recordBytes,
   RecordCatalog,
   supportingFiles,
   type BrowserRecord,
 } from "../../core/records/record-service.js";
 import { RecordLookup } from "../../core/records/record-lookup.js";
-import { terminalTask } from "../../core/records/record-document.js";
 import {
   reviewedBaselines,
   reviewFileContents,
-  reviewGit,
   ReviewSource,
   reviewStatus,
+  reviewChangeStatus,
   presentedReviewDigest,
   workingReviewContents,
+  type ReviewChange,
 } from "../../core/review/review-service.js";
 import { CollectionComparisons, type CollectionComparison } from "../review/collection-comparison.js";
 import { acquireComparison, type ComparisonResult, type ReviewBaseline } from "../review/comparison-result.js";
-import { sourceDifference, type SourceDifference } from "../review/diff.js";
 import { ReviewQueue, reviewCollection, type ReviewSection } from "../review/review-queue.js";
+import { reviewScopes } from "../review/review-layout.js";
+import { isSvg } from "../documents/document-image.js";
+import { ownedFileBytes } from "../../core/collections/collection-files.js";
 
 export interface RecordDocument {
   contents: string;
@@ -81,6 +99,11 @@ export interface RecordDocument {
   files: { path: string; size: number }[];
   reviewed: ComparisonResult;
   baseline: ReviewBaseline;
+  taskFiles?: TaskApprovalView["files"];
+  taskImages?: {
+    previous: Map<string, { digest: string; contents: string }>;
+    current: Map<string, string>;
+  };
   modeChange?: { before: string; after: string };
   citation?: { sources: CitationDocumentSource[]; error: string; failure?: ReturnType<typeof workerFailure> };
 }
@@ -89,6 +112,7 @@ export interface ReviewDocument {
   baselineContents: string | null;
   before: string | null;
   after: string | null;
+  lazy?: true;
   reviewed: ComparisonResult;
   error: string;
 }
@@ -115,7 +139,6 @@ export interface WorkspaceSnapshot {
   documents: Map<string, RecordDocument>;
   reviewDocuments: Map<string, ReviewDocument>;
   comparisons: Map<string, CollectionComparison>;
-  upstreamDiffs: Map<string, SourceDifference>;
   removedReviews: Map<string, ComparisonResult>;
   directories: string[];
   inputs: Map<string, string>;
@@ -136,15 +159,17 @@ export interface ReviewGroup {
 export class WorkspaceIndex {
   private readonly searchable = new Map<string, string>();
   private searchBytes = 0;
+  private scopedReviewCounts?: ReadonlyMap<string, number>;
   readonly hierarchy: ProjectHierarchy;
   readonly taskGraph: TaskGraph;
   readonly taskReadiness: TaskReadiness;
   readonly taskQueue: ReturnType<typeof inspectQueue>;
-  readonly byId: Map<string, BrowserRecord>;
-  readonly byPath: Map<string, BrowserRecord>;
   readonly references: RecordLookup;
   readonly sources: string[];
   readonly reviews: ReviewQueue;
+  readonly reviewTaskOwners: ReadonlyMap<string, TaskRecord>;
+  readonly workingReviewOwners: ReadonlyMap<string, TaskRecord>;
+  private readonly reviewScopeOrder: ReadonlyMap<string, number>;
   constructor(
     readonly snapshot: WorkspaceSnapshot,
     previous?: WorkspaceIndex,
@@ -159,16 +184,31 @@ export class WorkspaceIndex {
         }
       }
     this.hierarchy = new ProjectHierarchy(snapshot.projects);
+    this.reviewScopeOrder = new Map(this.hierarchy.ordered().map((project, position) => [project.id, position]));
     this.taskGraph = workGraph(snapshot.tasks.records, snapshot.tasks.plans);
     this.taskReadiness = new TaskReadiness(this.taskGraph, snapshot.tasks.queue);
     this.taskQueue = inspectQueue(this.taskReadiness);
+    this.workingReviewOwners = workingReviewTaskOwners(
+      (snapshot.tasks.problem ? [] : snapshot.tasks.records).filter(
+        (task) =>
+          !task.archived &&
+          taskLifecycle(task, this.taskReadiness.entries.get(task.reference)) === TaskLifecycle.AwaitingAcceptance,
+      ),
+    );
+    const taskPaths = reviewTasksByPath(snapshot.root, snapshot.tasks.records);
+    this.reviewTaskOwners = new Map(
+      (snapshot.tasks.problem ? [] : snapshot.commitReviews).flatMap((unit) => {
+        const task = unit.paths.length ? reviewTaskOwner(unit.taskPaths, taskPaths) : undefined;
+        return task ? [[unit.revision, task] as const] : [];
+      }),
+    );
     const adaptations = new Map(
       [...snapshot.comparisons.values()]
         .flatMap((comparison) => (comparison.state === "compared" ? comparison.decisions : []))
         .filter((decision) => decision.status === "modified" || decision.status === "added")
         .map((decision) => [decision.id, decision.status] as const),
     );
-    this.byId = new Map(
+    const records = new Map(
       snapshot.records.map((record) => {
         const adaptation = adaptations.get(record.id);
         const current = adaptation === "modified" || adaptation === "added" ? { ...record, adaptation } : record;
@@ -178,7 +218,7 @@ export class WorkspaceIndex {
     for (const plan of snapshot.tasks.plans.filter(
       (plan) => !plan.implementation || !this.taskGraph.byReference.has(plan.implementation.task),
     ))
-      this.byId.set(
+      records.set(
         plan.reference,
         planningBrowserRecord(
           snapshot.root,
@@ -186,10 +226,7 @@ export class WorkspaceIndex {
           this.taskGraph.byReference.get(plan.reference)?.metadata.status ?? plan.status,
         ),
       );
-    this.byPath = new Map(
-      [...this.byId.values()].filter((record) => !record.local).map((record) => [record.path, record]),
-    );
-    this.references = new RecordLookup(this.byId.values());
+    this.references = new RecordLookup(records.values());
     this.sources = [
       ...new Set([
         ...snapshot.collections.map((collection) => collection.pin.id),
@@ -198,12 +235,17 @@ export class WorkspaceIndex {
     ].sort();
     this.reviews = new ReviewQueue(
       this.hierarchy,
-      this.byPath,
+      (path) => this.recordAt(path),
       this.sources,
       snapshot.review.changes,
       snapshot.reviewPreparation.files,
       (path) => this.projectForPath(path),
     );
+  }
+
+  recordAt(path: string): BrowserRecord | undefined {
+    const record = this.references.path(resolve(this.snapshot.root, path));
+    return record && !record.local && record.path === path ? record : undefined;
   }
 
   matches(record: BrowserRecord, query: string): boolean {
@@ -234,16 +276,39 @@ export class WorkspaceIndex {
   projectForPath(path: string): Project | undefined {
     return this.hierarchy.recordOwner(path);
   }
+  commitReviewGroups(paths: readonly string[]) {
+    return reviewRecordGroups(paths)
+      .map((group) => ({
+        group,
+        position: reviewCollection(group.path)
+          ? this.reviewScopeOrder.size
+          : (this.reviewScopeOrder.get(this.projectForPath(group.path)?.id ?? "") ?? this.reviewScopeOrder.size),
+      }))
+      .sort((a, b) => a.position - b.position)
+      .map(({ group }) => ({ ...group, record: this.recordAt(group.path) }));
+  }
+  /** Share scoped queue counts across page renders and live updates of this snapshot. */
+  get subprojectReviewCounts(): ReadonlyMap<string, number> {
+    this.scopedReviewCounts ??= new Map(
+      this.snapshot.projects.flatMap((project) =>
+        project.path === "." ? [] : [[project.id, this.select({ scope: project.id }).pendingReviews] as const],
+      ),
+    );
+    return this.scopedReviewCounts;
+  }
   select(parameters: { id?: string; path?: string; collection?: string; scope?: string; all?: string }): WorkspaceView {
-    const record = parameters.id ? this.byId.get(parameters.id) : undefined;
+    const record = parameters.id ? this.references.exact(parameters.id) : undefined;
     const review = parameters.id ? this.reviews.byId.get(parameters.id) : undefined;
     let selection = parameters.collection ?? "";
     let scope = parameters.scope ?? this.snapshot.projects[0]?.id ?? "";
     let all = parameters.all === "1";
     if (record) {
       selection = record.collection ? record.scope : "";
-      scope = record.collection ? "" : record.scope;
-      all = false;
+      const owner = this.snapshot.projects.find((project) => project.id === record.scope);
+      const ancestor =
+        owner && parameters.scope && this.hierarchy.lineage(owner).some((project) => project.id === parameters.scope);
+      scope = record.collection ? "" : ancestor ? (parameters.scope ?? record.scope) : record.scope;
+      all = !record.collection && parameters.all === "1";
     } else if (review && !all) {
       selection = review.collection;
       scope = review.scope;
@@ -279,7 +344,7 @@ export class WorkspaceView {
     readonly scope: string,
     readonly all: boolean,
   ) {
-    this.records = [...index.byId.values()];
+    this.records = [...index.references.values()];
     this.searchableRecords = this.records.filter(
       (record) =>
         (all && !record.collection) ||
@@ -294,7 +359,7 @@ export class WorkspaceView {
     this.reviewGroups =
       !selection && (all || scope === index.snapshot.projects[0]?.id)
         ? index.reviews.groups
-        : index.reviews.groups.filter((group) => this.includesWorkflow(group.scope, group.collection));
+        : index.reviews.groups.filter((group) => this.includesReview(group));
     this.comparison = index.snapshot.comparisons.get(selection);
   }
   get root() {
@@ -336,21 +401,32 @@ export class WorkspaceView {
     return this.reviewGroups.filter((group) => group.pending > 0);
   }
   get reviewSections(): ReviewSection[] {
-    if (this.reviewGroups === this.index.reviews.groups) return this.index.reviews.sections;
+    if (this.reviewGroups === this.index.reviews.groups && !this.index.workingReviewOwners.size)
+      return this.index.reviews.sections;
     return this.index.reviews.sections
       .map((section) => ({
         ...section,
-        groups: section.groups.filter((group) => this.includesWorkflow(group.scope, group.collection)),
+        groups: section.groups.filter((group) => !this.workingReviewOwner(group) && this.includesReview(group)),
       }))
       .filter((section) => section.groups.length > 0);
+  }
+
+  workingReviewOwner(group: ReviewGroup): TaskRecord | undefined {
+    return group.id ? this.index.workingReviewOwners.get(group.id) : undefined;
+  }
+  includesReview(group: ReviewGroup): boolean {
+    const task = this.workingReviewOwner(group);
+    return task
+      ? this.includesWorkflow(task.reference.split(":")[0] ?? "")
+      : this.includesWorkflow(group.scope, group.collection);
+  }
+  workingTaskReviews(reference: string): ReviewGroup[] {
+    return this.reviewQueue.filter((group) => this.workingReviewOwner(group)?.reference === reference);
   }
 
   includesWorkflow(scope: string, collection = ""): boolean {
     if (this.selection) return collection === this.selection;
     return this.all || this.scope === this.projects[0]?.id || (!collection && this.workflowScopes.has(scope));
-  }
-  get workflowTasks(): TaskRecord[] {
-    return this.index.taskGraph.tasks.filter((task) => this.includesWorkflow(task.reference.split(":")[0] ?? ""));
   }
   get taskQueue() {
     const queue = this.index.taskQueue;
@@ -361,12 +437,49 @@ export class WorkspaceView {
       ready: queue.ready.filter((reference) => this.includesWorkflow(reference.split(":")[0] ?? "")),
     };
   }
-  get taskWorkflowCount(): number {
-    return (
-      this.workflowTasks.filter((task) => !terminalTask.has(task.metadata.status)).length +
-      this.taskQueue.entries.filter((entry) => !this.index.taskGraph.byReference.has(entry.reference)).length +
-      this.experimentWorkflow.length
-    );
+  get workflowPlans() {
+    return this.taskReviews
+      .filter((item) => item.decision === "plan")
+      .map((item) => item.record)
+      .sort(
+        (left, right) => (left.addedAt ?? "").localeCompare(right.addedAt ?? "") || left.id.localeCompare(right.id),
+      );
+  }
+  taskState(reference: string): TaskLifecycle | undefined {
+    const task = this.index.taskGraph.byReference.get(reference);
+    return task ? taskLifecycle(task, this.index.taskReadiness.entries.get(reference)) : undefined;
+  }
+  taskHasDelivery(reference: string): boolean {
+    return this.index.taskGraph.byReference.get(reference)?.committedDelivery === true;
+  }
+  get workflowApprovals() {
+    const started = (record: BrowserRecord) =>
+      taskStarted(this.index.taskReadiness.entries.get(record.id)) ||
+      !!this.index.taskGraph.byReference.get(record.id)?.implementation;
+    return this.taskReviews
+      .filter((item) => item.decision === "reapproval")
+      .map((item) => item.record)
+      .sort(
+        (left, right) =>
+          Number(started(right)) - Number(started(left)) ||
+          (left.addedAt ?? "").localeCompare(right.addedAt ?? "") ||
+          left.id.localeCompare(right.id),
+      );
+  }
+  get workflowOutcomes() {
+    const outcomes = this.taskReviews.filter((item) => item.decision === "outcome").map((item) => item.record);
+    if (outcomes.length < 2) return outcomes;
+    const order = new Map(this.index.hierarchy.ordered().map((project, position) => [project.id, position]));
+    return outcomes.sort((a, b) => (order.get(a.scope) ?? 0) - (order.get(b.scope) ?? 0));
+  }
+  get workflowWork() {
+    return this.taskQueue.entries.flatMap(({ reference }) => {
+      const task = this.index.taskGraph.byReference.get(reference);
+      return task && taskPhase(task, this.index.taskReadiness.entries.get(reference)) === TaskPhase.Work ? [task] : [];
+    });
+  }
+  get workCount(): number {
+    return this.workflowWork.length;
   }
 
   get compatibility() {
@@ -383,55 +496,29 @@ export class WorkspaceView {
       (!!this.compatibility.report.conflicts.length || this.pendingCompatibilityFindings.length > 0)
     );
   }
-  get experimentWorkflow() {
-    return this.index.snapshot.records.flatMap<{ record: BrowserRecord; phase: "work" | "outcome" }>((record) => {
-      if (record.type !== "EXP" || record.local || record.collection || !this.includesWorkflow(record.scope)) return [];
-      const document = this.index.snapshot.documents.get(record.id);
-      if (!document || document.error) return [];
-      if (experimentIsResult(record.status))
-        return this.hasPendingReview(record.path) ? [{ record, phase: "outcome" }] : [];
-      return [{ record, phase: "work" }];
-    });
-  }
   get taskReviews() {
     const prepared = this.index.snapshot.tasks;
-    const entries = new Map(prepared.queue.entries.map((entry) => [entry.reference, entry]));
     const tasks = (prepared.problem ? [] : this.index.taskGraph.tasks).flatMap<{
       record: BrowserRecord;
-      decision: "plan" | "outcome";
+      decision: "plan" | "reapproval" | "outcome";
     }>((task) => {
-      const record = this.index.byId.get(task.reference);
-      if (!record || record.collection || record.local || !this.includesWorkflow(record.scope)) return [];
-      const entry = entries.get(task.reference);
-      if (
-        task.metadata.status === "Planned" ||
-        (task.metadata.status === "Approved" &&
-          task.approval &&
-          !task.approval.current &&
-          (!entry || entry.state === TaskExecution.Queued))
-      )
-        return [{ record, decision: "plan" as const }];
-      if (
-        task.metadata.status === "Approved" &&
-        ((entry?.state === TaskExecution.Implemented && entry.planDigest === task.planDigest) ||
-          (!entry && task.implementation))
-      )
-        return [{ record, decision: "outcome" as const }];
+      const record = this.index.references.exact(task.reference);
+      if (!record || task.archived || record.collection || record.local || !this.includesWorkflow(record.scope))
+        return [];
+      const state = this.taskState(task.reference);
+      if (state === TaskLifecycle.Planned) return [{ record, decision: "plan" as const }];
+      if (state === TaskLifecycle.AwaitingApproval) return [{ record, decision: "reapproval" as const }];
+      if (state === TaskLifecycle.AwaitingAcceptance) return [{ record, decision: "outcome" as const }];
       return [];
     });
-    return [
-      ...tasks,
-      ...this.experimentWorkflow.flatMap<{ record: BrowserRecord; decision: "plan" | "outcome" }>((item) =>
-        item.phase === "work" ? [] : [{ record: item.record, decision: item.phase }],
-      ),
-    ];
+    return tasks;
   }
   get commitReviews() {
     return this.index.snapshot.commitReviews
       .map((unit) => ({
         ...unit,
         paths: unit.paths.filter((path) => {
-          const record = this.index.byPath.get(path);
+          const record = this.index.recordAt(path);
           if (record) return this.includesWorkflow(record.scope, record.collection ? record.scope : undefined);
           if (this.selection) return path.startsWith(`workbench/collections/${this.selection}/`);
           if (this.all || !this.scope || this.scope === this.projects[0]?.id) return true;
@@ -442,10 +529,22 @@ export class WorkspaceView {
       .filter((unit) => unit.paths.length > 0)
       .map((unit) => ({
         ...unit,
-        groups: reviewRecordGroups(unit.paths).map((group) => ({
-          ...group,
-          record: this.index.byPath.get(group.path),
-        })),
+        groups: this.index.commitReviewGroups(unit.paths),
+      }));
+  }
+  get standaloneCommitReviews() {
+    const outcomes = new Set(this.workflowOutcomes.map((record) => record.id));
+    return this.commitReviews.filter(
+      (unit) => !outcomes.has(this.index.reviewTaskOwners.get(unit.revision)?.reference ?? ""),
+    );
+  }
+  taskDocumentReviews(reference: string) {
+    return this.index.snapshot.commitReviews
+      .filter((unit) => this.index.reviewTaskOwners.get(unit.revision)?.reference === reference)
+      .map((unit) => ({
+        revision: unit.revision,
+        subject: unit.subject,
+        groups: this.index.commitReviewGroups(unit.paths),
       }));
   }
   commitReviewFor(path: string) {
@@ -457,8 +556,12 @@ export class WorkspaceView {
   }
   get pendingReviews(): number {
     return (
-      this.commitReviews.reduce((count, unit) => count + unit.groups.length, 0) +
-      this.reviewQueue.length +
+      reviewScopes(this).reduce(
+        (count, scope) =>
+          count + scope.panels.reduce((total, panel) => total + (panel.task ? 1 : panel.rows.length), 0),
+        0,
+      ) +
+      this.workflowApprovals.length +
       (this.compatibilityNeedsHumanReview ? 1 : 0)
     );
   }
@@ -478,11 +581,16 @@ export class WorkspaceView {
     if (document.error) throw new StateConflict(document.error);
     return document;
   }
-  reviewDocument(digest: string): ReviewDocument {
-    const document = this.index.snapshot.reviewDocuments.get(digest);
+  reviewDocument(change: ReviewChange & { digest: string }): ReviewDocument {
+    const document = this.index.snapshot.reviewDocuments.get(change.digest);
     if (!document) throw new StateConflict("current file changed; refresh the review");
     if (document.error) throw new StateConflict(document.error);
-    return document;
+    if (!document.lazy) return document;
+    return {
+      ...document,
+      before: reviewFileContents(this.root, change.before)?.toString("base64") ?? null,
+      after: workingReviewContents(this.root, change)?.toString("base64") ?? null,
+    };
   }
 }
 
@@ -490,36 +598,67 @@ export class WorkspaceView {
 export class WorkspaceCollector {
   private readonly catalog: RecordCatalog;
   private readonly comparisons = new CollectionComparisons();
-  private diffs = new Map<string, { key: string; diff: SourceDifference }>();
-  private previous: { snapshot: WorkspaceSnapshot; stamps: Map<string, string>; acquiredAt: number } | undefined;
+  private previous:
+    | {
+        snapshot: WorkspaceSnapshot;
+        stamps: Map<string, string>;
+        supportInputs: Map<string, ReadonlySet<string>>;
+        supportDigests: Map<string, string>;
+        hashes: Map<string, { algorithm: string; hash: string }>;
+        receiptPath: string;
+        acquiredAt: number;
+      }
+    | undefined;
+  private history:
+    | {
+        key: string;
+        at: number;
+        baselines: ReturnType<typeof reviewedBaselines>;
+        historical: (Omit<WorkspaceSnapshot["commitReviews"][number], "paths"> & { changes: ReviewChange[] })[];
+        onHead: ReadonlySet<string>;
+      }
+    | undefined;
   constructor(private readonly root: string) {
     this.catalog = new RecordCatalog(root);
   }
-  collect(fresh = false): WorkspaceSnapshot {
-    return withConfigurationSnapshot(() => this.acquire(fresh));
+  collect(fresh = false, changed: readonly string[] = []): WorkspaceSnapshot {
+    return withRepositoryReads(() => withConfigurationSnapshot(() => this.acquire(fresh, changed)));
   }
-  private acquire(fresh: boolean): WorkspaceSnapshot {
+  private acquire(fresh: boolean, changed: readonly string[]): WorkspaceSnapshot {
     const previous = this.previous;
-    if (
-      !fresh &&
-      previous &&
-      Date.now() - previous.acquiredAt < 60_000 &&
-      [...previous.stamps].every(([path, stamp]) => inputStamp(path) === stamp)
-    )
-      return previous.snapshot;
-    const paths = new Set<string>();
+    const dirty = new Set(changed.filter((path) => previous?.stamps.has(path)));
+    let receiptOnly = false;
+    if (!fresh && previous && Date.now() - previous.acquiredAt < 60_000) {
+      for (const [path, stamp] of previous.stamps) {
+        if (inputStamp(path) !== stamp) dirty.add(path);
+        if (dirty.size > 1) break;
+      }
+      if (!dirty.size) return previous.snapshot;
+      receiptOnly = dirty.size === 1 && dirty.has(previous.receiptPath);
+    }
     const observed = new Map<string, string>();
+    if (receiptOnly && previous) {
+      for (const [path, stamp] of previous.stamps) {
+        if (path !== previous.receiptPath) observed.set(path, stamp);
+      }
+    }
+    const ignoreDirectories = new Set<string>();
     const observeOne = (path: string) => {
-      paths.add(path);
-      if (!observed.has(path)) observed.set(path, inputStamp(path));
+      let stamp = observed.get(path);
+      if (stamp === undefined) {
+        stamp = inputStamp(path);
+        observed.set(path, stamp);
+      }
+      return stamp;
     };
     const observe = (path: string) => {
       observeOne(path);
       for (
         let directory = dirname(path);
-        directory === this.root || directory.startsWith(this.root + sep);
+        (directory === this.root || directory.startsWith(this.root + sep)) && !ignoreDirectories.has(directory);
         directory = dirname(directory)
       ) {
+        ignoreDirectories.add(directory);
         observeOne(join(directory, ".gitignore"));
         if (directory === this.root) break;
       }
@@ -529,13 +668,13 @@ export class WorkspaceCollector {
     observe(compatibilityFindingsPath(policyReceipt));
     observe(taskQueuePath(this.root));
     for (const path of planningInputs(this.root)) observe(path);
-    const pendingPlan = readPlanOperations(this.root).find((operation) => !operation.operation.completed);
+    const planOperations = readPlanOperations(this.root);
+    const pendingPlan = planOperations.find((operation) => !operation.operation.completed);
     if (pendingPlan)
       throw new StateConflict(
         `Planning ${pendingPlan.operation.kind} requires recovery in ${pendingPlan.operation.checkout}; retaining the last complete workspace`,
       );
     observe(taskDecisionPath(this.root));
-    observe(reviewPreparationPath(this.root));
     const implementationPath = taskImplementationPath(this.root);
     if (implementationPath) observe(implementationPath);
     observe(join(this.root, projectPaths.config));
@@ -546,40 +685,82 @@ export class WorkspaceCollector {
       observe(join(base, "index.toml"));
       observe(join(base, "AGENTS.md"));
     }
-    const gitIndex = observeGitInputs(this.root, observe);
-    const selected = spawnSync("git", ["-C", this.root, "symbolic-ref", "--quiet", "HEAD"], { encoding: "utf8" });
-    if (selected.error || (selected.status !== 0 && selected.status !== 1))
-      throw new Error("cannot inspect the current Git branch");
-    if (selected.stdout.trim().startsWith("refs/"))
-      observe(resolve(this.root, reviewGit(this.root, ["rev-parse", "--git-path", selected.stdout.trim()]).trim()));
+    const gitPaths = new Set<string>();
+    const observeGitPath = (path: string) => {
+      observe(path);
+      gitPaths.add(path);
+    };
+    const { indexPath: gitIndex, receiptPath } = observeGitInputs(this.root, observeGitPath);
     const projects = readProjects(this.root);
     const collections = resolveCollections(this.root);
     const git = new GitSnapshot(this.root, { staged: false });
     const committedRecords = new Set([...git.committed.keys()].map((path) => join(this.root, path)));
-    const records = this.catalog.records(collections, observe, committedRecords);
+    const oldRecords = new Map(previous?.snapshot.records.map((record) => [record.id, record]));
+    const oldDocument = (record: BrowserRecord) => {
+      const old = oldRecords.get(record.id);
+      if (
+        old?.directory !== record.directory ||
+        old.path !== record.path ||
+        old.archive?.revision !== record.archive?.revision ||
+        old.archive?.path !== record.archive?.path
+      )
+        return undefined;
+      const document = previous?.snapshot.documents.get(record.id);
+      return document?.error ? undefined : document;
+    };
+    const unchanged = (path: string) => !fresh && !dirty.has(path) && previous?.stamps.get(path) === observeOne(path);
+    const bodies = new Map<string, { contents: string; digest: string }>();
+    const captureBody = (record: BrowserRecord) => {
+      const saved = bodies.get(record.id);
+      if (saved) return saved;
+      const old = oldDocument(record);
+      const value =
+        old && !fresh && (record.archive || unchanged(join(record.directory, record.path)))
+          ? { contents: old.contents, digest: old.digest }
+          : (() => {
+              const bytes = recordBytes(record);
+              return { contents: bytes.toString("utf8"), digest: contentDigest(bytes) };
+            })();
+      bodies.set(record.id, value);
+      return value;
+    };
+    const records = this.catalog.records(
+      collections,
+      observe,
+      committedRecords,
+      (record) => captureBody(record).contents,
+    );
     const primaryReviewPaths = new Set(records.map((record) => record.path));
-    const status = reviewStatus(this.root, ReviewSource.Working, git);
+    const hashes = new Map<string, { algorithm: string; hash: string }>();
+    const reuse = receiptOnly && previous?.snapshot.review.head === git.head ? previous : undefined;
+    const status = reuse
+      ? {
+          ...reuse.snapshot.review,
+          ...reviewChangeStatus(this.root, receiptPath)(reuse.snapshot.review.changes),
+        }
+      : reviewStatus(this.root, ReviewSource.Working, git, (path, algorithm, read) => {
+          observe(path);
+          const old = previous?.hashes.get(path);
+          const hash = old?.algorithm === algorithm && unchanged(path) ? old.hash : read();
+          hashes.set(path, { algorithm, hash });
+          return hash;
+        });
     const review = {
       ...status,
       changes: status.changes.map((change) => ({ ...change, digest: presentedReviewDigest(change, status.head) })),
     };
     git.prefetch([
-      ...records
-        .filter((record) => record.type === "ADR" && !record.local)
-        .flatMap((record) => {
-          const entry = git.committed.get(record.path);
-          return entry ? [entry.oid] : [];
-        }),
-      ...review.changes.flatMap((change) =>
-        [change.before]
-          .filter((identity) => !identity.startsWith("000000:"))
-          .map((identity) => identity.split(":")[1] ?? ""),
-      ),
+      ...review.changes
+        .filter((change) => primaryReviewPaths.has(change.path))
+        .flatMap((change) =>
+          [change.before]
+            .filter((identity) => !identity.startsWith("000000:"))
+            .map((identity) => identity.split(":")[1] ?? ""),
+        ),
     ]);
     const documents = new Map<string, RecordDocument>(),
       reviewDocuments = new Map<string, ReviewDocument>();
-    const comparisons = new Map<string, CollectionComparison>(),
-      upstreamDiffs = new Map<string, SourceDifference>();
+    const comparisons = new Map<string, CollectionComparison>();
     const removedReviews = new Map<string, ComparisonResult>();
     let retained = 0;
     const charge = (...values: (string | null | undefined)[]) => {
@@ -588,32 +769,38 @@ export class WorkspaceCollector {
         throw new Error("workspace browser snapshot exceeds 64 MiB; use the CLI for this workspace");
     };
     const head = git.head;
-    const baselines = reviewedBaselines(this.root, head);
-    const nextDiffs = new Map<string, { key: string; diff: SourceDifference }>();
-    const cachedDiff = (id: string, key: string, read: () => SourceDifference) => {
-      const saved = nextDiffs.get(id) ?? this.diffs.get(id);
-      if (saved?.key === key) {
-        nextDiffs.set(id, saved);
-        return saved.diff;
-      }
-      const diff = read();
-      nextDiffs.set(id, { key, diff });
-      return diff;
-    };
+    const historyKey = contentDigest(
+      JSON.stringify([
+        head,
+        [...gitPaths]
+          .filter((path) => path !== gitIndex && path !== receiptPath)
+          .map((path) => [path, observed.get(path)]),
+      ]),
+    );
+    const savedHistory =
+      !fresh && this.history?.key === historyKey && Date.now() - this.history.at < 60_000 ? this.history : undefined;
+    const receiptChanged = !unchanged(receiptPath);
+    const baselines = !receiptChanged && savedHistory ? savedHistory.baselines : reviewedBaselines(this.root, head);
     const baselineFor = (path: string): ReviewBaseline => {
       const saved = baselines.get(path);
       return saved
         ? { kind: "review", approvedAt: saved.approvedAt }
         : { kind: git.committed.has(path) ? "commit" : "new" };
     };
-    const compareCurrent = (path: string, contents: string): ComparisonResult =>
-      acquireComparison(() => {
-        const before = baselines.get(path)?.contents ?? git.committedBytes(path)?.toString("utf8") ?? "";
-        return cachedDiff(`current:${path}`, contentDigest(JSON.stringify([before, contents])), () =>
-          sourceDifference(before, contents, path),
-        );
-      });
+    const recordComparisons = new Map<string, { contents: string; comparison: ComparisonResult }>();
+    const compareCurrent = (path: string, contents: string): ComparisonResult => {
+      const existing = recordComparisons.get(path);
+      if (existing?.contents === contents) return existing.comparison;
+      const comparison = acquireComparison(() => ({
+        before: baselines.get(path)?.contents ?? git.committedBytes(path)?.toString("utf8") ?? "",
+        after: contents,
+      }));
+      recordComparisons.set(path, { contents, comparison });
+      return comparison;
+    };
     const currentModes = new Map(review.changes.map((change) => [change.path, change.after.split(":")[0]]));
+    const supportInputs = new Map<string, ReadonlySet<string>>();
+    const supportDigests = new Map<string, string>();
     for (const record of records) {
       if (!record.archive) observe(join(record.directory, record.path));
       let contents = "",
@@ -623,24 +810,37 @@ export class WorkspaceCollector {
         baseline: ReviewBaseline = { kind: "new" },
         files: RecordDocument["files"] = [];
       try {
-        const bytes = recordBytes(record);
-        contents = bytes.toString("utf8");
-        digest = contentDigest(bytes);
-        files = supportingFiles(record);
-        const support = join(record.directory, record.path.replace(/\.[^.]+$/, ""));
-        if (!record.archive) observe(support);
-        for (const file of record.archive ? [] : files) {
-          const absolute = join(record.directory, file.path);
-          observe(absolute);
-          for (let directory = dirname(absolute); directory.startsWith(support); directory = dirname(directory))
-            observe(directory);
+        ({ contents, digest } = captureBody(record));
+        const old = oldDocument(record);
+        const tracked = previous?.supportInputs.get(record.id);
+        if (!fresh && old && tracked && [...tracked].every(unchanged)) {
+          files = old.files;
+          supportInputs.set(record.id, tracked);
+          for (const path of tracked) observe(path);
+        } else {
+          const tracked = new Set<string>();
+          files = supportingFiles(record, (path) => {
+            observe(path);
+            tracked.add(path);
+          });
+          supportInputs.set(record.id, tracked);
+        }
+        // The browser previews bounded files. Compare their bytes when an input stamp changes.
+        for (const file of files) {
+          if (record.archive || file.size > previewLimit) continue;
+          const path = join(record.directory, file.path);
+          const saved = unchanged(path) ? previous?.supportDigests.get(path) : undefined;
+          supportDigests.set(path, saved ?? contentDigest(ownedFileBytes(record.directory, file.path, previewLimit)));
         }
       } catch (cause) {
         error = String(cause);
       }
       if (!error && record.type === "ADR" && !record.local) {
         baseline = baselineFor(record.path);
-        reviewedComparison = compareCurrent(record.path, contents);
+        reviewedComparison =
+          baseline.kind === "commit" && !currentModes.has(record.path)
+            ? acquireComparison(() => ({ before: contents, after: contents }))
+            : compareCurrent(record.path, contents);
       }
       const beforeMode = baselines.get(record.path)?.mode ?? git.committed.get(record.path)?.mode;
       const afterMode = currentModes.get(record.path) ?? git.committed.get(record.path)?.mode;
@@ -685,15 +885,6 @@ export class WorkspaceCollector {
       if (comparison.state === "compared")
         for (const decision of comparison.decisions) {
           charge(decision.before, decision.after);
-          upstreamDiffs.set(
-            decision.id,
-            cachedDiff(
-              `upstream:${decision.id}`,
-              contentDigest(JSON.stringify([decision.before, decision.after])),
-              () => sourceDifference(decision.before ?? "", decision.after ?? "", decision.path),
-            ),
-          );
-          charge(JSON.stringify(upstreamDiffs.get(decision.id)));
           if (decision.status === "removed") {
             const path = `workbench/collections/${collection.pin.id}/${decision.path}`;
             const comparison = compareCurrent(path, "");
@@ -704,25 +895,40 @@ export class WorkspaceCollector {
     }
     for (const change of review.changes) {
       observe(join(this.root, change.path));
+      if (!primaryReviewPaths.has(change.path) || !change.path.endsWith(".md")) {
+        reviewDocuments.set(change.digest, {
+          before: null,
+          after: null,
+          lazy: true,
+          reviewed: acquireComparison(() => null),
+          baseline: baselineFor(change.path),
+          baselineContents: change.path.endsWith(".md") ? (baselines.get(change.path)?.contents ?? null) : null,
+          error: "",
+        });
+        continue;
+      }
       try {
-        const before = reviewFileContents(this.root, change.before, git),
-          after = workingReviewContents(this.root, change);
+        const old = !fresh ? previous?.snapshot.reviewDocuments.get(change.digest) : undefined;
+        const { before: prior, after: current } =
+          old && !old.error && !old.lazy
+            ? old
+            : {
+                before: reviewFileContents(this.root, change.before, git)?.toString("base64") ?? null,
+                after: workingReviewContents(this.root, change)?.toString("base64") ?? null,
+              };
+        const before = prior === null ? undefined : Buffer.from(prior, "base64");
+        const after = current === null ? undefined : Buffer.from(current, "base64");
         const readableMarkdown =
-          primaryReviewPaths.has(change.path) &&
-          change.path.endsWith(".md") &&
-          !before?.includes(0) &&
-          !after?.includes(0);
+          (before === undefined || reviewText(before)) && (after === undefined || reviewText(after));
         const baseline = baselineFor(change.path);
-        const baselineContents = change.path.endsWith(".md")
-          ? (baselines.get(change.path)?.contents ?? before?.toString("utf8") ?? null)
-          : null;
+        const baselineContents = baselines.get(change.path)?.contents ?? before?.toString("utf8") ?? null;
         const reviewed = readableMarkdown
           ? compareCurrent(change.path, after?.toString("utf8") ?? "")
           : acquireComparison(() => null);
-        charge(before?.toString("base64"), after?.toString("base64"), baselineContents, JSON.stringify(reviewed));
+        charge(prior, current, baselineContents, JSON.stringify(reviewed));
         reviewDocuments.set(change.digest, {
-          before: before?.toString("base64") ?? null,
-          after: after?.toString("base64") ?? null,
+          before: prior,
+          after: current,
           reviewed,
           baseline,
           baselineContents,
@@ -739,95 +945,154 @@ export class WorkspaceCollector {
         });
       }
     }
-    for (const base of localCollectionDirectories(this.root)) paths.add(join(base, "index.toml"));
-    for (const name of ["HEAD", "packed-refs", "workbench/review.json"])
-      paths.add(resolve(this.root, reviewGit(this.root, ["rev-parse", "--git-path", name]).trim()));
     let compatibility: WorkspaceSnapshot["compatibility"];
     try {
       compatibility = { report: policyCompatibility(this.root), error: "" };
     } catch (error) {
       compatibility = { report: null, error: error instanceof Error ? error.message : String(error) };
     }
-    this.diffs = nextDiffs;
-    const plans = readPlanningRecords(this.root);
+    const plans = readPlanningRecords(this.root, planOperations);
     for (const plan of plans) charge(plan.contents, plan.approval?.contents);
     const tasks: WorkspaceTasks = {
+      ...taskRecordState(
+        this.root,
+        records
+          .filter((record) => record.type === "TSK")
+          .map((record) => ({
+            reference: record.id,
+            path: join(record.directory, record.path),
+            archived: !!record.archive,
+            read: () => {
+              const document = documents.get(record.id);
+              if (!document || document.error) throw new Error(document?.error ?? "Task document unavailable");
+              return document.contents;
+            },
+          })),
+      ),
       plans,
       decisionsRequired: readConfig(this.root).review?.task_approvals === true,
-      records: [],
-      errors: new Map(),
       queue: readTaskQueue(this.root),
-      problem: "",
     };
-    for (const record of records.filter((record) => record.type === "TSK")) {
-      try {
-        const document = documents.get(record.id);
-        if (!document || document.error) throw new Error(document?.error ?? "Task document unavailable");
-        tasks.records.push({
-          ...parseTask(this.root, record.id, join(record.directory, record.path), document.contents),
-          ...(record.archive ? { archived: true } : {}),
-        });
-      } catch (error) {
-        tasks.errors.set(record.id, error instanceof Error ? error.message : String(error));
+    observeTaskVerifications(this.root, tasks.records, tasks.queue.entries, observe);
+    const taskReviews = tasks.problem ? undefined : latestTaskReviews(this.root);
+    for (const task of tasks.records) {
+      charge(task.approval?.contents);
+      if (task.archived || (terminalTask.has(task.metadata.status) && !task.acceptanceNeedsReview)) continue;
+      const document = documents.get(task.reference);
+      if (!document) continue;
+      const decision = taskReviews?.get(task.reference),
+        path = relative(this.root, task.path).replaceAll("\\", "/");
+      if (!decision) {
+        document.baseline = baselineFor(path);
+        if (document.baseline.kind !== "new") document.reviewed = compareCurrent(path, task.contents);
+        continue;
       }
-    }
-    try {
-      attachTaskPlanApprovals(this.root, tasks.records);
-      for (const task of tasks.records) {
-        if (!task.approval) continue;
-        const document = documents.get(task.reference);
-        if (!document) continue;
-        charge(task.approval.contents);
-        document.reviewed = acquireComparison(() =>
-          cachedDiff(
-            `plan:${task.reference}`,
-            contentDigest(JSON.stringify([task.approval?.contents, task.contents])),
-            () => sourceDifference(task.approval?.contents ?? "", task.contents, task.path),
+      document.baseline = { kind: "review", approvedAt: decision.updated };
+      document.reviewed = acquireComparison(() => {
+        const prior = taskReviewedVersion(this.root, task, decision);
+        if (!prior) throw new Error("The previous task review is recorded, but its contents are unavailable.");
+        const files = taskPlanFiles(this.root, task);
+        document.taskFiles = taskFileChanges(prior.files, files);
+        const base = path.slice(0, -3) + "/";
+        const imageFiles = (files: typeof prior.files) =>
+          files.filter(({ name, contents }) => isSvg(name) && Buffer.byteLength(contents, "base64") <= previewLimit);
+        const previous = new Map(
+          imageFiles(prior.files).map(
+            ({ name, contents }) =>
+              [base + name, { digest: contentDigest(Buffer.from(contents, "base64")), contents }] as const,
           ),
         );
-        document.baseline = { kind: "review", approvedAt: task.approval.at };
-      }
-      new TaskGraph(tasks.records).validate();
-      attachTaskImplementations(this.root, tasks.records);
-    } catch (error) {
-      tasks.problem = String(error);
+        const current = new Map(
+          imageFiles(files).map(
+            ({ name, contents }) => [base + name, contentDigest(Buffer.from(contents, "base64"))] as const,
+          ),
+        );
+        if (previous.size || current.size) document.taskImages = { previous, current };
+        return { before: prior.contents, after: task.contents };
+      });
+      charge(JSON.stringify(document.reviewed), JSON.stringify(document.taskFiles));
+      for (const image of document.taskImages?.previous.values() ?? []) charge(image.contents);
     }
+    const onHead = new Set(savedHistory?.onHead);
+    const historical =
+      savedHistory?.historical ??
+      allCommitReviews(this.root, head).map((unit) => {
+        if (unit.onHead) onHead.add(unit.revision);
+        return {
+          revision: unit.revision,
+          subject: unit.message.split("\n")[0] ?? "",
+          changes: unit.changes,
+          files: unit.changes.length,
+          taskPaths: reviewTaskPaths(this.root, unit),
+        };
+      });
+    const statusFor = reviewChangeStatus(this.root, receiptPath);
+    const commitReviews = historical.map(({ changes, ...unit }) => ({
+      ...unit,
+      paths: statusFor(changes)
+        .changes.filter((change) => !change.approved)
+        .map((change) => change.path),
+    }));
+    if (head && tasks.records.length) {
+      try {
+        const retained = treeTasks(this.root, head);
+        const completeHistory =
+          gitBytes(this.root, ["rev-parse", "--is-shallow-repository"]).toString().trim() === "false";
+        const pending = new Set(commitReviews.flatMap((unit) => (onHead.has(unit.revision) ? unit.taskPaths : [])));
+        for (const task of tasks.records) {
+          const record = retained.get(task.reference);
+          if (!record) continue;
+          if (record.status === "Approved" || record.status === "Accepted") {
+            task.previouslyApproved = true;
+            task.committedDelivery = true;
+          }
+          if (
+            record.status === "Accepted" &&
+            task.metadata.status === "Accepted" &&
+            record.digest === task.digest &&
+            completeHistory &&
+            !pending.has(record.path) &&
+            (task.archived || record.outcome() === task.reviewDigest)
+          ) {
+            task.finalized = true;
+          }
+        }
+      } catch {
+        // A missing or unreadable retained version leaves the outcome accepted without confirmation of finalization.
+      }
+    }
+    const reviewPreparation = {
+      width: readConfig(this.root).markdown?.wrap_width ?? 120,
+      pendingOutputs: [...pendingRecordOutputs(this.root, observe)],
+      files: new Map(),
+    };
+    const existingParent = existingParentResolver();
+    const directories = new Set<string>([join(this.root, "workbench")]);
+    for (const path of observed.keys()) directories.add(existingParent(path));
     for (const [path, before] of observed)
       if (inputStamp(path) !== before)
         throw new StateConflict(`workspace changed during refresh (${path}); retaining the last complete snapshot`);
-    const stamps = [...paths].sort().map((path) => [path, inputStamp(path)] as const);
-    const directories = new Set<string>([join(this.root, "workbench")]);
-    for (const path of paths) {
-      let parent = dirname(path);
-      while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent);
-      directories.add(parent);
-    }
+    const stamps = [...observed].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const collectionViews = collections.map(({ pin, local, directory }) => ({
+      pin,
+      local,
+      directory,
+      ...(local ? { localScope: localCollectionScope(this.root, directory) } : {}),
+    }));
     const snapshot: WorkspaceSnapshot = {
       retainedSize: 0,
-      commitReviews: allCommitReviews(this.root).map((unit) => ({
-        revision: unit.revision,
-        subject: unit.message.split("\n")[0] ?? "",
-        paths: unit.changes.filter((change) => !change.approved).map((change) => change.path),
-        files: unit.changes.length,
-        taskPaths: unit.pending
-          ? historyFiles(this.root, unit.revision)
-              .changes.filter((file) =>
-                /(?:^|\/)workbench\/tasks\/(?:[0-9A-Z]{2}\/)*TSK-[0-9A-Z]+\.md$/.test(file.path),
-              )
-              .map((file) => file.path)
-          : [],
-      })),
+      commitReviews,
       compatibility,
       tasks,
       root: this.root,
       projects,
       revision: contentDigest(
         JSON.stringify({
-          // The index invalidates discovery; only its derived visible outcomes identify the publication.
-          stamps: stamps.filter(([path]) => path !== gitIndex),
           compatibility,
           head,
+          commitReviews,
           projects,
+          collections: collectionViews,
           review: review.changes.map((change) => [change.digest, change.approved]),
           records,
           documents: [...documents].map(([id, document]) => [
@@ -836,8 +1101,11 @@ export class WorkspaceCollector {
             document.error,
             document.baseline,
             document.modeChange,
+            document.taskFiles,
+            document.files,
+            document.citation,
             document.reviewed.state === "available"
-              ? ["available", contentDigest(document.reviewed.difference?.patch ?? "")]
+              ? ["available", contentDigest(document.reviewed.difference?.before ?? "")]
               : ["unavailable", document.reviewed.problem],
           ]),
           comparisons: [...comparisons].map(([id, comparison]) => [
@@ -853,36 +1121,52 @@ export class WorkspaceCollector {
                 ])
               : comparison.message,
           ]),
-          tasks: [tasks.queue, [...tasks.errors], tasks.problem, plans],
+          support: [...supportDigests],
+          tasks: [
+            tasks.queue,
+            [...tasks.errors],
+            tasks.problem,
+            tasks.decisionsRequired,
+            tasks.records.map((task) => ({
+              ...task,
+              contents: task.digest,
+              approval: task.approval && { ...task.approval, contents: contentDigest(task.approval.contents) },
+            })),
+            plans.map((plan) => ({
+              ...plan,
+              contents: plan.digest,
+              approval: plan.approval && { ...plan.approval, contents: contentDigest(plan.approval.contents) },
+            })),
+          ],
+          reviewPreparation: [reviewPreparation.width, reviewPreparation.pendingOutputs],
           removed: [...removedReviews].map(([id, comparison]) => [id, comparison]),
         }),
       ),
       collectedAt: new Date().toISOString(),
       records,
-      collections: collections.map(({ pin, local, directory }) => ({
-        pin,
-        local,
-        directory,
-        ...(local ? { localScope: localCollectionScope(this.root, directory) } : {}),
-      })),
+      collections: collectionViews,
       review,
       documents,
       reviewDocuments,
       comparisons,
-      upstreamDiffs,
       removedReviews,
       directories: [...directories],
       inputs: new Map(stamps),
-      reviewPreparation: {
-        width: readConfig(this.root).markdown?.wrap_width ?? 120,
-        pendingOutputs: [...pendingRecordOutputs(this.root)],
-        files: new Map(),
-      },
+      reviewPreparation,
     };
     snapshot.retainedSize = retainedBytes(snapshot, 64 * 1024 * 1024);
     if (snapshot.retainedSize > 64 * 1024 * 1024)
       throw new Error("workspace browser snapshot exceeds 64 MiB; use the CLI for this workspace");
-    this.previous = { snapshot, stamps: new Map(stamps), acquiredAt: Date.now() };
+    this.history = { key: historyKey, at: savedHistory?.at ?? Date.now(), baselines, historical, onHead };
+    this.previous = {
+      snapshot,
+      stamps: snapshot.inputs,
+      supportInputs,
+      supportDigests,
+      hashes: reuse?.hashes ?? hashes,
+      receiptPath,
+      acquiredAt: Date.now(),
+    };
     return snapshot;
   }
 }

@@ -53,10 +53,15 @@ function store(path: string) {
   );
 }
 
-export function readTaskDecisions(root: string): TaskDecision[] {
-  return store(taskDecisionPath(root))
-    .read()
-    .tasks.flatMap((task) => task.decisions);
+export function readTaskDecisionStates(root: string): readonly TaskDecisionState[] {
+  return store(taskDecisionPath(root)).read().tasks;
+}
+export function readTaskDecisions(root: string, states = readTaskDecisionStates(root)): TaskDecision[] {
+  return states.flatMap((task) => task.decisions).filter((decision) => !decision.comparisonOnly);
+}
+
+export function readTaskDecisionHistory(root: string): TaskDecision[] {
+  return readTaskDecisionStates(root).flatMap((task) => task.decisions);
 }
 
 /** A revision remains even after revocation, so recovery cannot restore a superseded approval. */
@@ -64,10 +69,9 @@ export function prepareTaskDecisionChange(
   root: string,
   reference: string,
   update: (decisions: TaskDecision[]) => TaskDecision[],
+  states = readTaskDecisionStates(root),
 ): TaskDecisionChange {
-  const current = store(taskDecisionPath(root))
-    .read()
-    .tasks.find((task) => task.reference === reference);
+  const current = states.find((task) => task.reference === reference);
   const before = current?.decisions ?? [];
   const selected = new Map<string, TaskDecision>();
   for (const decision of update(structuredClone(before))) {
