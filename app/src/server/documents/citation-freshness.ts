@@ -5,7 +5,7 @@ import { inputStamp } from "../../core/projects/workspace-inputs.js";
 
 /** A known citation depends on its own metadata and files, not an unrelated document refresh. */
 export function citationInputsCurrent(index: WorkspaceIndex | undefined, id: string): boolean {
-  const record = index?.byId.get(id),
+  const record = index?.references.exact(id),
     snapshot = index?.snapshot;
   const citation = snapshot?.documents.get(id)?.citation;
   if (!snapshot || record?.type !== "CIT" || !citation) return false;
