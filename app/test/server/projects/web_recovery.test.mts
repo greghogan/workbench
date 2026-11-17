@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { parseDOM } from "../../fixtures/dom.mjs";
+import { hubLayout } from "../../../src/server/views/hub-pages.tsx";
 import { startHubUpdates } from "../../../src/server/browser/hub-client.ts";
 import { startBrowser } from "../../../src/server/browser/client.ts";
 import { errorResponse, workerFailure, decodeWorkerFailure } from "../../../src/server/http/error-response.ts";
@@ -12,9 +13,10 @@ afterEach(() => {
   for (const close of cleanups.splice(0)) close();
   vi.useRealTimers();
 });
-function inventory(events = true, row = '<td data-cache-cell="size">123 B</td>') {
+function inventory(events = true, row = '<td data-cache-cell="size">123 B</td>', markup?: string) {
   const dom = parseDOM(
-    `<body ${events ? 'data-events-url="/updates"' : ""}><div id="inventory-status" hidden><span></span><a href="">Refresh</a></div><section data-cache-content data-inventory-url="/inventory"><table><tbody data-cache-rows="projects"><tr data-cache-row="p">${row}</tr></tbody></table></section></body>`,
+    markup ??
+      `<body ${events ? 'data-events-url="/updates"' : ""}><div id="inventory-status" hidden><span></span><a href="">Refresh</a></div><section data-cache-content data-inventory-url="/inventory"><table><tbody data-cache-rows="projects"><tr data-cache-row="p">${row}</tr></tbody></table></section></body>`,
     { url: "http://localhost/projects" },
   );
   const sources: EventTarget[] = [];
@@ -44,11 +46,31 @@ function inventory(events = true, row = '<td data-cache-cell="size">123 B</td>')
     },
   };
 }
+test("rendered Projects progress appears, advances and disappears without reloading the inventory", () => {
+  const web = inventory(true, undefined, hubLayout("Projects", "", { active: "projects" }));
+  const panel = web.document.querySelector<HTMLElement>("[data-image-builds]");
+  expect(panel?.hidden).toBe(true);
+  expect(web.document.body.dataset.eventsUrl).toBe("/events?scope=all");
+  web.event("image-builds", [
+    "demo / native · linux-arm64 (emulated on linux-x64) · ruby configure · 0s in phase, 2s elapsed",
+  ]);
+  expect(panel?.hidden).toBe(false);
+  expect(panel?.querySelector("li")?.textContent).toContain("ruby configure");
+  web.event("image-builds", [
+    "demo / native · linux-arm64 (emulated on linux-x64) · ruby compile · 34m 0s in phase, 34m 2s elapsed",
+  ]);
+  expect(panel?.querySelectorAll("li")).toHaveLength(1);
+  expect(panel?.textContent).toContain("ruby compile · 34m 0s");
+  web.event("image-builds", []);
+  expect(panel?.hidden).toBe(true);
+  expect(panel?.querySelectorAll("li")).toHaveLength(0);
+  expect(web.fetch).not.toHaveBeenCalled();
+});
 test("count events avoid inventory fetches and late row patches cannot undo a newer completed count", async () => {
   vi.useFakeTimers();
   const id = "a".repeat(24);
   const row = (revision: number, count: number) =>
-    `<td data-cache-cell="reviews"><a data-project-reviews="${id}" data-review-revision="${String(revision)}" data-review-count="${String(count)}" href="/projects/${id}/review">${String(count)}</a></td>`;
+    `<td data-cache-cell="reviews"><a data-project-reviews="${id}" data-review-revision="${String(revision)}" data-review-count="${String(count)}" href="/projects/${id}/reviews">${String(count)}</a></td>`;
   const web = inventory(true, row(1, 7));
   web.event("reviews", { id, revision: 3, count: 2 });
   expect(web.document.querySelector("td a")?.textContent).toBe("2");
@@ -66,7 +88,7 @@ test("count events avoid inventory fetches and late row patches cannot undo a ne
   web.event("reviews", { id, revision: 4, count: 0 });
   web.event("reviews", { id, revision: 3, count: 2 });
   expect(web.document.querySelector("td a")?.textContent).toBe("0");
-  expect(web.document.querySelector("td a")?.getAttribute("href")).toBe(`/projects/${id}/review`);
+  expect(web.document.querySelector("td a")?.getAttribute("href")).toBe(`/projects/${id}/reviews`);
   expect(web.fetch).toHaveBeenCalledOnce();
   let release!: (response: Response) => void;
   const patch = (revision: number, count: number) =>
@@ -148,7 +170,7 @@ test("server recovery destinations survive workers and are followed by failed fo
   const session = new BrowserSession(browser),
     stop = startFormActions(session);
   cleanups.push(() => {
-    stop();
+    stop.close();
     session.close();
     dom.window.close();
   });
