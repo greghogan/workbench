@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import type { PresentedReview, ReviewChange } from "./review-service.js";
 
@@ -36,6 +37,8 @@ export function reviewBuffer(change: ReviewChange, bytes: Buffer): Buffer | unde
     .digest("hex");
   return hash === oid ? bytes : undefined;
 }
+export const reviewText = (bytes: Buffer): boolean => !bytes.includes(0) && isUtf8(bytes);
+
 export function decodePresentedReview(value: unknown): PresentedReview {
   if (
     !value ||
