@@ -1,3 +1,4 @@
+import { reviewText } from "../../core/review/review-snapshot.js";
 import { hasReviewBaseline } from "./comparison-result.js";
 import { basename } from "node:path";
 import { splitFrontmatter } from "../../core/records/record-document.js";
@@ -23,12 +24,11 @@ export function reviewPageModel(context: ViewContext, parameters: RouteQuery<typ
   const change = context.index.reviewChange(path);
   if (!change) throw new WebError(404, "protected file version not found; refresh the queue");
   const layout = differenceLayout(parameters),
-    document = context.reviewDocument(change.digest);
+    document = context.reviewDocument(change);
   const before = document.before === null ? undefined : Buffer.from(document.before, "base64"),
     after = document.after === null ? undefined : Buffer.from(document.after, "base64"),
     previous = document.baselineContents === null ? before : Buffer.from(document.baselineContents);
-  const readableBytes = (bytes: Buffer | undefined) =>
-    bytes !== undefined && path.endsWith(".md") && !bytes.includes(0);
+  const readableBytes = (bytes: Buffer | undefined) => bytes !== undefined && path.endsWith(".md") && reviewText(bytes);
   const comparable =
     context.index.reviewOwnerPath(path) === path &&
     readableBytes(previous) &&
@@ -40,18 +40,16 @@ export function reviewPageModel(context: ViewContext, parameters: RouteQuery<typ
   const choices: { value: ReviewView; label: string }[] = [
     ...(comparable ? [{ value: "diff" as const, label: "Diff" }] : []),
     ...(!comparable && readableBytes(previous) ? [{ value: "previous" as const, label: "Previous" }] : []),
-    ...(!comparable && readableBytes(after) ? [{ value: "current" as const, label: "Current" }] : []),
-    ...(!comparable && !readableBytes(previous) && !readableBytes(after)
+    ...(!comparable && (after !== undefined || !readableBytes(previous))
       ? [{ value: "current" as const, label: "Current" }]
       : []),
   ];
   const requested =
-    parameters.view ??
-    (comparable ? "diff" : readableBytes(after) ? "current" : readableBytes(previous) ? "previous" : "current");
+    parameters.view ?? (comparable ? "diff" : after === undefined && readableBytes(previous) ? "previous" : "current");
   const view = choices.find((choice) => choice.value === requested)?.value;
   if (!view) throw new WebError(400, "unknown review view for this file");
   const contents = (view === "previous" ? previous : (after ?? previous)) ?? Buffer.alloc(0);
-  const binary = contents.includes(0),
+  const binary = !reviewText(contents),
     readable = path.endsWith(".md") && !binary,
     raw = contents.toString("utf8");
   const presentation: ReviewPresentation = comparable
@@ -82,7 +80,7 @@ export function reviewPageModel(context: ViewContext, parameters: RouteQuery<typ
     canApprove: view !== "previous" || after === undefined,
     beforeMode: change.before.split(":")[0] ?? "unknown",
     afterMode: change.after.split(":")[0] ?? "unknown",
-    record: context.index.byPath.get(path) ?? { directory: context.root, path },
+    record: context.index.recordAt(path) ?? { directory: context.root, path },
   };
 }
 
@@ -94,8 +92,9 @@ export function resolveReviewPage(context: ViewContext, parameters: RouteQuery<t
   const owner = context.index.reviewOwnerPath(path);
   const group = context.index.reviews.byOwner.get(owner);
   if (!group) throw new WebError(404, "protected record not found; refresh the queue");
-  if (!context.includesWorkflow(group.scope, group.collection))
-    throw new WebError(404, "protected record is outside the selected source");
+  if (path !== owner && !group.changes.some((change) => change.path === path))
+    throw new WebError(404, "protected file not found; refresh the queue");
+  if (!context.includesReview(group)) throw new WebError(404, "protected record is outside the selected source");
   if (group.pending === 0) return null;
   return { owner, group, layout: differenceLayout(parameters), heading: group.record?.title ?? basename(owner) };
 }
@@ -107,22 +106,17 @@ export function prepareReviewPage(
 ) {
   if (!target) return null;
   const { owner, group } = target;
-  const selected = context.index.reviewChange(owner);
-  const primaryParameters = { ...parameters, path: owner };
+  const path =
+    parameters.path && group.changes.some((change) => change.path === parameters.path) ? parameters.path : owner;
+  const selected = context.index.reviewChange(path);
+  const primaryParameters = { ...parameters, path };
   const primary =
     selected && context.index.reviews.needsReview(selected) ? reviewPageModel(context, primaryParameters) : undefined;
-  const representative = selected ?? group.changes[0];
-  if (!representative) throw new WebError(404, "protected record not found; refresh the queue");
-  const navigation = context.index.reviews.navigation(
-    representative.digest,
-    context.compatibilityNeedsHumanReview,
-    context.reviewQueue,
-  );
   const layout = differenceLayout(parameters);
-  const supporting = group.changes
-    .filter((change) => change.path !== owner && context.index.reviews.needsReview(change))
-    .map((change) => reviewPageModel(context, { path: change.path, layout }));
-  const unchanged = group.record ? context.document(group.record.id).contents : undefined;
+  const supporting = group.changes.filter(
+    (change) => change.path !== path && context.index.reviews.needsReview(change),
+  );
+  const unchanged = !primary && group.record ? context.document(group.record.id).contents : undefined;
   const heading = primary?.heading ?? (unchanged !== undefined ? reviewHeading(unchanged, owner) : basename(owner));
   return {
     primary,
@@ -130,8 +124,8 @@ export function prepareReviewPage(
     unchanged,
     heading,
     owner,
-    navigation,
     layout,
-    presentations: [...(primary ? [primary] : []), ...supporting].filter((model) => model.canApprove),
+    path,
+    presentations: primary?.canApprove ? [primary] : [],
   };
 }

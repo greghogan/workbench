@@ -15,6 +15,7 @@ interface MetadataFields {
   status?: never;
   parent?: never;
   depends_on?: never;
+  review_records?: never;
   environment?: never;
   added_at?: never;
   extensions?: Record<string, unknown>;
@@ -22,7 +23,13 @@ interface MetadataFields {
 type Fields<T> = Omit<MetadataFields, keyof T> & T;
 export interface MetadataByKind {
   ADR: Fields<{ summary: string; agent_instruction?: string }>;
-  TSK: Fields<{ status: TaskStatus; parent?: string | null; depends_on?: string[]; added_at?: string }>;
+  TSK: Fields<{
+    status: TaskStatus;
+    parent?: string | null;
+    depends_on?: string[];
+    review_records?: string[];
+    added_at?: string;
+  }>;
   EXP: Fields<{ status: ExperimentStatus; environment: string | null }>;
   ENV: MetadataFields;
 }
@@ -34,6 +41,7 @@ export interface MetadataDraft {
   status?: string;
   parent?: string | null;
   depends_on?: string[];
+  review_records?: string[];
   environment?: string | null;
   added_at?: string;
   extensions?: Record<string, unknown>;
@@ -74,6 +82,15 @@ const fields: Record<ProseKind, Record<string, Field>> = {
       description: "null or a scoped TSK reference",
     },
     depends_on: { valid: references("TSK"), description: "an array of scoped TSK references" },
+    review_records: {
+      valid: (value) =>
+        Array.isArray(value) &&
+        value.every(
+          (entry: unknown) =>
+            typeof entry === "string" && /^[a-z][a-z0-9_-]*:(?:CHARTER|(?:ADR|ENV|EXP)-[0-9A-Z]+)$/.test(entry),
+        ),
+      description: "an array of scoped charter, ADR, ENV, or EXP references",
+    },
   },
   EXP: {
     status: {
