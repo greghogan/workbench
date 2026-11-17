@@ -53,6 +53,7 @@ function restorationPublished(
       root,
       pairs.flatMap(([after, before]) => [after, before]),
       1024 * 1024,
+      { retainedBytes: 32 * 1024 * 1024 },
     );
     for (const [after, before, commit] of pairs) {
       if (stateRevision(states.get(after)) !== undefined || stateRevision(states.get(before)) !== archive) continue;

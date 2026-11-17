@@ -15,6 +15,16 @@ export function updatePlanQueueReferences(root: string, mapping: ReadonlyMap<str
     withTaskLock(checkout, () => {
       const queue = readTaskQueue(checkout);
       let changed = false;
+      if (queue.approvalRequests?.some((ref) => mapping.has(ref))) {
+        // Numbering transfers an approved plan. Only a rename keeps its first request alive.
+        queue.approvalRequests = queue.approvalRequests.flatMap((ref) => {
+          const next = mapping.get(ref);
+          if (!next) return [ref];
+          return next.includes(":plan/") ? [next] : [];
+        });
+        if (!queue.approvalRequests.length) delete queue.approvalRequests;
+        changed = true;
+      }
       for (const entry of queue.entries) {
         const target = mapping.get(entry.reference);
         if (!target) continue;

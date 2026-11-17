@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { taskPlanApprovalDigest, taskPlanDigest } from "../../../src/core/tasks/task-plan.ts";
+import {
+  taskDeliveryShape,
+  appendTaskAccount,
+  taskPlanApprovalDigest,
+  taskPlanDigest,
+} from "../../../src/core/tasks/task-plan.ts";
 import { formatDocument } from "../../../src/core/records/formatting.ts";
 
 const record = (body: string) => `---\nstatus: Approved\n---\n\n# TSK-0: Service installation\n\n${body}\n`;
@@ -53,4 +58,28 @@ test("execution accounts cannot conceal later plan sections, and supporting file
   expect(taskPlanApprovalDigest(original, files)).not.toBe(
     taskPlanApprovalDigest(original, [{ ...file, executable: true }]),
   );
+});
+
+test("generated implementation accounts follow verification and preserve approved plan identity", () => {
+  const original = record(
+    "## Review summary\n\nPreserve all data.\n\n## Implementing-agent detail\n\nUse atomic updates.\n\n## Verification\n\nExercise recovery.",
+  );
+  const delivered = appendTaskAccount(original, "Verified recovery with existing data.");
+  expect(delivered).toBe(original + "\n## Implementation account\n\nVerified recovery with existing data.\n");
+  expect(taskPlanApprovalDigest(delivered)).toBe(taskPlanApprovalDigest(original));
+  expect(taskPlanDigest(delivered)).toBe(taskPlanDigest(original));
+  expect(taskPlanApprovalDigest(delivered.replace("## Implementation account", "### Implementation account"))).toBe(
+    taskPlanApprovalDigest(original),
+  );
+});
+
+test("delivery history counts only real checklist entries and preserves requirements following the account", () => {
+  const plan = record(
+    "## Delivery checklist\n\n- [ ] first\n- [x] second\n\n```md\n- [x] sample\n```\n\n## Implementation account\n\nNotes.\n\n## Verification\n\nKeep this.",
+  );
+  const shape = taskDeliveryShape(plan);
+  expect(shape.checked).toBe(" x");
+  expect(shape.text).toContain("- [x] sample");
+  expect(shape.text).toContain("Keep this.");
+  expect(taskDeliveryShape(plan.replace("Notes.", "More.\n\nDetails.")).text).toBe(shape.text);
 });
