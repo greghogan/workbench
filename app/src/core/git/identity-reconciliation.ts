@@ -3,7 +3,8 @@ import { normalizedNumber } from "../records/record-identity.js";
 import { preserveTranslatedReviews } from "../review/review-service.js";
 import { readGitObjects, readGitTree, gitBytes } from "./git-snapshot.js";
 import { logicalRecordEntries } from "../records/archive-store.js";
-import { treeTasks, remapAgentTasks } from "../review/agent-review.js";
+import { remapAgentTasks } from "../review/agent-review.js";
+import { treeTasks } from "../tasks/task-snapshot.js";
 import { StateConflict } from "../runtime/input-errors.js";
 import { taskPlanDigest } from "../tasks/task-plan.js";
 import { taskDigest } from "../tasks/task-model.js";
@@ -145,6 +146,11 @@ export function reconcileTaskIdentities(
     const destinations = queue.entries.map((entry) => mapping.get(entry.reference) ?? entry.reference);
     if (new Set(destinations).size !== destinations.length)
       throw new StateConflict("Resolve duplicate queue entries before completing integration");
+    if (queue.approvalRequests?.some((reference) => mapping.has(reference))) {
+      const requests = queue.approvalRequests.map((reference) => mapping.get(reference) ?? reference);
+      queue.approvalRequests = [...new Set(requests)];
+      changed = true;
+    }
     for (const entry of queue.entries) {
       const target = mapping.get(entry.reference);
       if (!target) continue;

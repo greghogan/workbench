@@ -6,11 +6,25 @@ import { withCacheLocksSync } from "../../storage/cache-lock.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { planningCheckouts } from "./planning-retention.js";
 import { readWorkGraph } from "./work-plans.js";
-import { changeTaskQueue, readTaskQueue, taskQueuePath } from "../task-queue.js";
+import {
+  changeTaskQueue,
+  readTaskQueue,
+  withTaskLock,
+  clearApprovalRequest,
+  writeTaskQueue,
+  taskQueuePath,
+} from "../task-queue.js";
 import { preparePlanDraftUpdates, savePlanDraft } from "./planning-operations.js";
 import { readPlan } from "./planning-store.js";
 import { discardPlanClaim, planClaim } from "./plan-operation-store.js";
 import type { PlanIdentity } from "./plan-model.js";
+
+function forgetRequest(root: string, reference: string) {
+  const queue = readTaskQueue(root);
+  if (!queue.approvalRequests?.includes(reference)) return;
+  clearApprovalRequest(queue, reference);
+  writeTaskQueue(root, queue);
+}
 
 export function canceledContents(contents: string, reason: string): string {
   if (reason.length > 16384) throw new InvalidInput("Cancellation reason exceeds 16,384 characters");
@@ -37,9 +51,13 @@ export function cancelPlan(root: string, identity: PlanIdentity, expected: strin
     () => {
       if (readPlan(root, identity).digest !== result.digest)
         throw new StateConflict("The plan changed after cancellation; preserving its current queue selections");
-      for (const checkout of checkouts)
+      for (const checkout of checkouts) {
+        withTaskLock(checkout, () => {
+          forgetRequest(checkout, identity.reference);
+        });
         if (readTaskQueue(checkout).entries.some((entry) => entry.reference === identity.reference))
           changeTaskQueue(checkout, { action: "remove", reference: identity.reference });
+      }
     },
     "planning",
   );
@@ -97,6 +115,7 @@ export function deletePlan(root: string, identity: PlanIdentity, expected: strin
             ["update-ref", "--create-reflog", "--stdin"],
             `start\ncreate ${recovery} ${view.tree}\n${commands.join("\n")}\nprepare\ncommit\n`,
           );
+          for (const checkout of planningCheckouts(root)) forgetRequest(checkout, identity.reference);
           return recovery;
         },
       ),

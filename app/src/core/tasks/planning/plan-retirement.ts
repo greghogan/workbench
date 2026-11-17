@@ -3,6 +3,8 @@ import { gitRevision } from "../../git/refs.js";
 import { gitBytes, readGitTree, readGitObjects } from "../../git/git-snapshot.js";
 import { withRepositoryOperation } from "../../git/repository-state.js";
 import { StateConflict } from "../../runtime/input-errors.js";
+import { readTaskDecisionHistory } from "../task-decisions.js";
+import { readTaskPlanApproval } from "../task-approvals.js";
 import { taskPlanDigest } from "../task-plan.js";
 import { parsePlanReference, planRemovalRef, planDraftRef } from "./plan-model.js";
 import { readPlans, savedPlanTrees } from "./planning-store.js";
@@ -56,10 +58,23 @@ function committedTransfer(root: string, data: TransferData, tip: string): boole
     const files = readGitTree(root, commit),
       entry = files.get(plan.path),
       contents = entry ? readGitObjects(root, [entry.oid]).get(entry.oid) : undefined;
-    if (!contents || taskPlanDigest(contents.toString()) !== plan.planDigest)
-      throw new StateConflict(
-        `${plan.task}: the first implementation commit differs from the transferred plan; reconcile its approval before retiring the saved plan`,
-      );
+    const delivery = contents && taskPlanDigest(contents.toString());
+    if (delivery !== plan.planDigest) {
+      // A numbered task can be revised and approved again before its first
+      // delivery. Compare the actual first commit, never a later working copy.
+      const revised =
+        delivery &&
+        readTaskDecisionHistory(root).some((decision) => {
+          if (decision.reference !== plan.task || decision.status !== "Approved" || decision.comparisonOnly)
+            return false;
+          const approval = readTaskPlanApproval(root, decision);
+          return approval && taskPlanDigest(approval.contents) === delivery;
+        });
+      if (!revised)
+        throw new StateConflict(
+          `${plan.task}: the first implementation commit differs from the transferred plan; no matching approval was found. Inspect ${commit} and the original plan before reconciling the handoff.`,
+        );
+    }
     for (const file of data.files.filter((file) => file.path.startsWith(plan.path.slice(0, -3) + "/"))) {
       const current = files.get(file.path);
       if (current?.oid !== file.oid)
@@ -76,12 +91,13 @@ function prepareRetirement(root: string, stored: StoredPlanOperation, data: Tran
   withRepositoryOperation(
     root,
     () => {
-      const pending = readPlanOperations(root).find((entry) => !entry.operation.completed);
+      const operations = readPlanOperations(root);
+      const pending = operations.find((entry) => !entry.operation.completed);
       if (pending)
         throw new StateConflict(
           `Recover the planning ${pending.operation.kind} in ${checkoutOwnerLocation(pending.operation)}`,
         );
-      const live = readPlanOperations(root).find((entry) => entry.ref === stored.ref);
+      const live = operations.find((entry) => entry.ref === stored.ref);
       if (live?.tree !== stored.tree) throw new StateConflict("The plan handoff changed during retirement");
       const mapping = new Map(data.plans.map((plan) => [plan.reference, plan.task])),
         remaining = readPlans(root),
@@ -93,12 +109,13 @@ function prepareRetirement(root: string, stored: StoredPlanOperation, data: Tran
           if (source.tree !== view.tree)
             throw new StateConflict(`${view.reference}: preserve its concurrent edits before retiring it`);
           changes.push({ identity: view, expected: view.digest });
-        } else if (!planClaim(root, view.reference)) {
+        } else if (!planClaim(root, view.reference, operations)) {
           const entries = rewrittenPlanEntries(root, view.entries, mapping);
           if (entries) changes.push({ identity: view, expected: view.digest, entries });
         }
       }
-      transaction(root, preparePlanDraftUpdates(root, changes, stored.ref));
+      const commands = preparePlanDraftUpdates(root, changes, stored.ref, operations);
+      transaction(root, commands);
     },
     "plan-operation",
   );

@@ -19,6 +19,7 @@ import { startPlan, resumePlanTransfer } from "../../../../src/core/tasks/planni
 import { changeTaskQueue, readTaskQueue } from "../../../../src/core/tasks/task-queue.ts";
 import { readTaskGraph } from "../../../../src/core/tasks/task-model.ts";
 import { readWorkGraph } from "../../../../src/core/tasks/planning/work-plans.ts";
+import { changeTaskStatus } from "../../../../src/core/tasks/task-service.ts";
 import { readTaskDecisions } from "../../../../src/core/tasks/task-decisions.ts";
 
 const roots: string[] = [];
@@ -192,6 +193,20 @@ test("retirement waits for the first implementation commit, recovers after inter
   expect(git(root, "rev-parse", "HEAD")).toBe(head);
   expect(git(root, "write-tree")).toBe(index);
 });
+test("an approved revision of the numbered plan retires the original draft on first delivery", async () => {
+  const root = fixture();
+  approved(root);
+  await startPlan(root, service.reference);
+  const file = join(root, "workbench/tasks/TSK-00.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace("Install a service", "Implement a different service"));
+  changeTaskStatus(root, "demo:TSK-0", "Approved", undefined, true);
+  stageImplementation(root, "TSK-00");
+  git(root, "commit", "-qm", "Implement the revised plan");
+  expect(finishPlanTransfers(root)).toHaveLength(1);
+  expect(readPlanOperations(root)).toHaveLength(0);
+  expect(readPlans(root)).toHaveLength(0);
+});
+
 test("a changed first source plan stays recoverable while another plan retires", async () => {
   const root = fixture();
   approved(root);

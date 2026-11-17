@@ -13,6 +13,7 @@ import { settleCleanup } from "../app/src/core/diagnostics/diagnostics.mts";
 import { required } from "../app/src/core/runtime/values.mjs";
 import { standaloneTools } from "../app/src/core/toolchains/toolchains.ts";
 import { isolateFixtureGit } from "../app/test/fixtures/git-environment.mjs";
+import { captureBrowserService } from "../app/test/integration/browser/service-output.mts";
 
 async function main() {
   const { values } = parseArgs({
@@ -38,6 +39,7 @@ async function main() {
   const cancellation = processCancellation(),
     service = new AbortController();
   const env = { ...process.env };
+  env.WORKBENCH_SYSTEM_RUNTIME_DIRECTORY = join(temporary, "system-runtime");
   isolateFixtureGit(env);
   for (const name of ["TMP", "TEMP", "TMPDIR"]) env[name] = temporary;
   for (const key of [
@@ -50,54 +52,44 @@ async function main() {
     Reflect.deleteProperty(env, key);
   for (const kind of ["CONFIG", "DATA", "CACHE", "STATE"])
     env[`WORKBENCH_${kind}_HOME`] = join(temporary, kind.toLowerCase());
-  const log: string[] = [];
-  let logBytes = 0;
-  let ready: (url: string) => void = () => undefined;
-  const startup = new Promise<string>((resolve) => {
-    ready = resolve;
-  });
+  const captured = captureBrowserService(service);
   const closed = runOwnedChild(
     process.execPath,
-    [join(distribution, "bin/workbench.mjs"), "serve", "--demo", "--port", "0"],
+    [join(distribution, "scripts/check-web-browser.mjs"), "--fixture-service", "--demo"],
     {
       cwd: distribution,
       owner: scratch.owner,
       stopDescendantsOnExit: true,
       env,
       signal: AbortSignal.any([cancellation.signal, service.signal, AbortSignal.timeout(6 * 60 * 1000)]),
-      output: (stdout, stderr) => {
-        for (const stream of [stdout, stderr])
-          stream.on("data", (chunk: Buffer) => {
-            const text = chunk.toString();
-            logBytes += chunk.length;
-            if (logBytes > 1024 * 1024) {
-              service.abort();
-              return;
-            }
-            log.push(text);
-            const match = /Workbench web UI: (http:\/\/127\.0\.0\.1:\d+(?:\/[^\s]*)?)(?=\r?\n)/.exec(log.join(""));
-            if (match?.[1]) ready(match[1].replace(/\/$/, ""));
-          });
-      },
+      output: captured.capture,
     },
   );
   let browser: Browser | undefined, page: Page | undefined, reader: IScreenReader | undefined, failure: unknown;
   const evidence: { state: string; phrases: string[] }[] = [];
+  const browserEvents = { disconnected: false, crashed: false };
+  let failureKind: "assertion" | "browser-disconnected" | "page-crashed" | "workflow" | undefined;
   let passed = false;
   try {
-    const url = await Promise.race([
-      startup,
+    const { url, httpCredentials } = await Promise.race([
+      captured.startup,
       closed.then((outcome) => {
-        throw new Error(`Demonstration service exited: ${JSON.stringify(outcome)}\n${log.join("")}`);
+        throw new Error(`Demonstration service exited: ${JSON.stringify(outcome)}\n${captured.diagnostics()}`);
       }),
     ]);
     browser = await chromium.launch({ executablePath: resolve(values.browser), headless: !!values["browser-only"] });
+    browser.on("disconnected", () => {
+      browserEvents.disconnected = true;
+    });
     assert.equal(
       browser.version(),
       standaloneTools(distribution).get("chromium-headless-shell"),
       "Browser version must match the declared pin",
     );
-    page = await browser.newPage();
+    page = await browser.newPage({ httpCredentials });
+    page.on("crash", () => {
+      browserEvents.crashed = true;
+    });
     page.setDefaultTimeout(30000);
     let reportFocus: unknown;
     let voiceOverFocusCommand: unknown;
@@ -172,19 +164,27 @@ async function main() {
       });
     };
     const heading = async (state: string, expected: RegExp) => {
+      const title = required(page, "Browser page").getByRole("heading", { level: 1 });
+      await title.waitFor();
       if (!reader) {
-        assert.match(await required(page, "Browser page").getByRole("heading", { level: 1 }).innerText(), expected);
+        assert.match(await title.innerText(), expected);
         await capture(state, expected);
         return;
       }
       const activeReader = reader;
       await required(firstItem, "Screen reader navigation")();
-      if (macOS) await capture(`${state}-navigation-start`, /Skip to content/i);
-      await capture(state, expected, () => activeReader.nextHeading());
+      if (macOS) {
+        await capture(`${state}-navigation-start`, /Skip to content/i);
+        await title.evaluate((element) => {
+          element.setAttribute("tabindex", "-1");
+        });
+        await focus(title);
+        await capture(state, expected);
+      } else await capture(state, expected, () => activeReader.nextHeading());
     };
     await page.goto(url);
     await page.bringToFront();
-    await heading("overview-heading", /Overview/i);
+    await heading("charters-heading", /Charters/i);
     await focus(page.getByLabel("Search project records"));
     await capture("search-field", /Search project records/i);
     await page.getByLabel("Search project records").fill("Notes stay in ordinary files");
@@ -198,32 +198,52 @@ async function main() {
     await editor.press(macOS ? "Meta+ArrowDown" : "Control+End");
     await editor.press("Enter");
     await editor.pressSequentially("Screen reader fixture edit.");
+    const focused = page.locator(":focus");
     await tab();
-    const save = page.getByRole("button", { name: "Save draft", exact: true });
+    const authorship = page.getByRole("checkbox", { name: "I wrote this charter text myself." });
+    await authorship.and(focused).waitFor();
+    await capture("charter-authorship", /I wrote this charter text myself/i);
+    await page.keyboard.press("Space");
+    assert(await authorship.isChecked());
+    await tab();
+    await page.getByRole("link", { name: "Cancel", exact: true }).and(focused).waitFor();
+    await tab();
+    const save = page.getByRole("button", { name: "Save charter", exact: true });
     // Native key dispatch can finish before the browser applies the focus transition.
-    await page.waitForFunction(() => document.activeElement?.textContent === "Save draft");
+    await save.and(focused).waitFor();
     await focus(save);
-    await capture("save-draft-button", /Save draft/i);
+    await capture("save-charter-button", /Save charter/i);
     await page.keyboard.press("Enter");
-    await page.getByText(/Saved to the working file/).waitFor();
+    await page.getByText(/Charter saved/).waitFor();
     assert(await page.getByText("Screen reader fixture edit.", { exact: true }).count());
     const reviewTitle = "ADR-0: Notes stay in ordinary files";
-    await page.goto(url + "/review");
-    await page.getByRole("heading", { name: "Review queue", exact: true }).waitFor();
-    await heading("review-queue-heading", /Review queue/i);
+    await page.goto(url + "/reviews");
+    await page.getByRole("heading", { name: "Reviews", exact: true }).waitFor();
+    await heading("reviews-heading", /Reviews/i);
     await page.getByRole("link", { name: reviewTitle, exact: true }).click();
     await heading("review-heading", /ADR-0/i);
     const confirm = page.getByRole("button", { name: "Confirm changes", exact: true });
     await focus(confirm);
     await capture("confirm-review-button", /Confirm changes/i);
-    const presentedURL = page.url();
-    await Promise.all([page.waitForURL((current) => current.href !== presentedURL), page.keyboard.press("Enter")]);
-    assert.match(new URL(page.url()).pathname, /\/review$/);
-    await page.goto(url + "/review");
+    await Promise.all([
+      page.waitForURL((current) => current.pathname === new URL(url).pathname + "/records/demo:EXP-0/review"),
+      page.keyboard.press("Enter"),
+    ]);
+    await heading("next-review-heading", /EXP-0/i);
+    await page.locator('button[data-evidence$="/observation.txt"]').waitFor();
+    await page.goto(url + "/reviews");
     assert.equal(await page.getByRole("link", { name: reviewTitle, exact: true }).count(), 0);
     passed = true;
   } catch (error) {
     failure = error;
+    failureKind =
+      error instanceof assert.AssertionError
+        ? "assertion"
+        : browserEvents.crashed
+          ? "page-crashed"
+          : browserEvents.disconnected || browser?.isConnected() === false
+            ? "browser-disconnected"
+            : "workflow";
     if (page) await page.screenshot({ path: join(output, "failure.png"), fullPage: true }).catch(() => undefined);
   } finally {
     await settleCleanup(
@@ -257,7 +277,7 @@ async function main() {
       ],
       failure,
       (errors) => {
-        writeFileSync(join(output, "service.log"), log.join(""));
+        writeFileSync(join(output, "service.log"), captured.diagnostics());
         writeFileSync(
           join(output, "result.json"),
           JSON.stringify(
@@ -279,6 +299,7 @@ async function main() {
                 .digest("hex"),
               conformance: "not-assessed",
               evidence,
+              failureKind,
               error: errors.length
                 ? errors.map((error) => (error instanceof Error ? error.message : String(error))).join("; ")
                 : undefined,

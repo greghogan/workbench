@@ -1,4 +1,3 @@
-import { contentsDiff } from "../review/diff.js";
 import { prepareCollectionReview } from "../../core/collections/collection-service.js";
 import type { CollectionPin } from "../../core/collections/collection-schema.js";
 import type { GitCollectionOptions } from "../../core/collections/collection-git.js";
@@ -30,14 +29,7 @@ export async function previewCollection(root: string, request: CollectionRequest
     },
   );
   if (!plan) throw new Error("collection preview was not produced");
-  return {
-    ...plan,
-    differences: Object.fromEntries(
-      plan.files
-        .filter((file) => /\/ADR-[0-9A-Z]+\.md$/.test(file.path) && file.before !== null && file.after !== null)
-        .map((file) => [file.path, contentsDiff(file.before ?? "", file.after ?? "", file.path)]),
-    ),
-  };
+  return plan;
 }
 export async function applyCollection(
   root: string,

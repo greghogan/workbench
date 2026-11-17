@@ -1,5 +1,11 @@
 import { parse } from "smol-toml";
-import { readGitTree, readGitObjects, type GitEntry } from "../../core/git/git-snapshot.js";
+import {
+  readGitPaths,
+  readGitTree,
+  readGitObjects,
+  visitGitBlobs,
+  type GitEntry,
+} from "../../core/git/git-snapshot.js";
 import { WeightedCache } from "../../core/storage/weighted-cache.js";
 import { resolve } from "node:path";
 import { logicalRecordEntries } from "../../core/records/archive-store.js";
@@ -36,7 +42,20 @@ export function historicalRecords(
   // Reuse records from a retained full inventory without keeping it alive after eviction.
   const recent = latestInventories.get(directory);
   const previous = recent === undefined ? undefined : inventories.get(recent);
-  const entries = suppliedEntries?.() ?? logicalRecordEntries(root, readGitTree(root, revision)),
+  const entries =
+      suppliedEntries?.() ??
+      logicalRecordEntries(
+        root,
+        selectedPaths
+          ? readGitPaths(root, revision, [
+              projectPaths.projects,
+              projectPaths.config,
+              projectPaths.state,
+              ...selectedPaths,
+            ])
+          : readGitTree(root, revision),
+        selectedPaths,
+      ),
     registry = entries.get(projectPaths.projects),
     config = entries.get(projectPaths.config),
     objects = readGitObjects(
@@ -51,7 +70,7 @@ export function historicalRecords(
       (settings.collections as { sources?: { id: string }[] } | undefined)?.sources?.map((source) => source.id) ?? [],
     scopes = projects.map((project) => project.path),
     records: BrowserRecord[] = [],
-    pending: { record: BrowserRecord; oid: string }[] = [];
+    pending = new Map<string, BrowserRecord[]>();
   const ordered = [...projects].sort((a, b) => b.path.length - a.path.length);
   for (const path of selectedPaths ?? entries.keys()) {
     const entry = entries.get(path);
@@ -93,19 +112,12 @@ export function historicalRecords(
       collection: !!collection,
     };
     records.push(record);
-    pending.push({ record, oid: entry.oid });
+    const matching = pending.get(entry.oid);
+    if (matching) matching.push(record);
+    else pending.set(entry.oid, [record]);
   }
-  for (let offset = 0; offset < pending.length; offset += 16) {
-    const selected = pending.slice(offset, offset + 16),
-      bodies = readGitObjects(
-        root,
-        selected.map(({ oid }) => oid),
-        2 * 1024 * 1024,
-        { retainedBytes: 32 * 1024 * 1024 },
-      );
-    for (const { record, oid } of selected) {
-      const bytes = bodies.get(oid);
-      if (!bytes) continue;
+  visitGitBlobs(root, [...pending.keys()], 2 * 1024 * 1024, (oid, bytes) => {
+    for (const record of pending.get(oid) ?? []) {
       try {
         describeRecord(record, bytes.toString());
         recordObjects.set(record, oid);
@@ -113,7 +125,7 @@ export function historicalRecords(
         record.previewError = error instanceof Error ? error.message : String(error);
       }
     }
-  }
+  });
   const result = { references: new RecordLookup(records), paths: new Set(selectedPaths ?? entries.keys()) };
   if (immutable) {
     inventories.set(

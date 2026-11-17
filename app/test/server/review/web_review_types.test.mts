@@ -8,7 +8,6 @@ import { approveReviewFiles, reviewStatus, ReviewSource } from "../../../src/cor
 
 const fixture = webServers();
 const records = [
-  { path: "workbench/CHARTER.md", title: "Charter", header: "", section: "Intent" },
   {
     path: "workbench/decisions/ADR-00.md",
     title: "ADR-0: Decision",

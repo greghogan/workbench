@@ -22,7 +22,12 @@ interface MetadataFields {
 type Fields<T> = Omit<MetadataFields, keyof T> & T;
 export interface MetadataByKind {
   ADR: Fields<{ summary: string; agent_instruction?: string }>;
-  TSK: Fields<{ status: TaskStatus; parent?: string | null; depends_on?: string[]; added_at?: string }>;
+  TSK: Fields<{
+    status: TaskStatus;
+    parent?: string | null;
+    depends_on?: string[];
+    added_at?: string;
+  }>;
   EXP: Fields<{ status: ExperimentStatus; environment: string | null }>;
   ENV: MetadataFields;
 }

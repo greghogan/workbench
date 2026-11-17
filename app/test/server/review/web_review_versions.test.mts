@@ -138,7 +138,7 @@ test("binary supporting-file downloads and acknowledgment remain bound to their 
   mkdirSync(join(root, "workbench/decisions/ADR-00"));
   writeFileSync(join(root, support), original);
   const web = await fixture.start(root),
-    page = await readWebPage(web, "/records/demo:ADR-0/review"),
+    page = await readWebPage(web, "/review?path=" + encodeURIComponent(support)),
     digest = hiddenValue(page.html, "digest");
   writeFileSync(join(root, support), Buffer.from([0, 3, 4]));
   const download = await fetch(

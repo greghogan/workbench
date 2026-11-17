@@ -1,9 +1,10 @@
+import { readTaskQueue } from "../../../src/core/tasks/task-queue.ts";
 import { git, distribution } from "../../fixtures/adoption.mjs";
 import { Command } from "commander";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 import { registerTaskCommands } from "../../../src/cli/tasks.ts";
 import { approvePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
 import { readPlan } from "../../../src/core/tasks/planning/planning-store.ts";
@@ -11,7 +12,7 @@ import { planIdentity } from "../../../src/core/tasks/planning/plan-model.ts";
 
 let root: string;
 beforeEach(() => {
-  root = webFixture();
+  root = recordProject();
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
   mkdirSync(join(root, "workbench/tasks"));
   for (const number of [0, 1])
@@ -38,22 +39,47 @@ async function command(...args: string[]): Promise<string> {
   }
 }
 
+test("requesting a numbered plan is local and grants no implementation authority", async () => {
+  const path = join(root, "workbench/tasks/TSK-00.md");
+  const contents = readFileSync(path, "utf8");
+  const request = () => command("task", "request-approval", "TSK-0");
+  await request();
+  const queue = readTaskQueue(root);
+  expect(queue).toMatchObject({ approvalRequests: ["demo:TSK-0"], entries: [] });
+  await request();
+  expect(readTaskQueue(root).revision).toBe(queue.revision);
+  expect(readFileSync(path, "utf8")).toBe(contents);
+  await expect(command("queue", "start", "TSK-0")).rejects.toThrow(/approve|queue/i);
+  await command("task", "defer", "TSK-0");
+  expect(readTaskQueue(root).approvalRequests).toBeUndefined();
+  await request();
+  await command("task", "approve", "TSK-0");
+  expect(readTaskQueue(root).approvalRequests).toBeUndefined();
+  await expect(request()).rejects.toThrow(/first approval/);
+});
+
 test("CLI separates shared human decisions from local progress and reports every ready task in queue order", async () => {
   await command("task", "approve", "TSK-0");
   await command("task", "approve", "TSK-1");
   const record = readFileSync(join(root, "workbench/tasks/TSK-00.md"), "utf8");
   await command("queue", "add", "TSK-1", "TSK-0");
   const initial = JSON.parse(await command("queue", "--ready", "--json")) as {
+    path: string;
     ready: string[];
     entries: { reference: string }[];
   };
   expect(initial.ready).toEqual(["demo:TSK-0", "demo:TSK-1"]);
   expect(initial.entries.map((entry) => entry.reference)).toEqual(initial.ready);
+  expect(initial.path).toContain(join(root, ".git/local-state/task-queues"));
   await command("queue", "move", "TSK-1", "--before", "TSK-0");
   const reordered = JSON.parse(await command("queue", "--ready", "--json")) as { ready: string[] };
   expect(reordered.ready).toEqual(["demo:TSK-1", "demo:TSK-0"]);
-  expect(await command("queue")).toContain("Ready");
-  await command("queue", "start", "TSK-0");
+  const displayed = await command("queue");
+  expect(displayed).toContain(initial.path);
+  expect(displayed).toContain("Ready");
+  expect(JSON.parse(await command("queue", "start", "TSK-0", "--json"))).toMatchObject({
+    startedReference: "demo:TSK-0",
+  });
   await command("queue", "implemented", "TSK-0", "--evidence", "Integration tests passed.");
   expect(readFileSync(join(root, "workbench/tasks/TSK-00.md"), "utf8")).toBe(record);
   await command("task", "accept", "TSK-0");

@@ -24,6 +24,8 @@ import {
 } from "../../../src/core/tasks/task-decisions.ts";
 import { retainTaskPlanApproval, readTaskPlanApproval } from "../../../src/core/tasks/task-approvals.ts";
 import { taskDigest } from "../../../src/core/tasks/task-model.ts";
+import { changeApprovalRequest } from "../../../src/core/tasks/task-service.ts";
+import { readTaskQueue } from "../../../src/core/tasks/task-queue.ts";
 import { integrateBranch } from "../../../src/core/git/branch-integration.ts";
 
 const temporary: string[] = [];
@@ -149,6 +151,25 @@ test("finalization refuses missing agent evidence, missing human review, and rem
   expect(plan.problems.join("\n")).toMatch(/published history/);
   expect(() => finalizeHistory(f.root, plan.digest)).toThrow(/published history/);
   expect(git(f.root, "rev-parse", "HEAD")).toBe(first);
+});
+
+test("a first approval request follows a renumbered plan without an execution entry", () => {
+  const f = fixture();
+  const original = join(f.root, "workbench/tasks/TSK-00.md");
+  mkdirSync(join(f.root, "workbench/tasks"));
+  const contents = "---\nstatus: Planned\n---\n\n# TSK-0: Deliver a tool\n\nImplement the tool.\n";
+  writeFileSync(original, contents);
+  git(f.root, "add", "workbench/tasks");
+  const before = f.commit("Plan a tool");
+  changeApprovalRequest(f.root, "demo:TSK-0", true);
+  const queue = readTaskQueue(f.root);
+  expect(queue.entries).toEqual([]);
+  writeFileSync(join(f.root, "workbench/tasks/TSK-01.md"), contents.replace("TSK-0", "TSK-1"));
+  writeFileSync(original, contents.replace("Deliver a tool", "Another plan"));
+  git(f.root, "add", "workbench/tasks");
+  const after = f.commit("Resolve a task number collision");
+  reconcileTaskIdentities(f.root, before, after);
+  expect(readTaskQueue(f.root)).toEqual({ ...queue, revision: queue.revision + 1, approvalRequests: ["demo:TSK-1"] });
 });
 
 test("mechanical renumbering preserves actual plan and document approval, including supporting files", () => {

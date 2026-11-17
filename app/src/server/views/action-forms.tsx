@@ -22,6 +22,7 @@ type ScopedAction =
   | typeof Route.PlanCancel
   | typeof Route.PlanDelete
   | typeof Route.TaskDisposition
+  | typeof Route.ApprovalRequest
   | typeof Route.TaskState
   | typeof Route.QueueChange;
 interface EditableFields {
