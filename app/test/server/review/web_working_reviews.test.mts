@@ -1,5 +1,4 @@
-import { expect, test, vi } from "vitest";
-import * as differences from "../../../src/server/review/diff.ts";
+import { expect, test } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync, rmSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { parseDOM } from "../../fixtures/dom.mjs";
@@ -51,7 +50,7 @@ path="a"
   writeFileSync(join(root, "a", path), text("Subproject revision."));
   rmSync(join(root, "a/kernel", path));
   const web = await fixture.start(root);
-  const queue = parseDOM((await readWebPage(web, "/review")).html).window.document;
+  const queue = parseDOM((await readWebPage(web, "/reviews")).html).window.document;
   const sections = [...queue.querySelectorAll("main [data-review-source]")];
   expect(sections.map((section) => section.querySelector("h2")?.textContent)).toEqual([
     "Main",
@@ -78,7 +77,7 @@ path="a"
   }
   const finished = parseDOM((await readWebPage(web, location)).html).window.document;
   expect(finished.querySelector("[data-review-source]")).toBeNull();
-  expect(finished.querySelector("main")?.textContent).toContain("No protected changes");
+  expect(finished.querySelector("main")?.textContent).toContain("No reviews awaiting attention");
 });
 test("working approval carries over only when the exact reviewed contents are staged", () => {
   const root = fixture.project();
@@ -126,13 +125,19 @@ test("working review resets at each retained commit while prior units keep their
   git(root, "commit", "-qm", "First provisional version\n\nWorkbench-Provisional: true");
   const first = git(root, "rev-parse", "HEAD");
   let snapshot = new WorkspaceCollector(root).collect();
-  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference?.patch).toBe("");
+  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+    before: text("First reviewed sentence."),
+    after: text("First reviewed sentence."),
+  });
   expect(snapshot.commitReviews.map(({ revision, paths }) => ({ revision, paths }))).toEqual([
     { revision: first, paths: [] },
   ]);
   writeFileSync(join(root, path), text("Second revised sentence."));
   snapshot = new WorkspaceCollector(root).collect();
-  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference?.patch).toContain("-First reviewed sentence.");
+  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+    before: text("First reviewed sentence."),
+    after: text("Second revised sentence."),
+  });
   approveReviewFiles(root, [workingChange(root)], false, ReviewSource.Working);
   git(root, "add", path);
   checkReview(root);
@@ -146,31 +151,27 @@ test("working review resets at each retained commit while prior units keep their
   ]);
   git(root, "commit", "--amend", "-qm", "New commit baseline");
   expect(reviewedBaselines(root).has(path)).toBe(false);
-  expect(new WorkspaceCollector(root).collect().documents.get("demo:ADR-0")?.reviewed.difference?.patch).toBe("");
+  expect(new WorkspaceCollector(root).collect().documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+    before: text("Second revised sentence."),
+    after: text("Second revised sentence."),
+  });
   const added = "workbench/decisions/ADR-01.md";
   writeFileSync(join(root, added), text("New record."));
-  expect(new WorkspaceCollector(root).collect().documents.get("demo:ADR-1")?.reviewed.difference?.patch).toContain(
-    "+New record.",
-  );
+  expect(new WorkspaceCollector(root).collect().documents.get("demo:ADR-1")?.reviewed.difference).toMatchObject({
+    before: "",
+    after: text("New record."),
+  });
 });
-test("a reviewed baseline does not require another committed comparison", () => {
+test("the working document compares to the last acknowledgment when it differs from HEAD", () => {
   const root = fixture.project();
   writeFileSync(join(root, path), text("Reviewed sentence."));
   approveReviewFiles(root, [workingChange(root)], false, ReviewSource.Working);
   writeFileSync(join(root, path), text("Revised sentence."));
-  const failedHead = vi.spyOn(differences, "workingDiff").mockImplementationOnce(() => {
-    throw new Error("Fixture HEAD failure");
+  const document = new WorkspaceCollector(root).collect().documents.get("demo:ADR-0");
+  expect(document?.reviewed).toMatchObject({
+    state: "available",
+    difference: { before: text("Reviewed sentence."), after: text("Revised sentence.") },
   });
-  try {
-    const document = new WorkspaceCollector(root).collect().documents.get("demo:ADR-0");
-    expect(failedHead).not.toHaveBeenCalled();
-    expect(document?.reviewed.state).toBe("available");
-    expect(document?.reviewed.difference?.patch).toContain("-Reviewed sentence.");
-    expect(document?.reviewed.difference?.patch).toContain("+Revised sentence.");
-    expect(document?.contents).toContain("Revised sentence.");
-  } finally {
-    failedHead.mockRestore();
-  }
 });
 test("working additions, deletions, and supporting files have individual acknowledgments and charter attestation", () => {
   const root = fixture.project();
@@ -193,18 +194,26 @@ test("working additions, deletions, and supporting files have individual acknowl
 });
 test("review shows current contents independently of the staged commit", async () => {
   const root = fixture.project();
-  writeFileSync(join(root, path), text("Staged sentence."));
+  writeFileSync(join(root, path), "# ADR-0: Staged title\n\nStaged sentence.\n");
   git(root, "add", path);
-  writeFileSync(join(root, path), text("Working sentence."));
+  const working = "# ADR-0: Working title\n\nWorking sentence.\n";
+  writeFileSync(join(root, path), working);
   const web = await fixture.start(root);
-  let { html } = await readWebPage(web, "/review");
+  let { html } = await readWebPage(web, "/reviews");
   const dom = parseDOM(html, { url: web.url }).window.document;
   const rows = [...dom.querySelectorAll("article.record-row")];
   expect(rows).toHaveLength(1);
   expect(rows[0]?.querySelectorAll("a[data-card-link]")).toHaveLength(1);
   expect(rows[0]?.textContent).not.toMatch(/Working file|Staged file/);
   ({ html } = await readWebPage(web, `/review?path=${path}`));
-  expect(parseDOM(html).window.document.querySelector(".document-diff")?.textContent).toContain("Working sentence.");
+  const document = parseDOM(html).window.document;
+  expect(document.querySelector(".document-diff")?.textContent).toContain("Working sentence.");
+  expect([...document.querySelectorAll("main h1")].map((heading) => heading.textContent)).toEqual([
+    "ADR-0: Working title",
+  ]);
+  const breadcrumbs = [...document.querySelectorAll('nav[aria-label="Breadcrumb"] a')];
+  expect(breadcrumbs.map((link) => link.textContent)).toEqual(["demo", "Reviews"]);
+  expect(new URL(breadcrumbs.at(-1)?.getAttribute("href") ?? "", web.url).searchParams.has("path")).toBe(false);
   expect(html).not.toContain("Staged sentence.");
   expect((await readWebPage(web, `/review?path=${path}&review_source=staged`)).response.status).toBe(400);
   const values = {
@@ -229,7 +238,7 @@ test("review shows current contents independently of the staged commit", async (
   expect(workingChange(root).approved).toBe(false);
   const download = await fetch(`${web.url}/review-file?path=${path}&digest=${values.digest}&side=after`);
   expect(download.status).toBe(200);
-  expect(await download.text()).toBe(text("Working sentence."));
+  expect(await download.text()).toBe(working);
 });
 
 test("working inspection preserves Git's index and never executes clean filters", () => {
@@ -271,7 +280,7 @@ test("staging a permission change does not create a web review, while the commit
   const root = fixture.project();
   git(root, "update-index", "--chmod=+x", path);
   const web = await fixture.start(root);
-  expect((await readWebPage(web, "/review")).html).toContain("No protected changes.");
+  expect((await readWebPage(web, "/reviews")).html).toContain("No reviews awaiting attention.");
   expect((await readWebPage(web, `/review?path=${path}`)).response.status).toBe(404);
   expect(reviewStatus(root, ReviewSource.Staged).changes[0]?.approved).toBe(false);
   expect(() => {
@@ -296,9 +305,7 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   expect(first.querySelector("details.source-comparison")).toBeNull();
   expect(first.querySelector('main a[href*="/review-file"]')).toBeNull();
   expect(first.querySelector("h1")?.textContent).toBe("ADR-0: Files");
-  expect(
-    [...first.querySelectorAll("main a")].filter((link) => link.textContent.includes("Review queue")),
-  ).toHaveLength(1);
+  expect([...first.querySelectorAll("main a")].filter((link) => link.textContent.includes("Reviews"))).toHaveLength(1);
   const paragraph = first.querySelector(".document-diff p")?.cloneNode(true) as Element;
   for (const added of paragraph.querySelectorAll("ins,.diff-separator")) added.remove();
   expect(paragraph.textContent.trim()).toBe("A reviewed version.");
@@ -317,22 +324,6 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   for (const view of ["previous", "current", "raw", "invalid"])
     expect((await readWebPage(web, `/review?path=${path}&view=${view}`)).response.status).toBe(400);
   expect((await readWebPage(web, `/review?path=${path}&baseline=head`)).response.status).toBe(400);
-});
-
-test("review headings identify the exact version once, with a linked queue parent", async () => {
-  const root = fixture.project();
-  writeFileSync(join(root, path), "# ADR-0: Staged title\n\nStaged contents.\n");
-  git(root, "add", path);
-  writeFileSync(join(root, path), "# ADR-0: Working title\n\nWorking contents.\n");
-  const web = await fixture.start(root);
-  const document = parseDOM((await readWebPage(web, `/review?path=${path}`)).html, { url: web.url }).window.document;
-  expect([...document.querySelectorAll("main h1")].map((heading) => heading.textContent)).toEqual([
-    "ADR-0: Working title",
-  ]);
-  expect(document.querySelector(".document-diff ins")?.textContent).toContain("Working");
-  const links = [...document.querySelectorAll('nav[aria-label="Breadcrumb"] a')];
-  expect(links.map((link) => link.textContent)).toEqual(["demo", "Review queue"]);
-  expect(new URL(links.at(-1)?.getAttribute("href") ?? "", web.url).searchParams.has("path")).toBe(false);
 });
 
 test.each([false, true])(
@@ -370,7 +361,7 @@ test.each([false, true])(
       expect(workingChange(root, expected).approved).toBe(true);
       if (expected !== last) expect(new URL(location, web.url).searchParams.get("layout")).toBe("split");
     }
-    expect(new URL(location, web.url).pathname).toBe("/review");
+    expect(new URL(location, web.url).pathname).toBe("/reviews");
     expect(new URL(location, web.url).searchParams.has("path")).toBe(false);
   },
 );
@@ -388,11 +379,12 @@ test("supporting file reviews offer only applicable views and keep binary inspec
   ] as const;
   for (const [file, bytes] of files) writeFileSync(join(root, file), bytes);
   const web = await fixture.start(root);
-  const queue = parseDOM((await readWebPage(web, "/review")).html, { url: web.url }).window.document;
+  const queue = parseDOM((await readWebPage(web, "/reviews")).html, { url: web.url }).window.document;
   const links = [...queue.querySelectorAll("article.record-row a[data-card-link]")];
   expect(links).toHaveLength(1);
-  const document = parseDOM((await readWebPage(web, links[0]?.getAttribute("href") ?? "")).html, { url: web.url })
-    .window.document;
+  const document = parseDOM((await readWebPage(web, links[0]?.getAttribute("href") ?? "")).html, {
+    url: web.url,
+  }).window.document;
   expect(document.querySelector('.record-pane button:disabled[aria-label="Next review"]')).not.toBeNull();
   for (const [file] of files) {
     const section = document.querySelector(`[data-review-file="${file}"]`);
@@ -435,7 +427,7 @@ test("a supporting-only change opens its unchanged record and retains exact per-
   git(root, "commit", "-qm", "Protocol baseline");
   writeFileSync(join(root, supporting), "Revised notes.\n");
   const web = await fixture.start(root);
-  const queue = parseDOM((await readWebPage(web, "/review")).html, { url: web.url }).window.document;
+  const queue = parseDOM((await readWebPage(web, "/reviews")).html, { url: web.url }).window.document;
   const href = queue.querySelector("article.record-row a[data-card-link]")?.getAttribute("href") ?? "";
   const document = parseDOM((await readWebPage(web, href)).html, { url: web.url }).window.document;
   expect(document.querySelector(".document")?.textContent).toContain("The unchanged protocol.");
