@@ -15,7 +15,7 @@ import { decisionScopes } from "./decisions.js";
 import { readDecision } from "./decision-record.js";
 import { wrap } from "./formatting.js";
 import { appliesWithin } from "../collections/collections.js";
-import { readTaskGraph, type TaskGraph } from "../tasks/task-model.js";
+import { readTaskStructure, type TaskGraph } from "../tasks/task-model.js";
 import type { InventoryRecord } from "./archive-store.js";
 import { markdownLabel, markdownPath, relocateMarkdownLinks } from "./markdown-links.js";
 
@@ -75,7 +75,7 @@ export function renderMap(root: string, project: Project, kind: Kind, captured?:
   if (kind === "ADR") output += "\nScope charter: [CHARTER.md](CHARTER.md).\n";
   let count = 0;
   if (kind === "TSK") {
-    const graph = captured?.tasks ?? readTaskGraph(root);
+    const graph = captured?.tasks ?? readTaskStructure(root);
     const nodes = graph.forest(
       graph.tasks.filter(
         (task) => task.reference.startsWith(project.id + ":") && !terminalTask.has(task.metadata.status),

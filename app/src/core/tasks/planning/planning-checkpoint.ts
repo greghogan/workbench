@@ -9,6 +9,7 @@ import {
   expandDraftSelection,
   prepareDraftGroups,
   draftGroupCommands,
+  preparedGroupCommands,
   decodeDraftGroups,
   type DraftGroups,
 } from "./planning-draft-groups.js";
@@ -37,10 +38,10 @@ import {
   safePlanFile,
   type PlanIdentity,
 } from "./plan-model.js";
-import { planningScopes, readPlan, savedPlanTrees, draftPlanIdentities } from "./planning-store.js";
+import { capturePlanning, planRefIdentities, planningScopes, readPlans } from "./planning-store.js";
 import { planningSettings } from "./planning-settings.js";
 
-import { oid, treeFromEntries, transaction } from "./plan-git.js";
+import { capturePlanningRefs, oid, treeFromEntries, transaction } from "./plan-git.js";
 interface PlanningOperation {
   version: 1;
   id: string;
@@ -124,10 +125,6 @@ function checkedOutPlanning(root: string, branch: string): string | undefined {
   return gitWorktrees(root).find((checkout) => checkout.branch === `refs/heads/${branch}`)?.directory;
 }
 function resumeCheckpoint(root: string, operation: PlanningOperation): string {
-  const ref = `refs/heads/${operation.branch}`,
-    actual = gitRevision(root, ref);
-  if (planningSettings(root).branch !== operation.branch)
-    throw new StateConflict("Restore the selected planning branch before recovering its checkpoint");
   const parents = gitBytes(root, ["rev-list", "--parents", "-n", "1", operation.after])
     .toString()
     .trim()
@@ -155,6 +152,17 @@ function resumeCheckpoint(root: string, operation: PlanningOperation): string {
   for (const path of new Set([...before.keys(), ...after.keys()]))
     if (!sameGitEntry(before.get(path), after.get(path)) && !paths.has(path))
       throw new InvalidInput("Planning recovery omits a changed file");
+  return publishCheckpoint(root, operation, draftGroupCommands(root, operation.groups));
+}
+
+/** Prepared and recovered checkpoints have the same publication boundary.
+ * Always recheck mutable refs, checkout and settings, even on the fast path. */
+function publishCheckpoint(root: string, operation: PlanningOperation, groupCommands: string[]): string {
+  if (planningSettings(root).branch !== operation.branch)
+    throw new StateConflict("Restore the selected planning branch before recovering its checkpoint");
+  const ref = "refs/heads/" + operation.branch;
+  const { refs } = capturePlanningRefs(root, operation.branch);
+  const actual = refs.get(ref);
   if (actual !== operation.before && actual !== operation.after)
     throw new StateConflict("Planning branch changed during checkpoint; preserve both histories before recovery");
   if (actual !== operation.after) {
@@ -174,8 +182,8 @@ function resumeCheckpoint(root: string, operation: PlanningOperation): string {
     const identity = /^([^:]+):plan\/(.+)$/.exec(draft.reference);
     if (!identity?.[1] || !identity[2]) throw new InvalidInput("Invalid saved draft reference");
     const plan = planIdentity(identity[1], identity[2]);
-    const current = gitRevision(root, planDraftRef(plan)),
-      base = gitRevision(root, planBaseRef(plan));
+    const current = refs.get(planDraftRef(plan)),
+      base = refs.get(planBaseRef(plan));
     if (current !== undefined && current !== draft.tree)
       throw new StateConflict("A draft changed during checkpoint recovery; preserve the newer edit");
     if (base !== undefined && base !== draft.base)
@@ -187,12 +195,12 @@ function resumeCheckpoint(root: string, operation: PlanningOperation): string {
     const match = /^([^:]+):plan\/(.+)$/.exec(removed.reference);
     if (!match?.[1] || !match[2]) throw new InvalidInput("Invalid removed plan reference");
     const marker = planRemovalRef(planIdentity(match[1], match[2])),
-      current = gitRevision(root, marker);
+      current = refs.get(marker);
     if (current && current !== removed.tree)
       throw new StateConflict("The removed plan changed during checkpoint recovery");
     if (current) cleanup.push(`delete ${marker} ${current}`);
   }
-  transaction(root, [...cleanup, ...draftGroupCommands(root, operation.groups)]);
+  transaction(root, [...cleanup, ...groupCommands]);
   operation.completed = true;
   operationStore(root).write(operation);
   releaseCheckpoint(root, operation);
@@ -224,38 +232,42 @@ export function checkpointPlans(
 ): string | undefined {
   const result = withRepositoryOperation(
     root,
-    () => {
+    (_planning, inventory) => {
       const pending = planningOperation(root);
       if (pending && !pending.completed)
         throw new StateConflict("Recover the planning checkpoint before creating another");
       if (pending?.completed) releaseCheckpoint(root, pending);
-      const settings = planningSettings(root);
-      if (!settings.branch) throw new InvalidInput("Enable planning storage before checkpointing");
-      const checkout = checkedOutPlanning(root, settings.branch);
+      const branch = inventory?.branch;
+      if (!branch) throw new InvalidInput("Enable planning storage before checkpointing");
+      const checkout = checkedOutPlanning(root, branch);
       if (checkout && gitBytes(checkout, ["status", "--porcelain=v1", "--untracked-files=all"]).length)
         throw new StateConflict(
           "The planning checkout has uncommitted editor changes; commit or reconcile them with Git before checkpointing CLI/browser drafts",
         );
-      const before = gitRevision(root, `refs/heads/${settings.branch}`),
-        saved = savedPlanTrees(root),
+      const captured = capturePlanning(root, inventory),
+        { tip: before, refs, saved } = captured,
+        drafts = planRefIdentities(refs.keys(), planningPaths.drafts),
+        draftIds = new Set(drafts.map((identity) => identity.reference)),
+        currentGroups = readDraftGroups(root, refs),
+        groupedPlans = currentGroups.groups.flat(),
         requested = references ?? [
           ...new Map(
             [
-              ...draftPlanIdentities(root),
-              ...draftPlanIdentities(root, planningPaths.removals),
-              ...readDraftGroups(root).groups.flat().map(parsePlanReference),
+              ...drafts,
+              ...planRefIdentities(refs.keys(), planningPaths.removals),
+              ...groupedPlans.map(parsePlanReference),
             ].map((identity) => [identity.reference, identity]),
           ).values(),
         ],
-        selected = [...expandDraftSelection(root, new Set(requested.map((identity) => identity.reference)))].map(
-          (reference) => {
-            const match = /^([^:]+):plan\/(.+)$/.exec(reference);
-            if (!match?.[1] || !match[2]) throw new InvalidInput("Invalid selected plan");
-            return planIdentity(match[1], match[2]);
-          },
-        ),
+        selected = [
+          ...expandDraftSelection(currentGroups, new Set(requested.map((identity) => identity.reference))),
+        ].map((reference) => {
+          const match = /^([^:]+):plan\/(.+)$/.exec(reference);
+          if (!match?.[1] || !match[2]) throw new InvalidInput("Invalid selected plan");
+          return planIdentity(match[1], match[2]);
+        }),
         removals = selected.flatMap((identity) => {
-          const tree = gitRevision(root, planRemovalRef(identity));
+          const tree = refs.get(planRemovalRef(identity));
           if (!tree) return [];
           if (saved.get(identity.reference)?.tree !== tree)
             throw new StateConflict(
@@ -264,29 +276,27 @@ export function checkpointPlans(
           return [{ reference: identity.reference, tree, identity }];
         }),
         removed = new Set(removals.map((item) => item.reference)),
-        draftIds = new Set(draftPlanIdentities(root).map((identity) => identity.reference)),
-        grouped = new Set(readDraftGroups(root).groups.flat()),
-        views = selected
-          .filter((identity) => {
-            if (removed.has(identity.reference)) return false;
-            if (saved.has(identity.reference) || draftIds.has(identity.reference)) return true;
-            if (!grouped.has(identity.reference)) throw new InvalidInput(`Plan not found: ${identity.reference}`);
-            return false;
-          })
-          .map((identity) => readPlan(root, identity, saved))
-          .filter((view) => view.draft);
+        grouped = new Set(groupedPlans),
+        present = selected.filter((identity) => {
+          if (removed.has(identity.reference)) return false;
+          if (saved.has(identity.reference) || draftIds.has(identity.reference)) return true;
+          if (!grouped.has(identity.reference)) throw new InvalidInput(`Plan not found: ${identity.reference}`);
+          return false;
+        }),
+        views = readPlans(root, present, captured).filter((view) => view.draft);
       if (new Set(requested.map((identity) => identity.reference)).size !== requested.length)
         throw new InvalidInput("Select each plan only once");
       if (!views.length && !removals.length) {
         transaction(
           root,
-          draftGroupCommands(
-            root,
+          preparedGroupCommands(
             prepareDraftGroups(
               root,
               selected.map((identity) => identity.reference),
               true,
+              currentGroups,
             ),
+            currentGroups.before,
           ),
         );
         return before;
@@ -349,7 +359,7 @@ export function checkpointPlans(
       const operation: PlanningOperation = {
         version: 1,
         id: randomUUID(),
-        branch: settings.branch,
+        branch,
         ...(before ? { before } : {}),
         after,
         ...(checkout ? { owner: captureCheckoutOwner(checkout) } : {}),
@@ -364,6 +374,7 @@ export function checkpointPlans(
           root,
           selected.map((identity) => identity.reference),
           true,
+          currentGroups,
         ),
         completed: false,
       };
@@ -392,9 +403,10 @@ export function checkpointPlans(
         throw failure;
       }
       options.onRecorded?.();
-      return resumeCheckpoint(root, operation);
+      return publishCheckpoint(root, operation, preparedGroupCommands(operation.groups, operation.groups.before));
     },
     "planning",
+    () => capturePlanningRefs(root, planningSettings(root).branch),
   );
   maintainPlanning(root);
   return result;
