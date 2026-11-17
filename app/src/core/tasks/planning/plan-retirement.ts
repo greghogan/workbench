@@ -74,10 +74,11 @@ function prepareRetirement(root: string, stored: StoredPlanOperation, data: Tran
   withRepositoryOperation(
     root,
     () => {
-      const pending = readPlanOperations(root).find((entry) => !entry.operation.completed);
+      const operations = readPlanOperations(root);
+      const pending = operations.find((entry) => !entry.operation.completed);
       if (pending)
         throw new StateConflict(`Recover the planning ${pending.operation.kind} in ${pending.operation.checkout}`);
-      const live = readPlanOperations(root).find((entry) => entry.ref === stored.ref);
+      const live = operations.find((entry) => entry.ref === stored.ref);
       if (live?.tree !== stored.tree) throw new StateConflict("The plan handoff changed during retirement");
       const mapping = new Map(data.plans.map((plan) => [plan.reference, plan.task])),
         remaining = readPlans(root),
@@ -89,12 +90,12 @@ function prepareRetirement(root: string, stored: StoredPlanOperation, data: Tran
           if (source.tree !== view.tree)
             throw new StateConflict(`${view.reference}: preserve its concurrent edits before retiring it`);
           changes.push({ identity: view, expected: view.digest });
-        } else if (!planClaim(root, view.reference)) {
+        } else if (!planClaim(root, view.reference, operations)) {
           const entries = rewrittenPlanEntries(root, view.entries, mapping);
           if (entries) changes.push({ identity: view, expected: view.digest, entries });
         }
       }
-      const commands = preparePlanDraftUpdates(root, changes, stored.ref);
+      const commands = preparePlanDraftUpdates(root, changes, stored.ref, operations);
       if (commands.length)
         gitBytes(
           root,
