@@ -22,7 +22,7 @@ export function planningCheckouts(root: string): string[] {
 export function pruneEmptyPlanning(root: string): boolean {
   return withRepositoryOperation(
     root,
-    () => {
+    (operations) => {
       const settings = planningSettings(root);
       if (!settings.branch || !settings.auto_prune) return false;
       const ref = `refs/heads/${settings.branch}`,
@@ -33,7 +33,7 @@ export function pruneEmptyPlanning(root: string): boolean {
         draftPlanIdentities(root).length ||
         draftPlanIdentities(root, planningPaths.removals).length ||
         readDraftGroups(root).groups.length ||
-        readPlanOperations(root).length
+        (operations ?? readPlanOperations(root)).length
       )
         return false;
       const checkouts = planningCheckouts(root);

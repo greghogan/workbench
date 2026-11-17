@@ -12,11 +12,14 @@ import {
   writeReviewBlobs,
 } from "../../../../src/core/git/git-snapshot.ts";
 import { integrateBranch } from "../../../../src/core/git/branch-integration.ts";
+import { withRepositoryOperation } from "../../../../src/core/git/repository-state.ts";
 import { planIdentity, planDraftRef } from "../../../../src/core/tasks/planning/plan-model.ts";
+import { transaction } from "../../../../src/core/tasks/planning/plan-git.ts";
 import { readPlan, readPlans } from "../../../../src/core/tasks/planning/planning-store.ts";
 import { planningSettings } from "../../../../src/core/tasks/planning/planning-settings.ts";
 import {
   savePlanDraft,
+  preparePlanDraftUpdates,
   publishPlanDraftUpdates,
   configurePlanning,
   checkpointPlans,
@@ -109,7 +112,9 @@ test("explicit grouped checkpoints retain independent save history and preserve 
   expect(readFileSync(join(root, "notes.txt"), "utf8")).toBe("Untracked developer notes.\n");
   const saved = readPlan(root, first);
   expect(saved.draft).toBe(false);
+  expect(saved.document?.metadata.added_at).toBeDefined();
   const next = savePlanDraft(root, first, plan("Install and supervise the service."), { expected: saved.digest });
+  expect(next.document?.metadata.added_at).toBe(saved.document?.metadata.added_at);
   expect(() => savePlanDraft(root, first, plan("Stale overwrite."), { expected: one.digest })).toThrow(/changed/);
   expect(git(root, "rev-list", "--count", "future")).toBe("1");
   expect(() => checkpointPlans(root, [first, first])).toThrow(/only once/);
@@ -301,10 +306,26 @@ test("identity changes stay grouped through a selected checkpoint and interrupte
   const initial = readPlan(root, first),
     before = git(root, "rev-parse", "future");
   savePlanDraft(root, second, plan("Leave this draft uncommitted."));
-  publishPlanDraftUpdates(root, [
+  const changes = [
     { identity: first, expected: initial.digest },
     { identity: renamed, entries: initial.entries },
-  ]);
+  ];
+  withRepositoryOperation(
+    root,
+    () => {
+      const commands = preparePlanDraftUpdates(root, changes);
+      const newer = git(root, "commit-tree", `${before}^{tree}`, "-p", before, "-m", "Concurrent checkpoint");
+      git(root, "update-ref", "refs/heads/future", newer, before);
+      expect(() => {
+        transaction(root, commands);
+      }).toThrow(/refs\/heads\/future/);
+      expect(gitRevision(root, planDraftRef(renamed))).toBeUndefined();
+      expect(readPlan(root, first).digest).toBe(initial.digest);
+      git(root, "update-ref", "refs/heads/future", before, newer);
+    },
+    "planning",
+  );
+  publishPlanDraftUpdates(root, changes);
   expect(readPlans(root).map((view) => view.name)).toEqual(["artifacts", "daemon"]);
   expect(readPlan(root, renamed).approval?.at).toBe(initial.approval?.at);
   expect(git(root, "rev-parse", "future")).toBe(before);

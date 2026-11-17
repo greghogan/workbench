@@ -3,7 +3,7 @@ import { markdownExcerpt } from "../../records/markdown-excerpt.js";
 import type { TaskStatus } from "../../records/record-document.js";
 import { planningPaths, planPrefix } from "./plan-model.js";
 import { readPlans, type PlanView } from "./planning-store.js";
-import { planClaims, type PlanClaim } from "./plan-operation-store.js";
+import { planClaims, type PlanClaim, type StoredPlanOperation } from "./plan-operation-store.js";
 
 export interface PlanningRecord {
   reference: string;
@@ -61,7 +61,7 @@ export function planningRecord(view: PlanView, claim?: PlanClaim): PlanningRecor
     scope: view.scope,
     name: view.name,
     title: view.document?.title ?? view.name,
-    summary: markdownExcerpt(view.document?.body ?? ""),
+    summary: markdownExcerpt(view.document?.body ?? "", ["Overview", "Review summary"]),
     contents: view.contents,
     digest: view.digest,
     status: view.document?.metadata.status ?? "Planned",
@@ -86,8 +86,8 @@ export function planningRecord(view: PlanView, claim?: PlanClaim): PlanningRecor
   };
 }
 
-export function readPlanningRecords(root: string): PlanningRecord[] {
-  const claims = new Map(planClaims(root).map((claim) => [claim.reference, claim]));
+export function readPlanningRecords(root: string, operations?: readonly StoredPlanOperation[]): PlanningRecord[] {
+  const claims = new Map(planClaims(root, operations).map((claim) => [claim.reference, claim]));
   return readPlans(root).map((view) => planningRecord(view, claims.get(view.reference)));
 }
 

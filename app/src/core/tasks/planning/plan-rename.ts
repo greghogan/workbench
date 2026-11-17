@@ -6,7 +6,7 @@ import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { parsePlanReference, type PlanIdentity } from "./plan-model.js";
 import { preparePlanDraftUpdates, type PlanDraftUpdate } from "./planning-operations.js";
 import { readPlan, readPlans, type PlanView } from "./planning-store.js";
-import { planClaim, readPlanOperations, removePlanOperation, writePlanOperation } from "./plan-operation-store.js";
+import { planClaims, readPlanOperations, removePlanOperation, writePlanOperation } from "./plan-operation-store.js";
 import { rewrittenPlanEntries, updatePlanQueueReferences } from "./plan-updates.js";
 
 export function renamePlan(
@@ -18,21 +18,22 @@ export function renamePlan(
 ): PlanView {
   const stored = withRepositoryOperation(
     root,
-    () => {
+    (operations) => {
       if (before.scope !== after.scope || before.reference === after.reference)
         throw new InvalidInput("Rename to a different plan name in the same project scope");
       const views = readPlans(root),
         selected = views.find((view) => view.reference === before.reference);
       if (selected?.digest !== expected) throw new StateConflict("Plan changed; inspect it before renaming");
       if (selected.conflict) throw new StateConflict("Resolve concurrent plan edits before renaming");
-      if (views.some((view) => view.reference === after.reference) || planClaim(root, after.reference))
+      const claimed = new Set(planClaims(root, operations).map(({ reference }) => reference));
+      if (views.some((view) => view.reference === after.reference) || claimed.has(after.reference))
         throw new StateConflict("The new plan name is already in use");
       const mapping = new Map([[before.reference, after.reference]]),
         attachments = new Map<string, GitEntry>(),
         changes: { reference: string; expected?: string; content?: string }[] = [];
       const record = (identity: PlanIdentity, view?: PlanView, entries?: ReadonlyMap<string, GitEntry>) => {
         if (view?.conflict) throw new StateConflict(`Resolve concurrent edits to ${view.reference} before renaming`);
-        if (planClaim(root, identity.reference))
+        if (claimed.has(identity.reference))
           throw new StateConflict(`Edit the implementation task for ${identity.reference}`);
         const index = changes.length;
         if (entries) for (const [path, entry] of entries) attachments.set(`changes/${String(index)}/${path}`, entry);
@@ -73,7 +74,8 @@ export function resumePlanRename(root: string, id: string, options: { onApplied?
   return withRepositoryOperation(
     root,
     () => {
-      const stored = readPlanOperations(root).find((entry) => entry.operation.id === id);
+      const operations = readPlanOperations(root);
+      const stored = operations.find((entry) => entry.operation.id === id);
       if (stored?.operation.kind !== "rename") throw new InvalidInput("Plan rename not found");
       const before = parsePlanReference(stored.operation.payload.before),
         after = parsePlanReference(stored.operation.payload.after);
@@ -106,7 +108,7 @@ export function resumePlanRename(root: string, id: string, options: { onApplied?
           );
         });
       if (!applied) {
-        const commands = preparePlanDraftUpdates(root, changes, stored.ref);
+        const commands = preparePlanDraftUpdates(root, changes, stored.ref, operations);
         gitBytes(
           root,
           ["update-ref", "--create-reflog", "--stdin"],
