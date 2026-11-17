@@ -1,3 +1,4 @@
+import { planningRefs } from "./plan-git.js";
 import { decodeTransferData, decodeRenameData, type TransferData, type RenameData } from "./plan-operation-data.js";
 import { gitRevision } from "../../git/refs.js";
 import { readCheckoutId } from "../../projects/checkout-identity.js";
@@ -53,17 +54,14 @@ function decode(value: unknown, ref: string): PlanOperation {
       : { kind: "rename" as const, payload: decodeRenameData(input.payload) }),
   };
 }
-export function readPlanOperations(root: string): StoredPlanOperation[] {
-  const rows = gitBytes(root, ["for-each-ref", "--format=%(refname) %(objectname)", planningPaths.operations])
-    .toString()
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+export function readPlanOperations(
+  root: string,
+  inventory = planningRefs(root, [planningPaths.operations]),
+): StoredPlanOperation[] {
+  const rows = [...inventory].filter(([ref]) => ref.startsWith(planningPaths.operations));
   if (rows.length > 1000)
     throw new InvalidInput("Too many unfinished planning operations; finish existing transfers before starting more");
-  const refs = rows.map((row) => {
-    const [ref, tree] = row.split(" ");
-    if (!ref || !tree) throw new InvalidInput("Invalid planning operation reference");
+  const refs = rows.map(([ref, tree]) => {
     const entry = readGitPaths(root, tree, [metadataPath]).get(metadataPath);
     if (entry?.mode !== "100644") throw new InvalidInput("Planning recovery metadata is missing");
     return { ref, tree, entry };
@@ -135,10 +133,13 @@ export interface PlanClaim {
   task: string;
   selected: boolean;
 }
-export function planClaims(root: string): PlanClaim[] {
+export function planClaims(
+  root: string,
+  operations: readonly StoredPlanOperation[] = readPlanOperations(root),
+): PlanClaim[] {
   const claims: PlanClaim[] = [],
     names = new Set<string>();
-  for (const stored of readPlanOperations(root)) {
+  for (const stored of operations) {
     if (stored.operation.kind !== "transfer") continue;
     for (const plan of stored.operation.payload.plans) {
       const reference = plan.reference,
@@ -152,9 +153,13 @@ export function planClaims(root: string): PlanClaim[] {
   }
   return claims;
 }
-export function planClaim(root: string, reference: string): PlanClaim | undefined {
+export function planClaim(
+  root: string,
+  reference: string,
+  operations?: readonly StoredPlanOperation[],
+): PlanClaim | undefined {
   parsePlanReference(reference);
-  return planClaims(root).find((claim) => claim.reference === reference);
+  return planClaims(root, operations).find((claim) => claim.reference === reference);
 }
 
 /** Retain the original transfer while releasing only the deleted plan's claim. */

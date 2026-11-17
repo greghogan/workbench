@@ -1,5 +1,5 @@
 import { WeightedCache } from "../../storage/weighted-cache.js";
-import { gitBytes, readGitObjects, readGitTree, type GitEntry } from "../../git/git-snapshot.js";
+import { gitBytes, readGitObjects, readGitTrees, type GitEntry } from "../../git/git-snapshot.js";
 import { workspaceSchemaVersion } from "../../projects/project-model.js";
 import { InvalidInput, MissingResource } from "../../runtime/input-errors.js";
 import { record, records, string } from "../../runtime/values.mjs";
@@ -58,13 +58,18 @@ export function validatePlanEntries(entries: ReadonlyMap<string, GitEntry>): voi
       throw new InvalidInput(`Unexpected plan file: ${path}`);
   if (!entries.has(planningPaths.document)) throw new InvalidInput("Plan contents are missing");
 }
-export function planTreeEntries(root: string, tree: string): ReadonlyMap<string, GitEntry> {
-  const key = root + ":" + tree,
-    cached = trees.get(key);
-  if (cached) return cached;
-  const entries = readGitTree(root, tree);
-  validatePlanEntries(entries);
-  trees.set(key, entries, entries.size);
+export function planTreeEntries(root: string, ids: readonly string[]) {
+  const entries = new Map<string, ReadonlyMap<string, GitEntry>>();
+  const missing = ids.filter((id) => {
+    const cached = trees.get(root + ":" + id);
+    if (cached) entries.set(id, cached);
+    return !cached;
+  });
+  for (const [id, files] of readGitTrees(root, missing)) {
+    validatePlanEntries(files);
+    trees.set(root + ":" + id, files, files.size);
+    entries.set(id, files);
+  }
   return entries;
 }
 export function indexPlanningRevision(
