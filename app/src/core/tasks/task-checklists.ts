@@ -1,6 +1,5 @@
-import { recordInventory, readInventoryRecords } from "../records/archive-store.js";
+import { readTaskStructure, type TaskRecord } from "./task-model.js";
 import { parseReference } from "../records/record-files.js";
-import { readProjects } from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { recordDocument, terminalTask } from "../records/record-document.js";
@@ -10,28 +9,25 @@ import { markdownLiteralLines } from "../records/markdown-links.js";
 /** Linked child items project authoritative status; ordinary inline steps remain agent-owned prose. */
 export function taskChecklistChanges(
   root: string,
-  overrides: ReadonlyMap<string, string> = new Map(),
+  records: readonly TaskRecord[],
+  update?: { path: string; contents: string },
 ): { path: string; original: string; contents: string }[] {
-  const tasks = readProjects(root).flatMap((project) => {
-    const records = recordInventory(root, project.path, "TSK"),
-      bodies = readInventoryRecords(root, records);
-    return records.map((record) => {
-      const original = bodies.get(record.path)?.toString();
-      if (original === undefined) throw new InvalidInput(`Missing task: ${record.path}`);
-      const contents = overrides.get(record.path) ?? original;
+  const tasks = records
+    .filter((task) => !task.planning)
+    .map(({ path, archived, contents: original, metadata }) => {
+      const contents = update?.path === path ? update.contents : original;
       return {
-        ...record,
-        project,
+        path,
+        archived,
         original,
         contents,
-        metadata: recordDocument("TSK", contents, record.path).metadata,
+        metadata: contents === original ? metadata : recordDocument("TSK", contents, path).metadata,
       };
     });
-  });
   const byPath = new Map(tasks.map((task) => [task.path, task]));
   const replacements: { path: string; original: string; contents: string }[] = [];
   for (const task of tasks) {
-    if (task.archive) continue;
+    if (task.archived) continue;
     const literal = markdownLiteralLines(task.contents);
     const contents = task.contents
       .split("\n")
@@ -67,7 +63,7 @@ export function taskChecklistChanges(
 }
 
 export function syncTaskChecklists(root: string, checkOnly = false): string[] {
-  const replacements = taskChecklistChanges(root);
+  const replacements = taskChecklistChanges(root, readTaskStructure(root).tasks);
   if (checkOnly && replacements.length)
     throw new Error(
       `${replacements.map((entry) => entry.path).join(", ")}: task checkboxes are stale; run 'workbench sync'`,

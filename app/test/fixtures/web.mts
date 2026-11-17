@@ -34,8 +34,8 @@ export function webServers() {
     }
   });
   return {
-    project: () => {
-      const root = webFixture();
+    project: (initialize?: (root: string) => void) => {
+      const root = webFixture(initialize);
       roots.push(root);
       return root;
     },

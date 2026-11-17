@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import type { PresentedReview, ReviewChange } from "./review-service.js";
 
@@ -23,7 +24,6 @@ export function reviewContents(change: ReviewChange, encoded: string): Buffer | 
   if (bytes.toString("base64") !== encoded) return undefined;
   return reviewBuffer(change, bytes);
 }
-
 /** Validate captured bytes directly without allocating an encoded copy. */
 export function reviewBuffer(change: ReviewChange, bytes: Buffer): Buffer | undefined {
   if (bytes.length > reviewFileLimit) return undefined;
@@ -32,13 +32,14 @@ export function reviewBuffer(change: ReviewChange, bytes: Buffer): Buffer | unde
   if (mode === "000000") return bytes.length === 0 && /^0+$/.test(oid ?? "") ? bytes : undefined;
   if (mode !== "100644" && mode !== "100755") return undefined;
 
-  // Git hashes the blob header and content together. Use the receipt's object ID format.
+  // Git hashes the blob header together with its content.
   const hash = createHash(oid?.length === 64 ? "sha256" : "sha1")
     .update(`blob ${String(bytes.length)}\0`)
     .update(bytes)
     .digest("hex");
   return hash === oid ? bytes : undefined;
 }
+export const reviewText = (bytes: Buffer): boolean => !bytes.includes(0) && isUtf8(bytes);
 
 export function decodePresentedReview(value: unknown): PresentedReview {
   if (
