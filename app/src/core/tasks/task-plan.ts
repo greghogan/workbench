@@ -73,7 +73,9 @@ function planParts(contents: string) {
     .replace(/^# TSK-[0-9A-Za-z]+: /m, "# ")
     .trim();
   return {
-    metadata: Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "status" && key !== "added_at")),
+    metadata: Object.fromEntries(
+      Object.entries(metadata).filter(([key]) => !["status", "added_at", "review_records"].includes(key)),
+    ),
     plan,
   };
 }
@@ -104,13 +106,9 @@ export function appendTaskAccount(contents: string, entry: string): string {
     lines = body.split("\n");
   for (let index = 0; index < tokens.length; index++) {
     const heading = tokens[index];
-    if (
-      heading?.type !== "heading_open" ||
-      heading.level !== 0 ||
-      tokens[index + 1]?.content !== "Implementation account" ||
-      !heading.map
-    )
-      continue;
+    if (heading?.type !== "heading_open" || heading.level !== 0 || !heading.map) continue;
+    const title = tokens[index + 1]?.content;
+    if (title !== "Implementation account") continue;
     const level = Number(heading.tag.slice(1));
     let end = lines.length;
     for (let next = index + 2; next < tokens.length; next++) {
@@ -129,4 +127,54 @@ export function appendTaskAccount(contents: string, entry: string): string {
     return contents.slice(0, contents.length - body.length) + lines.join("\n");
   }
   return contents.trimEnd() + `\n\n## Implementation account\n\n${entry.trim()}\n`;
+}
+
+/** The history audit compares exact source, allowing progress only in named sections. */
+export function taskDeliveryShape(contents: string) {
+  const lines = contents.split("\n");
+  const tokens = parser.parse(contents, {});
+  let account = 0,
+    checklist = 0,
+    checked = "";
+  const ignored = new Set<number>();
+  let startAccount = 0;
+  const endAccount = (end: number) => {
+    for (let line = startAccount; line < end; line++) ignored.add(line);
+    account = 0;
+  };
+  for (const [index, token] of tokens.entries()) {
+    if (!token.map) continue;
+    const [start] = token.map;
+    if (token.type === "heading_open" && token.level === 0) {
+      const level = Number(token.tag.slice(1));
+      if (level <= account) endAccount(start);
+      if (level <= checklist) checklist = 0;
+      const title = tokens[index + 1]?.content;
+      if (title === "Implementation account") {
+        account = level;
+        startAccount = start;
+      }
+      if (title === "Delivery checklist") checklist = level;
+    }
+    if (account) continue;
+    if (checklist && token.type === "list_item_open") {
+      const line = lines[start] ?? "";
+      lines[start] = line.replace(
+        /^(\s*(?:[-+*]|\d+[.)])\s+\[)([xX ])(\]\s)/,
+        (_match: string, left: string, value: string, right: string) => {
+          checked += value.toLowerCase();
+          return left + " " + right;
+        },
+      );
+    }
+  }
+  if (account) endAccount(lines.length);
+  return {
+    checked,
+    text: lines
+      .filter((_, index) => !ignored.has(index))
+      .join("\n")
+      .trimEnd()
+      .replace(/^status: (?:Approved|Accepted)$/m, "status:"),
+  };
 }

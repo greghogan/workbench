@@ -23,22 +23,29 @@ export function decodeDraftGroups(value: unknown): string[][] {
     });
   });
 }
-export function readDraftGroups(root: string): { before?: string; groups: string[][] } {
-  const before = gitRevision(root, planningPaths.groups);
+export function readDraftGroups(
+  root: string,
+  inventory?: ReadonlyMap<string, string>,
+): { before?: string; groups: string[][] } {
+  const before = inventory ? inventory.get(planningPaths.groups) : gitRevision(root, planningPaths.groups);
   if (!before) return { groups: [] };
   const contents = readGitObjects(root, [before], 2 * 1024 * 1024).get(before);
   if (!contents) throw new InvalidInput("Planning edit groups are unavailable");
   return { before, groups: decodeDraftGroups(JSON.parse(contents.toString()) as unknown) };
 }
-export function expandDraftSelection(root: string, selected: ReadonlySet<string>): Set<string> {
+export function expandDraftSelection(current: DraftGroups, selected: ReadonlySet<string>): Set<string> {
   const result = new Set(selected);
-  for (const group of readDraftGroups(root).groups)
+  for (const group of current.groups)
     if (group.some((reference) => selected.has(reference))) for (const reference of group) result.add(reference);
   return result;
 }
-export function prepareDraftGroups(root: string, references: readonly string[], remove: boolean): DraftGroups {
-  const current = readDraftGroups(root),
-    selected = new Set(references),
+export function prepareDraftGroups(
+  root: string,
+  references: readonly string[],
+  remove: boolean,
+  current = readDraftGroups(root),
+): DraftGroups {
+  const selected = new Set(references),
     groups: string[][] = [];
   for (const group of current.groups) {
     if (group.some((reference) => selected.has(reference))) {
@@ -62,7 +69,10 @@ export function draftGroupCommands(root: string, change: DraftGroups): string[] 
   const current = gitRevision(root, planningPaths.groups);
   if (current !== change.before && current !== change.after)
     throw new StateConflict("Planning edit groups changed during recovery");
-  if (current === change.after) return [];
+  return preparedGroupCommands(change, current);
+}
+export function preparedGroupCommands(change: DraftGroups, current: string | undefined): string[] {
+  if (current === change.after) return ["verify " + planningPaths.groups + (current ? " " + current : "")];
   return change.after
     ? [`update ${planningPaths.groups} ${change.after} ${current ?? "0".repeat(change.after.length)}`]
     : current
