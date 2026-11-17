@@ -73,7 +73,9 @@ function planParts(contents: string) {
     .replace(/^# TSK-[0-9A-Za-z]+: /m, "# ")
     .trim();
   return {
-    metadata: Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "status" && key !== "added_at")),
+    metadata: Object.fromEntries(
+      Object.entries(metadata).filter(([key]) => !["status", "added_at", "review_records"].includes(key)),
+    ),
     plan,
   };
 }
@@ -104,13 +106,9 @@ export function appendTaskAccount(contents: string, entry: string): string {
     lines = body.split("\n");
   for (let index = 0; index < tokens.length; index++) {
     const heading = tokens[index];
-    if (
-      heading?.type !== "heading_open" ||
-      heading.level !== 0 ||
-      tokens[index + 1]?.content !== "Implementation account" ||
-      !heading.map
-    )
-      continue;
+    if (heading?.type !== "heading_open" || heading.level !== 0 || !heading.map) continue;
+    const title = tokens[index + 1]?.content;
+    if (title !== "Implementation account") continue;
     const level = Number(heading.tag.slice(1));
     let end = lines.length;
     for (let next = index + 2; next < tokens.length; next++) {
