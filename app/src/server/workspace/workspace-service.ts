@@ -596,6 +596,10 @@ export class WorkspaceView {
 
 /** Synchronous acquisition belongs to a dedicated worker, never the listener or a renderer. */
 export class WorkspaceCollector {
+  private operationActive = false;
+  get gitOperationActive(): boolean {
+    return this.operationActive;
+  }
   private readonly catalog: RecordCatalog;
   private readonly comparisons = new CollectionComparisons();
   private previous:
@@ -689,7 +693,10 @@ export class WorkspaceCollector {
       observe(path);
       gitPaths.add(path);
     };
-    const { indexPath: gitIndex, receiptPath } = observeGitInputs(this.root, observeGitPath);
+    let gitOperationActive = false;
+    const { indexPath: gitIndex, receiptPath } = observeGitInputs(this.root, observeGitPath, (path) => {
+      if (observed.get(path) !== "missing") gitOperationActive = true;
+    });
     const projects = readProjects(this.root);
     const collections = resolveCollections(this.root);
     const git = new GitSnapshot(this.root, { staged: false });
@@ -1157,6 +1164,7 @@ export class WorkspaceCollector {
     if (snapshot.retainedSize > 64 * 1024 * 1024)
       throw new Error("workspace browser snapshot exceeds 64 MiB; use the CLI for this workspace");
     this.history = { key: historyKey, at: savedHistory?.at ?? Date.now(), baselines, historical, onHead };
+    this.operationActive = gitOperationActive;
     this.previous = {
       snapshot,
       stamps: snapshot.inputs,
