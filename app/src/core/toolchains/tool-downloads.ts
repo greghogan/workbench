@@ -1,4 +1,5 @@
 import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
+import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { execute } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
@@ -152,21 +153,49 @@ export async function extractArchive(
   destination: string,
   asset: ToolAsset,
   include?: (path: string) => boolean,
+  signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted();
   const limits = { ...artifactLimits, entries: asset.archiveLimits?.entries ?? artifactLimits.entries };
-  if (asset.format === "zip") return extractZipArchive(archive, destination, asset.strip, limits, asset.zipLinks);
+  if (asset.format === "zip")
+    return extractZipArchive(archive, destination, asset.strip, limits, asset.zipLinks, undefined, signal);
   if (asset.format === "7z") return extractSevenZip(archive, destination, asset.strip, limits);
-  await boundTarArchive(archive, limits);
+  await boundTarArchive(archive, limits, signal);
   if (process.platform === "win32" && !process.env.SystemRoot)
     throw new Error("SystemRoot is required to locate Windows tar.exe");
-  const tar =
-    process.platform === "win32"
-      ? join(required(process.env.SystemRoot, "expected process.env.SystemRoot"), "System32/tar.exe")
-      : "tar";
-  // bsdtar otherwise interprets UTF-8 ustar names using the Windows ANSI code page.
-  const charset = process.platform === "win32" ? ["--options=hdrcharset=UTF-8"] : [];
+  const windows = process.platform === "win32";
+  const tar = windows
+    ? join(required(process.env.SystemRoot, "expected process.env.SystemRoot"), "System32/tar.exe")
+    : "tar";
+  const runTar = async (mode: string, args: string[], options: Parameters<typeof execute>[2]) => {
+    const invocation = windows ? [mode, "-", "--options=hdrcharset=UTF-8", ...args] : [mode, resolve(archive), ...args];
+    if (signal) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.milliseconds)]);
+      deadline.throwIfAborted();
+      const input = windows ? createReadStream(archive) : undefined;
+      try {
+        const result = await captureOwnedChild(
+          tar,
+          invocation,
+          {
+            cwd: options?.cwd ?? process.cwd(),
+            env: { ...process.env, LC_ALL: "C" },
+            signal: deadline,
+            ...(input ? { input } : {}),
+          },
+          options?.maxBuffer,
+        );
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error(`Could not extract archive with tar: ${result.stderr.trim()}`);
+        return result.stdout;
+      } finally {
+        input?.destroy();
+      }
+    }
+    return execute(tar, [mode, resolve(archive), ...(windows ? ["--options=hdrcharset=UTF-8"] : []), ...args], options);
+  };
   const members = archiveListing(
-    execute(tar, ["-tf", archive, ...charset], {
+    await runTar("-tf", [], {
       timeout: limits.milliseconds,
       capture: true,
       maxBuffer: 128 * 1024 * 1024,
@@ -180,7 +209,7 @@ export async function extractArchive(
   if (new Set(names.map(key)).size !== names.length) throw new Error("tool archive contains duplicate paths");
   const links = new Set<string>();
   const listing = archiveListing(
-    execute(tar, ["-tvf", archive, ...charset], {
+    await runTar("-tvf", [], {
       timeout: limits.milliseconds,
       capture: true,
       maxBuffer: 128 * 1024 * 1024,
@@ -217,12 +246,9 @@ export async function extractArchive(
   try {
     const list = selection ? join(selection, "paths") : undefined;
     if (list) writeFileSync(list, members.filter((member) => include?.(archivePath(member))).join("\0") + "\0");
-    execute(
-      tar,
+    await runTar(
+      "-xf",
       [
-        "-xf",
-        resolve(archive),
-        ...charset,
         "--no-same-owner",
         "-C",
         ".",

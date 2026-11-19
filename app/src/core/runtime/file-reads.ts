@@ -1,4 +1,4 @@
-import { open, lstat, type FileHandle } from "node:fs/promises";
+import { open, lstat, rm, type FileHandle } from "node:fs/promises";
 import { constants, lstatSync, openSync, fstatSync, readSync, closeSync, writeFileSync, type Stats } from "node:fs";
 import { InvalidInput } from "./input-errors.ts";
 import { createHash } from "node:crypto";
@@ -202,33 +202,51 @@ export function hashFileAsync(path: string): Promise<string> {
 }
 
 /** Copy into an exclusive candidate while checking the source and hashing the copied bytes. */
-export async function copyFileDigest(path: string, target: string): Promise<{ digest: string; mode: number }> {
+export async function copyFileDigest(
+  path: string,
+  target: string,
+  maximum = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
+): Promise<{ digest: string; mode: number }> {
+  validateLimit(maximum);
+  signal?.throwIfAborted();
   const output = await open(target, "wx", 0o600);
   try {
-    const copied = await streamFileDigest(path, output);
-    if (process.platform !== "win32") await output.chmod(copied.mode & 0o111 ? 0o755 : 0o644);
-    return copied;
-  } finally {
-    await output.close();
+    try {
+      return await streamFileDigest(path, output, maximum, signal);
+    } finally {
+      await output.close();
+    }
+  } catch (failure) {
+    try {
+      await rm(target, { force: true });
+    } catch (cleanup) {
+      throw combineFailures(failure, cleanup, "File copy and cleanup failed");
+    }
+    throw failure;
   }
 }
 
-function streamFileDigest(path: string, output?: FileHandle) {
+function streamFileDigest(path: string, output?: FileHandle, maximum = Number.MAX_SAFE_INTEGER, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   return withReadFile(path, async (file, leaf) => {
     const before = await file.stat();
-    validateFile(path, before, Number.MAX_SAFE_INTEGER, "file", leaf);
+    validateFile(path, before, maximum, "file", leaf);
     const hash = createHash("sha256");
     const block = Buffer.alloc(64 * 1024);
     let length = 0;
     for (;;) {
+      signal?.throwIfAborted();
       const { bytesRead } = await file.read(block, 0, block.length, null);
       if (!bytesRead) break;
       length += bytesRead;
+      if (length > before.size) throw new FileChanged(`${path}: file grew during verification`);
       const bytes = block.subarray(0, bytesRead);
       if (output) await output.writeFile(bytes);
       hash.update(bytes);
     }
     validateRead(path, "file", before, await file.stat(), length);
+    signal?.throwIfAborted();
     return { digest: hash.digest("hex"), mode: before.mode };
   });
 }
