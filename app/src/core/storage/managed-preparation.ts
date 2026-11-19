@@ -82,6 +82,20 @@ export function completeManagedPreparation(value: ManagedPreparation): void {
   rmSync(receiptPath(value), { force: true });
 }
 
+/** The partial preparation receipt remains discoverable after its roots are removed. */
+export function startManagedPreparationRetirement(path: string, identity: string): void {
+  const raw: unknown = JSON.parse(readBoundedFile(path, 16 * 1024, "managed preparation").toString());
+  const value = preparation(raw);
+  if (
+    !isRecord(raw) ||
+    raw.version !== 1 ||
+    path !== receiptPath(value) ||
+    managedPreparationIdentity(value) !== identity
+  )
+    throw new Error("Partial preparation ownership changed");
+  publishManagedReceipt(path, JSON.stringify({ version: 1, ...value, retiring: true }) + "\n");
+}
+
 export function pendingManagedPreparations(checkout: string | undefined, issues: string[]) {
   const cache = userDirectory("cache");
   const children = (subdirectory: string, pattern: RegExp) => {
@@ -103,11 +117,12 @@ export function pendingManagedPreparations(checkout: string | undefined, issues:
         if (
           !isRecord(raw) ||
           raw.version !== 1 ||
+          (raw.retiring !== undefined && raw.retiring !== true) ||
           path !== receiptPath(value) ||
           (checkout && value.checkout !== checkout)
         )
           throw new Error(`${path}: managed preparation receipt does not match its owner`);
-        return [{ path, value }];
+        return [{ path, value, retiring: raw.retiring === true }];
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") issues.push(describeError(error));
         return [];

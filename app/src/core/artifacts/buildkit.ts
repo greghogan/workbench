@@ -38,6 +38,7 @@ interface Container {
   Created: string;
   Config: { Image: string; Env: string[] };
   Mounts: { Name?: string; Destination: string }[];
+  State?: { Running?: boolean };
 }
 interface Receipt {
   checkout: string;
@@ -326,17 +327,26 @@ export async function inspectBuildkitCache(
   checkout?: string,
   signal?: AbortSignal,
   measure = true,
+  discoverOwners?: (checkouts: string[]) => void,
 ): Promise<BuilderCacheReport> {
   signal?.throwIfAborted();
   const query = (args: string[]) => dockerQuery(args, signal);
   const report: BuilderCacheReport = { entries: [], issues: [] };
-  if (!existsSync(base())) return report;
+  const receipts: Receipt[] = [];
+  if (existsSync(base()))
+    for (const file of readdirSync(base()).filter((name) => /^workbench-buildkit-[a-f0-9]{24}\.json$/.test(name))) {
+      try {
+        const value = readReceipt(join(base(), file));
+        if (!checkout || value.checkout === checkout) receipts.push(value);
+      } catch (error) {
+        report.issues.push(describeError(error));
+      }
+    }
+  if (!report.issues.length) discoverOwners?.([...new Set(receipts.map((receipt) => receipt.checkout))]);
   let engine: string | undefined;
   let usage: DockerVolumeUsage[] | undefined;
-  for (const file of readdirSync(base()).filter((name) => /^workbench-buildkit-[a-f0-9]{24}\.json$/.test(name))) {
+  for (const value of receipts) {
     try {
-      const value = readReceipt(join(base(), file));
-      if (checkout && value.checkout !== checkout) continue;
       let blockedBy: string | undefined;
       let actual: Awaited<ReturnType<typeof verify>> = {};
       try {
@@ -361,6 +371,7 @@ export async function inspectBuildkitCache(
         identity: hash(JSON.stringify(value)),
         volumes: [volumeName(value)],
         bytes: measured ? parseDockerBytes(measured.Size) : undefined,
+        buildkitRunning: actual.container?.State?.Running === true,
         ...(blockedBy ? { blockedBy } : {}),
       });
     } catch (error) {
@@ -371,6 +382,23 @@ export async function inspectBuildkitCache(
   }
   return report;
 }
+export function parseBuildkitPruneTotal(output: string): number | undefined {
+  const line = /^Total:[ \t]*(.+)$/im.exec(output)?.[1];
+  const bytes = line === undefined ? undefined : parseDockerBytes(line);
+  return bytes !== undefined && Number.isFinite(bytes) ? bytes : undefined;
+}
+
+/** Drop only unused BuildKit data; the caller holds the builder's preparation lock. */
+export async function clearBuildkitCache(entry: BuilderCacheEntry): Promise<number | undefined> {
+  if (!entry.receipt) throw new Error("BuildKit cache has no ownership receipt");
+  const actual = await verify(readReceipt(entry.receipt));
+  if (!actual.container?.State?.Running) throw new Error("The owned BuildKit daemon is not running");
+  const output = await executeCI("docker", ["exec", actual.container.Id, "buildctl", "prune", "--all"], {
+    capture: true,
+  });
+  return parseBuildkitPruneTotal(output);
+}
+
 /** Caller holds the same build lock and has revalidated the selected receipt. */
 export async function removeBuildkitCache(entry: BuilderCacheEntry): Promise<void> {
   if (!entry.receipt) throw new Error("BuildKit cache has no ownership receipt");

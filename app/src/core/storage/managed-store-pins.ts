@@ -11,6 +11,7 @@ import {
   managedStoreCleanupLabel,
   managedStoreDirectory,
   managedStorePin,
+  mountFields,
   partialManagedStorePin,
   PreparationStore,
   storePrefix,
@@ -26,12 +27,12 @@ import {
   managedStoreGeneration,
   managedStoreMaintenanceImage,
   managedStoreVolumes,
-  mountFields,
   prepareManagedBuilderStore,
 } from "./managed-builder-store.js";
 import {
   managedPreparationIdentity,
   pendingManagedPreparations,
+  startManagedPreparationRetirement,
   publishManagedReceipt,
 } from "./managed-preparation.js";
 import { userDirectory } from "./storage.js";
@@ -39,14 +40,14 @@ import { userDirectory } from "./storage.js";
 type Evidence = ReturnType<typeof preparedImageEvidence>[number];
 type Release = "archive" | "generation";
 type Pin = NonNullable<Evidence["record"]["storePin"]>;
-export interface ManagedStoreCleanup {
-  release: Release;
+interface ManagedStoreCleanupScope {
   profileLock: string;
   journal: string;
   owner: string;
   inputs: string;
-  pin: Pin;
 }
+export type ManagedStoreCleanup = ManagedStoreCleanupScope &
+  ({ release: Release; pin: Pin } | { release: "partial"; pin: Pick<Pin, "builder" | "key"> });
 export interface ManagedStorePruneEntry extends BuilderCacheEntry {
   cleanup: ManagedStoreCleanup;
 }
@@ -158,9 +159,10 @@ export async function inspectManagedStorePins(
   checkout?: string,
   signal?: AbortSignal,
   held: ReadonlySet<string> = new Set(),
+  selection: "all" | "pending" = "all",
 ): Promise<BuilderCacheReport> {
   const report: BuilderCacheReport = { entries: [], issues: [] };
-  const catalog = preparedImageEvidence(report.issues, checkout);
+  const catalog = preparedImageEvidence(report.issues);
   const evidence = catalog.flatMap(({ path, record }) => [
     ...(record.priorStorePins ?? []).map((pin) => {
       const previous = { ...record, ...pin };
@@ -184,7 +186,7 @@ export async function inspectManagedStorePins(
         : [],
     ),
   );
-  for (const { path, value } of pendingManagedPreparations(checkout, report.issues)) {
+  for (const { path, value, retiring: retirementStarted } of pendingManagedPreparations(checkout, report.issues)) {
     signal?.throwIfAborted();
     try {
       const { checkout, profile, architecture, inputs, builder, key } = value;
@@ -195,17 +197,25 @@ export async function inspectManagedStorePins(
       const lock = managedStoreDirectory(userDirectory("cache"), builder);
       const profileLock = imageProfileLock(checkout, profile, architecture);
       const active = [lock, profileLock].some((path) => !held.has(path) && existsSync(`${path}.lock`));
-      if (
-        !active &&
-        !lstatSync(generation, { throwIfNoEntry: false }) &&
-        !lstatSync(join(dirname(generation), partialManagedStorePin(inputs)), { throwIfNoEntry: false })
-      )
-        continue;
-      report.entries.push({
+      const partial = join(dirname(generation), partialManagedStorePin(inputs));
+      const retiring = join(dirname(generation), `.retiring-partial-${inputs}`);
+      const complete = lstatSync(generation, { throwIfNoEntry: false });
+      const partialRoot = lstatSync(partial, { throwIfNoEntry: false });
+      const retiringRoot = lstatSync(retiring, { throwIfNoEntry: false });
+      const journal = path.replace(/\.json$/, ".retiring.json");
+      const previous = pendingOperation(journal);
+      if (!active && !complete && !partialRoot && !retiringRoot && !previous && !retirementStarted) continue;
+      const resume = `retry workbench development prepare ${profile} --build --architecture ${architecture} from this project`;
+      const owner = managedProfileOwner(checkout, profile);
+      const entry: ManagedStorePruneEntry = {
         key: `preparation-${identity}`,
         builder,
         label: `${builder === "nix" ? "Nix" : "Guix"} · ${basename(checkout)}/${profile} · linux-${architecture}`,
-        status: "preparation pending",
+        status: complete
+          ? "resume preparation"
+          : previous || retirementStarted
+            ? "resume partial retirement"
+            : "abandoned partial preparation",
         bytes: undefined,
         volumes: [],
         checkout,
@@ -213,15 +223,28 @@ export async function inspectManagedStorePins(
         identity,
         receipt: path,
         directory,
-        blockedBy: active
-          ? running
-          : `retry workbench development prepare ${profile} --build --architecture ${architecture} from this project`,
-      });
+        cleanup: { release: "partial", profileLock, journal, owner, inputs, pin: { builder, key } },
+      };
+      const proof = partialRoot ?? retiringRoot;
+      const blockedBy = active
+        ? running
+        : complete || (partialRoot && retiringRoot) || !(proof ? proof.isDirectory() : previous || retirementStarted)
+          ? resume
+          : policyProtection(
+              checkout,
+              [path, lock, directory],
+              keptCacheAssets(),
+              userConfigValues()[`preparation.${builder}_store`],
+            );
+      if (previous && JSON.stringify(previous) + "\n" !== cleanupIdentity(entry))
+        entry.blockedBy = "partial retirement evidence changed; inspect before retrying";
+      else if (blockedBy) entry.blockedBy = blockedBy;
+      report.entries.push(entry);
     } catch (error) {
       report.issues.push(describeError(error));
     }
   }
-  if (!evidence.some(({ record }) => record.storePin)) return report;
+  if (selection === "pending" || !evidence.some(({ record }) => record.storePin)) return report;
   const preferences = userConfigValues();
   const kept = keptCacheAssets();
   const verification = new Set(
@@ -245,6 +268,12 @@ export async function inspectManagedStorePins(
   const maintenanceImages = new Map<string, boolean>();
   const attachedStores = new Map<string, boolean>();
   const observed = new Map<string, boolean>();
+  const holders = new Map<string, Set<string>>();
+  const addHolder = (directory: string, name: string) => {
+    const names = holders.get(directory) ?? new Set<string>();
+    names.add(name);
+    holders.set(directory, names);
+  };
   for (const { path, record } of evidence) {
     signal?.throwIfAborted();
     const pin = record.storePin;
@@ -261,6 +290,11 @@ export async function inspectManagedStorePins(
       const pending = pendingOperation(journal);
       const live = lstatSync(generation, { throwIfNoEntry: false });
       if (!pending && !live) continue;
+      const holder = `${record.checkout} (${record.profile}, ${record.platform})`;
+      if (checkout && record.checkout !== checkout) {
+        if (live?.isDirectory()) addHolder(directory, holder);
+        continue;
+      }
       const archive = live?.isDirectory()
         ? lstatSync(join(generation, "archive"), { throwIfNoEntry: false })
         : undefined;
@@ -349,11 +383,16 @@ export async function inspectManagedStorePins(
       )
         blockedBy = "profile root ownership or recovery is uncertain";
       if (blockedBy) entry.blockedBy = blockedBy;
+      if (live?.isDirectory() && (release === "archive" || blockedBy)) addHolder(directory, holder);
       report.entries.push(entry);
     } catch (error) {
       signal?.throwIfAborted();
       report.issues.push(describeError(error));
     }
+  }
+  for (const entry of report.entries) {
+    const names = entry.directory && holders.get(entry.directory);
+    if (names) entry.holders = [...names].sort();
   }
   return report;
 }
@@ -400,7 +439,12 @@ export async function retireManagedStorePin(entry: ManagedStorePruneEntry, valid
     if (await dockerQuery(["ps", "--all", "--quiet", "--filter", `volume=${volume.name}`]))
       throw new Error(`Managed store volume ${volume.name} has an attached process; preserving all roots`);
   authorize();
-  publishManagedReceipt(journal, cleanupIdentity(entry));
+  if (release === "partial") {
+    if (!entry.receipt || !entry.identity) throw new Error("Missing partial preparation receipt");
+    startManagedPreparationRetirement(entry.receipt, entry.identity);
+    // Older partial retirements may have a separate journal. The receipt now carries that obligation.
+    rmSync(journal, { force: true });
+  } else publishManagedReceipt(journal, cleanupIdentity(entry));
   const distribution = distributionRoot(entry.checkout ?? process.cwd());
   await executeCI(
     "docker",
@@ -435,6 +479,7 @@ export async function retireManagedStorePin(entry: ManagedStorePruneEntry, valid
     ],
     { capture: true },
   );
-  if (release === "generation" && entry.receipt) forgetPreparedStorePin(entry.receipt, owner, inputs, pin);
-  rmSync(journal);
+  if (release === "generation" && entry.receipt && "roots" in pin)
+    forgetPreparedStorePin(entry.receipt, owner, inputs, pin);
+  rmSync(release === "partial" && entry.receipt ? entry.receipt : journal);
 }

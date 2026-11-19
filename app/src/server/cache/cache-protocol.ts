@@ -138,7 +138,18 @@ function report(value: unknown): void {
         check(
           text(entry.key) && optionalBytes(entry.bytes) && (entry.blockedBy === undefined || text(entry.blockedBy)),
         );
-        if (field === "images")
+        if (field === "images") {
+          if (part.location === "registry") strings(entry.profiles);
+          if (entry.owners !== undefined)
+            list(entry.owners, (value) => {
+              const owner = object(value);
+              check(
+                path(owner.checkout) &&
+                  text(owner.profile) &&
+                  (owner.retained === undefined || owner.retained === true),
+              );
+            });
+          if (entry.otherTags !== undefined) strings(entry.otherTags);
           check(
             path(entry.checkout) &&
               text(entry.profile) &&
@@ -147,9 +158,11 @@ function report(value: unknown): void {
               path(entry.lock) &&
               text(entry.identity),
           );
-        else {
+        } else {
           check(text(entry.builder));
           strings(entry.volumes);
+          if (entry.holders !== undefined) strings(entry.holders);
+          if (entry.measurement !== undefined) size(entry.measurement);
         }
       });
     }
@@ -160,6 +173,21 @@ function projectPlan(value: unknown): void {
     path(data.project) && text(data.registration) && text(data.root) && hash(data.digest) && optionalBytes(data.bytes),
   );
   strings(data.blocked);
+  const space = object(data.space);
+  for (const key of [
+    "filesystemBytes",
+    "heldFilesystemBytes",
+    "selectedImageFootprintBytes",
+    "heldImageFootprintBytes",
+    "imageReclaimableBytes",
+    "reclaimableBytes",
+  ])
+    check(space[key] === null || bytes(space[key]));
+  list(space.held, (value) => {
+    const held = object(value);
+    check(text(held.resource) && text(held.reason) && (held.bytes === null || bytes(held.bytes)));
+    strings(held.owners);
+  });
   list(data.reports, report);
 }
 function inventory(value: unknown): CacheInventory {
@@ -167,6 +195,10 @@ function inventory(value: unknown): CacheInventory {
   if (data.pendingComponents !== undefined)
     list(data.pendingComponents, (value) => {
       check(member(value, ["registry", "requirements", "references", "builds", "tools", "builders", "images", "size"]));
+    });
+  if (data.pendingBuildkitOwners !== undefined)
+    list(data.pendingBuildkitOwners, (value) => {
+      check(path(value));
     });
   report(data.inventory);
   decodeProjectRegistry({ version: 1, projects: data.projects, kept: data.kept });
