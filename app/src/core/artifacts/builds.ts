@@ -128,6 +128,8 @@ function canonical(path: string): string {
   return join(canonical(parent), relative(parent, path));
 }
 
+export const latestCheckResult = "latest-result";
+
 export function buildStorageSettings(root?: string): { external: boolean; root: string } {
   const settings = storageSettings(root ? localConfiguration(root).storage : undefined);
   return { ...settings, root: canonical(resolve(settings.root)) };
@@ -177,13 +179,29 @@ export function pruneEmptyBuildGroups(storageRoot: string, checkout?: string): v
   }
 }
 
-export function checkLogDirectory(storageRoot: string, checkout: string, root: string, run: string): string {
+function checkLogNamespace(checkout: string, root: string): string {
   const project = basename(checkout).replace(/[^a-zA-Z0-9._-]/g, "-") || "project";
   const owner = createHash("sha256")
     .update(JSON.stringify([checkout, root]))
     .digest("hex")
     .slice(0, 16);
-  return ownedPath(storageRoot, `check-logs/${project}-${owner}/${run}`);
+  return `check-logs/${project}-${owner}`;
+}
+
+export function checkLogDirectory(storageRoot: string, checkout: string, root: string, run: string): string {
+  return ownedPath(storageRoot, `${checkLogNamespace(checkout, root)}/${run}`);
+}
+
+export function readCheckLogOwner(storageRoot: string, namespace: string): BuildIdentity | undefined {
+  if (!existsSync(join(namespace, markers.logs))) return undefined;
+  const owner = readBuildIdentity(namespace, markers.logs);
+  if (ownedPath(storageRoot, checkLogNamespace(owner.checkout, owner.root)) !== namespace)
+    throw new Error(`${namespace}: build ownership does not match its cache location`);
+  return owner;
+}
+
+export function checkLogRunIdentity(owner: BuildIdentity, run: string): BuildIdentity {
+  return { ...owner, fingerprint: digest(run) };
 }
 
 /** A namespace receipt also identifies earlier logs from the same checkout and root. */

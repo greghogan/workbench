@@ -285,9 +285,9 @@ export function inventoryPresentation(
         const id = key("builder-", entry.key);
         return (
           <tr data-cache-row={id}>
-            <td data-cache-cell={id + "-name"}>{entry.key}</td>
+            <td data-cache-cell={id + "-name"}>{entry.label ?? entry.key}</td>
             <td data-cache-cell={id + "-size"}>{formatBytes(entry.bytes)}</td>
-            <td data-cache-cell={id + "-status"}>{entry.blockedBy ?? "Eligible"}</td>
+            <td data-cache-cell={id + "-status"}>{entry.blockedBy ?? entry.status ?? "Eligible"}</td>
           </tr>
         );
       },
