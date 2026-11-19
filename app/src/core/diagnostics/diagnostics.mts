@@ -152,6 +152,10 @@ export function subscribeDiagnostics(observer: (event: DiagnosticEvent) => void,
     updateAdmission();
   };
 }
+/** A child that relays structured events must emit anything the receiving process could retain. */
+export function diagnosticRelayLevel(): LogLevel {
+  return admissionLevel;
+}
 export function writeDiagnosticText(text: string): void {
   const value = clipped(text, 16000);
   statusSink(
