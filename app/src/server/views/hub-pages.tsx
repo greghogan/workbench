@@ -1,3 +1,4 @@
+import { imageHash, imageHolders } from "../../core/artifacts/image-contract.js";
 import { WebError } from "../http/errors.js";
 import { cell } from "./cache-quantity.js";
 import { ProjectCacheRow } from "./project-cache-row.js";
@@ -25,18 +26,28 @@ import type { InventoryView } from "../cache/inventory-service.js";
 import { pageDocument } from "./page-document.js";
 import type { ProjectReviewCount } from "../projects/project-reviews.js";
 import { cacheOperations } from "../../core/storage/cache-operation-contract.js";
+import { systemSignOutPath } from "../http/browser-auth.js";
 
 export const hubLayout = (
   title: string,
   body: ComponentChildren,
-  options: { active?: "projects" | "caches"; interactive?: boolean } = {},
+  options: {
+    active?: "projects" | "caches";
+    interactive?: boolean;
+    systemSignOut?: boolean;
+    builds?: string[];
+    buildOwner?: string;
+  } = {},
 ): string =>
   pageDocument({
     title,
     interactive: options.interactive ?? true,
     attributes: {
       "data-project-hub": "",
-      "data-events-url": routeURL(Route.Events, {}),
+      "data-events-url": routeURL(
+        Route.Events,
+        options.active ? { scope: options.buildOwner ? imageHash(options.buildOwner) : "all" } : {},
+      ),
     },
     contents: (
       <>
@@ -49,10 +60,25 @@ export const hubLayout = (
             <a href="/caches" aria-current={options.active === "caches" ? "page" : undefined}>
               Caches
             </a>
+            {options.systemSignOut && (
+              <form action={systemSignOutPath} method="post">
+                <button type="submit">Sign out</button>
+              </form>
+            )}
           </nav>
         </header>
         <main id="main" tabIndex={-1}>
           <h1>{title}</h1>
+          {options.active && (
+            <section data-image-builds="" hidden={!options.builds?.length}>
+              <h2>Active image builds</h2>
+              <ul>
+                {options.builds?.map((label) => (
+                  <li>{label}</li>
+                ))}
+              </ul>
+            </section>
+          )}
           <output id="inventory-status" class="notice" hidden>
             <span></span> <a href={options.active === "caches" ? Route.Caches : Route.Projects}>Refresh</a>
           </output>
@@ -259,13 +285,16 @@ export function inventoryPresentation(
         const id = key("builder-", entry.key);
         return (
           <tr data-cache-row={id}>
-            <td data-cache-cell={id + "-name"}>{entry.key}</td>
+            <td data-cache-cell={id + "-name"}>{entry.label ?? entry.key}</td>
             {entry.measurement ? (
               cell(id + "-size", quantity(data.complete, sizes, measure(entry.measurement.directory)))
             ) : (
               <td data-cache-cell={id + "-size"}>{formatBytes(entry.bytes)}</td>
             )}
-            <td data-cache-cell={id + "-status"}>{entry.blockedBy ?? "Eligible"}</td>
+            <td data-cache-cell={id + "-status"}>
+              {entry.blockedBy ?? entry.status ?? "Eligible"}
+              {entry.holders?.length ? lines(entry.holders) : null}
+            </td>
           </tr>
         );
       },
@@ -280,8 +309,17 @@ export function inventoryPresentation(
           <tr data-cache-row={id}>
             <td data-cache-cell={id + "-name"}>{entry.reference}</td>
             <td data-cache-cell={id + "-size"}>{formatBytes(entry.bytes)}</td>
-            <td data-cache-cell={id + "-status"}>{entry.blockedBy ?? "Tag removable"}</td>
-            <td>Reclaimed layer bytes unknown</td>
+            <td data-cache-cell={id + "-status"}>
+              {entry.blockedBy ?? (owner && "owners" in entry && entry.owners.length ? "Shared tag" : "Tag removable")}
+              {"catalog" in entry && lines(imageHolders(entry))}
+            </td>
+            <td>
+              {entry.blockedBy ||
+              ("otherTags" in entry && entry.otherTags.length) ||
+              (owner && "owners" in entry && entry.owners.length)
+                ? "0 B"
+                : "Reclaimed layer bytes unknown"}
+            </td>
           </tr>
         );
       },
@@ -467,6 +505,8 @@ export function projectDashboard(
   csrf: string,
   reviews: ReadonlyMap<string, ProjectReviewCount> = new Map(),
   metadata?: ProjectDirectoryView,
+  systemSignOut = false,
+  builds: string[] = [],
 ): string {
   return hubLayout(
     "Projects",
@@ -502,21 +542,23 @@ export function projectDashboard(
         })}
       </section>
     </>,
-    { active: "projects" },
+    { active: "projects", systemSignOut, builds },
   );
 }
 export function cleanupPage(
-  proposal: { title: string; bytes: number | undefined; items: string[] },
+  proposal: { title: string; bytes: number | undefined; items: string[]; space?: string[] },
   csrf: string,
   token: string,
 ): string {
   return hubLayout(
     proposal.title,
     <>
-      <p>
-        {formatBytes(proposal.bytes)} estimated filesystem cleanup. Shared image layers may remain. Project files are
-        preserved.
-      </p>
+      {proposal.space ? (
+        proposal.space.map((line) => <p>{line}</p>)
+      ) : (
+        <p>{formatBytes(proposal.bytes)} estimated filesystem cleanup.</p>
+      )}
+      <p>Project files are preserved.</p>
       <ul>
         {proposal.items.length ? (
           proposal.items.map((item) => <li class="file-path">{item}</li>)

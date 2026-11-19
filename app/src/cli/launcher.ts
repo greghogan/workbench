@@ -84,13 +84,8 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
   if (!recovery && root && existsSync(join(root, projectPaths.projects))) {
     const registration = projectRegistrationTarget(root);
     const inspection = args.some((argument) => ["--help", "-h", "--help-all"].includes(argument));
-    if (
-      registration &&
-      command &&
-      admission.registration &&
-      !inspection &&
-      !(command === "serve" && args.includes("--demo"))
-    )
+    const independentService = command === "serve" && (args.includes("--demo") || args.includes("--service"));
+    if (registration && command && admission.registration && !inspection && !independentService)
       await approveProjectRegistration(registration);
     else if (
       registration &&
