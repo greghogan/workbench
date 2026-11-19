@@ -6,6 +6,8 @@ export interface PushUpdate {
   previous: string;
 }
 export const zeroRevision = (value: string): boolean => /^0+$/.test(value);
+export const formatPushUpdate = ({ localRef, tip, remoteRef, previous }: PushUpdate) =>
+  `${localRef} ${tip} ${remoteRef} ${previous}\n`;
 export function pushUpdates(input: string): PushUpdate[] {
   return input
     .trim()

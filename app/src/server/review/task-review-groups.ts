@@ -2,6 +2,36 @@ import { relative } from "node:path";
 import { gitBytes } from "../../core/git/git-snapshot.js";
 import type { TaskRecord } from "../../core/tasks/task-model.js";
 import { normalizedNumber } from "../../core/records/record-identity.js";
+import { pendingCommitReviews } from "../../core/review/review-units.js";
+import { redact } from "../../core/diagnostics/diagnostics.mjs";
+import type { ReviewChange } from "../../core/review/review-service.js";
+
+export function checkoutReviewUnits(root: string, head: string) {
+  const problems: { revision: string; message: string }[] = [];
+  const unavailable = (revision: string, error: unknown) => {
+    problems.push({ revision, message: redact(error instanceof Error ? error.message : String(error)).slice(0, 2048) });
+  };
+  const commits = pendingCommitReviews(root, head, unavailable).flatMap((unit) => {
+    try {
+      return [
+        {
+          revision: unit.revision,
+          subject: unit.message.split("\n")[0] ?? "",
+          changes: unit.changes,
+          taskPaths: reviewTaskPaths(root, unit),
+        },
+      ];
+    } catch (error) {
+      unavailable(unit.revision, error);
+      return [];
+    }
+  });
+  return { commits, problems };
+}
+
+export function pendingCommitPaths(changes: readonly (ReviewChange & { approved: boolean })[]): string[] {
+  return changes.filter((change) => !change.approved && !change.charter).map((change) => change.path);
+}
 
 export function reviewTaskPaths(
   root: string,
