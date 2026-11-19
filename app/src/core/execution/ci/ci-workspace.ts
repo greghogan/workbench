@@ -2,7 +2,7 @@ import { projectPaths } from "../../projects/project-paths.js";
 import { readConfig } from "../../projects/project-configuration.js";
 import { collectionSubmodulePath, validateCollectionSubmodules } from "../../collections/collection-git.js";
 import { materializeDistribution } from "../../distribution/runtime-distribution.js";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { cp, mkdir, readlink, symlink, rm } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -29,6 +29,7 @@ export async function snapshotCIProject(
     "clone",
     "--quiet",
     "--no-hardlinks",
+    "--dissociate",
     "--no-checkout",
     "--no-recurse-submodules",
     "--",
@@ -40,19 +41,15 @@ export async function snapshotCIProject(
     if (name.split(/[\\/]/).some((component) => ignored.has(component))) continue;
     if (collectionPaths.has(name.replace(/\/$/, ""))) continue;
     const path = resolve(root, name);
-    try {
-      lstatSync(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw error;
-    }
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) continue;
     const output = join(destination, name);
     await mkdir(dirname(output), { recursive: true });
-    if (lstatSync(path).isSymbolicLink()) {
+    if (info.isSymbolicLink()) {
       await symlink(await readlink(path), output);
       continue;
     }
-    if (lstatSync(path).isDirectory() && existsSync(join(path, ".git"))) {
+    if (info.isDirectory() && existsSync(join(path, ".git"))) {
       nested.push(
         ...(await snapshotCIProject(path, output, lifecycle)).map((entry) => ({
           ...entry,
@@ -63,6 +60,7 @@ export async function snapshotCIProject(
     }
     await cp(path, output, {
       recursive: true,
+      mode: constants.COPYFILE_FICLONE,
       verbatimSymlinks: true,
       filter: (entry) =>
         !relative(root, entry)
@@ -146,6 +144,7 @@ export class CIWorkspace {
     this.forks.add(destination);
     await cp(this.workspace, destination, {
       recursive: true,
+      mode: constants.COPYFILE_FICLONE,
       verbatimSymlinks: true,
       errorOnExist: true,
       force: false,
