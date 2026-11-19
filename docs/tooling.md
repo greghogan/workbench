@@ -677,6 +677,12 @@ workbench cache prune --registry        # Explicitly select registry deletion; p
 workbench cache prune --all --apply     # Delete all preview candidates, including unprotected shared tools
 ```
 
+Use `workbench cache prune --buildkit-cache` to preview unused data in running, owned BuildKit builders.
+`--apply` frees that cache while keeping the daemon and its volume registration. Use
+`workbench cache prune --abandoned-preparations` to inspect incomplete Nix and Guix generations. Add `--apply` to
+release a verified partial generation. For a completed generation waiting for an image receipt, follow the
+preparation command shown in the preview.
+
 The table treats shared installations as a virtual **Tools** project, with language groups as subprojects. C/C++ tools
 share a group; Node covers JavaScript and TypeScript, and common helpers appear under `build-tools`. Totals use the same
 layout as checkout caches. JSON includes individual versions, installation identities, paths, and protection reasons.

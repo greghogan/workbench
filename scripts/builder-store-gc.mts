@@ -178,6 +178,33 @@ export function releaseStoreRoots(
   }
 }
 
+/** Remove just an unactivated partial generation named by its preparation receipt. */
+export function releasePartialStoreRoots(directory: string, inputs: string, store: string): void {
+  if (!inputIdentity.test(inputs)) throw new Error("Invalid builder store input identity");
+  validateRootMarker(rootMarker(directory));
+  const complete = join(directory, inputs);
+  const partial = join(directory, partialManagedStorePin(inputs));
+  const retired = join(directory, `.retiring-partial-${inputs}`);
+  if (
+    lstatSync(complete, { throwIfNoEntry: false }) ||
+    lstatSync(join(directory, `.retiring-${inputs}`), { throwIfNoEntry: false })
+  )
+    throw new Error("A published builder generation must be retired through its image receipt");
+  const live = lstatSync(partial, { throwIfNoEntry: false });
+  const pending = lstatSync(retired, { throwIfNoEntry: false });
+  if (live && pending) throw new Error("Conflicting partial builder retirement");
+  if (!live && !pending) return;
+  const selected = pending ? retired : partial;
+  const links = generationRoots(selected).map(({ target }) => target);
+  const archive = join(selected, "archive");
+  if (lstatSync(archive, { throwIfNoEntry: false })) links.push(readlinkSync(archive));
+  const normalized = new Set(storeTargets(store, links));
+  if (links.some((target) => !normalized.has(target)))
+    throw new Error("Partial builder links do not name direct store objects");
+  if (live) renameSync(partial, retired);
+  rmSync(retired, { recursive: true });
+}
+
 /** Only isolated managed store operations call this script. */
 export function pinPrivateBuilderStore(builder: StoreManager): void {
   const owner = process.env.WORKBENCH_PREPARATION_OWNER;
@@ -233,6 +260,10 @@ if (isMainScript(import.meta.url)) {
     const pin = managedStorePin(JSON.parse(encoded));
     if (pin.builder !== builder) throw new Error("Managed store retirement manager changed");
     releaseStoreRoots(ownerRoots(builder, owner), inputs, pin, operation);
+  } else if (operation === "partial") {
+    if (!existsSync("/.dockerenv") || !owner || !inputs)
+      throw new Error("Managed store retirement requires an isolated builder");
+    releasePartialStoreRoots(ownerRoots(builder, owner), inputs, storePrefix(builder));
   } else if (operation === undefined) pinPrivateBuilderStore(builder);
   else throw new Error("Unknown managed store operation");
 }

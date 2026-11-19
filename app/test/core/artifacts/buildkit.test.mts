@@ -5,11 +5,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test as baseTest, vi } from "vitest";
-import { withProjectBuilder, inspectBuildkitCache, buildProjectImage } from "../../../src/core/artifacts/buildkit.ts";
+import {
+  withProjectBuilder,
+  inspectBuildkitCache,
+  parseBuildkitPruneTotal,
+  buildProjectImage,
+} from "../../../src/core/artifacts/buildkit.ts";
 import { inspectBuilderCache, pruneBuilderCache } from "../../../src/core/storage/builder-cache.ts";
 import { keepCacheAsset } from "../../../src/core/projects/project-registry.ts";
 
 const test = baseTest.skipIf(process.platform === "win32");
+baseTest("BuildKit reclaim reports the daemon total independently of disk space", () => {
+  expect(parseBuildkitPruneTotal("ID\tRECLAIMABLE\tSIZE\nrecord\ttrue\t960MB\nTotal:\t1.25GB\n")).toBe(1250000000);
+  expect(parseBuildkitPruneTotal("Total:\t0B\n")).toBe(0);
+  expect(parseBuildkitPruneTotal("Pruned two cache records")).toBeUndefined();
+});
+
 const state = vi.hoisted(() => ({
   volumes: [] as { Name: string; CreatedAt: string; Labels: Record<string, string> }[],
   containers: [] as {

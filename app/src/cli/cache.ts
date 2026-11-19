@@ -1,3 +1,6 @@
+import { inspectBuildkitCache } from "../core/artifacts/buildkit.js";
+import { userDirectory } from "../core/storage/storage.js";
+import { inspectManagedStorePins } from "../core/storage/managed-store-pins.js";
 import type { Command } from "commander";
 import { imageDisplayTag, imageHolders } from "../core/artifacts/image-contract.js";
 import { hasCollectionProject } from "../core/collections/collections.js";
@@ -134,7 +137,7 @@ export function printCacheReport(report: CacheReport): void {
           entry.label ?? entry.key,
           formatBytes(entry.bytes),
           entry.blockedBy ?? entry.status ?? "removable",
-          entry.checkout ?? "",
+          entry.holders?.join(", ") ?? entry.checkout ?? "",
         ]),
         { quantities: [1] },
       ),
@@ -310,6 +313,8 @@ export function registerCacheCommands(program: Command, root: string): void {
     .option("--dependencies", "Also remove installed project dependencies")
     .option("--browser", "Prune completed browser evidence according to log age/size retention")
     .option("--rust", "Selectively prune owned Rust artifacts and incremental sessions using retention settings")
+    .option("--buildkit-cache", "Prune unused data in running Workbench-owned BuildKit builders")
+    .option("--abandoned-preparations", "Preview or prune verified partial managed image preparations")
     .option("--path <path>", "Select one build root; shared workspace roots are cleared together")
     .option("--apply", "Delete the previewed selection instead of prompting")
     .option("--json", "Print the preview or completed deletion set as JSON")
@@ -324,8 +329,22 @@ export function registerCacheCommands(program: Command, root: string): void {
           apply?: boolean;
           rust?: boolean;
           browser?: boolean;
+          buildkitCache?: boolean;
+          abandonedPreparations?: boolean;
         },
       ) => {
+        if (
+          (options.buildkitCache || options.abandonedPreparations) &&
+          (options.registry ||
+            options.browser ||
+            options.rust ||
+            options.dependencies ||
+            options.path ||
+            options.all ||
+            (options.buildkitCache && options.abandonedPreparations) ||
+            (options.checkout !== undefined && options.checkout !== "builders"))
+        )
+          throw new Error("Select one builder cleanup mode");
         if (options.browser) {
           if (options.registry || options.dependencies || options.rust || options.checkout || options.path)
             throw new Error("--browser selects browser evidence; use --all to include every project");
@@ -394,12 +413,45 @@ export function registerCacheCommands(program: Command, root: string): void {
           });
           refreshToolReferences();
         }
-        let report = await inspect({ ...options, fresh: true });
+        let report: CacheReport =
+          options.buildkitCache || options.abandonedPreparations
+            ? {
+                storageRoot: userDirectory("cache"),
+                checkout: "builders",
+                entries: [],
+                builders: options.buildkitCache
+                  ? await inspectBuildkitCache(undefined, undefined, false)
+                  : await inspectManagedStorePins(undefined, undefined, undefined, "pending"),
+              }
+            : await inspect({ ...options, fresh: true });
+        if (options.buildkitCache && report.builders)
+          report.builders.entries = report.builders.entries
+            .filter((entry) => entry.builder === "buildkit")
+            .map((entry) => ({
+              ...entry,
+              clearBuildkit: true,
+              label: entry.key + " unused BuildKit cache",
+              status: "reclaimable space measured after cleanup",
+              bytes: undefined,
+              ...(!entry.blockedBy && !entry.buildkitRunning ? { blockedBy: "BuildKit daemon is stopped" } : {}),
+            }));
+        if (options.buildkitCache && report.builders?.issues.length)
+          throw new Error("Cannot inspect BuildKit caches: " + report.builders.issues.join("; "));
+        if (options.abandonedPreparations && report.builders?.issues.length)
+          throw new Error("Cannot inspect pending preparations: " + report.builders.issues.join("; "));
+        if (report.builders && options.abandonedPreparations)
+          report.builders.entries = report.builders.entries
+            .filter((entry) => entry.cleanup?.release === "partial")
+            .map((entry) => ({ ...entry, allowPartial: true }));
         if (report.images?.location === "registry" && report.images.issues.length && !report.images.entries.length)
           throw new Error(`Cannot inspect registry images: ${report.images.issues.join("; ")}`);
         const interactive = !options.apply && !options.json && terminalAvailable();
         if (interactive) {
-          if (report.images?.location === "local" && (report.images.entries.length || report.builders?.entries.length))
+          if (
+            !options.buildkitCache &&
+            report.images?.location === "local" &&
+            (report.images.entries.length || report.builders?.entries.length)
+          )
             console.log(
               "Local Docker cleanup removes selected image tags and owned builder state. Selecting BuildKit removes its owned daemon and cache; other containers and shared build cache are preserved. Image layers may remain.",
             );
@@ -449,8 +501,15 @@ export function registerCacheCommands(program: Command, root: string): void {
         }
         progress?.close(true);
         if (options.json) console.log(JSON.stringify({ schema_version: 2, ...result }, null, 2));
-        else if (applied) printCacheNotices(result);
-        else {
+        else if (applied) {
+          printCacheNotices(result);
+          for (const { key, bytes } of result.builderReclaim ?? [])
+            console.log(
+              bytes === undefined
+                ? "BuildKit " + key + " did not report a reclaimed size."
+                : "BuildKit " + key + " reported " + formatBytes(bytes) + " reclaimed.",
+            );
+        } else {
           printCacheReport(result);
           const { description, details } = cachePruneSummary(result);
           console.log(
