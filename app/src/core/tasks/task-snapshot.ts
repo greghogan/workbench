@@ -75,16 +75,33 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
   const selected = scope ? projects.filter((project) => project.id === scope) : projects;
   const taskPath = (project: (typeof projects)[number], digits: string) =>
     `${project.path === "." ? "" : project.path + "/"}workbench/${relativeRecordPath("TSK", digits)}`;
-  const taskPaths = number
+  const selectedPaths = number
     ? selected.map((project) => taskPath(project, number)).filter((path) => entries.has(path))
-    : [...entries.keys()].filter((path) => /(?:^|\/)workbench\/tasks\/(?:[0-9A-Z]{2}\/)*TSK-[0-9A-Z]+\.md$/.test(path));
+    : undefined;
+  const attachments = new Map<string, [string, GitEntry][]>();
+  const taskPaths: string[] = [];
+  for (const [path, entry] of entries) {
+    const [, owner, ending] =
+      /^((?:.*?\/)?workbench\/tasks\/(?:[0-9A-Z]{2}\/)*TSK-[0-9A-Z]+)(\.md$|\/)/.exec(path) ?? [];
+    if (!owner) continue;
+    if (ending === ".md") {
+      if (!selectedPaths) taskPaths.push(path);
+    } else {
+      const record = owner + ".md";
+      if (selectedPaths && !selectedPaths.includes(record)) continue;
+      const files = attachments.get(record) ?? [];
+      files.push([path, entry]);
+      attachments.set(record, files);
+    }
+  }
+  const records = selectedPaths ?? taskPaths;
   const blobs = readGitObjects(
     root,
-    taskPaths.map((path) => entries.get(path)?.oid ?? ""),
+    records.map((path) => entries.get(path)?.oid ?? ""),
   );
   const result = new Map<string, SnapshotTask>();
   for (const project of selected) {
-    for (const path of taskPaths) {
+    for (const path of records) {
       const digits = /TSK-([0-9A-Z]+)\.md$/.exec(path)?.[1];
       if (!digits || taskPath(project, digits) !== path) continue;
       const id = `${project.id}:TSK-${normalizedNumber(digits)}`;
@@ -93,7 +110,7 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
       if (contents === undefined) throw new InvalidInput(`Missing task: ${path}`);
       const parsed = parseProseRecord(contents, path),
         prefix = path.slice(0, -3) + "/",
-        files = [...entries].filter(([name]) => name.startsWith(prefix)),
+        files = attachments.get(path) ?? [],
         workDigest = taskDigest(
           JSON.stringify([
             Object.fromEntries(Object.entries(parsed.metadata).filter(([key]) => key !== "status")),
