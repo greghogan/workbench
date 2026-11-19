@@ -220,7 +220,12 @@ test("a real npm package serves a pinned project twice without another acquisiti
   const launcher = installLauncher(root, { directory: join(root, "bin"), ...pin });
   const npmGuard = join(root, "npm-cli.mjs");
   writeFileSync(npmGuard, 'throw new Error("Unexpected npm invocation after installation");\n');
-  const execution = { ...env, npm_execpath: npmGuard };
+  // The test owns its service discovery directory.
+  const execution = {
+    ...env,
+    npm_execpath: npmGuard,
+    WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: join(root, "system-runtime"),
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     const service = new AbortController();
     const output = captureBrowserService(service);

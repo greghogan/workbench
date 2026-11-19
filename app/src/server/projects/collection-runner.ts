@@ -9,6 +9,7 @@ import {
   DiagnosticOutcome,
   LogLevel,
   diagnostic,
+  diagnosticRelayLevel,
   publishDiagnosticEvent,
   readDiagnosticEvent,
 } from "../../core/diagnostics/diagnostics.mjs";
@@ -28,7 +29,12 @@ export async function runCollectionWorker(
     [bundle ?? join(distributionRoot(root), "bundle/main.cjs"), "web-collection", operation],
     {
       cwd: root,
-      env: { ...process.env, WORKBENCH_PROJECT_ROOT: root, WORKBENCH_LOG_FORMAT: "json" },
+      env: {
+        ...process.env,
+        WORKBENCH_PROJECT_ROOT: root,
+        WORKBENCH_LOG_FORMAT: "json",
+        WORKBENCH_LOG_LEVEL: diagnosticRelayLevel(),
+      },
       signal: new AbortController().signal,
       shutdown: "drain",
       input: JSON.stringify({ request, expected }),
