@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { reviewAuthorityPath } from "../review/review-authority.js";
-import { gitReferenceInputs } from "../git/refs.js";
+import { gitOperationMarkers, gitReferenceInputs } from "../git/refs.js";
 export { inputStamp } from "../runtime/file-identity.js";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -11,6 +11,7 @@ import { required } from "../runtime/invariants.js";
 export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
+  observeOperation?: (path: string) => void,
 ): { indexPath: string; receiptPath: string } {
   let indexPath = "",
     receiptPath = "";
@@ -23,6 +24,7 @@ export function observeGitInputs(
     "config.worktree",
     "info/exclude",
     "workbench/review.json",
+    ...gitOperationMarkers,
   ];
   const paths = reviewGit(root, ["rev-parse", ...names.flatMap((name) => ["--git-path", name])])
     .trimEnd()
@@ -37,6 +39,7 @@ export function observeGitInputs(
     observe(path);
     if (name === "index") indexPath = path;
     if (name === "workbench/review.json") receiptPath = path;
+    if (gitOperationMarkers.includes(name)) observeOperation?.(path);
   }
   for (const path of [
     process.env.GIT_CONFIG_SYSTEM ?? "/etc/gitconfig",
