@@ -10,7 +10,7 @@ import { withCacheLockSync } from "../storage/cache-lock.js";
 import { archiveInstallationEnvironment, readDistributionSource } from "./distribution-identity.js";
 import { installedServiceLauncher, type ReleaseActivation } from "./installed-release.js";
 import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
-import { recoverReleaseLock, type ReleaseServiceRegistration } from "./release-transition.js";
+import { recoverReleaseLock, switchServiceRelease, type ReleaseServiceRegistration } from "./release-transition.js";
 import { protectedServiceCommand } from "./service-command.js";
 
 export const serviceScopes = ["user", "system"] as const;
@@ -198,7 +198,10 @@ function ownedUpdateService(scope: ServiceScope, path: string, launcher: string)
 }
 
 /** Drain the owned unit and wait for readiness before committing a release switch. */
-export function activateSystemdRelease(transition: ReleaseActivation, assertIdle: (exceptPid?: number) => void): void {
+export async function activateSystemdRelease(
+  transition: ReleaseActivation,
+  assertIdle: (exceptPid?: number) => void,
+): Promise<void> {
   const shared = process.geteuid?.() === 0;
   const scope = shared ? "system" : "user";
   const path = process.platform === "linux" && existsSync("/run/systemd/system") ? servicePath(scope) : undefined;
@@ -207,7 +210,7 @@ export function activateSystemdRelease(transition: ReleaseActivation, assertIdle
     transition.select();
     return;
   }
-  withCacheLockSync(path, () => {
+  await withCacheLockSync(path, async () => {
     const { systemctl, state, digest } = ownedUpdateService(scope, path, transition.launcher);
     const before = state();
     if (before.active === "inactive" || before.active === "failed") {
@@ -220,31 +223,24 @@ export function activateSystemdRelease(transition: ReleaseActivation, assertIdle
         "The Workbench service is not ready for an update. Inspect systemd or stop the service to continue.",
       );
     assertIdle(before.pid);
-    transition.begin({ manager: "systemd", scope, path, digest });
-    try {
-      systemctl("stop", name);
-      assertIdle();
-      transition.select();
-      systemctl("start", name);
-      const ready = state();
-      if (ready.active !== "active" || ready.pid === undefined || ready.pid === before.pid)
-        throw new Error("The replacement Workbench service did not become ready");
-    } catch (failure) {
-      try {
-        systemctl("stop", name);
-        transition.restore();
-        systemctl("reset-failed", name);
-        systemctl("start", name);
-        transition.finishRestoration();
-      } catch (restore) {
-        throw combineFailures(
-          failure,
-          restore,
-          "Workbench service recovery is pending. Run 'workbench update --recover'.",
-        );
-      }
-      throw new Error("The Workbench update failed. The previous service release is running.", { cause: failure });
-    }
+    await switchServiceRelease(
+      transition,
+      { manager: "systemd", scope, path, digest },
+      {
+        stop: () => {
+          systemctl("stop", name);
+        },
+        start: (_release, restoring) => {
+          if (restoring) systemctl("reset-failed", name);
+          systemctl("start", name);
+          const ready = state();
+          if (ready.active !== "active" || ready.pid === undefined || ready.pid === before.pid)
+            throw new Error(`The ${restoring ? "previous" : "replacement"} Workbench service did not become ready`);
+        },
+        assertIdle,
+        restoredMessage: "The Workbench update failed. The previous service release is running.",
+      },
+    );
   });
 }
 
