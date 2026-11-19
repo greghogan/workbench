@@ -1,5 +1,9 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { InvalidInput } from "../runtime/input-errors.js";
+import { readBoundedFile } from "../runtime/file-reads.js";
+import { gitRevision } from "./refs.js";
 
 export const provisionalTrailer = "Workbench-Provisional";
 export const provisionalEnvironment = "WORKBENCH_PROVISIONAL_TREE";
@@ -42,6 +46,34 @@ function parsedProvisionalTrailers(trailers: string): boolean {
 
 export function provisionalMessage(root: string, message: string): boolean {
   return parsedProvisionalTrailers(git(root, ["interpret-trailers", "--parse"], message));
+}
+
+/** Preserve the message and other trailers verbatim when removing Workbench's marker. */
+export function removeProvisionalTrailer(root: string, message: string): string {
+  const line = new RegExp(`^${provisionalTrailer}[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]+)*true[ \\t]*(?:\\r?\\n|$)`, "gim");
+  for (const marker of [...message.matchAll(line)].reverse()) {
+    const before = message.slice(0, marker.index),
+      after = message.slice(marker.index + marker[0].length);
+    const without = (after === "" ? before.replace(/(\r?\n)\r?\n$/, "$1") : before) + after;
+    // A matching line in the message body or patch can coexist with the actual Git trailer.
+    if (!provisionalMessage(root, without)) return without;
+  }
+  throw new InvalidInput(
+    `Cannot remove the reserved ${provisionalTrailer} trailer without changing the commit message`,
+  );
+}
+
+/** Read the second and subsequent parents of an in-progress merge in Git's order. */
+export function pendingMergeParents(root: string): string[] {
+  const location = resolve(root, git(root, ["rev-parse", "--git-path", "MERGE_HEAD"]).trim());
+  if (!existsSync(location)) return [];
+  const parents = readBoundedFile(location, 16 * 1024, "merge parents")
+    .toString()
+    .trim()
+    .split(/\r?\n/);
+  if (parents.length >= 256 || parents.some((parent) => !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(parent)))
+    throw new InvalidInput("Invalid Git merge parents");
+  return parents;
 }
 
 /** A page of history is one Git read, without opening one process per commit. */
@@ -92,6 +124,7 @@ export function provisionalCommitRequested(tree: string, environment = process.e
 interface HistoryEntry {
   commit: string;
   parent: string | undefined;
+  parents: string[];
   provisional: boolean;
 }
 function history(root: string, args: string[]): HistoryEntry[] {
@@ -107,9 +140,9 @@ function history(root: string, args: string[]): HistoryEntry[] {
   const entries: HistoryEntry[] = [];
   for (let index = 0; index < fields.length; index += 3) {
     const commit = fields[index],
-      parent = fields[index + 1]?.split(" ").find((value) => value.length > 0);
+      parents = fields[index + 1]?.split(" ").filter(Boolean) ?? [];
     if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error("Invalid commit review identity");
-    entries.push({ commit, parent, provisional: Boolean(fields[index + 2]?.trim()) });
+    entries.push({ commit, parent: parents[0], parents, provisional: Boolean(fields[index + 2]?.trim()) });
   }
   return entries;
 }
@@ -128,7 +161,7 @@ export function reviewedCommit(root: string, head: string): string {
 }
 
 /** Retained checkpoints in parent order; finalized ancestry is outside the pending review set. */
-function markedCommits(root: string, revisions: string[]): string[] {
+function markedHistory(root: string, revisions: string[]): HistoryEntry[] {
   const entries = history(root, [
     "--reverse",
     "--topo-order",
@@ -139,18 +172,41 @@ function markedCommits(root: string, revisions: string[]): string[] {
   ]);
   if (entries.length > 1000)
     throw new InvalidInput("Arrange at most 1000 retained commits before finalizing this review set");
-  return entries.filter((entry) => entry.provisional).map((entry) => entry.commit);
+  return entries.filter((entry) => entry.provisional);
+}
+function markedCommits(root: string, revisions: string[]): string[] {
+  return markedHistory(root, revisions).map((entry) => entry.commit);
 }
 export function provisionalCommits(root: string, tip = "HEAD"): string[] {
-  return markedCommits(root, [git(root, ["rev-parse", "--verify", `${tip}^{commit}`]).trim()]);
+  const head = gitRevision(root, `${tip}^{commit}`);
+  return head ? markedCommits(root, [head]) : [];
 }
+function retainedHeads(root: string, head: string): string[] {
+  const branches = git(root, ["for-each-ref", "--format=%(objectname)", "refs/heads"]).trim().split("\n");
+  return [...new Set([...branches, head].filter(Boolean))];
+}
+
 export function retainedProvisionalCommits(root: string): string[] {
-  const heads = git(root, ["for-each-ref", "--format=%(objectname)", "refs/heads"]).trim().split("\n").filter(Boolean),
-    selected = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], { encoding: "utf8" });
-  if (selected.error || (selected.status !== 0 && selected.status !== 1))
-    throw new InvalidInput("Cannot inspect retained history");
-  const revisions = [...new Set([...heads, ...(selected.status === 0 ? [selected.stdout.trim()] : [])])];
-  return revisions.length ? markedCommits(root, revisions) : [];
+  return retainedProvisionalVersions(root).map(({ commit }) => commit);
+}
+export function retainedProvisionalVersions(root: string, head = gitRevision(root, "HEAD") ?? "") {
+  const revisions = retainedHeads(root, head);
+  return revisions.length ? markedHistory(root, revisions) : [];
+}
+
+/** Present the selected checkout first, then other locally retained commits. */
+export function reviewableProvisionalCommits(root: string, head: string): string[] {
+  return reviewableProvisionalHistory(root, head).revisions;
+}
+
+export function reviewableProvisionalHistory(root: string, head: string) {
+  const revisions = retainedHeads(root, head);
+  const current = head ? markedCommits(root, [head]) : [];
+  return {
+    revisions:
+      revisions.length > (head ? 1 : 0) ? [...new Set([...current, ...markedCommits(root, revisions)])] : current,
+    onHead: new Set(current),
+  };
 }
 
 export function checkProvisionalPush(root: string, tip: string, remote: string): void {
@@ -161,9 +217,11 @@ export function checkProvisionalPush(root: string, tip: string, remote: string):
   );
   if (pending.length)
     throw new InvalidInput(
-      `Cannot push ${String(pending.length)} provisional commit(s): ${pending
+      `Cannot push ${String(pending.length)} provisional ${pending.length === 1 ? "commit" : "commits"}: ${pending
         .slice(0, 10)
         .map((entry) => entry.commit.slice(0, 12))
-        .join(", ")}. Complete human review and consolidate or rewrite all provisional commits before pushing.`,
+        .join(
+          ", ",
+        )}. Complete review and inspect local finalization with 'workbench commit finalize'. Retry the push after those commits have been finalized.`,
     );
 }

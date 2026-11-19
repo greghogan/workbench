@@ -32,7 +32,8 @@ export class RecordTree {
       this.entries.set(path, entry);
     snapshot.prefetch(policyObjects(this.entries));
     const registry = this.text(projectPaths.projects);
-    const projects = tree === undefined ? projectsFromData : recordProjectsFromData;
+    const projects =
+      tree === undefined && snapshot.targetTree === undefined ? projectsFromData : recordProjectsFromData;
     this.scopes = registry !== undefined ? projects(parse(registry), projectPaths.projects).map((p) => p.path) : [];
     for (const scope of this.scopes) {
       const parts = scope === "." ? [] : scope.split("/");

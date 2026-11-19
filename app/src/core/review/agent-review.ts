@@ -1,21 +1,29 @@
-import { gitAncestor } from "../git/refs.js";
+import { gitAncestor, gitRevision } from "../git/refs.js";
 import { acceptedAgentContext } from "./review-authority.js";
 import { projectPaths } from "../projects/project-paths.js";
+import { defaultReviewPolicy } from "../configuration/config-schema.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { commitVersion } from "./review-units.js";
-import { checkProvisionalPush, retainedProvisionalCommits } from "../git/commit-history.js";
+import { checkProvisionalPush, pendingMergeParents, retainedProvisionalCommits } from "../git/commit-history.js";
 import { gitBytes, readGitObjects, stagedReviewTree, workingReviewTree } from "../git/git-snapshot.js";
+import { repositoryLocation, withRepositoryReads } from "../git/repository-reads.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record, records, string, strings } from "../runtime/values.mjs";
 import { BoundedState } from "../storage/bounded-state.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { readTaskQueue } from "../tasks/task-queue.js";
 import { readTaskDecisions } from "../tasks/task-decisions.js";
-import { readTaskPlanApproval, retainedAcceptancePlan, taskPlanMatches } from "../tasks/task-approvals.js";
-import { acceptedTaskVersion, treeTasks } from "../tasks/task-snapshot.js";
+import {
+  readTaskPlanApproval,
+  retainedAcceptancePlan,
+  taskDecisionEvidence,
+  taskDecisionsByReference,
+  taskPlanMatches,
+} from "../tasks/task-approvals.js";
+import { treeTasks } from "../tasks/task-snapshot.js";
 
 export enum AgentReviewKind {
   Changes = "changes",
@@ -25,6 +33,7 @@ export interface AgentReview {
   kind: AgentReviewKind;
   base: string;
   tree: string;
+  parentTrees?: string[];
   tasks: string[];
   summary: string;
   verification: string;
@@ -40,9 +49,22 @@ const oid = (value: unknown) => {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(text)) throw new InvalidInput("Invalid Git tree identity");
   return text;
 };
-export const reviewIdentity = (review: Pick<AgentReview, "kind" | "base" | "tree" | "tasks">) =>
+type ChangeContext = Pick<AgentReview, "base" | "tree" | "parentTrees">;
+const changeContextKey = ({ base, tree, parentTrees }: ChangeContext) =>
+  JSON.stringify([base, tree, ...(parentTrees ? [parentTrees] : [])]);
+const sameParents = (left?: string[], right?: string[]) => JSON.stringify(left) === JSON.stringify(right);
+
+export const reviewIdentity = (review: Pick<AgentReview, "kind" | "base" | "tree" | "tasks" | "parentTrees">) =>
   createHash("sha256")
-    .update(JSON.stringify([review.kind, review.base, review.tree, [...review.tasks].sort()]))
+    .update(
+      JSON.stringify([
+        review.kind,
+        review.base,
+        review.tree,
+        [...review.tasks].sort(),
+        ...(review.parentTrees ? [review.parentTrees] : []),
+      ]),
+    )
     .digest("hex");
 const git = (root: string, args: string[], input?: string) => gitBytes(root, args, input).toString().trim();
 export function reviewTree(root: string, revision: string): string {
@@ -52,39 +74,72 @@ export function reviewTree(root: string, revision: string): string {
 export function emptyReviewTree(root: string): string {
   return oid(git(root, ["mktree"], ""));
 }
-function hasHead(root: string): boolean {
-  return spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], { stdio: "ignore" }).status === 0;
+type ReviewHead = Pick<ReturnType<typeof commitVersion>, "revision" | "tree" | "parents">;
+
+function reviewHead(root: string): ReviewHead | undefined {
+  let line: string;
+  try {
+    line = git(root, ["log", "-1", "--no-show-signature", "--format=%H %T %P", "HEAD", "--"]);
+  } catch (error) {
+    if (!gitRevision(root, "HEAD")) return undefined;
+    throw error;
+  }
+  const [revision, tree, ...parents] = line.split(" ");
+  return { revision: oid(revision), tree: oid(tree), parents: parents.map(oid) };
 }
-function amendedBase(root: string): string {
-  if (!hasHead(root)) return emptyReviewTree(root);
-  const parent = git(root, ["rev-list", "--parents", "-n", "1", "HEAD"]).split(" ")[1];
-  return parent ? reviewTree(root, parent) : emptyReviewTree(root);
+function proposedParents(root: string, head: ReviewHead | undefined, amend = false): string[] {
+  if (!head) return [];
+  return amend ? head.parents : [head.revision, ...pendingMergeParents(root)];
 }
-export function proposedAgentReview(
-  root: string,
-  kind: AgentReviewKind,
-  options: { base?: string; amend?: boolean; staged?: boolean; tasks?: string[]; commit?: string } = {},
-): AgentReview {
+function mergeParentTrees(root: string, parents: readonly string[], first?: string): string[] | undefined {
+  if (parents.length > 256) throw new InvalidInput("Too many merge parents to retain a review context");
+  return parents.length > 1
+    ? parents.map((parent, index) => (index === 0 && first ? first : reviewTree(root, parent)))
+    : undefined;
+}
+function firstParentTree(root: string, parents: readonly string[]): string {
+  return parents[0] ? reviewTree(root, parents[0]) : emptyReviewTree(root);
+}
+function contextForParents(root: string, tree: string, parents: readonly string[]): ChangeContext {
+  const parentTrees = mergeParentTrees(root, parents);
+  return { base: parentTrees?.[0] ?? firstParentTree(root, parents), tree, ...(parentTrees ? { parentTrees } : {}) };
+}
+interface AgentReviewSelection {
+  base?: string;
+  amend?: boolean;
+  staged?: boolean;
+  tasks?: string[];
+  commit?: string;
+}
+
+function captureAgentReview(root: string, kind: AgentReviewKind, options: AgentReviewSelection) {
   if (
     options.commit !== undefined &&
     ((kind === AgentReviewKind.Changes && options.base !== undefined) || options.amend || options.staged)
   )
     throw new InvalidInput("Select a retained commit or current files, without mixing review boundaries");
   const unit = options.commit !== undefined ? commitVersion(root, options.commit) : undefined;
+  const head = (kind === AgentReviewKind.Changes ? !unit : !options.base) ? reviewHead(root) : undefined;
+  const parents = kind === AgentReviewKind.Changes ? (unit?.parents ?? proposedParents(root, head, options.amend)) : [];
+  const first = options.amend ? undefined : head?.tree;
+  const parentTrees = mergeParentTrees(root, parents, first);
+  if (parentTrees && options.base !== undefined)
+    throw new InvalidInput("Review the merge against all of its parents without selecting a separate base");
   let base: string;
-  if (unit && kind === AgentReviewKind.Changes)
-    base = unit.parents[0] ? reviewTree(root, unit.parents[0]) : emptyReviewTree(root);
-  else if (options.base) base = reviewTree(root, options.base);
-  else if (!hasHead(root)) base = emptyReviewTree(root);
-  else if (options.amend) base = amendedBase(root);
-  else if (kind === AgentReviewKind.Task)
-    throw new InvalidInput("Task review requires --base naming the start of the accumulated work");
-  else base = reviewTree(root, "HEAD");
-  const tree = unit?.tree ?? (options.staged ? stagedReviewTree(root) : workingReviewTree(root));
+  if (options.base) base = reviewTree(root, options.base);
+  else if (kind === AgentReviewKind.Changes) base = parentTrees?.[0] ?? first ?? firstParentTree(root, parents);
+  else if (!head) base = emptyReviewTree(root);
+  else if (options.amend) base = firstParentTree(root, head.parents);
+  else throw new InvalidInput("Task review requires --base naming the start of the accumulated work");
+  const tree = unit?.tree ?? (options.staged ? stagedReviewTree(root) : workingReviewTree(root, head?.tree));
+  let capturedTasks: ReturnType<typeof treeTasks> | undefined;
+  const readTasks = () => {
+    capturedTasks ??= treeTasks(root, tree);
+    return capturedTasks;
+  };
   const associated = [...(options.tasks ?? [])];
   if (kind !== AgentReviewKind.Task || !associated.length) {
-    const tasks = treeTasks(root, tree),
-      previous = treeTasks(root, base);
+    const [tasks, previous] = withRepositoryReads(() => [readTasks(), treeTasks(root, base)] as const);
     for (const [reference, task] of tasks) {
       const prior = previous.get(reference);
       if (
@@ -98,18 +153,29 @@ export function proposedAgentReview(
         associated.push(entry.reference);
     if (kind === AgentReviewKind.Task) associated.push(...pendingTasks(root, unit?.revision));
   }
-  return {
+  const review: AgentReview = {
     kind,
     base,
     tree,
+    ...(parentTrees ? { parentTrees } : {}),
     tasks: [...new Set(associated)].sort(),
     summary: "",
     verification: "",
     reviewed: new Date().toISOString(),
   };
+  return { review, readTasks, head };
 }
-function receiptPath(root: string): string {
-  return resolve(root, git(root, ["rev-parse", "--git-path", "workbench/agent-reviews.json"]));
+
+export function proposedAgentReview(
+  root: string,
+  kind: AgentReviewKind,
+  options: AgentReviewSelection = {},
+): AgentReview {
+  return withRepositoryReads(() => captureAgentReview(root, kind, options).review);
+}
+export function receiptPath(root: string): string {
+  const path = "workbench/agent-reviews.json";
+  return repositoryLocation(root, path, () => resolve(root, git(root, ["rev-parse", "--git-path", path])));
 }
 interface ReviewState {
   version: 3;
@@ -138,7 +204,27 @@ function decode(input: unknown): ReviewState {
       !Number.isFinite(Date.parse(reviewed))
     )
       throw new InvalidInput("Invalid review assessment");
-    return { kind, base: oid(entry.base), tree: oid(entry.tree), tasks, summary, verification, reviewed };
+    const base = oid(entry.base);
+    const parentTrees =
+      entry.parentTrees === undefined ? undefined : strings(entry.parentTrees, "Invalid merge parent trees").map(oid);
+    if (
+      parentTrees &&
+      (kind !== AgentReviewKind.Changes ||
+        parentTrees.length < 2 ||
+        parentTrees.length > 256 ||
+        parentTrees[0] !== base)
+    )
+      throw new InvalidInput("Invalid merge review context");
+    return {
+      kind,
+      base,
+      tree: oid(entry.tree),
+      ...(parentTrees ? { parentTrees } : {}),
+      tasks,
+      summary,
+      verification,
+      reviewed,
+    };
   });
   if (new Set(reviews.map(reviewIdentity)).size !== reviews.length)
     throw new InvalidInput("Duplicate agent review kind");
@@ -159,51 +245,71 @@ function decode(input: unknown): ReviewState {
     throw new InvalidInput("Invalid pending task associations");
   return { version: 3, reviews, pending };
 }
-const store = (root: string) =>
+const store = (path: string) =>
   new BoundedState<ReviewState>(
-    () => receiptPath(root),
+    () => path,
     64 * 1024 * 1024,
     decode,
     () => ({ version: 3, reviews: [], pending: [] }),
   );
+function withReviewState(root: string, update: (state: ReviewState, target: BoundedState<ReviewState>) => void) {
+  const path = receiptPath(root),
+    target = store(path);
+  withCacheLocksSync([path], () => {
+    update(target.read(), target);
+  });
+}
 function readReviews(root: string): AgentReview[] {
-  return store(root).read().reviews;
+  return store(receiptPath(root)).read().reviews;
 }
 /** Validate local receipt data with the application selected for an update, without changing attestations. */
 export function validateAgentReviewState(root: string): void {
-  store(root).read();
+  store(receiptPath(root)).read();
 }
 export function recordAgentReview(
   root: string,
-  review: AgentReview,
-  expected: string,
-  staged = false,
-  commit?: string,
-): void {
-  if (reviewIdentity(review) !== expected)
-    throw new StateConflict("Review snapshot changed; inspect it again before recording review");
-  const current =
-    commit !== undefined ? commitVersion(root, commit).tree : staged ? stagedReviewTree(root) : workingReviewTree(root);
-  if (current !== review.tree) throw new StateConflict("Review contents changed; review the new snapshot");
-  const tasks = treeTasks(root, review.tree);
-  for (const task of review.tasks)
-    if (!tasks.has(task)) throw new InvalidInput(`Reviewed task not found in the selected snapshot: ${task}`);
-  const retained = retainedChangeContexts(root),
-    committed = new Set(
-      hasHead(root) ? git(root, ["log", "--format=%T", "--max-count=4096", "--branches", "HEAD"]).split("\n") : [],
-    );
-  withCacheLocksSync([receiptPath(root)], () => {
-    const state = store(root).read(),
-      pending = new Set([review.tree, stagedReviewTree(root), workingReviewTree(root)]);
-    const entries = state.reviews.filter(
-      (entry) =>
-        reviewIdentity(entry) !== expected &&
-        (entry.kind === AgentReviewKind.Task
-          ? committed.has(entry.tree) || pending.has(entry.tree)
-          : retained.has(JSON.stringify([entry.base, entry.tree])) || pending.has(entry.tree)),
-    );
-    entries.push(review);
-    store(root).write({ ...state, reviews: entries });
+  kind: AgentReviewKind,
+  options: AgentReviewSelection,
+  { expected, summary, verification }: { expected: string; summary: string; verification: string },
+): AgentReview {
+  return withRepositoryReads(() => {
+    // The receipt names this immutable tree. A later commit still checks its own staged tree.
+    const { review, readTasks, head } = captureAgentReview(root, kind, options);
+    if (reviewIdentity(review) !== expected)
+      throw new StateConflict("Review snapshot changed; inspect it again before recording review");
+    for (const task of review.tasks)
+      if (!readTasks().has(task)) throw new InvalidInput(`Reviewed task not found in the selected snapshot: ${task}`);
+    review.summary = summary;
+    review.verification = verification;
+    withReviewState(root, (state, target) => {
+      let retained: Set<string> | undefined;
+      let committed: Set<string> | undefined;
+      let stagedTree: string | undefined;
+      let workingTree: string | undefined;
+      const entries = state.reviews.filter((entry) => {
+        if (reviewIdentity(entry) === expected) return false;
+        if (entry.tree === review.tree) return true;
+        if (entry.kind === AgentReviewKind.Task) {
+          if (!committed) {
+            const tip =
+              kind === AgentReviewKind.Changes && options.commit === undefined
+                ? head?.revision
+                : gitRevision(root, "HEAD");
+            committed = new Set(
+              tip ? git(root, ["log", "--format=%T", "--max-count=4096", "--branches", tip]).split("\n") : [],
+            );
+          }
+          if (committed.has(entry.tree)) return true;
+        } else if ((retained ??= retainedChangeContexts(root)).has(changeContextKey(entry))) return true;
+        stagedTree ??= stagedReviewTree(root);
+        if (entry.tree === stagedTree) return true;
+        workingTree ??= workingReviewTree(root);
+        return entry.tree === workingTree;
+      });
+      entries.push(review);
+      target.write({ ...state, reviews: entries });
+    });
+    return review;
   });
 }
 function workScope(root: string): string {
@@ -213,7 +319,7 @@ function workScope(root: string): string {
   throw new InvalidInput("Cannot identify current work scope");
 }
 function pendingTasks(root: string, tip?: string): string[] {
-  const state = store(root).read();
+  const state = store(receiptPath(root)).read();
   if (!tip) return state.pending.find((entry) => entry.scope === workScope(root))?.tasks ?? [];
   const refs = new Map(
     git(root, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
@@ -237,15 +343,19 @@ function pendingTasks(root: string, tip?: string): string[] {
   ];
 }
 export function finishAgentCommit(root: string): void {
-  if (!hasHead(root)) return;
+  const head = reviewHead(root);
+  if (!head) return;
   const retained = retainedChangeContexts(root);
-  const committed = reviewTree(root, "HEAD"),
-    tip = git(root, ["rev-parse", "HEAD"]),
+  const { tree: committed, revision: tip } = head,
+    parentTrees = mergeParentTrees(root, head.parents),
     scope = workScope(root);
-  withCacheLocksSync([receiptPath(root)], () => {
-    const state = store(root).read();
+  withReviewState(root, (state, target) => {
+    const original = JSON.stringify(state);
     const consumed = state.reviews.filter(
-      (entry) => entry.kind === AgentReviewKind.Changes && entry.tree === committed,
+      (entry) =>
+        entry.kind === AgentReviewKind.Changes &&
+        entry.tree === committed &&
+        sameParents(entry.parentTrees, parentTrees),
     );
     const tasks = [
       ...new Set([
@@ -253,15 +363,27 @@ export function finishAgentCommit(root: string): void {
         ...consumed.flatMap((entry) => entry.tasks),
       ]),
     ];
+    const published =
+      tasks.length || state.reviews.some((entry) => entry.kind === AgentReviewKind.Task)
+        ? publishedReviewState(root, scope)
+        : undefined;
     const live = new Set(git(root, ["for-each-ref", "--format=%(refname)", "refs/heads"]).split("\n"));
     state.pending = state.pending.filter(
       (entry) => entry.scope !== scope && (entry.scope === "detached" || live.has(entry.scope)),
     );
-    if (tasks.length) state.pending.push({ scope, tip, tasks });
-    state.reviews = state.reviews.filter(
-      (entry) => entry.kind === AgentReviewKind.Task || retained.has(JSON.stringify([entry.base, entry.tree])),
+    const pending =
+      published && tasks.length
+        ? gitAncestor(root, tip, published.upstream)
+          ? []
+          : unpublishedTasks(tasks, treeTasks(root, published.upstream), treeTasks(root, committed))
+        : tasks;
+    if (pending.length) state.pending.push({ scope, tip, tasks: pending });
+    state.reviews = state.reviews.filter((entry) =>
+      entry.kind === AgentReviewKind.Task
+        ? !published?.obsolete.has(entry.tree)
+        : retained.has(changeContextKey(entry)),
     );
-    store(root).write(state);
+    if (JSON.stringify(state) !== original) target.write(state);
   });
 }
 export function reviewPolicy(root: string, tree: string): ReviewPolicy {
@@ -270,148 +392,165 @@ export function reviewPolicy(root: string, tree: string): ReviewPolicy {
   );
 }
 function decodeReviewPolicy(contents: Buffer | undefined): ReviewPolicy {
-  if (!contents) return { changes: false, tasks: false, task_approvals: false };
-  const config = parseToml(contents.toString());
+  const config = contents ? parseToml(contents.toString()) : {};
   const value = record(config.review ?? {}, "Invalid review policy");
   for (const key of ["changes", "tasks", "task_approvals"])
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       throw new InvalidInput(`Invalid review policy: ${key} must be a boolean`);
   return {
-    changes: value.changes === true,
-    tasks: value.tasks === true,
-    task_approvals: value.task_approvals === true,
+    changes: typeof value.changes === "boolean" ? value.changes : defaultReviewPolicy.changes,
+    tasks: typeof value.tasks === "boolean" ? value.tasks : defaultReviewPolicy.tasks,
+    task_approvals:
+      typeof value.task_approvals === "boolean" ? value.task_approvals : defaultReviewPolicy.task_approvals,
   };
 }
-function requiredPolicy(
-  root: string,
-  before: string,
-  after: string,
-  cache = new Map<string, ReviewPolicy>(),
-): ReviewPolicy {
-  const at = (tree: string) => {
-    let policy = cache.get(tree);
-    if (!policy) {
-      policy = reviewPolicy(root, tree);
-      cache.set(tree, policy);
-    }
-    return policy;
-  };
-  const previous = at(before),
-    current = at(after);
-  return {
-    changes: previous.changes || current.changes,
-    tasks: previous.tasks || current.tasks,
-    task_approvals: previous.task_approvals || current.task_approvals,
-  };
+function loadReviewPolicies(root: string, trees: Iterable<string>, cache: Map<string, ReviewPolicy>): void {
+  const missing = [...new Set(trees)].filter((tree) => !cache.has(tree));
+  if (!missing.length) return;
+  const objects = readGitObjects(
+    root,
+    missing.map((tree) => `${tree}:${projectPaths.config}`),
+  );
+  const decoded = new Map<Buffer | undefined, ReviewPolicy>();
+  for (const tree of missing) {
+    const bytes = objects.get(`${tree}:${projectPaths.config}`);
+    const policy = decoded.get(bytes) ?? decodeReviewPolicy(bytes);
+    decoded.set(bytes, policy);
+    cache.set(tree, policy);
+  }
 }
 export function checkAgentCommit(root: string, tree?: string): void {
-  const selected = tree ?? stagedReviewTree(root);
-  const base = hasHead(root) ? reviewTree(root, "HEAD") : emptyReviewTree(root);
-  const policy = requiredPolicy(root, base, selected);
-  if (!policy.changes && !policy.task_approvals) return;
-  let associated: string[] = [];
-  if (policy.changes) {
-    const bases = new Set([base, amendedBase(root)]);
-    const matched = readReviews(root).filter(
-      (entry) => entry.kind === AgentReviewKind.Changes && entry.tree === selected && bases.has(entry.base),
-    );
-    if (!matched.length)
-      throw new InvalidInput(
-        "Change review is required for this staged snapshot. Complete the review, then record it with 'workbench review changes --record'.",
+  withRepositoryReads(() => {
+    const selected = tree ?? stagedReviewTree(root);
+    const head = reviewHead(root);
+    const parentTrees = mergeParentTrees(root, proposedParents(root, head), head?.tree);
+    const context = {
+      base: head?.tree ?? emptyReviewTree(root),
+      tree: selected,
+      ...(parentTrees ? { parentTrees } : {}),
+    };
+    const policy = reviewContextPolicy(root, context);
+    if (!policy.changes && !policy.task_approvals) return;
+    let associated: string[] = [];
+    if (policy.changes) {
+      const contexts = new Set([changeContextKey(context)]);
+      if (!context.parentTrees) contexts.add(changeContextKey(contextForParents(root, selected, head?.parents ?? [])));
+      const matched = readReviews(root).filter(
+        (entry) => entry.kind === AgentReviewKind.Changes && contexts.has(changeContextKey(entry)),
       );
-    associated = [...new Set(matched.flatMap((entry) => entry.tasks))];
-  }
-  if (policy.task_approvals) checkTaskDecisions(root, selected, false, associated, base);
+      if (!matched.length)
+        throw new InvalidInput(
+          "Change review is required for this staged snapshot. Complete the review, then record it with 'workbench review changes --record'.",
+        );
+      associated = [...new Set(matched.flatMap((entry) => entry.tasks))];
+    }
+    if (policy.task_approvals) {
+      const issues = taskDecisionIssues(root, selected, false, new Set(associated), context.base);
+      if (issues.length) throw new InvalidInput(issues.join("\n"));
+    }
+  });
 }
 
-function checkTaskDecisions(
+function reviewContextPolicy(
+  root: string,
+  { base, tree, parentTrees }: ChangeContext,
+  cache = new Map<string, ReviewPolicy>(),
+): ReviewPolicy {
+  const trees = [base, tree, ...(parentTrees?.slice(1) ?? [])];
+  loadReviewPolicies(root, trees, cache);
+  const policy = { changes: false, tasks: false, task_approvals: false };
+  for (const tree of trees) {
+    const other = cache.get(tree);
+    if (!other) throw new Error("Review policy was not loaded");
+    policy.changes ||= other.changes;
+    policy.tasks ||= other.tasks;
+    policy.task_approvals ||= other.task_approvals;
+  }
+  return policy;
+}
+
+function taskDecisionIssues(
   root: string,
   tree: string,
   publishing: boolean,
-  associated: string[] = [],
+  associated: ReadonlySet<string>,
   baseline?: string,
-): void {
-  const previous = baseline ? treeTasks(root, baseline) : undefined;
-  const tasks = treeTasks(root, tree),
-    decisions = readTaskDecisions(root);
+  only?: ReadonlySet<string>,
+): string[] {
+  const [previous, tasks] = withRepositoryReads(
+      () => [baseline ? treeTasks(root, baseline) : undefined, treeTasks(root, tree)] as const,
+    ),
+    decisions = taskDecisionsByReference(readTaskDecisions(root));
+  const issues: string[] = [];
   for (const reference of associated)
-    if (!tasks.has(reference))
-      throw new InvalidInput(`${reference}: associated task is missing from the reviewed snapshot.`);
+    if (!tasks.has(reference)) issues.push(`${reference}: associated task is missing from the reviewed snapshot.`);
   for (const [reference, task] of tasks) {
+    if (only && !only.has(reference)) continue;
     const prior = previous?.get(reference);
-    if (
-      !associated.includes(reference) &&
-      ((prior?.digest === task.digest && prior.workDigest === task.workDigest) ||
-        !["Approved", "Accepted"].includes(task.status))
-    )
+    const associatedTask = associated.has(reference);
+    const decided = task.status === "Approved" || task.status === "Accepted";
+    if (!associatedTask && (!decided || (prior?.digest === task.digest && prior.workDigest === task.workDigest)))
       continue;
-    if (publishing && associated.includes(reference) && task.status !== "Accepted")
-      throw new InvalidInput(`${reference}: human acceptance is required before publishing associated implementation.`);
-    if (associated.includes(reference) && !["Approved", "Accepted"].includes(task.status))
-      throw new InvalidInput(`${reference}: approve the plan before committing associated implementation.`);
-    if (task.status === "Planned" || task.status === "Canceled") continue;
-    const relevant = decisions.filter((decision) => decision.reference === reference);
-    const approval = relevant.find((decision) => decision.status === "Approved");
-    const latest = relevant.reduce<(typeof relevant)[number] | undefined>(
-      (candidate, decision) =>
-        !candidate || Date.parse(decision.updated) >= Date.parse(candidate.updated) ? decision : candidate,
-      undefined,
+    if (!decided) {
+      issues.push(`${reference}: approve the plan for the associated implementation.`);
+      continue;
+    }
+    if (associatedTask && publishing && task.status !== "Accepted") {
+      issues.push(`${reference}: human acceptance is required before publishing implementation.`);
+      continue;
+    }
+    const { approval, latest, latestAccepted, accepted, acceptanceUnavailable } = taskDecisionEvidence(
+      root,
+      decisions.get(reference) ?? [],
+      task.digest,
+      task.outcome,
     );
     const plan = task.planScope();
-    const authorized =
-      latest?.status === "Accepted"
-        ? retainedAcceptancePlan(root, latest)
-        : approval
-          ? readTaskPlanApproval(root, approval)
-          : undefined;
-    if (
-      approval?.source === "developer-requested-review" &&
-      !taskPlanMatches(plan, readTaskPlanApproval(root, approval))
-    )
-      throw new InvalidInput(`${reference}: the project review scope changed; obtain approval of the revised plan.`);
+    const approvedPlan = approval ? readTaskPlanApproval(root, approval) : undefined;
+    if (approval?.source === "developer-requested-review" && !taskPlanMatches(plan, approvedPlan)) {
+      issues.push(`${reference}: the project review scope changed; obtain approval of the revised plan.`);
+      continue;
+    }
+    const authorized = latest?.status === "Accepted" ? retainedAcceptancePlan(root, latest) : approvedPlan;
     const samePriorPlan = prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === plan;
-    const exactAcceptance =
-      latest?.status === "Accepted" &&
-      latest.digest === task.digest &&
-      acceptedTaskVersion(root, latest) === task.outcome();
     if (
-      !exactAcceptance &&
+      !latestAccepted &&
       (authorized ? !taskPlanMatches(plan, authorized) : !samePriorPlan && approval?.digest !== task.digest)
-    )
-      throw new InvalidInput(
+    ) {
+      issues.push(
         `${reference}: human plan approval is required for the current version; use 'workbench task approve' or the task page.`,
       );
-    if (task.status === "Accepted" || publishing) {
-      if (task.status !== "Accepted")
-        throw new InvalidInput(`${reference}: human acceptance is required before publishing implementation.`);
-      const version = task.outcome();
-      if (
-        !decisions.some(
-          (decision) =>
-            decision.reference === reference &&
-            decision.status === "Accepted" &&
-            decision.digest === task.digest &&
-            acceptedTaskVersion(root, decision) === version,
-        )
-      )
-        throw new InvalidInput(
-          `${reference}: human acceptance does not cover the current task record and its supporting files.`,
-        );
+    } else if (publishing && task.status !== "Accepted") {
+      issues.push(`${reference}: human acceptance is required before publishing implementation.`);
+    } else if (task.status === "Accepted" && !accepted) {
+      issues.push(
+        acceptanceUnavailable
+          ? `${reference}: previous human acceptance evidence is unavailable. Review the current outcome.`
+          : `${reference}: human acceptance does not cover the current task record and its supporting files. Review the current outcome.`,
+      );
     }
   }
+  return issues;
 }
 export function checkAgentPush(root: string, tip: string, remote: string): void {
-  checkProvisionalPush(root, tip, remote);
-  prunePublishedReviews(root, remote);
-  checkAgentPublication(root, tip, remote);
+  withRepositoryReads(() => {
+    checkProvisionalPush(root, tip, remote);
+    checkAgentPublication(root, tip, remote);
+  });
 }
 
-export function checkAgentPublication(root: string, tip: string, remote: string): void {
+export function checkAgentPublication(
+  root: string,
+  tip: string,
+  remote: string,
+  finalizingTasks?: ReadonlySet<string>,
+): void {
   const policies = new Map<string, ReviewPolicy>();
   const tree = reviewTree(root, tip),
     base = /^0+$/.test(remote) ? emptyReviewTree(root) : reviewTree(root, remote);
   const rows = git(root, [
     "log",
+    "--no-show-signature",
     "--format=%H %T %P",
     tip,
     ...(/^0+$/.test(remote) ? ["--not", "--remotes"] : ["--not", remote]),
@@ -419,40 +558,29 @@ export function checkAgentPublication(root: string, tip: string, remote: string)
     .split("\n")
     .filter(Boolean)
     .map((row) => {
-      const [commit, contents, parent] = row.split(" ");
+      const [commit, contents, ...parents] = row.trim().split(" ");
       if (!commit || !contents) throw new InvalidInput("Invalid outgoing Git history");
-      return { commit, contents: oid(contents), parent };
+      return { commit, contents: oid(contents), parents };
     });
   if (!rows.length) return;
   const knownTrees = new Map(rows.map((row) => [row.commit, row.contents]));
-  const policyTrees = [
-    ...new Set([
-      base,
-      tree,
-      ...rows.flatMap((row) => [
-        row.contents,
-        ...(row.parent ? [knownTrees.get(row.parent) ?? reviewTree(root, row.parent)] : []),
-      ]),
-    ]),
-  ];
-  const policyObjects = readGitObjects(
-    root,
-    policyTrees.map((value) => `${value}:${projectPaths.config}`),
-  );
-  const decoded = new Map<Buffer, ReviewPolicy>();
-  for (const value of policyTrees) {
-    const bytes = policyObjects.get(`${value}:${projectPaths.config}`);
-    const policy = bytes ? (decoded.get(bytes) ?? decodeReviewPolicy(bytes)) : decodeReviewPolicy(undefined);
-    if (bytes) decoded.set(bytes, policy);
-    policies.set(value, policy);
-  }
-  const policy = requiredPolicy(root, base, tree, policies),
-    receipts = readReviews(root),
-    associated = new Set<string>(pendingTasks(root, tip));
-  for (const { contents, parent } of rows) {
-    const before = parent ? (knownTrees.get(parent) ?? reviewTree(root, parent)) : emptyReviewTree(root);
-    if (parent) knownTrees.set(parent, before);
-    const required = requiredPolicy(root, before, contents, policies);
+  for (const parent of new Set(rows.flatMap((row) => row.parents)))
+    if (!knownTrees.has(parent)) knownTrees.set(parent, reviewTree(root, parent));
+  const empty = emptyReviewTree(root);
+  loadReviewPolicies(root, [base, tree, empty, ...knownTrees.values()], policies);
+  const policy = reviewContextPolicy(root, { base, tree }, policies),
+    receipts = readReviews(root);
+  for (const { contents, parents } of rows) {
+    const parentTrees = parents.map((parent) => knownTrees.get(parent) ?? reviewTree(root, parent));
+    const required = reviewContextPolicy(
+      root,
+      {
+        base: parentTrees[0] ?? empty,
+        tree: contents,
+        ...(parentTrees.length > 1 ? { parentTrees } : {}),
+      },
+      policies,
+    );
     policy.tasks ||= required.tasks;
     policy.task_approvals ||= required.task_approvals;
   }
@@ -460,12 +588,15 @@ export function checkAgentPublication(root: string, tip: string, remote: string)
     aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
     ancestors = new Set(git(root, ["log", "--format=%T", "--max-count=1001", tip]).split("\n")),
     selectedTasks = treeTasks(root, tree),
+    associated = new Set(
+      finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), treeTasks(root, base), selectedTasks),
+    ),
     snapshots = new Map<string, ReturnType<typeof treeTasks>>();
   const covers = (entry: AgentReview, reference: string) => {
     if (
       !entry.tasks.includes(reference) ||
       !ancestors.has(entry.tree) ||
-      (!ancestors.has(entry.base) && entry.base !== base && entry.base !== emptyReviewTree(root))
+      (!ancestors.has(entry.base) && entry.base !== base && entry.base !== empty)
     )
       return false;
     let snapshot = snapshots.get(entry.tree);
@@ -475,81 +606,93 @@ export function checkAgentPublication(root: string, tip: string, remote: string)
     }
     return snapshot.get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest;
   };
-  for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
+  if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
   const uncovered = [...associated].filter((reference) => !taskReviews.some((entry) => covers(entry, reference)));
   const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
+  const issues =
+    policy.task_approvals || finalizingTasks?.size
+      ? taskDecisionIssues(root, tree, true, associated, base, finalizingTasks)
+      : [];
   if (policy.tasks && !wholeSnapshotReviewed && (!associated.size || uncovered.length))
-    throw new InvalidInput(
+    issues.push(
       uncovered.length
         ? `Accumulated work review is required for ${uncovered.join(", ")}; review the delivered task and record workbench review task --base <start-revision> --record.`
         : "Accumulated work review is required for the outgoing snapshot. Record workbench review task --base <remote-or-start-revision> --record after reviewing the combined work; task records are optional.",
     );
-  if (policy.task_approvals) checkTaskDecisions(root, tree, true, [...associated], base);
+  if (issues.length) throw new InvalidInput(issues.join("\n"));
 }
 
 /** Exact parent/tree evidence survives commit-ID rewrites, but never a changed project snapshot. */
-export function checkAgentUnit(root: string, base: string, tree: string): void {
-  const policy = requiredPolicy(root, base, tree);
+export function checkAgentUnit(
+  root: string,
+  unit: Pick<ReturnType<typeof commitVersion>, "parents" | "tree">,
+): string[] {
+  const context = contextForParents(root, unit.tree, unit.parents);
+  const key = changeContextKey(context);
+  const policy = reviewContextPolicy(root, context);
+  const matching = readReviews(root).filter(
+    (entry) => entry.kind === AgentReviewKind.Changes && changeContextKey(entry) === key,
+  );
   if (
     policy.changes &&
-    !acceptedAgentContext(root, base, tree) &&
-    !readReviews(root).some(
-      (entry) => entry.kind === AgentReviewKind.Changes && entry.base === base && entry.tree === tree,
-    )
+    !matching.length &&
+    (context.parentTrees || !acceptedAgentContext(root, context.base, context.tree))
   )
     throw new InvalidInput(
       "Agent change review and verification are required for this commit; use workbench review changes --commit <revision> --record",
     );
+  return [...new Set(matching.flatMap((entry) => entry.tasks))];
 }
 
 function retainedChangeContexts(root: string): Set<string> {
   return new Set(
     retainedProvisionalCommits(root).map((revision) => {
       const unit = commitVersion(root, revision);
-      return JSON.stringify([unit.parents[0] ? reviewTree(root, unit.parents[0]) : emptyReviewTree(root), unit.tree]);
+      return changeContextKey(contextForParents(root, unit.tree, unit.parents));
     }),
   );
 }
-function prunePublishedReviews(root: string, remote: string): void {
-  if (/^0+$/.test(remote)) return;
-  const published = treeTasks(root, reviewTree(root, remote)),
-    history = new Set(git(root, ["log", "--format=%T", "--max-count=4096", remote]).split("\n"));
-  withCacheLocksSync([receiptPath(root)], () => {
-    const state = store(root).read();
-    state.reviews = state.reviews.filter((entry) => !history.has(entry.tree));
-    const live = new Map(
-      git(root, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
-        .split("\n")
-        .filter(Boolean)
-        .map((row) => row.split(" ") as [string, string]),
-    );
-    if (workScope(root) === "detached") live.set("detached", git(root, ["rev-parse", "HEAD"]));
-    state.pending = state.pending.filter((entry) => {
-      const tip = live.get(entry.scope);
-      return !!tip && !gitAncestor(root, tip, remote);
-    });
-    for (const pending of state.pending) {
-      const selected = git(root, ["rev-parse", "--verify", `${live.get(pending.scope) ?? pending.tip}^{tree}`]),
-        tasks = treeTasks(root, selected);
-      pending.tasks = pending.tasks.filter(
-        (reference) =>
-          published.get(reference)?.status !== "Accepted" ||
-          published.get(reference)?.workDigest !== tasks.get(reference)?.workDigest,
-      );
-    }
-    state.pending = state.pending.filter((entry) => entry.tasks.length);
-    store(root).write(state);
+function unpublishedTasks(
+  tasks: string[],
+  published: ReturnType<typeof treeTasks>,
+  selected: ReturnType<typeof treeTasks>,
+): string[] {
+  return tasks.filter((reference) => {
+    const previous = published.get(reference);
+    return previous?.status !== "Accepted" || previous.workDigest !== selected.get(reference)?.workDigest;
   });
 }
 
+/** Upstream tracking is advanced by a confirmed fetch or push. Keep trees still reachable from unpublished work. */
+function publishedReviewState(root: string, scope: string) {
+  if (scope === "detached") return;
+  const ref = git(root, ["for-each-ref", "--format=%(upstream)", scope]);
+  if (!/^refs\/remotes\/[^\r\n]+$/.test(ref)) return;
+  const upstream = gitRevision(root, ref);
+  if (!upstream) return;
+  const published = new Set(git(root, ["log", "--format=%T", "--max-count=4096", upstream]).split("\n"));
+  const local = git(root, [
+    "log",
+    "--format=%T",
+    "--max-count=4097",
+    "HEAD",
+    "--branches",
+    "--tags",
+    "--not",
+    upstream,
+  ]).split("\n");
+  const obsolete = local.length > 4096 ? new Set<string>() : published;
+  for (const tree of local) obsolete.delete(tree);
+  return { obsolete, upstream };
+}
+
 export function remapAgentTasks(root: string, mapping: ReadonlyMap<string, string>, tip: string): void {
-  withCacheLocksSync([receiptPath(root)], () => {
-    const state = store(root).read(),
-      selected = state.pending.find((entry) => entry.scope === workScope(root));
+  withReviewState(root, (state, target) => {
+    const selected = state.pending.find((entry) => entry.scope === workScope(root));
     if (!selected) return;
     selected.tasks = [...new Set(selected.tasks.map((reference) => mapping.get(reference) ?? reference))];
     selected.tip = tip;
-    store(root).write(state);
+    target.write(state);
   });
 }
 
@@ -557,13 +700,12 @@ export function remapAgentTasks(root: string, mapping: ReadonlyMap<string, strin
 export function discardAgentTasks(root: string, references: ReadonlySet<string>): void {
   const scope = workScope(root),
     tip = git(root, ["rev-parse", "HEAD"]);
-  withCacheLocksSync([receiptPath(root)], () => {
-    const state = store(root).read();
+  withReviewState(root, (state, target) => {
     state.pending = state.pending.flatMap((entry) => {
       if (entry.scope !== scope) return [entry];
       const tasks = entry.tasks.filter((reference) => !references.has(reference));
       return tasks.length ? [{ ...entry, tip, tasks }] : [];
     });
-    store(root).write(state);
+    target.write(state);
   });
 }
