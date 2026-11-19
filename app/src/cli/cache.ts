@@ -134,7 +134,7 @@ export function printCacheReport(report: CacheReport): void {
           entry.label ?? entry.key,
           formatBytes(entry.bytes),
           entry.blockedBy ?? entry.status ?? "removable",
-          entry.checkout ?? "",
+          entry.holders?.join(", ") ?? entry.checkout ?? "",
         ]),
         { quantities: [1] },
       ),
