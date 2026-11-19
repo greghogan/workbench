@@ -1,3 +1,4 @@
+import { createServer, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -37,6 +38,7 @@ interface PrivateServiceFixture {
   start: (...options: string[]) => Invocation;
   state: string;
   stopBackground: () => Promise<void>;
+  disconnectOwner: () => void;
   startup?: { entered: string; proceed: string };
 }
 
@@ -64,11 +66,35 @@ async function withPrivateServiceFixture(
   };
   const paths = privateServicePaths(state);
   const startup = delayStartup ? { entered: join(root, "entered"), proceed: join(root, "proceed") } : undefined;
+  const sockets = new Set<Socket>();
+  const owner = createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.on("error", () => socket.destroy());
+  });
+  await new Promise<void>((resolve, reject) => {
+    owner.once("error", reject);
+    owner.listen(0, "127.0.0.1", resolve);
+  });
+  const address = owner.address();
+  if (!address || typeof address === "string") throw new Error("Fixture owner has no listening port");
+  function disconnectOwner() {
+    if (owner.listening) owner.close();
+    for (const socket of sockets) socket.destroy();
+  }
   const preload = join(root, "startup.cjs");
-  if (startup)
-    writeFileSync(
-      preload,
-      `
+  writeFileSync(
+    preload,
+    `
+if (require("node:worker_threads").isMainThread && process.argv.includes("serve")) {
+  const owner = require("node:net").connect(${String(address.port)}, "127.0.0.1");
+  owner.unref();
+  owner.once("error", () => process.exit(1));
+  owner.once("close", () => process.exit(1));
+}
+` +
+      (startup
+        ? `
 if (process.argv.includes("--service")) {
   const fs = require("node:fs");
   const server = require("node:net").Server.prototype;
@@ -84,8 +110,9 @@ if (process.argv.includes("--service")) {
     return this;
   };
 }
-`,
-    );
+`
+        : ""),
+  );
   const children: Invocation[] = [];
   let finished = false;
   let launchedBackground = false;
@@ -102,18 +129,21 @@ if (process.argv.includes("--service")) {
       .poll(
         () => {
           const current = inspectCacheMetadataLock(paths.lease);
-          return current.state === CacheLockState.Active && current.digest === claim.digest;
+          return (
+            current.state === CacheLockState.Unlocked ||
+            (current.state === CacheLockState.Active && current.digest !== claim.digest)
+          );
         },
         { timeout: 5000 },
       )
-      .toBe(false);
+      .toBe(true);
   }
   function start(...options: string[]): Invocation {
     if (finished) throw new Error("The private service fixture has finished");
     if (options.includes("--daemon")) launchedBackground = true;
     const child = spawn(process.execPath, [join(distribution, "bundle/main.cjs"), "serve", "--port", "0", ...options], {
       cwd: root,
-      env: startup ? { ...env, NODE_OPTIONS: `--require "${preload}"` } : env,
+      env: { ...env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require "${preload}"`].filter(Boolean).join(" ") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -175,11 +205,17 @@ if (process.argv.includes("--service")) {
       }
       await closed;
     }
-    await stopBackground();
+    try {
+      await stopBackground();
+      // The detached server releases its lease before closing its diagnostic files.
+      await expect.poll(() => sockets.size, { timeout: 5000 }).toBe(0);
+    } finally {
+      disconnectOwner();
+    }
     rmSync(paths.directory, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });
-  await run({ start, state, stopBackground, ...(startup ? { startup } : {}) });
+  await run({ start, state, stopBackground, disconnectOwner, ...(startup ? { startup } : {}) });
 }
 
 test.skipIf(process.platform === "win32")(
@@ -346,4 +382,30 @@ test.skipIf(process.platform === "win32")(
       await expect(launch.ready).rejects.toThrow(/before sign-in/);
     }, true),
   20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a detached private fixture exits when its owning test worker disconnects",
+  () =>
+    withPrivateServiceFixture(async ({ start, disconnectOwner }) => {
+      const launcher = start("--daemon");
+      const { pid } = await launcher.ready;
+      if (!pid) throw new Error("Expected detached service PID");
+      await launcher.closed;
+      disconnectOwner();
+      await expect
+        .poll(
+          () => {
+            try {
+              process.kill(pid, 0);
+              return false;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+              throw error;
+            }
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
+    }),
 );

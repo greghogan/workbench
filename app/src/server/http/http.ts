@@ -21,6 +21,27 @@ export function requestOrigin(request: IncomingMessage): string {
     throw new WebError(403, "cross-origin access to the local service is not allowed");
   return origin;
 }
+
+/** Allow a localhost navigation to reach the shared service's credential origin. */
+export function useSystemBrowserOrigin(request: IncomingMessage, response: ServerResponse, expected: string): boolean {
+  const actual = requestOrigin(request);
+  if (actual === expected) return true;
+  const alias = new URL(actual);
+  const canonical = new URL(expected);
+  if (
+    (request.method !== "GET" && request.method !== "HEAD") ||
+    alias.hostname !== "localhost" ||
+    alias.port !== canonical.port
+  )
+    throw new WebError(403, `Open ${expected} to sign in to Workbench`);
+  const target = request.url ?? "/";
+  if (!target.startsWith("/") || target.startsWith("//") || target.includes("\\"))
+    throw new WebError(400, "Request URL is outside this service");
+  response.statusCode = 302;
+  response.setHeader("location", new URL(target, canonical).href);
+  response.end();
+  return false;
+}
 export async function readForm(request: IncomingMessage): Promise<URLSearchParams> {
   if (request.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded")
     throw new WebError(400, "expected a form submission");

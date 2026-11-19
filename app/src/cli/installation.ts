@@ -3,10 +3,12 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSyn
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { syncLocalContextIndex } from "../core/collections/local-context.js";
+import { userConfigValues } from "../core/configuration/user-config.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
 import {
   installArchiveRelease,
+  pruneInstalledReleases,
   recoverArchiveRelease,
   updateArchiveRelease,
 } from "../core/distribution/installed-release.js";
@@ -26,6 +28,18 @@ import {
   type ServiceScope,
 } from "../core/distribution/systemd-service.js";
 import { updateWorkbench } from "../core/distribution/update.js";
+import {
+  activateWindowsRelease,
+  installWindowsService,
+  recoverWindowsRelease,
+  removeWindowsService,
+} from "../core/distribution/windows-service.js";
+import {
+  activateWindowsUserRelease,
+  installWindowsUserService,
+  recoverWindowsUserRelease,
+  removeWindowsUserService,
+} from "../core/distribution/windows-user-service.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { ownedPath } from "../core/runtime/paths.js";
 import { toolSpecification, type ToolPin } from "../core/toolchains/tool-pin.js";
@@ -124,26 +138,50 @@ export function registerInstallationCommands(program: Command, root: string): vo
         .conflicts(["user", "directory", "repository", "revision", "archive", "sha256"]),
     )
     .option("--port <port>", "Set the installed service's loopback port", Number)
+    .option("--service-node <path>", "Select a protected Node.js executable for a Linux service")
     .action(
       async (options: {
         directory?: string;
         repository?: string;
         revision?: string;
         service?: ServiceScope;
+        serviceNode?: string;
         port?: number;
         archive?: string;
         sha256?: string;
         repair?: boolean;
       }) => {
+        if (options.serviceNode !== undefined && (!options.service || process.platform !== "linux"))
+          throw new Error("--service-node requires --service on Linux");
         if (options.service) {
           const distribution = distributionRoot(root);
+          if (process.platform === "win32") {
+            if (options.service === "user") {
+              const task = await installWindowsUserService(
+                distribution,
+                options.port ?? Number(userConfigValues()["daemon.private_port"]),
+              );
+              console.log(`Registered ${task}. It starts when you sign in.`);
+              console.log(`Start it now with schtasks /Run /TN ${task}.`);
+              return;
+            }
+            const service = await installWindowsService(
+              distribution,
+              options.port ?? Number(userConfigValues()["daemon.system_port"]),
+            );
+            console.log(
+              `Registered ${service}. Start it with Start-Service ${service} from an administrator terminal.`,
+            );
+            return;
+          }
           const result =
             process.platform === "darwin"
               ? options.service === "system"
                 ? installLaunchDaemon(distribution, options.port)
                 : installLaunchAgent(distribution, options.port)
-              : installSystemdService(distribution, options.service, options.port);
+              : installSystemdService(distribution, options.service, options.port, options.serviceNode);
           console.log("Registered " + result.path);
+          if ("node" in result && typeof result.node === "string") console.log("Service Node.js: " + result.node);
           console.log("Start it with " + result.command);
           return;
         }
@@ -183,10 +221,19 @@ export function registerInstallationCommands(program: Command, root: string): vo
           await updateWorkbench(root, revision);
           return;
         }
-        if (revision || (!options.rollback && !options.recover && (!options.archive || !options.sha256)))
+        if (revision)
+          throw new Error(
+            "To update the project pin from an archive-managed installation, use the extracted package: node /path/to/extracted/workbench/bin/workbench.mjs update FULL_COMMIT.",
+          );
+        if (!options.rollback && !options.recover && (!options.archive || !options.sha256))
           throw new Error("Supply --archive and --sha256, or use --rollback or --recover");
-        const { assertReleaseServicesIdle, launchDaemonReady, privateServiceReady } =
+        const { assertReleaseServicesIdle, drainWindowsPrivateService, launchDaemonReady, privateServiceReady } =
           await import("../server/runtime.js");
+        const windowsUser = {
+          assertIdle: assertReleaseServicesIdle,
+          drain: drainWindowsPrivateService,
+          ready: privateServiceReady,
+        };
         const launchdReady =
           process.geteuid?.() === 0
             ? (distribution: string, pid: number, _state: string, signal: AbortSignal) =>
@@ -194,6 +241,12 @@ export function registerInstallationCommands(program: Command, root: string): vo
             : privateServiceReady;
         if (options.recover) {
           const restored = await recoverArchiveRelease(async (launcher, restore, service, previous, permitStart) => {
+            if (process.platform === "win32") {
+              if (service?.manager === "task-scheduler")
+                await recoverWindowsUserRelease(launcher, restore, service, previous, permitStart, windowsUser);
+              else await recoverWindowsRelease(launcher, restore, service, assertReleaseServicesIdle);
+              return;
+            }
             if (process.platform === "darwin")
               await recoverLaunchdRelease(
                 launcher,
@@ -214,22 +267,43 @@ export function registerInstallationCommands(program: Command, root: string): vo
           : { source: resolve(options.archive ?? ""), sha256: options.sha256 ?? "" };
         const distribution = distributionRoot(root);
         const selected = await updateArchiveRelease(distribution, release, async (transition) => {
+          if (process.platform === "win32") {
+            if (!(await activateWindowsUserRelease(transition, windowsUser)))
+              await activateWindowsRelease(transition, assertReleaseServicesIdle);
+            return;
+          }
           if (process.platform === "darwin")
             await activateLaunchdRelease(transition, assertReleaseServicesIdle, launchdReady);
-          else activateSystemdRelease(transition, assertReleaseServicesIdle);
+          else await activateSystemdRelease(transition, assertReleaseServicesIdle);
         });
         console.log(`Active Workbench release ${toolSpecification(selected)}.`);
       },
     );
   registerCommand(program, "uninstall")
-    .description("Remove an owned native service registration")
+    .description("Remove a native service registration or inactive installed releases")
     .addOption(
       new Option("--service <scope>", "Remove the selected native service registration")
         .choices(serviceScopes)
-        .makeOptionMandatory(),
+        .conflicts("unusedReleases"),
     )
-    .action(async ({ service }: { service: ServiceScope }) => {
-      const path = process.platform === "darwin" ? await removeLaunchdService(service) : removeSystemdService(service);
+    .option("--unused-releases", "Remove inactive archive releases and discard the rollback copy")
+    .action(async ({ service, unusedReleases }: { service?: ServiceScope; unusedReleases?: boolean }) => {
+      if (unusedReleases) {
+        const count = await pruneInstalledReleases(distributionRoot(root));
+        console.log(
+          count ? `Removed ${String(count)} inactive Workbench release(s).` : "No inactive Workbench releases.",
+        );
+        return;
+      }
+      if (!service) throw new Error("Supply --service or --unused-releases");
+      const path =
+        process.platform === "win32"
+          ? service === "system"
+            ? await removeWindowsService(distributionRoot(root))
+            : await removeWindowsUserService(distributionRoot(root))
+          : process.platform === "darwin"
+            ? await removeLaunchdService(service)
+            : removeSystemdService(service);
       console.log(path ? "Removed " + path : `Workbench ${service} service is already unregistered.`);
     });
 }
