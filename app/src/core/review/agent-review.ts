@@ -544,10 +544,10 @@ function taskDecisionIssues(
   }
   return issues;
 }
-export function checkAgentPush(root: string, tip: string, remote: string): void {
+export function checkAgentPush(root: string, tip: string, remote: string, published?: () => string[]): void {
   withRepositoryReads(() => {
     checkProvisionalPush(root, tip, remote);
-    checkAgentPublication(root, tip, remote);
+    checkAgentPublication(root, tip, remote, undefined, published);
   });
 }
 
@@ -556,17 +556,17 @@ export function checkAgentPublication(
   tip: string,
   remote: string,
   finalizingTasks?: ReadonlySet<string>,
+  receiverCommits?: () => string[],
 ): void {
   const policies = new Map<string, ReviewPolicy>();
   const tree = reviewTree(root, tip),
-    base = /^0+$/.test(remote) ? emptyReviewTree(root) : reviewTree(root, remote);
-  const rows = git(root, [
-    "log",
-    "--no-show-signature",
-    "--format=%H %T %P",
-    tip,
-    ...(/^0+$/.test(remote) ? ["--not", "--remotes"] : ["--not", remote]),
-  ])
+    newDestination = /^0+$/.test(remote);
+  const published = newDestination ? (receiverCommits?.() ?? []) : [remote];
+  const rows = git(
+    root,
+    ["log", "--no-show-signature", "--format=%H %T %P", "--stdin"],
+    [tip, ...published.map((revision) => `^${revision}`)].join("\n") + "\n",
+  )
     .split("\n")
     .filter(Boolean)
     .map((row) => {
@@ -576,9 +576,17 @@ export function checkAgentPublication(
     });
   if (!rows.length) return;
   const knownTrees = new Map(rows.map((row) => [row.commit, row.contents]));
-  for (const parent of new Set(rows.flatMap((row) => row.parents)))
-    if (!knownTrees.has(parent)) knownTrees.set(parent, reviewTree(root, parent));
+  const frontier = [...new Set(rows.flatMap((row) => row.parents.filter((parent) => !knownTrees.has(parent))))];
+  for (const parent of frontier) knownTrees.set(parent, reviewTree(root, parent));
   const empty = emptyReviewTree(root);
+  // A single published boundary proves the complete outgoing range. A disconnected or
+  // multi-parent frontier can still be reviewed against the complete tree.
+  const [boundary] = frontier;
+  const base = newDestination
+    ? frontier.length === 1 && boundary && rows.every(({ parents }) => parents.length > 0)
+      ? (knownTrees.get(boundary) ?? empty)
+      : empty
+    : reviewTree(root, remote);
   loadReviewPolicies(root, [base, tree, empty, ...knownTrees.values()], policies);
   const policy = reviewContextPolicy(root, { base, tree }, policies),
     receipts = readReviews(root);
@@ -598,12 +606,24 @@ export function checkAgentPublication(
   }
   const taskReviews = receipts.filter((entry) => entry.kind === AgentReviewKind.Task),
     aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
-    ancestors = new Set(git(root, ["log", "--format=%T", "--max-count=1001", tip]).split("\n")),
+    ancestors = new Set(knownTrees.values()),
     selectedTasks = treeTasks(root, tree),
     associated = new Set(
       finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), treeTasks(root, base), selectedTasks),
-    ),
-    snapshots = new Map<string, ReturnType<typeof treeTasks>>();
+    );
+  if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
+  const applicable = taskReviews.filter((entry) => entry.tasks.some((task) => associated.has(task)));
+  const requiredTrees = new Set(applicable.flatMap(({ tree, base }) => [tree, base]));
+  // The outgoing range already provides most receipt trees. Consult older history only for the remaining evidence.
+  for (const identity of ancestors) requiredTrees.delete(identity);
+  requiredTrees.delete(base);
+  requiredTrees.delete(empty);
+  if (requiredTrees.size)
+    for (const identity of git(root, ["log", "--no-show-signature", "--format=%T", tip]).split("\n")) {
+      if (requiredTrees.delete(identity)) ancestors.add(identity);
+      if (!requiredTrees.size) break;
+    }
+  const snapshots = new Map<string, ReturnType<typeof treeTasks>>();
   const covers = (entry: AgentReview, reference: string) => {
     if (
       !entry.tasks.includes(reference) ||
@@ -618,8 +638,7 @@ export function checkAgentPublication(
     }
     return snapshot.get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest;
   };
-  if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
-  const uncovered = [...associated].filter((reference) => !taskReviews.some((entry) => covers(entry, reference)));
+  const uncovered = [...associated].filter((reference) => !applicable.some((entry) => covers(entry, reference)));
   const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
   const issues =
     policy.task_approvals || finalizingTasks?.size
