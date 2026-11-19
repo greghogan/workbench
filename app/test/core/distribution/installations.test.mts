@@ -179,6 +179,35 @@ test("the launcher queries npm configuration and directly reuses the exact mater
   });
 });
 
+test("executable selection reports the exact pin without acquiring it", () => {
+  const root = fixture(),
+    file = installLauncher(root, { directory: join(root, "bin"), ...pin });
+  mkdirSync(join(root, "workbench"));
+  const revision = "b".repeat(40);
+  writeFileSync(
+    join(root, "workbench/config.toml"),
+    `[tool]\nrepository = "${pin.repository}"\nrevision = "${revision}"\n`,
+  );
+  const result = spawnSync(process.execPath, [file, "executable", "--selection", "--json"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      npm_config_cache: join(root, "empty-cache"),
+      npm_execpath: join(root, "unavailable-npm.mjs"),
+    },
+    encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    launcher: file,
+    project: root,
+    projectPin: { ...pin, revision },
+    selectedPin: { revision },
+    status: "acquisition required",
+    entry: null,
+  });
+});
+
 test("a real npm package serves a pinned project twice without another acquisition", async () => {
   const root = fixture();
   const source = join(root, "source");
@@ -226,6 +255,13 @@ test("a real npm package serves a pinned project twice without another acquisiti
     npm_execpath: npmGuard,
     WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: join(root, "system-runtime"),
   };
+  const selection = spawnSync(process.execPath, [launcher, "executable", "--selection", "--json"], {
+    cwd: project,
+    env: execution,
+    encoding: "utf8",
+  });
+  expect(selection.status, selection.stderr).toBe(0);
+  expect(JSON.parse(selection.stdout)).toMatchObject({ status: "npm cache", selectedPin: { revision: pin.revision } });
   for (let attempt = 0; attempt < 2; attempt++) {
     const service = new AbortController();
     const output = captureBrowserService(service);
