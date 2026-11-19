@@ -98,6 +98,10 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
       check(text(path));
     });
   });
+  if (data.commitReviewProblems !== undefined)
+    list(data.commitReviewProblems, (value) => {
+      strings(object(value), ["revision", "message"]);
+    });
   list(data.projects, (value) => {
     const project = object(value);
     strings(project, ["id", "path"]);
@@ -184,6 +188,7 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
     strings(task, ["reference", "title", "path", "contents", "digest", "planDigest"]);
     check(task.reviewDigest === undefined || text(task.reviewDigest));
     check(task.acceptanceNeedsReview === undefined || task.acceptanceNeedsReview === true);
+    check(task.acceptanceEvidenceUnavailable === undefined || task.acceptanceEvidenceUnavailable === true);
     check(task.previouslyApproved === undefined || task.previouslyApproved === true);
     check(task.finalized === undefined || task.finalized === true);
     check(task.committedDelivery === undefined || task.committedDelivery === true);

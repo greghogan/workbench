@@ -16,6 +16,39 @@ import { changeTaskStatus } from "../../../src/core/tasks/task-service.ts";
 import { readTaskGraph } from "../../../src/core/tasks/task-model.ts";
 
 const fixtures = webServers();
+test("reviews follow the checkout and report an unreadable commit alongside healthy reviews", async () => {
+  const root = fixtures.project();
+  const branch = git(root, "branch", "--show-current");
+  const registry = join(root, "workbench/projects.toml");
+  const original = readFileSync(registry, "utf8");
+  const adr = join(root, "workbench/decisions/ADR-00.md");
+  git(root, "checkout", "-qb", "other-review");
+  writeFileSync(adr, readFileSync(adr, "utf8") + "\nRetained feature decision.\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Reviewable feature change\n\nWorkbench-Provisional: true");
+  const readable = git(root, "rev-parse", "HEAD");
+  writeFileSync(registry, original + '\n[[project]]\nid="demo"\npath="another"\n');
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Broken historical registry\n\nWorkbench-Provisional: true");
+  const unreadable = git(root, "rev-parse", "HEAD");
+  writeFileSync(registry, original);
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Restore registry");
+  const collector = new WorkspaceCollector(root);
+  const inventory = new ReviewInventory(root);
+  const feature = collector.collect();
+  expect(feature.commitReviews.map(({ revision }) => revision)).toEqual([readable]);
+  expect(feature.commitReviewProblems?.map(({ revision }) => revision)).toEqual([unreadable]);
+  expect(feature.commitReviewProblems?.[0]?.message).toContain("duplicate");
+  expect(new WorkspaceIndex(feature).select({}).pendingReviews).toBe(2);
+  expect((await inventory.collect()).count).toBe(2);
+  git(root, "checkout", "-q", branch);
+  const integration = collector.collect();
+  expect(integration.commitReviews).toEqual([]);
+  expect(integration.commitReviewProblems).toEqual([]);
+  expect((await inventory.collect()).count).toBe(0);
+});
+
 test("lightweight counts agree with document queues across supporting files, acknowledgments, formatting and baseline changes", async () => {
   const root = fixtures.project(),
     reader = new ReviewInventory(root);
