@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { Server as NetServer } from "node:net";
+import { Socket, type Server as NetServer } from "node:net";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import type { WebMetrics } from "./observability.js";
 
@@ -47,14 +47,18 @@ export function createLocalServer(
     );
   });
   server.on("clientError", (error, socket) => {
-    const reset = "code" in error && error.code === "ECONNRESET";
+    const code = "code" in error ? error.code : undefined;
+    const reset = code === "ECONNRESET";
+    const bytesRead = socket instanceof Socket ? socket.bytesRead : undefined;
+    const timeout = code === "ERR_HTTP_REQUEST_TIMEOUT";
+    const idle = timeout && bytesRead === 0;
     diagnostic(
-      reset ? LogLevel.Debug : LogLevel.Warn,
+      reset || idle ? LogLevel.Debug : LogLevel.Warn,
       DiagnosticOperation.WebListener,
-      reset ? DiagnosticOutcome.Cancelled : DiagnosticOutcome.Rejected,
-      {},
+      reset || idle ? DiagnosticOutcome.Cancelled : DiagnosticOutcome.Rejected,
+      bytesRead === undefined ? {} : { connectionBytesRead: bytesRead },
       error,
-      reset ? "connection reset by peer" : "invalid or incomplete HTTP request",
+      reset ? "connection reset by peer" : timeout ? "timed out receiving HTTP request" : "invalid HTTP request",
     );
     socket.destroy();
   });
@@ -63,6 +67,10 @@ export function createLocalServer(
 
 export function listenLocal(server: Server, host: string, port: number): Promise<void> {
   return listen(server, (ready) => server.listen(port, host, ready));
+}
+
+export function listenInherited(server: NetServer, fd: number): Promise<void> {
+  return listen(server, (ready) => server.listen({ fd }, ready));
 }
 
 export function listenUnix(server: NetServer, path: string): Promise<void> {
