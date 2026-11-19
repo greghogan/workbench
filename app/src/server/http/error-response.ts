@@ -28,7 +28,10 @@ export function errorStatus(error: unknown): WebError["status"] {
 export function workerFailure(error: unknown) {
   return {
     status: errorStatus(error),
-    error: diagnosticError(error, process.env.WORKBENCH_LOG_LEVEL === "debug"),
+    error: diagnosticError(
+      error,
+      process.env.WORKBENCH_LOG_LEVEL === "debug" || process.env.WORKBENCH_LOG_FILE_LEVEL === "debug",
+    ),
     ...(error instanceof WebError && error.recovery ? { recovery: error.recovery } : {}),
   };
 }
