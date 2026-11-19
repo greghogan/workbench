@@ -1,14 +1,17 @@
 import { setConfiguration } from "../../../src/core/configuration/config-command.ts";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { expect, test, vi } from "vitest";
 import { installLauncher } from "../../../src/cli/installation.ts";
 import { readToolPin, executingToolPin } from "../../../src/core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../../../src/core/toolchains/tool-pin.ts";
 import { distribution, consumer } from "../../fixtures/adoption.mjs";
 import { installationFixtures, pin } from "../../fixtures/installations.mjs";
-import { captureOwnedChild } from "../../../src/core/runtime/owned-child.mjs";
+import { captureBrowserService } from "../../integration/browser/service-output.mts";
+import { registerProject } from "../../../src/core/projects/project-registry.ts";
+import { npmCommand } from "../../../src/core/toolchains/npm-command.ts";
+import { captureOwnedChild, runOwnedChild } from "../../../src/core/runtime/owned-child.mjs";
 
 const { fixture, temporary } = installationFixtures();
 
@@ -175,6 +178,80 @@ test("the launcher queries npm configuration and directly reuses the exact mater
     cwd: root,
   });
 });
+
+test("a real npm package serves a pinned project twice without another acquisition", async () => {
+  const root = fixture();
+  const source = join(root, "source");
+  mkdirSync(source);
+  for (const name of ["bin", "bundle", "languages"])
+    cpSync(join(distribution, name), join(source, name), { recursive: true });
+  mkdirSync(join(source, "app/src/cli"), { recursive: true });
+  cpSync(join(distribution, "app/src/cli/main.ts"), join(source, "app/src/cli/main.ts"));
+  writeFileSync(
+    join(source, "package.json"),
+    JSON.stringify({
+      name: "@workbench/cli",
+      version: "1.0.0",
+      files: ["bin", "bundle", "app/src", "languages"],
+      bin: { workbench: "bin/workbench.mjs" },
+    }),
+  );
+  const env = { ...process.env, npm_config_offline: "true", npm_config_cache: join(root, "npm-cache") };
+  const npm = npmCommand({ environment: env });
+  const runNpm = (cwd: string, ...args: string[]) =>
+    execFileSync(npm.command, [...npm.prefix, ...args], { cwd, env, encoding: "utf8", stdio: "pipe" });
+  const [{ filename }] = JSON.parse(runNpm(source, "pack", "--ignore-scripts", "--json")) as [{ filename: string }];
+  const prefix = join(env.npm_config_cache, "_npx", "installed");
+  mkdirSync(prefix, { recursive: true });
+  runNpm(prefix, "install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", join(source, filename));
+  // npm records the tarball location for this offline test. Supply the equivalent Git binding used by npm exec.
+  const lockPath = join(prefix, "package-lock.json");
+  const lock = JSON.parse(readFileSync(lockPath, "utf8")) as { packages: Record<string, { resolved?: string }> };
+  const installed = lock.packages["node_modules/@workbench/cli"];
+  if (!installed) throw new Error("npm did not install the packed Workbench");
+  installed.resolved = toolSpecification(pin);
+  writeFileSync(lockPath, JSON.stringify(lock));
+
+  const project = await consumer();
+  temporary.push(project);
+  setConfiguration(project, "tool.repository", pin.repository);
+  setConfiguration(project, "tool.revision", pin.revision);
+  registerProject(project, "consumer");
+  const launcher = installLauncher(root, { directory: join(root, "bin"), ...pin });
+  const npmGuard = join(root, "npm-cli.mjs");
+  writeFileSync(npmGuard, 'throw new Error("Unexpected npm invocation after installation");\n');
+  const execution = { ...env, npm_execpath: npmGuard };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const service = new AbortController();
+    const output = captureBrowserService(service);
+    const running = runOwnedChild(process.execPath, [launcher, "serve", "--port", "0"], {
+      cwd: project,
+      env: execution,
+      signal: service.signal,
+      output: output.capture,
+    });
+    const timer = setTimeout(() => {
+      service.abort();
+    }, 15000);
+    try {
+      const { url, httpCredentials } = await Promise.race([
+        output.startup,
+        running.then(() => {
+          throw new Error(output.diagnostics());
+        }),
+      ]);
+      expect((await fetch(url)).status).toBe(401);
+      const basic = Buffer.from(`${httpCredentials.username}:${httpCredentials.password}`).toString("base64");
+      const home = await fetch(url, { headers: { authorization: `Basic ${basic}` } });
+      expect(home.status).toBe(200);
+      expect(await home.text()).toContain("consumer");
+    } finally {
+      clearTimeout(timer);
+      service.abort();
+      await running;
+    }
+  }
+}, 50000);
 
 test.skipIf(process.platform === "win32")(
   "cancelling npm cache discovery drains the query without attempting acquisition",
