@@ -10,12 +10,14 @@ import { inspectManagedBuilderStores } from "./managed-builder-store.js";
 import { inspectManagedStorePins, retireManagedStorePin, type ManagedStoreCleanup } from "./managed-store-pins.js";
 import { acquireProcessLock } from "./process-lock.js";
 import { userDirectory } from "./storage.js";
+import type { CacheSize } from "./cache-size.js";
 
 export interface BuilderCacheEntry {
   key: string;
   builder: string;
   volumes: string[];
   bytes: number | undefined;
+  measurement?: CacheSize;
   directory?: string;
   checkout?: string;
   receipt?: string;
@@ -24,6 +26,7 @@ export interface BuilderCacheEntry {
   label?: string;
   status?: string;
   blockedBy?: string;
+  holders?: string[];
   cleanup?: ManagedStoreCleanup;
 }
 export interface BuilderCacheReport {
@@ -34,11 +37,12 @@ export interface BuilderCacheReport {
 export async function inspectBuilderCache(
   checkout?: string,
   signal?: AbortSignal,
-  measure = true,
+  measure: boolean | "project" = true,
   held: ReadonlySet<string> = new Set(),
+  discoverBuildkitOwners?: (checkouts: string[]) => void,
 ): Promise<BuilderCacheReport> {
   signal?.throwIfAborted();
-  const report = await inspectBuildkitCache(checkout, signal, measure);
+  const report = await inspectBuildkitCache(checkout, signal, measure !== false, discoverBuildkitOwners);
   if (!checkout) {
     try {
       report.entries.push(...(await inspectManagedBuilderStores(signal, measure)));
@@ -48,6 +52,13 @@ export async function inspectBuilderCache(
     }
   }
   const pins = await inspectManagedStorePins(checkout, signal, held);
+  for (const entry of report.entries) {
+    if (!entry.key.startsWith("managed-")) continue;
+    const holders = new Set(
+      pins.entries.filter((pin) => pin.builder === entry.builder).flatMap((pin) => pin.holders ?? []),
+    );
+    if (holders.size) entry.holders = [...holders].sort();
+  }
   report.entries.push(...pins.entries);
   report.issues.push(...pins.issues);
   return report;

@@ -286,8 +286,15 @@ export function inventoryPresentation(
         return (
           <tr data-cache-row={id}>
             <td data-cache-cell={id + "-name"}>{entry.label ?? entry.key}</td>
-            <td data-cache-cell={id + "-size"}>{formatBytes(entry.bytes)}</td>
-            <td data-cache-cell={id + "-status"}>{entry.blockedBy ?? entry.status ?? "Eligible"}</td>
+            {entry.measurement ? (
+              cell(id + "-size", quantity(data.complete, sizes, measure(entry.measurement.directory)))
+            ) : (
+              <td data-cache-cell={id + "-size"}>{formatBytes(entry.bytes)}</td>
+            )}
+            <td data-cache-cell={id + "-status"}>
+              {entry.blockedBy ?? entry.status ?? "Eligible"}
+              {entry.holders?.length ? lines(entry.holders) : null}
+            </td>
           </tr>
         );
       },
