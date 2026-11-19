@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parse } from "smol-toml";
 import { citationLibrarySetting } from "../citations/citations.js";
-import { projectNameField, type CommitStyle } from "../configuration/config-schema.js";
+import { projectNameField, projectOptionDefaults, type CommitStyle } from "../configuration/config-schema.js";
 import { editToml } from "../configuration/toml-edit.js";
 import { executingToolPin } from "../distribution/launcher-identity.js";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
@@ -56,7 +56,7 @@ export function planProject(
         (options.recordsOnly ? "allow_empty = true\n" : "") +
         'nix_docker_image = "nixos/nix@sha256:0d9c872db1ca2f3eaa4a095baa57ed9b72c09d53a0905a4428813f61f0ea98db"\n' +
         '\n[compatibility]\nrequired = false\ndata = "ask"\n\n[commit]\n' +
-        `style = "${options.commitStyle ?? "plain"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n` +
+        `style = "${options.commitStyle ?? projectOptionDefaults["commit.style"].value}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n` +
         (tool
           ? `\n[tool]\nrepository = ${JSON.stringify(tool.repository)}\nrevision = ${JSON.stringify(tool.revision)}\n`
           : ""),
@@ -93,6 +93,8 @@ function git(root: string, args: string[]): string {
 }
 
 export const gitHookNames = ["pre-commit", "pre-push", "commit-msg", "post-commit"] as const;
+const pushDestinationHelper = ".githooks/push-destination.mjs";
+export const gitHookFiles = [...gitHookNames, "push-destination.mjs"] as const;
 
 function regularHook(root: string, path: string): string | undefined {
   if (!lstatSync(join(root, ".githooks"), { throwIfNoEntry: false })?.isDirectory()) return;
@@ -105,6 +107,22 @@ export function matchesReleasedHook(root: string, distribution: string, path: st
   const local = regularHook(root, path);
   const supplied = regularHook(distribution, path);
   return local !== undefined && supplied !== undefined && readFileSync(local).equals(readFileSync(supplied));
+}
+
+/** Install the companion after a released pre-push hook has been refreshed. */
+export function syncPushDestinationHelper(root: string, distribution: string): string[] {
+  const output = join(root, pushDestinationHelper);
+  if (lstatSync(output, { throwIfNoEntry: false }) || !matchesReleasedHook(root, distribution, ".githooks/pre-push"))
+    return [];
+  const supplied = regularHook(distribution, pushDestinationHelper);
+  if (!supplied) return [];
+  try {
+    writeNew(output, readFileSync(supplied), 0o644);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return [];
+    throw error;
+  }
+  return [pushDestinationHelper];
 }
 
 function hookDifference(local: string, replacement: string): string {
@@ -183,16 +201,16 @@ export function configureGitHooks(
   if (current && current !== expected && current !== join(distribution, ".githooks")) {
     throw new Error(`core.hooksPath already points to '${current}'; integrate the Workbench hook without replacing it`);
   }
-  for (const name of gitHookNames) {
+  for (const name of gitHookFiles) {
     if (!existsSync(join(distribution, ".githooks", name))) throw new Error(`missing Workbench ${name} hook`);
   }
   if (distribution !== root) {
-    for (const name of gitHookNames) {
+    for (const name of gitHookFiles) {
       const output = join(root, ".githooks", name);
       const contents = readText(join(distribution, ".githooks", name));
       if (existsSync(output) && readText(output) !== contents)
         throw new Error(`${output}: preserve existing hook and integrate explicitly`);
-      if (!existsSync(output)) writeNew(output, contents, 0o755);
+      if (!existsSync(output)) writeNew(output, contents, name.endsWith(".mjs") ? 0o644 : 0o755);
     }
   }
   if (!current) git(root, ["config", "--local", "core.hooksPath", expected]);

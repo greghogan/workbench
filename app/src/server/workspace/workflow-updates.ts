@@ -57,6 +57,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
       approvals.map(state),
       outcomes.map((record) => [state(record), context.taskDocumentReviews(record.id)]),
       context.standaloneCommitReviews,
+      context.commitReviewProblems,
       context.reviewSections.map((section) => [section.key, section.title, section.groups.map(reviewState)]),
       context.pendingCompatibilityFindings,
       context.compatibilityNeedsHumanReview,

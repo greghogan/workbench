@@ -69,6 +69,7 @@ export function collectToolingArtifacts(root: string, scope: "all" | "developmen
   };
   visit("scripts");
   visit("app/src");
+  visit(".githooks");
   if (scope === "all") for (const directory of ["examples", "bin"]) visit(directory);
   for (const path of toolingAdditionalSources) if (existsSync(join(root, path))) sources.add(path);
 
@@ -312,6 +313,10 @@ export async function buildTooling({
                 .split("\\")
                 .join("/");
         });
+        if (policy.source === ".githooks/push-destination.mts" && map.sourcesContent)
+          map.sourcesContent = map.sourcesContent.map((source, index) =>
+            map.sources[index]?.split("/").includes("node_modules") ? null : source,
+          );
         return prefix + Buffer.from(JSON.stringify(map)).toString("base64");
       },
     );

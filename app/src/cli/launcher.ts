@@ -58,7 +58,9 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
   });
   const admission = commandAdmission([command, child].filter(Boolean).join(" "));
   const projectCommand = !["install", "uninstall", "project", "update", "logs"].includes(command ?? "");
-  const projectPin = root && projectCommand && !recovery ? readToolPin(root) : undefined;
+  // An installed push guard uses the same executable that installed it even when checking another revision.
+  const pinnedDispatch = command !== "push-publication-check" || !distribution;
+  const projectPin = root && projectCommand && !recovery && pinnedDispatch ? readToolPin(root) : undefined;
   const archive = process.env[archiveInstallationEnvironment];
   const pin = (archive ? undefined : projectPin) ?? defaultPin;
   if (
