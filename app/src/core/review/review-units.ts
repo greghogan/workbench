@@ -1,4 +1,11 @@
-import { gitBytes, GitSnapshot, stagedReviewTree } from "../git/git-snapshot.js";
+import {
+  prefetchGitCommits,
+  readCommitDeltas,
+  readGitCommit,
+  GitSnapshot,
+  stagedReviewTree,
+  type GitDelta,
+} from "../git/git-snapshot.js";
 import { gitRevision } from "../git/refs.js";
 import {
   pendingMergeParents,
@@ -19,20 +26,21 @@ import {
 import { WeightedCache } from "../storage/weighted-cache.js";
 import { retainedBytes } from "../runtime/retained-bytes.js";
 import { resolve } from "node:path";
+import { withRepositoryReads } from "../git/repository-reads.js";
 
 export interface CommitVersion {
   revision: string;
   tree: string;
   parents: string[];
   author: string;
+  committerDate: string;
   message: string;
   provisional: boolean;
   signed: boolean;
+  embeddedMergeTag: boolean;
 }
 export function commitVersion(root: string, revision: string): CommitVersion {
-  const selected = gitRevision(root, `${revision}^{commit}`);
-  if (!selected) throw new MissingResource(`Commit unavailable locally: ${revision}`);
-  const bytes = gitBytes(root, ["cat-file", "commit", selected]),
+  const { oid: selected, bytes } = readGitCommit(root, revision),
     contents = bytes.toString("utf8");
   if (!Buffer.from(contents).equals(bytes))
     throw new InvalidInput("Commit metadata is not UTF-8; preserve its original history before rewriting");
@@ -40,11 +48,14 @@ export function commitVersion(root: string, revision: string): CommitVersion {
     headers = contents.slice(0, boundary).split("\n"),
     tree = headers.find((line) => line.startsWith("tree "))?.slice(5),
     author = headers.find((line) => line.startsWith("author "))?.slice(7),
+    committer = headers.find((line) => line.startsWith("committer ")),
+    committerDate = / (\d+ [+-]\d{4})$/.exec(committer ?? "")?.[1],
     parents = headers.filter((line) => line.startsWith("parent ")).map((line) => line.slice(7));
   if (
     boundary < 0 ||
     !tree ||
     !author ||
+    !committerDate ||
     ![tree, ...parents].every((oid) => /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid))
   )
     throw new InvalidInput("Invalid retained commit metadata");
@@ -54,16 +65,17 @@ export function commitVersion(root: string, revision: string): CommitVersion {
     tree,
     parents,
     author,
+    committerDate,
     message,
     provisional: provisionalMessage(root, message),
     signed: headers.some((line) => /^(?:gpgsig|gpgsig-sha256) /.test(line)),
+    embeddedMergeTag: headers.some((line) => line.startsWith("mergetag ")),
   };
 }
 const comparisons = new WeightedCache<ReturnType<typeof inspectReviewCommit>["comparison"]>(32 * 1024 * 1024);
 
-function inspectReviewCommit(root: string, revision: string) {
-  const unit = commitVersion(root, revision),
-    snapshot = new GitSnapshot(root, { base: unit.parents[0] ?? "", tree: unit.tree }),
+function inspectReviewCommit(root: string, unit: CommitVersion, deltas?: readonly GitDelta[]) {
+  const snapshot = new GitSnapshot(root, { base: unit.parents[0] ?? "", tree: unit.tree, ...(deltas && { deltas }) }),
     { changes, digest } =
       unit.parents.length > 1
         ? proposedMergeReview(root, snapshot, unit.tree, unit.parents)
@@ -72,13 +84,19 @@ function inspectReviewCommit(root: string, revision: string) {
     snapshot,
     comparison: {
       ...unit,
-      changedPaths: snapshot.changedPaths,
       changes,
       digest,
+      changedPaths: snapshot.changedPaths,
       head: snapshot.head,
       source: ReviewSource.Staged,
     },
   };
+}
+
+const comparisonKey = (root: string, revision: string) => `${resolve(root)}:${revision}`;
+
+function saveComparison(key: string, comparison: ReturnType<typeof inspectReviewCommit>["comparison"]): void {
+  comparisons.set(key, comparison, retainedBytes(comparison, 32 * 1024 * 1024));
 }
 
 /** Read immutable comparison identity independently of acknowledgment state. */
@@ -87,12 +105,12 @@ export function committedReviewComparison(root: string, revision: string) {
     ? revision
     : gitRevision(root, `${revision}^{commit}`);
   if (!commit) throw new MissingResource(`Commit unavailable locally: ${revision}`);
-  const key = `${resolve(root)}:${commit}`;
+  const key = comparisonKey(root, commit);
   let comparison = comparisons.get(key);
   let snapshot: GitSnapshot | undefined;
   if (!comparison) {
-    ({ comparison, snapshot } = inspectReviewCommit(root, commit));
-    comparisons.set(key, comparison, retainedBytes(comparison, 32 * 1024 * 1024));
+    ({ comparison, snapshot } = inspectReviewCommit(root, commitVersion(root, commit)));
+    saveComparison(key, comparison);
   }
   const captured = comparison;
   return {
@@ -135,9 +153,12 @@ export function stagedMergeReview(root: string, tree?: string) {
   };
 }
 
-export function pendingCommitReviews(root: string, tip = "HEAD") {
-  if (!gitRevision(root, `${tip}^{commit}`)) return [];
-  return reviewUnits(root, provisionalCommits(root, tip));
+export function pendingCommitReviews(
+  root: string,
+  tip = "HEAD",
+  unavailable?: (revision: string, error: unknown) => void,
+) {
+  return tip ? reviewUnits(root, provisionalCommits(root, tip), unavailable) : [];
 }
 
 export function reviewRecordGroups(paths: readonly string[]): { path: string; paths: string[] }[] {
@@ -156,17 +177,41 @@ export function reviewRecordCount(paths: readonly string[]): number {
   return reviewRecordGroups(paths).length;
 }
 
-export function allCommitReviews(root: string, head = gitRevision(root, "HEAD") ?? "") {
-  const current = head ? provisionalCommits(root, head) : [],
-    selected = new Set(current);
-  return reviewUnits(root, [
-    ...current,
-    ...retainedProvisionalCommits(root).filter((revision) => !selected.has(revision)),
-  ]).map((unit) => Object.assign(unit, { onHead: selected.has(unit.revision) }));
+export function allCommitReviews(root: string) {
+  return reviewUnits(root, retainedProvisionalCommits(root));
 }
 
-function reviewUnits(root: string, revisions: string[]) {
+function reviewUnits(root: string, revisions: string[], unavailable?: (revision: string, error: unknown) => void) {
   if (!revisions.length) return [];
-  const status = reviewChangeStatus(root);
-  return revisions.map((revision) => committedReview(root, revision, status));
+  return withRepositoryReads(() => {
+    const status = reviewChangeStatus(root);
+    const result: ReturnType<typeof committedReview>[] = [];
+    for (let offset = 0; offset < revisions.length; offset += 32) {
+      const batch = revisions.slice(offset, offset + 32);
+      try {
+        const uncached = batch.filter((revision) => !comparisons.get(comparisonKey(root, revision)));
+        prefetchGitCommits(root, uncached);
+        const units = uncached.map((revision) => commitVersion(root, revision));
+        const deltas = readCommitDeltas(
+          root,
+          units.filter(({ parents }) => parents.length < 2),
+        );
+        for (const unit of units) {
+          const { comparison } = inspectReviewCommit(root, unit, deltas.get(unit.revision));
+          saveComparison(comparisonKey(root, unit.revision), comparison);
+        }
+      } catch (error) {
+        if (!unavailable) throw error;
+      }
+      for (const revision of batch) {
+        try {
+          result.push(committedReview(root, revision, status));
+        } catch (error) {
+          if (!unavailable) throw error;
+          unavailable(revision, error);
+        }
+      }
+    }
+    return result;
+  });
 }

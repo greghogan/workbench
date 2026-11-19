@@ -196,21 +196,6 @@ export function retainedProvisionalVersions(root: string, head?: string) {
   return heads.length ? markedHistory(root, heads) : [];
 }
 
-/** Present the selected checkout first, then other locally retained commits. */
-export function reviewableProvisionalCommits(root: string, head: string): string[] {
-  return reviewableProvisionalHistory(root, head).revisions;
-}
-
-export function reviewableProvisionalHistory(root: string, head: string) {
-  const revisions = retainedReviewHeads(root, head);
-  const current = head ? markedCommits(root, [head]) : [];
-  return {
-    revisions:
-      revisions.length > (head ? 1 : 0) ? [...new Set([...current, ...markedCommits(root, revisions)])] : current,
-    onHead: new Set(current),
-  };
-}
-
 export function checkProvisionalPush(root: string, tip: string, remote: string): void {
   if ([tip, remote].some((value) => !value || value.startsWith("-") || /[\0\r\n]/.test(value)))
     throw new InvalidInput("Invalid outgoing commit revision");
