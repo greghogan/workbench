@@ -30,6 +30,7 @@ export interface TaskRecord {
   committedDelivery?: true;
   verificationStale?: "source" | "history" | "record" | "unavailable";
   acceptanceNeedsReview?: true;
+  acceptanceEvidenceUnavailable?: true;
   planning?: { name: string; approved: boolean; problem?: string };
   planDigest: string;
 }

@@ -4,7 +4,7 @@ export const WorkspaceRequest = { Refresh: "refresh", Fresh: "fresh", Close: "cl
 export type WorkspaceRequest = (typeof WorkspaceRequest)[keyof typeof WorkspaceRequest] | { changed: string[] };
 export type WorkspaceResponse = (
   | { ok: true; snapshot: WorkspaceSnapshot }
-  | { ok: true; unchanged: { revision: string; collectedAt: string } }
+  | { ok: true; unchanged: { revision: string; collectedAt: string }; gitOperationFinished?: true }
   | { ok: false; status: 400 | 403 | 404 | 406 | 409 | 413 | 500 | 503; error: DiagnosticError }
 ) & {
   cache?: { captureReused: boolean; publicationReused: boolean };
