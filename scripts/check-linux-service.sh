@@ -32,6 +32,7 @@ account=${account,,}
 uid=""
 second_account=""
 second_uid=""
+cache_group=""
 registered=0
 dropin=""
 definition=""
@@ -83,6 +84,9 @@ cleanup() {
     if [[ -n $second_uid ]]; then
         sudo -n userdel "$second_account" || status=1
     fi
+    if [[ -n $cache_group ]]; then
+        sudo -n groupdel "$cache_group" || status=1
+    fi
     if [[ -n $variants ]]; then
         rm -r -- "$variants" || status=1
     fi
@@ -129,6 +133,10 @@ if [[ $scope == user ]]; then
     "${account_env[@]}" touch "$data"
     journal=(sudo -n journalctl "_SYSTEMD_USER_UNIT=$native_unit" "_UID=$uid")
 else
+    sudo -n groupadd "${account}cache"
+    cache_group="${account}cache"
+    sudo -n usermod -aG "$cache_group" "$account"
+    command -v docker >/dev/null
     management=(sudo -n systemctl)
     installed=(
         sudo -n /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin
@@ -205,11 +213,24 @@ if [[ $scope == system ]]; then
     check_protected_port
     "${external_installer[@]}" config set --scope global daemon.worker_idle_seconds 2
 fi
-"${installed[@]}" install --service "$scope" --port "$port"
+service_runtime=()
+if [[ $scope == system ]]; then
+    sudo -n install -d -m 0755 "$fixture/service-runtime"
+    sudo -n ln -- "$fixture/node" "$fixture/service-runtime/node"
+    service_runtime=(--service-node "$fixture/service-runtime/node")
+    if "${installed[@]}" install --service system --port "$port" --service-node "$fixture/missing-node"; then
+        echo 'Service registration accepted a missing Node.js runtime' >&2
+        exit 1
+    fi
+fi
+"${installed[@]}" install --service "$scope" --port "$port" "${service_runtime[@]}"
+if [[ $scope == system ]]; then
+    sudo -n grep -F -- "$fixture/service-runtime/node" "$definition" >/dev/null
+fi
 sudo -n grep -F -- "${release[1]}" "$definition" >/dev/null
 sudo -n cp -- "$definition" "$fixture/original.service"
 registered=1
-"${installed[@]}" install --service "$scope" --port "$port"
+"${installed[@]}" install --service "$scope" --port "$port" "${service_runtime[@]}"
 printf '%s\n' '# edited by the qualification fixture' | sudo -n tee -a "$definition" >/dev/null
 if "${installed[@]}" uninstall --service "$scope"; then
     echo 'Removal accepted an edited service definition' >&2
@@ -263,22 +284,80 @@ if [[ $scope == user ]]; then
     sudo -n test -f "$alternate/systemd/user/$native_unit"
 fi
 
-"$node" --input-type=module - "$scope" "$fixture" "$port" "$account" "${release[1]}" "${account_env[@]}" <<'JS'
+if [[ $scope == system ]]; then
+    sudo -n install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$fixture/test-sockets"
+fi
+"$node" --input-type=module - "$scope" "$fixture" "$port" "$account" "${release[1]}" "$cache_group" "${account_env[@]}" <<'JS'
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { chmodSync } from "node:fs";
+import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-const [scope, fixture, port, account, launcher, ...accountCommand] = process.argv.slice(2);
+import { promisify } from "node:util";
+const [scope, fixture, port, account, launcher, cacheGroup, ...accountCommand] = process.argv.slice(2);
 const expected = new URL(`http://127.0.0.1:${port}`).origin;
 function invoke([command, ...args]) {
   const result = spawnSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 });
   assert.equal(result.status, 0, "The native service qualification command failed");
   return result.stdout;
 }
-async function browse(authorization) {
-  return fetch(expected + "/projects", {
+async function browse(authorization, path = "/projects", timeout = 2000) {
+  return fetch(expected + path, {
     headers: authorization ? { authorization } : {},
-    signal: AbortSignal.timeout(2000),
+    signal: AbortSignal.timeout(timeout),
   });
+}
+async function restartDuringCacheQuery(authorization, [manager, ...args]) {
+  const address = fixture + "/test-sockets/docker";
+  const sockets = new Set();
+  const accepted = Promise.withResolvers();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+    socket.once("data", () => accepted.resolve(socket));
+    socket.resume();
+  });
+  server.listen(address);
+  await once(server, "listening");
+  try {
+    invoke(["sudo", "-n", "/usr/bin/chgrp", cacheGroup, address]);
+    chmodSync(address, 0o660);
+    // A real Docker client must connect through the supplementary group. Hold its response until shutdown cancels it.
+    invoke([...accountCommand, "/usr/bin/docker", "context", "create", "qualification", "--docker", "host=unix://" + address]);
+    invoke([...accountCommand, "/usr/bin/docker", "context", "use", "qualification"]);
+    const checkout = fixture + "/account/checkout";
+    const inputs = "1".repeat(64);
+    const reference = "workbench-prepared-" + "1".repeat(24) + ":linux-x64-" + inputs;
+    const hash = (text) => createHash("sha256").update(text).digest("hex");
+    const catalog = fixture + "/account/.cache/workbench/prepared-images/" + hash(checkout);
+    invoke([...accountCommand, "/usr/bin/mkdir", "-p", catalog]);
+    const receipt = catalog + "/" + hash(reference) + ".json";
+    const content = JSON.stringify({
+      version: 1, checkout, profile: "native", reference, inputs,
+      image: "sha256:" + "2".repeat(64), platform: "linux-x64", assembled: new Date().toISOString(),
+    });
+    invoke([...accountCommand, fixture + "/node", "-e", "require('node:fs').writeFileSync(process.argv[1], process.argv[2])", receipt, content]);
+    const request = browse(authorization, "/caches?refresh=1", 15_000)
+      .then(response => response.arrayBuffer()).catch(() => undefined);
+    const socket = await Promise.race([
+      accepted.promise,
+      delay(10_000, undefined, { ref: false }).then(() => { throw new Error("Browser cache scan did not reach the group-owned Docker socket"); }),
+    ]);
+    const closed = once(socket, "close", { signal: AbortSignal.timeout(12_000) });
+    await Promise.all([
+      closed,
+      promisify(execFile)(manager, [...args, "restart", "workbench.service"], { timeout: 12_000 }),
+    ]);
+    await request;
+    invoke([...accountCommand, "/usr/bin/rm", "--", receipt]);
+    invoke([...accountCommand, "/usr/bin/docker", "context", "use", "default"]);
+    invoke([...accountCommand, "/usr/bin/docker", "context", "rm", "qualification"]);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  }
 }
 async function ready() {
   for (let attempt = 0; attempt < 75; attempt++) {
@@ -300,10 +379,24 @@ const secret = /^Sign-in password: ([A-Za-z0-9_-]{43})$/m.exec(signIn)?.[1];
 assert.ok(secret, "Sign-in did not issue a credential");
 const authorization = "Basic " + Buffer.from(account + ":" + secret).toString("base64");
 const mismatched = "Basic " + Buffer.from(account + "-incorrect:" + secret).toString("base64");
+if (scope === "system") {
+  const alias = expected.replace("127.0.0.1", "localhost");
+  const navigation = await fetch(alias + "/projects?entry=1", { redirect: "manual", signal: AbortSignal.timeout(2000) });
+  assert.equal(navigation.status, 302);
+  assert.equal(navigation.headers.get("location"), expected + "/projects?entry=1");
+  assert.equal(navigation.headers.get("www-authenticate"), null);
+  const action = await fetch(alias + "/sign-out", { method: "POST", redirect: "manual", signal: AbortSignal.timeout(2000) });
+  assert.equal(action.status, 403);
+  assert.equal(action.headers.get("location"), null);
+  const invalid = await fetch(alias + "//example.invalid/", { redirect: "manual", signal: AbortSignal.timeout(2000) });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get("location"), null);
+}
 assert.equal((await browse(mismatched)).status, 401);
 assert.equal((await browse(authorization)).status, 200);
 const manager = scope === "user" ? [...accountCommand, "/usr/bin/systemctl", "--user"] : ["sudo", "-n", "/usr/bin/systemctl"];
-invoke([...manager, "restart", "workbench.service"]);
+if (scope === "system") await restartDuringCacheQuery(authorization, manager);
+else invoke([...manager, "restart", "workbench.service"]);
 await ready();
 assert.equal((await browse(authorization)).status, scope === "user" ? 401 : 200);
 JS
@@ -538,6 +631,16 @@ fi
 manual_pid=""
 "${management[@]}" start "$native_unit"
 printf 'Verified native systemd %s release update and rollback.\n' "$scope"
+before=$(main_pid)
+"${installed[@]}" uninstall --unused-releases
+sudo -n test ! -e "$install_bin/.workbench-installation/releases/$next_checksum"
+[[ $(active_digest) == "$checksum" ]]
+[[ $(main_pid) == "$before" ]]
+if "${installed[@]}" update --rollback; then
+    echo 'A pruned release was still offered for rollback' >&2
+    exit 1
+fi
+"${installed[@]}" uninstall --unused-releases
 "${installed[@]}" uninstall --service "$scope"
 registered=0
 [[ $("${management[@]}" show --property=ActiveState --value "$native_unit") == inactive ]]

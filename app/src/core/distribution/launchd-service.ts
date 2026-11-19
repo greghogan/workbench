@@ -15,7 +15,6 @@ import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { userConfigValues } from "../configuration/user-config.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 import { writeNew } from "../runtime/file-publication.mjs";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
@@ -35,7 +34,7 @@ import {
   installedServiceLauncher,
   type ReleaseActivation,
 } from "./installed-release.js";
-import { recoverReleaseLock, type ReleaseServiceRegistration } from "./release-transition.js";
+import { recoverReleaseLock, switchServiceRelease, type ReleaseServiceRegistration } from "./release-transition.js";
 import { protectedServiceCommand } from "./service-command.js";
 
 export const launchAgentLabel = "org.workbench.app";
@@ -416,36 +415,20 @@ export async function activateLaunchdRelease(
         !(await ready(transition.previous, before.pid, agent.stateHome, cancellation.signal))
       )
         throw new Error("The Workbench launchd service is still starting. Retry after its listener is ready.");
-      transition.begin({
-        manager: "launchd",
-        scope: system ? "system" : "user",
-        path: account.path,
-        digest: agent.digest,
-      });
-      try {
-        await agent.drain(cancellation.signal, system);
-        assertIdle(undefined, agent.stateHome);
-        transition.select();
-        if (system) transition.permitLaunchDaemonStart(true);
-        await agent.restart(transition.replacement, ready, cancellation.signal);
-      } catch (failure) {
-        if (cancellation.signal.aborted) throw failure;
-        try {
-          if (system) transition.permitLaunchDaemonStart(false);
-          await agent.drain(cancellation.signal, system);
-          transition.restore();
-          if (system) transition.permitLaunchDaemonStart(true);
-          await agent.restart(transition.previous, ready, cancellation.signal);
-          transition.finishRestoration();
-        } catch (restore) {
-          throw combineFailures(
-            failure,
-            restore,
-            "Workbench service recovery is pending. Run 'workbench update --recover'.",
-          );
-        }
-        throw new Error("The Workbench update failed. The previous service release is running.", { cause: failure });
-      }
+      await switchServiceRelease(
+        transition,
+        { manager: "launchd", scope: system ? "system" : "user", path: account.path, digest: agent.digest },
+        {
+          stop: () => agent.drain(cancellation.signal, system),
+          assertIdle: () => {
+            assertIdle(undefined, agent.stateHome);
+          },
+          start: (release) => agent.restart(release, ready, cancellation.signal),
+          managedStart: system,
+          signal: cancellation.signal,
+          restoredMessage: "The Workbench update failed. The previous service release is running.",
+        },
+      );
     } finally {
       cancellation.close();
     }

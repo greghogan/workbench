@@ -35,7 +35,7 @@ import {
   listenUnix,
   localEndpoint,
 } from "./http-listener.js";
-import { requestOrigin, secureResponse, send } from "./http.js";
+import { secureResponse, send, useSystemBrowserOrigin } from "./http.js";
 import { WebMetrics } from "./observability.js";
 import { activePrivateListenerProcesses } from "./system-ownership.js";
 import { checkInstalledServiceStart } from "../../core/distribution/installed-release.js";
@@ -280,8 +280,7 @@ export async function startSystemService(distribution: string, options: { host?:
         const handleBrowser = async (request: IncomingMessage, response: ServerResponse) => {
           secureResponse(response);
           try {
-            if (requestOrigin(request) !== origin)
-              throw new WebError(403, "Use the loopback address printed by workbench serve");
+            if (!useSystemBrowserOrigin(request, response, origin)) return;
             const access = sessions.find(request.headers.authorization);
             if (!access) {
               response.setHeader("www-authenticate", 'Basic realm="Workbench", charset="UTF-8"');
