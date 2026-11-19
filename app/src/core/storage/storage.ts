@@ -2,6 +2,10 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { mkdirSync } from "node:fs";
 
+export function macStateDirectory(home: string): string {
+  return join(home, "Library", "Application Support", "workbench", "state");
+}
+
 /** Large temporary downloads and image staging follow the shared Workbench cache. */
 export function cacheScratchRoot(): string {
   const directory = join(userDirectory("cache"), "scratch");
@@ -23,7 +27,7 @@ export function userDirectory(kind: "config" | "data" | "cache" | "state"): stri
   }
   if (process.platform === "darwin")
     return kind === "state"
-      ? join(homedir(), "Library", "Application Support", "workbench", "state")
+      ? macStateDirectory(homedir())
       : join(homedir(), "Library", kind === "cache" ? "Caches" : "Application Support", "workbench");
   const xdg = process.env[`XDG_${kind.toUpperCase()}_HOME`];
   return join(
