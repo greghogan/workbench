@@ -48,6 +48,9 @@
 - `src/core/artifacts`: Builds and verifies development images and release packages, including input and publication
   identities.
 
+- `src/core/artifacts/preparation-store.ts`, `src/core/storage/managed-builder-store.ts`: Select preparation backends,
+  verify Docker's access to local cache directories, and attach shared stores.
+
 - `src/core/verification`: Runs installed-product rehearsals against disposable projects and distributions.
 
 - `resources/verification`: Provides the human-written charter used by disposable verification projects.
