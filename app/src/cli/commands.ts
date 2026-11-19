@@ -170,6 +170,8 @@ const commands: Record<string, Admission> = {
 
   "shell-session": { internal: true, policy: true },
 
+  sign: { project: true, registration: true, policy: true },
+
   skills: {},
 
   subproject: { project: true, registration: true },
@@ -189,6 +191,8 @@ const commands: Record<string, Admission> = {
   uninstall: { explicitRoot: true },
 
   "update-prepare": { internal: true, policy: true, explicitRoot: true },
+
+  "push-publication-check": { internal: true, explicitRoot: true },
 
   "registration-check": { internal: true, explicitRoot: true },
 

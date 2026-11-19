@@ -21,6 +21,7 @@
     "jsxImportSource": "preact"
   },
   "include": [
+    ".githooks/*.mts",
     "app/src/**/*.ts",
     "app/src/**/*.mts",
     "app/src/**/*.tsx",

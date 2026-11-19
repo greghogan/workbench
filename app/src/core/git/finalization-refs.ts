@@ -1,21 +1,45 @@
+import { refEditCommands, runRefTransaction } from "./ref-transaction.js";
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { gitBytes } from "./git-snapshot.js";
-import { gitOperationMarkers, gitRevision } from "./refs.js";
+import { gitLayout, gitOperationMarkers, gitRefFormat, gitRevision } from "./refs.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { readTaskQueue, TaskExecution } from "../tasks/task-queue.js";
-import { signReplacementTag, unsignedTagPayload, verifiedSignatureKey } from "./signatures.js";
+import { isConfiguredCommitAuthor } from "./commit-writing.js";
+import { signatureKey, signReplacementTag, unsignedTagPayload, verifiedSignatureKey } from "./signatures.js";
+import { records, string } from "../runtime/values.mjs";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
+import { gitWorktrees } from "./worktrees.js";
+import { readCheckoutId } from "../projects/checkout-identity.js";
+import { checkoutOwnerLocation, ownedByCheckout, type CheckoutOwner } from "../projects/checkout-owner.js";
 
 export interface FinalizationRef {
   name: string;
   before: string;
   target: string;
 }
-export interface FinalizationMove {
+export interface PreparedRefMove {
   name: string;
   before: string;
   after: string;
+}
+
+export function rewriteRevision(value: unknown): string {
+  const oid = string(value, "Missing prepared Git object");
+  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(oid)) throw new InvalidInput("Invalid prepared Git object");
+  return oid;
+}
+
+export function decodeRefMoves(value: unknown): PreparedRefMove[] {
+  const seen = new Set<string>();
+  return records(value, "Invalid prepared Git reference updates").map((entry) => {
+    const name = string(entry.name, "Missing prepared Git reference");
+    if (!/^refs\/(?:heads|tags)\/[^\s\0~^:?*[\\]+$/.test(name) || seen.has(name))
+      throw new InvalidInput("Invalid or duplicate prepared Git reference");
+    seen.add(name);
+    return { name, before: rewriteRevision(entry.before), after: rewriteRevision(entry.after) };
+  });
 }
 
 export function finalizationBranch(root: string): string | undefined {
@@ -89,14 +113,22 @@ export function finalizationRefs(root: string, selected: string[]): Finalization
 }
 
 export function finalizationCheckouts(root: string) {
-  const entries = gitBytes(root, ["worktree", "list", "--porcelain", "-z"]).toString().split("\0\0");
-  return entries.flatMap((entry) => {
-    const fields = entry.split("\0"),
-      directory = fields.find((field) => field.startsWith("worktree "))?.slice(9),
-      branch = fields.find((field) => field.startsWith("branch "))?.slice(7);
-    if (!directory || fields.includes("bare") || fields.some((field) => field.startsWith("prunable"))) return [];
-    return [{ directory, branch }];
-  });
+  return gitWorktrees(root).filter(({ bare, prunable }) => !bare && !prunable);
+}
+
+export function rewriteCheckout(root: string, owner: CheckoutOwner): string {
+  if (ownedByCheckout(owner, readCheckoutId(root))) return root;
+  const checkouts = finalizationCheckouts(root).filter(({ directory }) =>
+    ownedByCheckout(owner, readCheckoutId(directory)),
+  );
+  if (checkouts.length !== 1 || !checkouts[0])
+    throw new StateConflict(`Cannot locate the original rewrite checkout: ${checkoutOwnerLocation(owner)}`);
+  return checkouts[0].directory;
+}
+
+export function activeGitOperation(root: string): boolean {
+  const metadata = gitLayout(root).checkout;
+  return gitOperationMarkers.some((name) => existsSync(join(metadata, name)));
 }
 
 /** Check every affected checkout so a ref-only update never interrupts a Git operation. */
@@ -104,11 +136,10 @@ export function checkFinalizationCheckouts(root: string, refs: ReadonlySet<strin
   for (const { directory, branch } of finalizationCheckouts(root)) {
     // Rebases detach HEAD while retaining the original branch in the operation's metadata.
     if (branch && !refs.has(branch)) continue;
-    const metadata = gitBytes(directory, ["rev-parse", "--absolute-git-dir"]).toString().trim();
-    if (gitOperationMarkers.some((name) => existsSync(join(metadata, name))))
-      throw new StateConflict(`Finish the active Git operation in ${directory} before finalizing history`);
+    if (activeGitOperation(directory))
+      throw new StateConflict(`Finish the active Git operation in ${directory} before rewriting history`);
     if (branch && readTaskQueue(directory).entries.some((entry) => entry.state === TaskExecution.Active))
-      throw new StateConflict(`Wait for the active Workbench task in ${directory} before finalizing history`);
+      throw new StateConflict(`Wait for the active Workbench task in ${directory} before rewriting history`);
   }
 }
 
@@ -118,23 +149,33 @@ interface TagAnnotation {
 }
 
 /** Capture and verify annotation bytes before preparing any backup refs. */
-export function finalizationTagContents(root: string, ref: FinalizationRef, unattended: boolean): TagAnnotation[] {
+export function finalizationTagContents(
+  root: string,
+  ref: FinalizationRef,
+  finalization?: { author: string | undefined; unattended: boolean },
+): TagAnnotation[] {
   const tags: TagAnnotation[] = [];
   for (let oid = ref.before; oid !== ref.target;) {
     if (tags.length >= 16) throw new StateConflict(`Too many annotated tag targets to update ${ref.name}`);
     const originalTag = gitBytes(root, ["cat-file", "tag", oid]),
       contents = unsignedTagPayload(originalTag);
     const signed = contents.length !== originalTag.length;
-    if (signed && unattended)
-      throw new StateConflict(
-        `${ref.name} needs signing from the developer's terminal. Inspect 'workbench commit finalize'.`,
-      );
+    let signer: string | undefined;
+    if (signed) {
+      if (finalization) {
+        const header = contents.subarray(0, contents.indexOf("\n\n")).toString();
+        const tagger = /^tagger (.+)$/m.exec(header)?.[1] ?? "";
+        if (!isConfiguredCommitAuthor(tagger, finalization.author))
+          throw new StateConflict(`The tagger of ${ref.name} differs from the configured Git author`);
+        if (!finalization.unattended) signer = signatureKey(root, "tag", oid);
+      } else signer = verifiedSignatureKey(root, "tag", oid);
+    }
     const newline = contents.indexOf(10),
       original = /^object ([a-f0-9]{40}(?:[a-f0-9]{24})?)$/.exec(contents.subarray(0, newline).toString())?.[1];
     if (!original) throw new StateConflict(`Cannot preserve the annotation for ${ref.name}`);
     tags.push({
       contents: contents.subarray(newline),
-      ...(signed ? { signer: verifiedSignatureKey(root, "tag", oid) } : {}),
+      ...(signer ? { signer } : {}),
     });
     oid = original;
   }
@@ -146,25 +187,80 @@ export function retargetFinalizationTag(
   tags: TagAnnotation[],
   replacement: string,
   keep: (oid: string) => void,
+  signingRequired = true,
 ): string {
   let target = replacement;
   for (const { contents, signer } of tags) {
     const payload = Buffer.concat([Buffer.from(`object ${target}`), contents]);
-    const after = signer
-      ? signReplacementTag(root, target, payload, signer)
-      : gitBytes(root, ["mktag"], payload).toString().trim();
+    const signed = signer ? signReplacementTag(root, target, payload, signer, signingRequired) : undefined;
+    const after = signed ?? gitBytes(root, ["mktag"], payload).toString().trim();
     keep(after);
     target = after;
   }
   return target;
 }
 
-export function activateFinalizationRefs(root: string, moves: FinalizationMove[]): void {
-  const actual = moves.map((move) => gitRevision(root, move.name));
-  if (moves.every((move, index) => move.after === actual[index])) return;
-  if (moves.some((move, index) => move.before !== actual[index]))
-    throw new StateConflict("A branch or tag changed; original and replacement histories remain recoverable");
-  checkFinalizationCheckouts(root, new Set(moves.map((move) => move.name)));
-  const changes = moves.map(({ name, before, after }) => `update ${name} ${after} ${before}`);
-  gitBytes(root, ["update-ref", "--stdin"], `start\n${changes.join("\n")}\nprepare\ncommit\n`);
+function prepareRefTransaction(root: string, moves: PreparedRefMove[], recovering: boolean) {
+  const observed = new Map(
+    gitBytes(root, ["for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/heads", "refs/tags"])
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [name, object, symbolic] = line.split(" ");
+        return [name, { object, symbolic }] as const;
+      }),
+  );
+  let pending = 0;
+  const changes = moves.flatMap(({ name, before, after }) => {
+    const actual = observed.get(name);
+    if (!actual || actual.symbolic || (actual.object !== before && (!recovering || actual.object !== after)))
+      throw new StateConflict(
+        `${name} ${actual ? "changed" : "was deleted"}. Original and replacement histories remain recoverable.`,
+      );
+    if (actual.object === after) return refEditCommands({ kind: "verify", ref: name, before: after }, true);
+    pending++;
+    return refEditCommands({ kind: "update", ref: name, before, after }, true);
+  });
+  return { changes, pending };
+}
+
+/** Recheck both ends of a prepared transaction. The callback authorizes and journals any remaining writes. */
+export function activatePreparedRefs(
+  root: string,
+  moves: PreparedRefMove[],
+  recovering: boolean,
+  authorize: () => void,
+): boolean {
+  let transaction = prepareRefTransaction(root, moves, recovering);
+  if (transaction.pending) {
+    checkFinalizationCheckouts(root, new Set(moves.map((move) => move.name)));
+    authorize();
+    // Git's expected object check also matches a symbolic ref resolving to the same object.
+    transaction = prepareRefTransaction(root, moves, recovering);
+  }
+  const partial = transaction.pending > 0 && transaction.pending < moves.length && gitRefFormat(root) === "files";
+  runRefTransaction(root, transaction.changes);
+  return partial;
+}
+
+/** Protect the completed preparation before updating any user branch or tag. */
+export function protectRewriteObjects(root: string, namespace: string, objects: ReadonlyMap<string, string>): void {
+  const creates = [...objects].flatMap(([name, oid]) =>
+    refEditCommands({ kind: "create", ref: namespace + "/" + name, after: oid }),
+  );
+  runRefTransaction(root, creates);
+}
+
+export function reportRefRecovery(operation: "signing" | "finalization", partial: boolean): void {
+  diagnostic(
+    partial ? LogLevel.Warn : LogLevel.Info,
+    DiagnosticOperation.Command,
+    DiagnosticOutcome.Recovered,
+    { command: operation },
+    undefined,
+    partial
+      ? `Finished interrupted ${operation} after Git's files format updated only some refs. Consider reftable for atomic updates to shared branches and tags. See the Workbench records guide.`
+      : `Recovered interrupted ${operation}.`,
+  );
 }
