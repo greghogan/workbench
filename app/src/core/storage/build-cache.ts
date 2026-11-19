@@ -42,7 +42,12 @@ import {
 import { refreshToolReferences } from "../toolchains/tool-references.js";
 import { keptCacheAssets } from "../projects/project-registry.js";
 import { guixProfileRegistrations, releaseGuixProfiles } from "../artifacts/managed-profiles.js";
-import { inspectBuilderCache, pruneBuilderCache, type BuilderCacheReport } from "./builder-cache.js";
+import {
+  inspectBuilderCache,
+  pruneBuilderCache,
+  type BuilderCacheReport,
+  type BuilderReclaim,
+} from "./builder-cache.js";
 import { pruneItem, type CachePruneObserver } from "./cache-prune-progress.js";
 import { ChecksCancelled } from "../execution/checks/check-cancellation.js";
 import {
@@ -76,6 +81,7 @@ export interface CacheReport {
   entries: CacheEntry[];
   tools?: ToolCacheReport;
   builders?: BuilderCacheReport;
+  builderReclaim?: BuilderReclaim[];
   images?: PreparedImageReport;
   retained?: string[];
   space?: CachePruneSpace;
@@ -499,6 +505,7 @@ export async function pruneCache({
         ),
       }
     : undefined;
+  let builderReclaim: BuilderReclaim[] | undefined;
   if (apply) {
     await recoverPendingCacheOperations(report);
     progress?.begin(
@@ -508,7 +515,7 @@ export async function pruneCache({
         imageRemovalCount(candidates.images),
     );
     if (candidates.images) await prunePreparedImages(candidates.images, progress);
-    if (candidates.builders) await pruneBuilderCache(candidates.builders, progress);
+    if (candidates.builders) builderReclaim = await pruneBuilderCache(candidates.builders, progress);
     if (tools?.entries.length)
       await pruneToolCache(
         tools,
@@ -545,6 +552,7 @@ export async function pruneCache({
     entries,
     ...(tools ? { tools } : {}),
     ...(candidates.builders ? { builders: candidates.builders } : {}),
+    ...(builderReclaim?.length ? { builderReclaim } : {}),
     ...(candidates.images ? { images: candidates.images } : {}),
   };
 }
@@ -556,6 +564,8 @@ export function cachePruneCandidates(report: CacheReport, dependencies = false):
     if (entry.blockedBy) retained.push(`Image ${entry.reference}: ${entry.blockedBy}; retained.`);
   for (const entry of report.builders?.entries ?? [])
     if (entry.blockedBy) retained.push(`Builder ${entry.key}: ${entry.blockedBy}; retained.`);
+    else if (entry.cleanup?.release === "partial" && !entry.allowPartial)
+      retained.push(`Builder ${entry.key}: use --abandoned-preparations to review this generation; retained.`);
   const busy = (entry: CacheEntry) =>
     entry.blockedBy !== undefined && (entry.blockedBy === "explicitly retained" || existsSync(entry.blockedBy));
   const blocked = new Set(report.entries.filter(busy).map((entry) => entry.identity.checkout));
@@ -581,7 +591,14 @@ export function cachePruneCandidates(report: CacheReport, dependencies = false):
     entries,
     ...(report.tools ? { tools: { ...report.tools, entries: toolCandidates } } : {}),
     ...(report.builders
-      ? { builders: { ...report.builders, entries: report.builders.entries.filter((entry) => !entry.blockedBy) } }
+      ? {
+          builders: {
+            ...report.builders,
+            entries: report.builders.entries.filter(
+              (entry) => !entry.blockedBy && (entry.cleanup?.release !== "partial" || entry.allowPartial),
+            ),
+          },
+        }
       : {}),
     ...(report.images ? { images: filterPreparedImages(report.images, (entry) => !entry.blockedBy) } : {}),
     retained,

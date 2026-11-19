@@ -47,7 +47,7 @@ export function cachePruneSpace(report: CacheReport, selected: CacheReport) {
     if (entry.builder === "buildkit" || (!entry.blockedBy && entry.cleanup?.release !== "archive")) continue;
     held.push({
       resource: entry.label ?? entry.key,
-      owners: entry.checkout ? [entry.checkout] : [],
+      owners: entry.holders ?? (entry.checkout ? [entry.checkout] : []),
       reason: entry.blockedBy ?? "staging archive can be released while the profile remains pinned",
       bytes: entry.bytes ?? null,
     });
