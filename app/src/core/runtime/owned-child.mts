@@ -382,3 +382,13 @@ export async function captureOwnedChild(
     stderr: Buffer.concat(stderr).toString("utf8"),
   };
 }
+
+/** Own the process listeners only for the outermost command. Nested operations take its signal. */
+export async function withProcessCancellation<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const owner = processCancellation();
+  try {
+    return await run(owner.signal);
+  } finally {
+    owner.close();
+  }
+}
