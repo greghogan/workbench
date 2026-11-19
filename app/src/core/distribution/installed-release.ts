@@ -7,6 +7,7 @@ import { publishCheckedFiles, writeNew, type CheckedFile } from "../runtime/file
 import { captureOwnedChild, processCancellation } from "../runtime/owned-child.mjs";
 import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
 import { ownedPath } from "../runtime/paths.js";
+import { inspectCacheOperations, recoverCacheOperation, removeOwnedCache } from "../storage/cache-operations.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import {
   archiveInstallationEnvironment,
@@ -26,7 +27,7 @@ import {
   maximumTransitionBytes,
   finishReleaseTransition,
   parseReleaseSelection,
-  permitLaunchDaemonStart,
+  permitManagedServiceStart,
   publishReleaseState,
   readReleaseTransition,
   recordReleaseTransition,
@@ -42,7 +43,9 @@ const installedReleaseFile = "release.json";
 const launcherName = process.platform === "win32" ? "workbench.cjs" : "workbench";
 const launcherHeader = "#!/usr/bin/env node\n// Workbench archive launcher.\n";
 const launchdStartupMarker = "// Workbench launchd startup protocol 1.\n";
+const windowsTaskStartupMarker = "// Workbench Windows task startup protocol 1.\n";
 const shimHeader = "@rem Workbench archive launcher\r\n";
+export const windowsStableHelper = "workbench-scm.exe";
 
 function activeRelease(installation: string): { selection: ReleaseSelection; bytes: Buffer } | undefined {
   try {
@@ -96,21 +99,46 @@ export function checkInstalledServiceStart(distribution: string, managed: boolea
     throw new Error("A Workbench release change is in progress. Wait for it to finish before starting the server.");
 }
 
+export function assertInstalledWindowsTaskLauncher(launcher: string): void {
+  const contents = readBoundedFile(launcher, 16 * 1024, "installed Workbench launcher").toString();
+  if (!contents.startsWith(launcherHeader + launchdStartupMarker + windowsTaskStartupMarker))
+    throw new Error(
+      "Repair the installed Workbench launcher from the active verified archive before updating the logon task",
+    );
+}
+
+export function windowsTaskStartupReceipt(): ReleaseServiceRegistration | undefined {
+  const installation = archiveInstallation();
+  if (!installation) return undefined;
+  const transition = readReleaseTransition(ownedPath(installation, releaseTransitionFile));
+  return transition?.windowsTaskMayStart ? transition.service : undefined;
+}
+
 function launcherText(): string {
-  return `${launcherHeader}${launchdStartupMarker}async function launch() {
+  return `${launcherHeader}${launchdStartupMarker}${windowsTaskStartupMarker}async function launch() {
   const {lstatSync, readFileSync, realpathSync} = await import("node:fs");
   const {dirname, join} = await import("node:path");
   const {pathToFileURL} = await import("node:url");
   const installation = join(dirname(realpathSync(process.argv[1])), ${JSON.stringify(storageName)});
   const [command, ...args] = process.argv.slice(2);
   const recover = command === "update" && args.includes("--recover");
+  const windows = process.platform === "win32" && (
+    command === "web-windows-system" && process.env.WORKBENCH_WINDOWS_SCM === "1" ||
+    command === "web-windows-account" && !!process.env.WORKBENCH_WINDOWS_ACCOUNT_PIPE
+  );
   const launchd = process.platform === "darwin" && process.env[${JSON.stringify(launchdServiceEnvironment)}] === "1";
-  const managed = command === "serve" && args.includes("--service") && (
+  const managed = windows || command === "serve" && args.includes("--service") && (
     (process.platform === "linux" && process.env.WORKBENCH_SYSTEMD_SERVICE === "1" && !!process.env.NOTIFY_SOCKET) || launchd
   );
   const launchDaemon = managed && launchd && process.geteuid() === 0 && process.env.WORKBENCH_SYSTEM_SERVICE === "1";
   const privileged = process.geteuid?.() === 0 && (recover || process.env.WORKBENCH_SYSTEM_SERVICE === "1");
+  const native = windows ? join(installation, ${JSON.stringify(windowsStableHelper)}) : undefined;
+  const windowsCheck = windows ? (await import("node:child_process")).execFileSync : undefined;
   const trusted = (path) => {
+    if (windowsCheck && native) {
+      windowsCheck(native, ["verify-path", path], {stdio: "ignore", windowsHide: true});
+      return;
+    }
     if (!privileged) return;
     for (let current = path; ; current = dirname(current)) {
       const entry = lstatSync(current);
@@ -124,11 +152,6 @@ function launcherText(): string {
   trusted(selection);
   const receipt = join(installation, ${JSON.stringify(releaseTransitionFile)});
   const pending = () => lstatSync(receipt, {throwIfNoEntry: false});
-  if (pending() && !recover && !managed) {
-    console.error("workbench: A Workbench update is pending. If the update stopped, run 'workbench update --recover'.");
-    process.exitCode = 1;
-    return;
-  }
   const readReceipt = () => {
     const info = pending();
     if (!info) return undefined;
@@ -146,6 +169,14 @@ function launcherText(): string {
     if (journal.version !== 1 || typeof journal.before !== "string") throw new Error("Invalid release update receipt");
     return journal;
   };
+  if (pending() && !recover && !managed) {
+    const journal = process.platform === "win32" && command === "serve" && args.includes("--service") && readReceipt();
+    if (!journal || journal.service?.manager !== "task-scheduler" || journal.windowsTaskMayStart !== true) {
+      console.error("workbench: A Workbench update is pending. If the update stopped, run 'workbench update --recover'.");
+      process.exitCode = 1;
+      return;
+    }
+  }
   if (launchDaemon) {
     for (;;) {
       const journal = readReceipt();
@@ -164,6 +195,10 @@ function launcherText(): string {
   trusted(entry);
   trusted(join(release, "bundle", "launcher.cjs"));
   trusted(join(release, "bundle", "main.cjs"));
+  for (const asset of ["bootstrap.cjs.br", "launcher.cjs.br", "main.cjs.br", "server.cjs.br"]) {
+    const source = join(release, "bundle", asset);
+    if (windows && lstatSync(source, {throwIfNoEntry: false})) trusted(source);
+  }
   if (launchDaemon) {
     const port = process.env[${JSON.stringify(launchdSharedPort)}];
     if (!port || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535 || typeof process.execve !== "function") {
@@ -175,6 +210,7 @@ function launcherText(): string {
     process.execve(helper, [helper, process.execPath, entry, port, ${JSON.stringify(launchdSystemDirectory + "/control.sock")}], process.env);
     throw new Error("The Workbench LaunchDaemon could not activate its protected endpoints");
   }
+  process.env.WORKBENCH_ARCHIVE_LAUNCHER = process.argv[1];
   process.argv[1] = entry;
   await import(pathToFileURL(entry).href);
 }
@@ -263,6 +299,12 @@ function releaseReceipt(directory: string, sha256: string, source: ToolPin): str
   return JSON.stringify({ version: 1, sha256, source, fingerprint: releaseFingerprint(directory) }) + "\n";
 }
 
+function verifyReleaseReceipt(directory: string, expected: string): void {
+  const stored = readBoundedFile(ownedPath(directory, installedReleaseFile), 4096, "installed release receipt");
+  if (stored.toString() !== expected)
+    throw new Error(`${directory}: installed release contents differ from their verified receipt`);
+}
+
 async function verifyExecutable(
   directory: string,
   expected: ToolPin,
@@ -312,7 +354,7 @@ export interface ReleaseActivation {
   previous: string;
   replacement: string;
   begin: (service: ReleaseServiceRegistration) => void;
-  permitLaunchDaemonStart: (allowed: boolean) => void;
+  permitManagedServiceStart: (allowed: boolean) => void;
   select: () => void;
   restore: () => void;
   finishRestoration: () => void;
@@ -333,12 +375,9 @@ async function prepareRelease(installation: string, sha256: string, source?: str
     const receipt = releaseReceipt(candidate ?? target, sha256, expected);
     if (lstatSync(target, { throwIfNoEntry: false })) {
       const retained = candidate ? releaseReceipt(target, sha256, executableSource(target)) : receipt;
-      if (
-        retained !== receipt ||
-        readBoundedFile(ownedPath(target, installedReleaseFile), 4096, "installed release receipt").toString() !==
-          retained
-      )
+      if (retained !== receipt)
         throw new Error(`${target}: installed release contents differ from their verified receipt`);
+      verifyReleaseReceipt(target, retained);
       await verifyExecutable(target, expected, scratch, cancellation.signal);
     } else {
       if (!candidate) throw new Error("The previous Workbench release is unavailable");
@@ -442,8 +481,8 @@ export async function updateArchiveRelease(
         recordReleaseTransition(receipt, before, after, service);
         state.recorded = state.managed = true;
       },
-      permitLaunchDaemonStart: (allowed: boolean) => {
-        permitLaunchDaemonStart(receipt, allowed);
+      permitManagedServiceStart: (allowed: boolean) => {
+        permitManagedServiceStart(receipt, allowed);
       },
       select() {
         if (!state.recorded) {
@@ -480,6 +519,72 @@ export async function updateArchiveRelease(
     }
     finishReleaseTransition(receipt);
     return candidate;
+  });
+}
+
+/** Remove verified inactive releases under the same lock used to activate them. */
+export async function pruneInstalledReleases(distribution: string): Promise<number> {
+  const installation = archiveInstallation();
+  if (!installation) throw new Error("Run the installed Workbench archive launcher to remove inactive releases");
+  const releases = ownedPath(installation, "releases");
+  for (const directory of [installation, releases]) {
+    const metadata = lstatSync(directory);
+    if (
+      !metadata.isDirectory() ||
+      (process.platform !== "win32" && (metadata.uid !== process.geteuid?.() || (metadata.mode & 0o022) !== 0))
+    )
+      throw new Error(directory + ": run release cleanup as the installation owner");
+  }
+  recoverReleaseLock(installation);
+  return withCacheLock(installation, async () => {
+    if (readReleaseTransition(ownedPath(installation, releaseTransitionFile)))
+      throw new Error("Use 'workbench update --recover' before removing inactive releases.");
+    const active = activeRelease(installation);
+    if (!active) throw new Error("No active Workbench release");
+    const activeDirectory = installedDirectory(installation, active.selection.sha256);
+    if (realpathSync(activeDirectory) !== realpathSync(distribution))
+      throw new Error("The active Workbench release changed. Run the installed command again.");
+
+    const operations = inspectCacheOperations(releases);
+    const candidates = readdirSync(releases).filter(
+      (entry) => validArchiveDigest(entry) && entry !== active.selection.sha256,
+    );
+    if (operations.length || candidates.length || active.selection.previous)
+      verifyReleaseReceipt(
+        activeDirectory,
+        releaseReceipt(activeDirectory, active.selection.sha256, executableSource(activeDirectory)),
+      );
+    for (const operation of operations) {
+      if (operation.action === "unknown" && operation.location === "operation" && operation.state === "pending") {
+        await recoverCacheOperation(operation);
+        continue;
+      }
+      const target = operation.target;
+      if (
+        operation.action !== "delete" ||
+        !target ||
+        dirname(target) !== releases ||
+        !validArchiveDigest(basename(target)) ||
+        basename(target) === active.selection.sha256 ||
+        basename(target) === active.selection.previous
+      )
+        throw new Error(operation.directory + ": preserving an unexpected release cleanup");
+      await recoverCacheOperation(operation);
+    }
+
+    for (const entry of candidates) {
+      const directory = installedDirectory(installation, entry);
+      verifyReleaseReceipt(directory, releaseReceipt(directory, entry, executableSource(directory)));
+    }
+    if (active.selection.previous)
+      publishReleaseState(
+        ownedPath(installation, selectionFile),
+        JSON.stringify({ version: 1, sha256: active.selection.sha256 }) + "\n",
+        active.bytes,
+        0o644,
+      );
+    for (const entry of candidates) await removeOwnedCache(installedDirectory(installation, entry));
+    return candidates.length;
   });
 }
 
@@ -524,7 +629,7 @@ export async function recoverArchiveRelease(
       pending.service,
       installedDirectory(installation, previousDigest),
       (allowed: boolean) => {
-        permitLaunchDaemonStart(receipt, allowed);
+        permitManagedServiceStart(receipt, allowed);
       },
     );
     if (readBoundedFile(path, 4096, "active Workbench release").toString() !== pending.before)
