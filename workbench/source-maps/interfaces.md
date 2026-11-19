@@ -1,5 +1,6 @@
 # Commands and configuration
 
+- `.githooks/push-destination.mts`, `.githooks/push-destination.mjs`: Identifies configured temporary push destinations before the publication gate runs.
 - `demo`: Assemble a disposable consuming project from packaged, readable demonstration data.
 - `.githooks/pre-commit`, `.githooks/pre-push`, `.githooks/prepare-source`, `.githooks/commit-msg`, `.githooks/post-commit`: Checks staged and outgoing commit trees using a prepared source runtime; validates change messages and releases consumed agent receipts.
 - `scripts/jsx-rendering-lint.mts`: Share static JSX enforcement, verify rejected form/route declarations during typechecking, and compare inventory indexes against independent scans.
