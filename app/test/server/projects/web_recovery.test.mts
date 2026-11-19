@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { parseDOM } from "../../fixtures/dom.mjs";
+import { hubLayout } from "../../../src/server/views/hub-pages.tsx";
 import { startHubUpdates } from "../../../src/server/browser/hub-client.ts";
 import { startBrowser } from "../../../src/server/browser/client.ts";
 import { errorResponse, workerFailure, decodeWorkerFailure } from "../../../src/server/http/error-response.ts";
@@ -45,6 +46,26 @@ function inventory(events = true, row = '<td data-cache-cell="size">123 B</td>',
     },
   };
 }
+test("rendered Projects progress appears, advances and disappears without reloading the inventory", () => {
+  const web = inventory(true, undefined, hubLayout("Projects", "", { active: "projects" }));
+  const panel = web.document.querySelector<HTMLElement>("[data-image-builds]");
+  expect(panel?.hidden).toBe(true);
+  expect(web.document.body.dataset.eventsUrl).toBe("/events?scope=all");
+  web.event("image-builds", [
+    "demo / native · linux-arm64 (emulated on linux-x64) · ruby configure · 0s in phase, 2s elapsed",
+  ]);
+  expect(panel?.hidden).toBe(false);
+  expect(panel?.querySelector("li")?.textContent).toContain("ruby configure");
+  web.event("image-builds", [
+    "demo / native · linux-arm64 (emulated on linux-x64) · ruby compile · 34m 0s in phase, 34m 2s elapsed",
+  ]);
+  expect(panel?.querySelectorAll("li")).toHaveLength(1);
+  expect(panel?.textContent).toContain("ruby compile · 34m 0s");
+  web.event("image-builds", []);
+  expect(panel?.hidden).toBe(true);
+  expect(panel?.querySelectorAll("li")).toHaveLength(0);
+  expect(web.fetch).not.toHaveBeenCalled();
+});
 test("count events avoid inventory fetches and late row patches cannot undo a newer completed count", async () => {
   vi.useFakeTimers();
   const id = "a".repeat(24);
