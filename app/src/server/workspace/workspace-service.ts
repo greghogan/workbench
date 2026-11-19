@@ -1,13 +1,14 @@
 import { withRepositoryReads } from "../../core/git/repository-reads.js";
 import {
-  reviewTaskPaths,
+  checkoutReviewUnits,
+  pendingCommitPaths,
   reviewTaskOwner,
   reviewTasksByPath,
   workingReviewTaskOwners,
 } from "../review/task-review-groups.js";
 import { taskLifecycle, TaskLifecycle, taskPhase, TaskPhase } from "../../core/tasks/task-workflow.js";
 import { observeTaskVerifications, treeTasks } from "../../core/tasks/task-snapshot.js";
-import { allCommitReviews, reviewRecordGroups } from "../../core/review/review-units.js";
+import { reviewRecordGroups } from "../../core/review/review-units.js";
 import { readPlanOperations } from "../../core/tasks/planning/plan-operation-store.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
 import { planningInputs } from "../../core/tasks/planning/planning-inputs.js";
@@ -51,7 +52,7 @@ import {
 } from "../../core/tasks/task-queue.js";
 import { GitSnapshot, gitBytes } from "../../core/git/git-snapshot.js";
 import { reviewText } from "../../core/review/review-snapshot.js";
-import { inputStamp, observeGitInputs } from "../../core/projects/workspace-inputs.js";
+import { inputStamp, observeGitInputs, WorkspaceInputChanged } from "../../core/projects/workspace-inputs.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { citationDocumentSources, type CitationDocumentSource } from "../../core/citations/citations.js";
 import type { CollectionPin } from "../../core/collections/collection-schema.js";
@@ -136,6 +137,7 @@ export interface WorkspaceSnapshot {
   collections: { pin: CollectionPin; local: boolean; directory: string; localScope?: LocalCollectionScope }[];
   review: ReturnType<typeof reviewStatus>;
   commitReviews: { revision: string; subject: string; paths: string[]; files: number; taskPaths: string[] }[];
+  commitReviewProblems?: ReturnType<typeof checkoutReviewUnits>["problems"];
   documents: Map<string, RecordDocument>;
   reviewDocuments: Map<string, ReviewDocument>;
   comparisons: Map<string, CollectionComparison>;
@@ -554,6 +556,11 @@ export class WorkspaceView {
   hasPendingReview(path: string): boolean {
     return this.index.reviews.pendingPaths.has(path) || this.commitReviewFor(path) !== undefined;
   }
+  get commitReviewProblems() {
+    return !this.selection && (this.all || !this.scope || this.scope === this.projects[0]?.id)
+      ? (this.index.snapshot.commitReviewProblems ?? [])
+      : [];
+  }
   get pendingReviews(): number {
     return (
       reviewScopes(this).reduce(
@@ -562,6 +569,7 @@ export class WorkspaceView {
         0,
       ) +
       this.workflowApprovals.length +
+      this.commitReviewProblems.length +
       (this.compatibilityNeedsHumanReview ? 1 : 0)
     );
   }
@@ -618,8 +626,7 @@ export class WorkspaceCollector {
         key: string;
         at: number;
         baselines: ReturnType<typeof reviewedBaselines>;
-        historical: (Omit<WorkspaceSnapshot["commitReviews"][number], "paths"> & { changes: ReviewChange[] })[];
-        onHead: ReadonlySet<string>;
+        historical: ReturnType<typeof checkoutReviewUnits>;
       }
     | undefined;
   constructor(private readonly root: string) {
@@ -1019,32 +1026,18 @@ export class WorkspaceCollector {
       charge(JSON.stringify(document.reviewed), JSON.stringify(document.taskFiles));
       for (const image of document.taskImages?.previous.values() ?? []) charge(image.contents);
     }
-    const onHead = new Set(savedHistory?.onHead);
-    const historical =
-      savedHistory?.historical ??
-      allCommitReviews(this.root, head).map((unit) => {
-        if (unit.onHead) onHead.add(unit.revision);
-        return {
-          revision: unit.revision,
-          subject: unit.message.split("\n")[0] ?? "",
-          changes: unit.changes,
-          files: unit.changes.length,
-          taskPaths: reviewTaskPaths(this.root, unit),
-        };
-      });
+    const historical = savedHistory?.historical ?? checkoutReviewUnits(this.root, head);
     const statusFor = reviewChangeStatus(this.root, receiptPath);
-    const commitReviews = historical.map(({ changes, ...unit }) => ({
-      ...unit,
-      paths: statusFor(changes)
-        .changes.filter((change) => !change.approved)
-        .map((change) => change.path),
-    }));
+    const commitReviews = historical.commits.map(({ changes, ...unit }) => {
+      const paths = pendingCommitPaths(statusFor(changes).changes);
+      return { ...unit, paths, files: paths.length };
+    });
     if (head && tasks.records.length) {
       try {
         const retained = treeTasks(this.root, head);
         const completeHistory =
           gitBytes(this.root, ["rev-parse", "--is-shallow-repository"]).toString().trim() === "false";
-        const pending = new Set(commitReviews.flatMap((unit) => (onHead.has(unit.revision) ? unit.taskPaths : [])));
+        const pending = new Set(historical.commits.flatMap((unit) => unit.taskPaths));
         for (const task of tasks.records) {
           const record = retained.get(task.reference);
           if (!record) continue;
@@ -1057,6 +1050,7 @@ export class WorkspaceCollector {
             task.metadata.status === "Accepted" &&
             record.digest === task.digest &&
             completeHistory &&
+            !historical.problems.length &&
             !pending.has(record.path) &&
             (task.archived || record.outcome() === task.reviewDigest)
           ) {
@@ -1076,8 +1070,7 @@ export class WorkspaceCollector {
     const directories = new Set<string>([join(this.root, "workbench")]);
     for (const path of observed.keys()) directories.add(existingParent(path));
     for (const [path, before] of observed)
-      if (inputStamp(path) !== before)
-        throw new StateConflict(`workspace changed during refresh (${path}); retaining the last complete snapshot`);
+      if (inputStamp(path) !== before) throw new WorkspaceInputChanged(`Workspace changed during refresh (${path})`);
     const stamps = [...observed].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const collectionViews = collections.map(({ pin, local, directory }) => ({
       pin,
@@ -1088,6 +1081,7 @@ export class WorkspaceCollector {
     const snapshot: WorkspaceSnapshot = {
       retainedSize: 0,
       commitReviews,
+      commitReviewProblems: historical.problems,
       compatibility,
       tasks,
       root: this.root,
@@ -1097,6 +1091,7 @@ export class WorkspaceCollector {
           compatibility,
           head,
           commitReviews,
+          commitReviewProblems: historical.problems,
           projects,
           collections: collectionViews,
           review: review.changes.map((change) => [change.digest, change.approved]),
@@ -1163,7 +1158,7 @@ export class WorkspaceCollector {
     snapshot.retainedSize = retainedBytes(snapshot, 64 * 1024 * 1024);
     if (snapshot.retainedSize > 64 * 1024 * 1024)
       throw new Error("workspace browser snapshot exceeds 64 MiB; use the CLI for this workspace");
-    this.history = { key: historyKey, at: savedHistory?.at ?? Date.now(), baselines, historical, onHead };
+    this.history = { key: historyKey, at: savedHistory?.at ?? Date.now(), baselines, historical };
     this.operationActive = gitOperationActive;
     this.previous = {
       snapshot,

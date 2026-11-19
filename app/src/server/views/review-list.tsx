@@ -139,6 +139,11 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
         </section>
       )}
       {context.index.snapshot.tasks.problem && <p class="notice">{context.index.snapshot.tasks.problem}</p>}
+      {context.commitReviewProblems.map(({ revision, message }) => (
+        <p class="notice" key={revision}>
+          Commit <code>{revision.slice(0, 12)}</code> could not be reviewed. {message}
+        </p>
+      ))}
       {context.pendingReviews === 0 && <p class="empty">No reviews awaiting attention.</p>}
       {approvals.length > 0 && (
         <section

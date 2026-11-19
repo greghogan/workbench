@@ -6,6 +6,24 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { reviewGit } from "../review/review-service.js";
 import { required } from "../runtime/invariants.js";
+import { StateConflict } from "../runtime/input-errors.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { existsSync } from "node:fs";
+import { readBoundedFile } from "../runtime/file-reads.js";
+
+export class WorkspaceInputChanged extends StateConflict {}
+
+/** Retry only a read invalidated by concurrent changes, with a fresh acquisition each time. */
+export async function retryWorkspaceInputs<T>(acquire: () => T | Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await acquire();
+    } catch (error) {
+      if (!(error instanceof WorkspaceInputChanged) || attempt === 3) throw error;
+      await delay(attempt * 25);
+    }
+  }
+}
 
 /** Observe Git's actual configuration origins, including worktree and conditional includes, without retaining values. */
 export function observeGitInputs(
@@ -13,16 +31,17 @@ export function observeGitInputs(
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
 ): { indexPath: string; receiptPath: string } {
-  let indexPath = "",
+  let headPath = "",
+    indexPath = "",
     receiptPath = "";
   const names = [
     "HEAD",
-    "packed-refs",
     "shallow",
     "index",
     "config",
     "config.worktree",
     "info/exclude",
+    "info/attributes",
     "workbench/review.json",
     ...gitOperationMarkers,
   ];
@@ -37,6 +56,7 @@ export function observeGitInputs(
         : reviewGit(root, ["rev-parse", "--git-path", name]).trim(),
     );
     observe(path);
+    if (name === "HEAD") headPath = path;
     if (name === "index") indexPath = path;
     if (name === "workbench/review.json") receiptPath = path;
     if (gitOperationMarkers.includes(name)) observeOperation?.(path);
@@ -52,7 +72,7 @@ export function observeGitInputs(
     const origin = values[index];
     if (origin?.startsWith("file:")) observe(resolve(root, origin.slice(5)));
   }
-  // Missing included files and the default global ignore file must also invalidate a capture when created.
+  // Missing included files and default global rule files also invalidate a capture when created.
   const includes = spawnSync(
     "git",
     ["-C", root, "config", "--path", "--show-origin", "--null", "--get-regexp", "^include.*\\.path$"],
@@ -84,6 +104,10 @@ export function observeGitInputs(
       : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/ignore"),
   );
   observe(reviewAuthorityPath(root));
-  for (const path of gitReferenceInputs(root, ["refs/heads/"])) observe(path);
+  const branch =
+    headPath && existsSync(headPath)
+      ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
+      : undefined;
+  for (const path of gitReferenceInputs(root, branch ? [branch] : [])) observe(path);
   return { indexPath, receiptPath };
 }
