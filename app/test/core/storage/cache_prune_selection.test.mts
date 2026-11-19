@@ -1,3 +1,4 @@
+import { cachePruneSpace } from "../../../src/core/storage/cache-prune-space.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { expect, test } from "vitest";
 import { join, resolve } from "node:path";
@@ -82,7 +83,12 @@ test.each(["local", "registry"] as const)(
       image: "sha256:abc",
       bytes: 1000,
     });
-    const busy = { ...image, key: "image-two", blockedBy: "referenced by a Docker container" };
+    const busy = {
+      ...image,
+      key: "image-two",
+      reference: "ghcr.io/owner/project:other",
+      blockedBy: "referenced by a Docker container",
+    };
     const report: CacheReport = {
       storageRoot: resolve("cache"),
       checkout: null,
@@ -95,7 +101,9 @@ test.each(["local", "registry"] as const)(
     const parent = model.items.find((item) => item.name === "Images");
     if (location === "local") {
       expect(required(parent, "Expected fixture value: parent").section).toBe("Local Docker image tags");
-      expect(required(parent, "Expected fixture value: parent").reason).toBe("1.0 kB image sizes; 1/2 removable tags");
+      expect(required(parent, "Expected fixture value: parent").reason).toBe(
+        "1.0 kB logical footprint; 1/2 removable tags",
+      );
     }
     expect(
       required(
@@ -112,7 +120,7 @@ test.each(["local", "registry"] as const)(
     expect(required(model.report([]).images, "Expected fixture value: model.report([]).images").entries).toEqual([]);
     expect(model.confirmation(["image:image-one"])).toBe(
       location === "registry"
-        ? "Delete 1 GHCR image version from the registry? Other developers may still need these images."
+        ? "Delete 1 image version from the registry? Other developers may still need these images."
         : "Delete 1 cache item?\n1 image tag (reclaimed space unknown)",
     );
   },
@@ -131,9 +139,60 @@ test("mixed cleanup never adds repeated image sizes to filesystem or builder est
     builders: { entries: [builderEntry({ bytes: 2000000000 })], issues: [] },
   };
   expect(cachePruneSummary(report)).toEqual({
-    description: "4 cache items",
-    details: ["7.2 GB filesystem estimate", "2.0 GB builder volume estimate", "2 image tags (reclaimed space unknown)"],
+    description: "3 cache items",
+    details: ["7.2 GB filesystem estimate", "2.0 GB builder volume estimate", "1 image tag (reclaimed space unknown)"],
   });
+});
+
+test("cleanup distinguishes directory sizes, shared tag holders, and unknown layer reclamation", () => {
+  const first = imageEntry({
+    key: "first",
+    checkout: "/a",
+    bytes: 8100,
+    owners: [
+      { checkout: "/a", profile: "native" },
+      { checkout: "/b", profile: "native" },
+    ],
+  });
+  const second = { ...first, key: "second", checkout: "/b" };
+  const report: CacheReport = {
+    storageRoot: resolve("cache"),
+    checkout: null,
+    entries: [entry(".", "builds", 7000)],
+    images: { location: "local", entries: [first, second], issues: [] },
+  };
+  const held = cachePruneSpace(report, { ...report, images: { location: "local", entries: [], issues: [] } });
+  expect(held).toMatchObject({
+    filesystemBytes: 7000,
+    reclaimableBytes: 7000,
+    heldImageFootprintBytes: 8100,
+    held: [{ resource: first.reference, owners: ["/a (native)", "/b (native)"] }],
+  });
+  const menu = cachePruneSelection(report, report, groupCacheReport(report));
+  const item = required(
+    menu.items.find((item) => item.name === "Images"),
+    "images menu",
+  );
+  expect(item.children).toHaveLength(1);
+  const selected = menu.report(["image:first"]);
+  expect(selected.images?.entries).toHaveLength(2);
+  expect(cachePruneSpace(report, selected)).toMatchObject({
+    selectedImageFootprintBytes: 8100,
+    reclaimableBytes: null,
+    imageReclaimableBytes: null,
+  });
+  const aliases = {
+    ...report,
+    images: { location: "local" as const, entries: [{ ...first, otherTags: ["another:tag"] }], issues: [] },
+  };
+  expect(cachePruneSpace(aliases, aliases)).toMatchObject({
+    reclaimableBytes: 7000,
+    imageReclaimableBytes: 0,
+    held: [{ reason: "image retained by another tag", owners: ["/a (native)", "/b (native)", "another:tag"] }],
+  });
+  expect(
+    cachePruneSpace(report, { ...report, entries: [{ ...entry(".", "builds", 0), bytes: undefined }] }).filesystemBytes,
+  ).toBeNull();
 });
 
 test.each(["images", "builders"])("empty %s previews name the requested Docker resources", (checkout) => {
