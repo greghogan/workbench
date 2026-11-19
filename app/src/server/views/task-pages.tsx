@@ -411,6 +411,7 @@ export function taskControls(
       {task.acceptanceNeedsReview && state === TaskLifecycle.AwaitingImplementation && (
         <p class="notice">The current delivery needs verification before it can be accepted.</p>
       )}
+      {task.acceptanceEvidenceUnavailable && <p class="notice">Previous acceptance evidence is unavailable.</p>}
       {fileChanges && fileChanges.length > 0 && (
         <ul aria-label="Supporting file changes">
           {fileChanges.map((file) => (

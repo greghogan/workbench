@@ -5,6 +5,7 @@ import { parseDOM } from "../../fixtures/dom.mjs";
 import {
   ReviewSource,
   reviewStatus,
+  reviewReceipt,
   approveReviewFiles,
   reviewedBaselines,
   workingReviewContents,
@@ -233,8 +234,10 @@ test("review shows current contents independently of the staged commit", async (
     checkReview(root);
   }).toThrow(/human review/);
   writeFileSync(join(root, path), text("Changed after opening review."));
+  const saved = readFileSync(reviewReceipt(root));
   const stale = await postWebForm(web, "/actions/approve", values);
   expect(stale.status).toBe(200);
+  expect(readFileSync(reviewReceipt(root))).toEqual(saved);
   expect(workingChange(root).approved).toBe(false);
   const download = await fetch(`${web.url}/review-file?path=${path}&digest=${values.digest}&side=after`);
   expect(download.status).toBe(200);
