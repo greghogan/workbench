@@ -11,6 +11,7 @@ import {
   managedStoreCleanupLabel,
   managedStoreDirectory,
   managedStorePin,
+  mountFields,
   partialManagedStorePin,
   PreparationStore,
   storePrefix,
@@ -26,7 +27,6 @@ import {
   managedStoreGeneration,
   managedStoreMaintenanceImage,
   managedStoreVolumes,
-  mountFields,
   prepareManagedBuilderStore,
 } from "./managed-builder-store.js";
 import {
@@ -160,7 +160,7 @@ export async function inspectManagedStorePins(
   held: ReadonlySet<string> = new Set(),
 ): Promise<BuilderCacheReport> {
   const report: BuilderCacheReport = { entries: [], issues: [] };
-  const catalog = preparedImageEvidence(report.issues, checkout);
+  const catalog = preparedImageEvidence(report.issues);
   const evidence = catalog.flatMap(({ path, record }) => [
     ...(record.priorStorePins ?? []).map((pin) => {
       const previous = { ...record, ...pin };
@@ -245,6 +245,12 @@ export async function inspectManagedStorePins(
   const maintenanceImages = new Map<string, boolean>();
   const attachedStores = new Map<string, boolean>();
   const observed = new Map<string, boolean>();
+  const holders = new Map<string, Set<string>>();
+  const addHolder = (directory: string, name: string) => {
+    const names = holders.get(directory) ?? new Set<string>();
+    names.add(name);
+    holders.set(directory, names);
+  };
   for (const { path, record } of evidence) {
     signal?.throwIfAborted();
     const pin = record.storePin;
@@ -261,6 +267,11 @@ export async function inspectManagedStorePins(
       const pending = pendingOperation(journal);
       const live = lstatSync(generation, { throwIfNoEntry: false });
       if (!pending && !live) continue;
+      const holder = `${record.checkout} (${record.profile}, ${record.platform})`;
+      if (checkout && record.checkout !== checkout) {
+        if (live?.isDirectory()) addHolder(directory, holder);
+        continue;
+      }
       const archive = live?.isDirectory()
         ? lstatSync(join(generation, "archive"), { throwIfNoEntry: false })
         : undefined;
@@ -349,11 +360,16 @@ export async function inspectManagedStorePins(
       )
         blockedBy = "profile root ownership or recovery is uncertain";
       if (blockedBy) entry.blockedBy = blockedBy;
+      if (live?.isDirectory() && (release === "archive" || blockedBy)) addHolder(directory, holder);
       report.entries.push(entry);
     } catch (error) {
       signal?.throwIfAborted();
       report.issues.push(describeError(error));
     }
+  }
+  for (const entry of report.entries) {
+    const names = entry.directory && holders.get(entry.directory);
+    if (names) entry.holders = [...names].sort();
   }
   return report;
 }
