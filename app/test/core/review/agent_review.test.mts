@@ -15,6 +15,7 @@ import {
   checkAgentCommit,
   checkAgentPush,
   finishAgentCommit,
+  receiptPath,
 } from "../../../src/core/review/agent-review.ts";
 import { authorizeProjectReview, changeTaskStatus } from "../../../src/core/tasks/task-service.ts";
 import { readTaskGraph } from "../../../src/core/tasks/task-model.ts";
@@ -59,18 +60,43 @@ function fixture() {
     const proposed = proposedAgentReview(root, kind, { ...options, staged: true });
     recordAgentReview(
       root,
+      kind,
+      { ...options, staged: true },
       {
-        ...proposed,
+        expected: reviewIdentity(proposed),
         summary: "Reviewed behavior and interactions; no unresolved findings",
         verification: "Focused regression tests passed",
       },
-      reviewIdentity(proposed),
-      true,
     );
     return proposed;
   };
   return { root, git, base, review };
 }
+function confirmPublication(f: ReturnType<typeof fixture>, revision: string): void {
+  const branch = f.git(["branch", "--show-current"]);
+  f.git(["config", "remote.origin.url", f.root]);
+  f.git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  f.git(["config", `branch.${branch}.remote`, "origin"]);
+  f.git(["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
+  f.git(["update-ref", `refs/remotes/origin/${branch}`, revision]);
+}
+test("publication reports each task blocker without changing recorded evidence", () => {
+  const f = fixture();
+  for (const number of ["0", "1"]) {
+    writeFileSync(
+      join(f.root, `workbench/tasks/TSK-0${number}.md`),
+      `---\nstatus: Approved\n---\n\n# TSK-${number}: Pending work\n`,
+    );
+  }
+  f.git(["add", "."]);
+  f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Prepare two tasks"]);
+  f.review(AgentReviewKind.Task, { base: f.base });
+  const receipts = readFileSync(receiptPath(f.root), "utf8");
+  expect(() => {
+    checkAgentPush(f.root, "HEAD", f.base);
+  }).toThrow(/demo:TSK-0:[^\n]*\ndemo:TSK-1:/u);
+  expect(readFileSync(receiptPath(f.root), "utf8")).toBe(receipts);
+});
 test("change receipts bind the complete staged tree while preserving unstaged work", () => {
   const f = fixture();
   writeFileSync(join(f.root, "source.ts"), "export const value=2;\n");
@@ -89,8 +115,17 @@ test("change receipts bind the complete staged tree while preserving unstaged wo
   }).toThrow(/Change review is required/);
   expect(readFileSync(join(f.root, "source.ts"), "utf8")).toBe("export const value=3;\n");
   expect(() => {
-    recordAgentReview(f.root, { ...reviewed, summary: "old", verification: "old" }, reviewIdentity(reviewed), true);
-  }).toThrow(/Review contents changed/);
+    recordAgentReview(
+      f.root,
+      AgentReviewKind.Changes,
+      { staged: true },
+      {
+        expected: reviewIdentity(reviewed),
+        summary: "old",
+        verification: "old",
+      },
+    );
+  }).toThrow(/Review snapshot changed/);
 });
 
 test("staged review preserves partial staging and another writer's index lock", () => {
@@ -124,16 +159,24 @@ test("reviewing retained history preserves current staged and working review evi
   const working = proposedAgentReview(f.root, AgentReviewKind.Changes);
   recordAgentReview(
     f.root,
-    { ...working, summary: "Reviewed current working changes", verification: "Fixture assertions" },
-    reviewIdentity(working),
+    AgentReviewKind.Changes,
+    {},
+    {
+      expected: reviewIdentity(working),
+      summary: "Reviewed current working changes",
+      verification: "Fixture assertions",
+    },
   );
   const historical = proposedAgentReview(f.root, AgentReviewKind.Task, { commit: f.base, base: f.base });
   recordAgentReview(
     f.root,
-    { ...historical, summary: "Reviewed retained history", verification: "Fixture assertions" },
-    reviewIdentity(historical),
-    false,
-    f.base,
+    AgentReviewKind.Task,
+    { commit: f.base, base: f.base },
+    {
+      expected: reviewIdentity(historical),
+      summary: "Reviewed retained history",
+      verification: "Fixture assertions",
+    },
   );
   checkAgentCommit(f.root);
   checkAgentCommit(f.root, workingReviewTree(f.root));
@@ -237,7 +280,7 @@ test("pending receipts replace superseded reviews and successful commits release
   expect(cleanup.status, cleanup.stdout + cleanup.stderr).toBe(0);
   expect(stored().reviews.map((entry) => entry.kind)).toEqual(["task"]);
   checkAgentPush(f.root, "HEAD", f.base);
-  // A later outgoing push confirms that the prior snapshot reached the destination.
+  // Preflight can use the remote's prior snapshot without mutating stored evidence.
   const published = f.git(["rev-parse", "HEAD"]);
   writeFileSync(join(f.root, "source.ts"), "export const value=7;\n");
   f.git(["add", "."]);
@@ -245,6 +288,9 @@ test("pending receipts replace superseded reviews and successful commits release
   expect(() => {
     checkAgentPush(f.root, "HEAD", published);
   }).toThrow(/Accumulated work review/);
+  expect(stored().reviews.map((entry) => entry.kind)).toEqual(["task"]);
+  confirmPublication(f, published);
+  finishAgentCommit(f.root);
   expect(stored().reviews).toEqual([]);
 });
 test("working review includes new files without modifying the user's index", () => {
@@ -256,8 +302,13 @@ test("working review includes new files without modifying the user's index", () 
   expect(proposed.tree).not.toBe(index);
   recordAgentReview(
     f.root,
-    { ...proposed, summary: "Reviewed all current files", verification: "Checks passed" },
-    reviewIdentity(proposed),
+    AgentReviewKind.Changes,
+    {},
+    {
+      expected: reviewIdentity(proposed),
+      summary: "Reviewed all current files",
+      verification: "Checks passed",
+    },
   );
   expect(f.git(["write-tree"])).toBe(index);
   f.git(["add", "."]);
@@ -450,16 +501,16 @@ test("delegated work can use uncommitted project approval without inheriting exe
   writeFileSync(join(checkout, "source.ts"), "export const value=2;\n");
   const command = (args: string[]) => gitBytes(checkout, args).toString().trim();
   const review = (kind = AgentReviewKind.Changes) => {
-    const proposed = proposedAgentReview(checkout, kind, {
+    const options = {
       staged: true,
       ...(kind === AgentReviewKind.Task ? { base: baseline } : {}),
+    };
+    const proposed = proposedAgentReview(checkout, kind, options);
+    recordAgentReview(checkout, kind, options, {
+      expected: reviewIdentity(proposed),
+      summary: "Reviewed delegated work",
+      verification: "Behavior verified",
     });
-    recordAgentReview(
-      checkout,
-      { ...proposed, summary: "Reviewed delegated work", verification: "Behavior verified" },
-      reviewIdentity(proposed),
-      true,
-    );
   };
   expect(taskDecisionPath(checkout)).toBe(taskDecisionPath(f.root));
   expect(existsSync(taskQueuePath(checkout))).toBe(false);
@@ -564,8 +615,11 @@ test("explicit task associations survive consumed receipts and branch rebases un
     checkAgentPush(f.root, "HEAD", "upstream");
   }).toThrow(/human acceptance/i);
   expect(readTaskQueue(f.root).entries.map((entry) => entry.state)).toEqual(["Queued"]);
-  // A remote that now contains this work retires its associations without needing an outgoing row.
+  // Checking the same tip preserves evidence until the remote tracking ref confirms publication.
   checkAgentPush(f.root, "HEAD", "HEAD");
+  expect(f.review(AgentReviewKind.Task, { base: "HEAD" }).tasks).toContain("demo:TSK-0");
+  confirmPublication(f, f.git(["rev-parse", "HEAD"]));
+  finishAgentCommit(f.root);
   expect(f.review(AgentReviewKind.Task, { base: "HEAD" }).tasks).not.toContain("demo:TSK-0");
   expect(upstream).not.toBe(f.git(["rev-parse", "HEAD"]));
 });
@@ -595,4 +649,26 @@ test("reviewing one task on the outgoing tree does not attest to another task's 
   expect(() => {
     checkAgentPush(f.root, "HEAD", f.base);
   }).toThrow(/human acceptance/i);
+});
+
+test("a large backup branch defers cleanup while preserving exact staged review receipts", () => {
+  const f = fixture();
+  writeFileSync(join(f.root, "source.ts"), "export const first = 1;\n");
+  f.git(["add", "source.ts"]);
+  const first = f.review();
+  const message = "backup\n\nWorkbench-Provisional: true\n";
+  const history =
+    Array.from(
+      { length: 1001 },
+      (_, i) =>
+        `commit refs/heads/local-backup\ncommitter Test <test@example.invalid> ${String(1700000000 + i)} +0000\ndata ${String(Buffer.byteLength(message))}\n${message}${i === 0 ? `from ${f.base}\n` : ""}\n`,
+    ).join("") + "done\n";
+  const imported = spawnSync("git", ["fast-import", "--quiet"], { cwd: f.root, input: history, encoding: "utf8" });
+  expect(imported.status, imported.stderr).toBe(0);
+  writeFileSync(join(f.root, "source.ts"), "export const next = 2;\n");
+  f.git(["add", "source.ts"]);
+  const second = f.review();
+  const receipts = readFileSync(receiptPath(f.root), "utf8");
+  expect(receipts).toContain(first.tree);
+  expect(receipts).toContain(second.tree);
 });

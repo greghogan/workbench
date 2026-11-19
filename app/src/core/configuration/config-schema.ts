@@ -334,3 +334,5 @@ export const validateRegistry = table({
 });
 
 export const automationKeys = new Set(["check", "check_suite", "check_order", "documentation", "review", "extensions"]);
+
+export const defaultReviewPolicy = { changes: false, tasks: false, task_approvals: false, signed_commits: false };
