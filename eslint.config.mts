@@ -45,6 +45,7 @@ export default defineConfig(
   },
   {
     files: [
+      ".githooks/*.mts",
       "app/src/**/*.{ts,tsx,mts}",
       "scripts/**/*.mts",
       "app/test/**/*.{ts,mts}",

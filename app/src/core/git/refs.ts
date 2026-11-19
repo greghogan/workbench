@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { dirname, join, resolve } from "node:path";
 import { gitBytes } from "./git-snapshot.js";
+import { observeLayout } from "./repository-reads.js";
 
 // The durable markers whose removal can release deferred operations.
 export const gitOperationMarkers = [
@@ -45,7 +46,63 @@ export function gitAncestor(root: string, ancestor: string, descendant: string):
   return result.status === 0;
 }
 
-/** Include absent loose refs and their ancestors so creation, replacement, and packing invalidate readers. */
+function readRefFormat(root: string, format: string, env: NodeJS.ProcessEnv): "files" | "reftable" {
+  if (format === "files" || format === "reftable") return format;
+  if (format === "--show-ref-format") {
+    // Older Git echoes unrecognized rev-parse options. An absent extension selects files.
+    const configured = spawnSync("git", ["-C", root, "config", "--local", "--get", "extensions.refStorage"], {
+      encoding: "utf8",
+      env,
+    });
+    if (configured.error || (configured.status !== 0 && configured.status !== 1))
+      throw new Error("Cannot inspect Git reference storage", { cause: configured.error ?? configured.stderr });
+    if (configured.status === 1) return "files";
+    const backend = configured.stdout.trim().toLowerCase();
+    if (backend === "files" || backend === "reftable") return backend;
+  }
+  throw new Error(
+    "Git did not report a supported reference storage format. Install a Git version with --show-ref-format.",
+  );
+}
+
+/** Git resolves worktree-local metadata and the shared ref store together.
+ * Keep repository selection in the cache key; hooks may override it. */
+export function repositoryLayout(root: string, env = process.env, optional = false) {
+  return observeLayout(root, env, () => {
+    const read = (options: string[]) => {
+      const result = spawnSync("git", ["-C", root, "rev-parse", "--path-format=absolute", ...options], {
+        encoding: "utf8",
+        env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
+      });
+      if (result.error && (!optional || !("code" in result.error) || result.error.code !== "ENOENT"))
+        throw result.error;
+      if (result.status !== 0) {
+        if (optional) return "";
+        throw new Error("Cannot inspect Git repository layout: " + result.stderr.trim());
+      }
+      return result.stdout.replace(/\r?\n$/, "");
+    };
+    const output = read(["--show-ref-format", "--git-common-dir", "--git-dir"]);
+    if (!output) return undefined;
+    const parts = output.split(/\r?\n/);
+    const backend = readRefFormat(root, parts[0] ?? "", env);
+    // Git does not escape embedded newlines in directory names.
+    const common = parts.length === 3 ? parts[1] : read(["--git-common-dir"]);
+    const checkout = parts.length === 3 ? parts[2] : read(["--git-dir"]);
+    if (!common || !checkout) throw new Error("Incomplete Git repository layout");
+    return { backend, common: resolve(root, common), checkout: resolve(root, checkout) };
+  });
+}
+export function gitLayout(root: string) {
+  const layout = repositoryLayout(root);
+  if (!layout) throw new Error("Cannot inspect Git repository layout");
+  return layout;
+}
+export function gitRefFormat(root: string): "files" | "reftable" {
+  return gitLayout(root).backend;
+}
+
+/** Watch the published ref inputs for the active backend, including the linked checkout's own stack. */
 export function gitReferenceInputs(root: string, prefixes: readonly string[]): string[] {
   if (
     prefixes.some(
@@ -56,12 +113,17 @@ export function gitReferenceInputs(root: string, prefixes: readonly string[]): s
     )
   )
     throw new InvalidInput("Invalid observed Git reference");
-  const common = resolve(gitBytes(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).toString().trim()),
-    refs = gitBytes(root, ["for-each-ref", "--format=%(refname)", ...prefixes])
-      .toString()
-      .trim()
-      .split("\n")
-      .filter(Boolean),
+  const { backend, common, checkout } = gitLayout(root);
+  if (backend === "reftable")
+    return [...new Set([common, checkout])].map((path) => join(path, "reftable", "tables.list"));
+  const directories = prefixes.filter((ref) => ref.endsWith("/"));
+  const refs = directories.length
+      ? gitBytes(root, ["for-each-ref", "--format=%(refname)", ...directories])
+          .toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+      : [],
     paths = new Set([join(common, "packed-refs")]);
   for (const ref of [...prefixes, ...refs]) {
     if (!ref.startsWith("refs/") || ref.split("/").some((part) => part === ".."))

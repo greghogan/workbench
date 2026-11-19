@@ -7,6 +7,7 @@ import { checkReviewFormatting } from "./review-preparation.js";
 import { ReviewFormatter } from "../../core/review/review-formatting.js";
 import { WorkspaceCollector } from "./workspace-service.js";
 import { WorkspaceRequest, type WorkspaceResponse } from "./workspace-protocol.js";
+import { retryWorkspaceInputs } from "../../core/projects/workspace-inputs.js";
 
 /** One worker owns the disposable catalog and diff caches for the lifetime of the service. */
 export function serveWorkspaceWorker(root: string): void {
@@ -44,7 +45,7 @@ export function serveWorkspaceWorker(root: string): void {
       }
       try {
         const started = performance.now();
-        const next = collector.collect(request === WorkspaceRequest.Fresh, changed);
+        const next = await retryWorkspaceInputs(() => collector.collect(request === WorkspaceRequest.Fresh, changed));
         const captureReused = next === capture;
         const collected = performance.now();
         const snapshot =
