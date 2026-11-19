@@ -54,9 +54,16 @@ test("task deletion previews its whole unpublished suffix and preserves original
   expect(plan.commits).toEqual([head, first]);
   expect(plan.updates.some((file) => file.path === "source-0.txt")).toBe(true);
   const reviewed = proposedAgentReview(root, AgentReviewKind.Changes, { tasks: ["demo:TSK-0"] });
-  reviewed.summary = "Fixture delivery reviewed";
-  reviewed.verification = "Fixture assertions";
-  recordAgentReview(root, reviewed, reviewIdentity(reviewed));
+  recordAgentReview(
+    root,
+    AgentReviewKind.Changes,
+    { tasks: ["demo:TSK-0"] },
+    {
+      expected: reviewIdentity(reviewed),
+      summary: "Fixture delivery reviewed",
+      verification: "Fixture assertions",
+    },
+  );
   finishAgentCommit(root);
   const hooks = join(root, ".git/fault-hooks"),
     selectedBranch = git(root, "symbolic-ref", "HEAD");
