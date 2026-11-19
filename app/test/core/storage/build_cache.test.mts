@@ -310,6 +310,17 @@ test("owned check logs include earlier runs, group with their checkout, and prun
   expect(existsSync(unknown)).toBe(true);
 });
 
+test("a scoped log inventory inspects runs only in namespaces owned by the selected checkout", () => {
+  const { cache, projects } = fixture();
+  const first = required(projects[0], "First checkout").root;
+  const second = required(projects[1], "Second checkout").root;
+  const local = prepareCheckLogs(cache, first, ".", "current");
+  const foreign = prepareCheckLogs(cache, second, ".", "other");
+  writeFileSync(join(dirname(foreign), "invalid-run"), "ordinary file");
+  expect(inspectBuildCache(first).entries.map((entry) => entry.directory)).toEqual([local]);
+  expect(() => inspectBuildCache(second)).toThrow(/unexpected file in build storage/);
+});
+
 test("prune offers omit already locked projects and explain retention before confirmation", () => {
   const { projects, populate } = fixture();
   const first = required(projects[0], "First cache project"),
