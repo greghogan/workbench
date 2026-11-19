@@ -49,18 +49,19 @@ function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefi
 }
 
 /** Preflight verified tar bytes before the platform extractor writes any archive member. */
-export async function boundTarArchive(archive: string, limits: ArtifactLimits): Promise<void> {
+export async function boundTarArchive(archive: string, limits: ArtifactLimits, parent?: AbortSignal): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort(new Error("tool extraction exceeded its deadline"));
   }, limits.milliseconds);
-  const decoder = archiveDecoder(archive, controller.signal, limits.windowLog);
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  const decoder = archiveDecoder(archive, signal, limits.windowLog);
   const parser = tar.extract();
   const tasks = [
     pipeline(createReadStream(archive), new ByteLimit(limits.compressed, "tool archive"), decoder.input, {
-      signal: controller.signal,
+      signal,
     }),
-    pipeline(decoder.output, new TarGuard(limits), parser, { signal: controller.signal }),
+    pipeline(decoder.output, new TarGuard(limits), parser, { signal }),
     decoder.completed,
   ];
   const transfers = Promise.all(tasks);
@@ -86,7 +87,7 @@ export async function boundTarArchive(archive: string, limits: ArtifactLimits): 
             callback();
           },
         }),
-        { signal: controller.signal },
+        { signal },
       );
     }
     await transfers;
@@ -107,9 +108,13 @@ export async function extractZipArchive(
   strip: number,
   limits: ArtifactLimits,
   links: Readonly<Record<string, string>> = {},
+  _fileDigests?: Map<string, string>,
+  parent?: AbortSignal,
 ): Promise<string> {
   if (limits.milliseconds <= 0) throw new Error("tool extraction exceeded its deadline");
+  parent?.throwIfAborted();
   const controller = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
   const timer = setTimeout(() => {
     controller.abort(new Error("tool extraction exceeded its deadline"));
   }, limits.milliseconds);
@@ -134,12 +139,8 @@ export async function extractZipArchive(
     const pendingLinks = new Map<string, string>();
     let bytes = 0;
     let entries = 0;
-    for (
-      let entry = await nextZipEntry(zip, controller.signal);
-      entry;
-      entry = await nextZipEntry(zip, controller.signal)
-    ) {
-      controller.signal.throwIfAborted();
+    for (let entry = await nextZipEntry(zip, signal); entry; entry = await nextZipEntry(zip, signal)) {
+      signal.throwIfAborted();
       if (failure) throw failure;
       if (++entries > limits.entries) throw new Error("archive exceeds its entry limit");
       if (entry.fileNameLength + entry.extraFieldLength + entry.fileCommentLength > limits.metadata)
@@ -186,7 +187,7 @@ export async function extractZipArchive(
               callback();
             },
           }),
-          { signal: controller.signal },
+          { signal },
         );
         if (Buffer.concat(chunks).toString("utf8") !== link)
           throw new Error("ZIP symbolic link differs from its reviewed target");
@@ -199,13 +200,13 @@ export async function extractZipArchive(
         active = source;
         const measured = new ByteLimit(size, "archive entry");
         await pipeline(source, measured, createWriteStream(output, { flags: "wx", mode: (mode || 0o755) & 0o755 }), {
-          signal: controller.signal,
+          signal,
         });
         if (measured.bytes !== size) throw new Error("truncated archive entry");
         active = undefined;
       }
     }
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     let content = destination;
     if (strip !== 0) {
       const roots = readdirSync(destination);
