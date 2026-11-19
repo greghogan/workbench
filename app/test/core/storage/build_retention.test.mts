@@ -35,7 +35,7 @@ function evidence() {
     return directory;
   };
   const select = (current = new Set<string>(), maxGenerations = 2, maxAgeDays = 0) =>
-    supersededBuilds(references, current, { maxGenerations, maxAgeDays }, 20 * 86_400_000);
+    supersededBuilds(references, current, { maxGenerations, maxAgeDays }, 20 * 86_400_000).selected;
   return { add, select };
 }
 
