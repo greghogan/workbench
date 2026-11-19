@@ -44,6 +44,11 @@ export function send(response: ServerResponse, status: number, type: string, con
   response.setHeader("content-length", Buffer.byteLength(contents));
   response.end(contents);
 }
+export function requestSignIn(response: ServerResponse): void {
+  response.setHeader("www-authenticate", 'Basic realm="Workbench", charset="UTF-8"');
+  send(response, 401, "text/plain", "Enter the sign-in credential printed by workbench serve.\n");
+}
+
 export function secureResponse(response: ServerResponse): void {
   response.setHeader("cache-control", "no-store");
   response.setHeader("x-content-type-options", "nosniff");
