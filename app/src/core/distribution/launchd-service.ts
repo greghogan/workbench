@@ -15,10 +15,9 @@ import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { userConfigValues } from "../configuration/user-config.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 import { writeNew } from "../runtime/file-publication.mjs";
 import { readBoundedFile } from "../runtime/file-reads.js";
-import { processCancellation } from "../runtime/owned-child.mjs";
+import { processCancellation, withProcessCancellation } from "../runtime/owned-child.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { macStateDirectory } from "../storage/storage.js";
@@ -35,7 +34,7 @@ import {
   installedServiceLauncher,
   type ReleaseActivation,
 } from "./installed-release.js";
-import { recoverReleaseLock, type ReleaseServiceRegistration } from "./release-transition.js";
+import { recoverReleaseLock, switchServiceRelease, type ReleaseServiceRegistration } from "./release-transition.js";
 import { protectedServiceCommand } from "./service-command.js";
 
 export const launchAgentLabel = "org.workbench.app";
@@ -409,46 +408,24 @@ export async function activateLaunchdRelease(
     }
     if (!system && before.pid === undefined)
       throw new Error("The Workbench LaunchAgent is not ready. Inspect launchd or unload the agent to continue.");
-    const cancellation = processCancellation();
-    try {
-      if (
-        before.pid !== undefined &&
-        !(await ready(transition.previous, before.pid, agent.stateHome, cancellation.signal))
-      )
+    await withProcessCancellation(async (signal) => {
+      if (before.pid !== undefined && !(await ready(transition.previous, before.pid, agent.stateHome, signal)))
         throw new Error("The Workbench launchd service is still starting. Retry after its listener is ready.");
-      transition.begin({
-        manager: "launchd",
-        scope: system ? "system" : "user",
-        path: account.path,
-        digest: agent.digest,
-      });
-      try {
-        await agent.drain(cancellation.signal, system);
-        assertIdle(undefined, agent.stateHome);
-        transition.select();
-        if (system) transition.permitLaunchDaemonStart(true);
-        await agent.restart(transition.replacement, ready, cancellation.signal);
-      } catch (failure) {
-        if (cancellation.signal.aborted) throw failure;
-        try {
-          if (system) transition.permitLaunchDaemonStart(false);
-          await agent.drain(cancellation.signal, system);
-          transition.restore();
-          if (system) transition.permitLaunchDaemonStart(true);
-          await agent.restart(transition.previous, ready, cancellation.signal);
-          transition.finishRestoration();
-        } catch (restore) {
-          throw combineFailures(
-            failure,
-            restore,
-            "Workbench service recovery is pending. Run 'workbench update --recover'.",
-          );
-        }
-        throw new Error("The Workbench update failed. The previous service release is running.", { cause: failure });
-      }
-    } finally {
-      cancellation.close();
-    }
+      await switchServiceRelease(
+        transition,
+        { manager: "launchd", scope: system ? "system" : "user", path: account.path, digest: agent.digest },
+        {
+          stop: () => agent.drain(signal, system),
+          assertIdle: () => {
+            assertIdle(undefined, agent.stateHome);
+          },
+          start: (release) => agent.restart(release, ready, signal),
+          managedStart: system,
+          signal: signal,
+          restoredMessage: "The Workbench update failed. The previous service release is running.",
+        },
+      );
+    });
   });
 }
 
@@ -476,16 +453,13 @@ export async function recoverLaunchdRelease(
     if (agent.digest !== service.digest)
       throw new Error("The installed Workbench LaunchAgent changed. Preserve the update receipt.");
     assertIdle(agent.inspect()?.pid, agent.stateHome);
-    const cancellation = processCancellation();
-    try {
+    await withProcessCancellation(async (signal) => {
       if (system) permitStart(false);
-      await agent.drain(cancellation.signal, system);
+      await agent.drain(signal, system);
       restore();
       if (system) permitStart(true);
-      await agent.restart(previous, ready, cancellation.signal);
-    } finally {
-      cancellation.close();
-    }
+      await agent.restart(previous, ready, signal);
+    });
   });
 }
 

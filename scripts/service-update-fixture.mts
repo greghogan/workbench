@@ -12,6 +12,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
+import { required } from "../app/src/core/runtime/values.mjs";
 import { bundleCacheFile as bundleBuildReceipt } from "./bundle-cache.mts";
 
 const [source, output, fault, ...paths] = process.argv.slice(2);
@@ -95,7 +96,15 @@ const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 try {
   if (guard !== undefined) {
     const tar = (args: string[]) => {
-      const result = spawnSync(process.platform === "win32" ? "tar.exe" : "tar", args, {
+      // Git Bash can put GNU tar first on PATH. It treats drive letters as remote hosts.
+      const command =
+        process.platform === "win32"
+          ? join(
+              required(process.env.SystemRoot, "SystemRoot is required to locate Windows tar.exe"),
+              "System32/tar.exe",
+            )
+          : "tar";
+      const result = spawnSync(command, args, {
         env: { ...process.env, COPYFILE_DISABLE: "1" },
         stdio: ["ignore", "ignore", "inherit"],
       });
