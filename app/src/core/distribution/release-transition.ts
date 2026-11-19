@@ -1,3 +1,5 @@
+import type { ReleaseActivation } from "./installed-release.js";
+import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 import { closeSync, fsyncSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
@@ -16,7 +18,7 @@ export interface ReleaseSelection {
 }
 
 export interface ReleaseServiceRegistration {
-  manager: "systemd" | "launchd";
+  manager: "systemd" | "launchd" | "scm" | "task-scheduler";
   scope: "user" | "system";
   path: string;
   digest: string;
@@ -28,6 +30,7 @@ interface ReleaseTransition {
   after: string;
   service?: ReleaseServiceRegistration;
   launchdMayStart?: true;
+  windowsTaskMayStart?: true;
 }
 
 export function validArchiveDigest(value: unknown): value is string {
@@ -70,8 +73,13 @@ function parseTransition(bytes: Buffer): ReleaseTransition {
     const entry = value.service;
     if (
       !isRecord(entry) ||
-      (entry.manager !== "systemd" && entry.manager !== "launchd") ||
+      (entry.manager !== "systemd" &&
+        entry.manager !== "launchd" &&
+        entry.manager !== "scm" &&
+        entry.manager !== "task-scheduler") ||
       (entry.scope !== "user" && entry.scope !== "system") ||
+      (entry.manager === "scm" && entry.scope !== "system") ||
+      (entry.manager === "task-scheduler" && entry.scope !== "user") ||
       typeof entry.path !== "string" ||
       !isAbsolute(entry.path) ||
       !validArchiveDigest(entry.digest)
@@ -84,12 +92,18 @@ function parseTransition(bytes: Buffer): ReleaseTransition {
     (value.launchdMayStart !== true || service?.manager !== "launchd" || service.scope !== "system")
   )
     throw new Error("Invalid Workbench LaunchDaemon update receipt");
+  if (
+    value.windowsTaskMayStart !== undefined &&
+    (value.windowsTaskMayStart !== true || service?.manager !== "task-scheduler")
+  )
+    throw new Error("Invalid Workbench Windows task update receipt");
   return {
     version: 1,
     before: value.before,
     after: value.after,
     ...(service ? { service } : {}),
     ...(value.launchdMayStart === true ? { launchdMayStart: true } : {}),
+    ...(value.windowsTaskMayStart === true ? { windowsTaskMayStart: true } : {}),
   };
 }
 
@@ -137,19 +151,22 @@ export function finishReleaseTransition(path: string): void {
   syncParent(path);
 }
 
-/** Keep launchd's sockets registered while an update stops and replaces its process. */
-export function permitLaunchDaemonStart(path: string, allowed: boolean): void {
+/** Allow the registered supervisor to start the selected release during the update. */
+export function permitManagedServiceStart(path: string, allowed: boolean): void {
   const existing = readBoundedFile(path, maximumTransitionBytes, "Workbench release update receipt");
-  const { launchdMayStart, ...transition } = parseTransition(existing);
-  if (transition.service?.manager !== "launchd" || transition.service.scope !== "system")
-    throw new Error("The update receipt does not select a Workbench LaunchDaemon");
-  if (Boolean(launchdMayStart) === allowed) return;
-  publishReleaseState(
-    path,
-    JSON.stringify({ ...transition, ...(allowed ? { launchdMayStart: true } : {}) }) + "\n",
-    existing,
-    0o600,
-  );
+  const transition = parseTransition(existing);
+  const key =
+    transition.service?.manager === "task-scheduler"
+      ? "windowsTaskMayStart"
+      : transition.service?.manager === "launchd" && transition.service.scope === "system"
+        ? "launchdMayStart"
+        : undefined;
+  if (!key)
+    throw new Error("The update receipt does not select a managed Workbench service that needs startup permission");
+  if (Boolean(transition[key]) === allowed) return;
+  const { version, before, after, service } = transition;
+  const selected = { version, before, after, service, ...(allowed ? { [key]: true } : {}) };
+  publishReleaseState(path, JSON.stringify(selected) + "\n", existing, 0o600);
 }
 
 /** Resume only a lock whose writer is known to have exited. */
@@ -159,4 +176,46 @@ export function recoverReleaseLock(path: string): void {
   if (owner.state !== CacheLockState.Abandoned)
     throw new Error(`${path}: the Workbench update may still be running. Finish it before recovering.`);
   recoverCacheMetadataLock(path, { expected: owner.digest });
+}
+
+/** Switch a running native service and restore the previous release if activation fails. */
+export async function switchServiceRelease(
+  transition: ReleaseActivation,
+  registration: ReleaseServiceRegistration,
+  service: {
+    stop: () => void | Promise<void>;
+    start: (release: string, restoring: boolean) => void | Promise<void>;
+    assertIdle: () => void;
+    managedStart?: boolean;
+    signal?: AbortSignal;
+    restoredMessage?: string;
+  },
+): Promise<void> {
+  transition.begin(registration);
+  try {
+    await service.stop();
+    service.assertIdle();
+    transition.select();
+    if (service.managedStart) transition.permitManagedServiceStart(true);
+    await service.start(transition.replacement, false);
+  } catch (failure) {
+    // Native operations that were canceled may still require inspection during explicit recovery.
+    if (service.signal?.aborted) throw failure;
+    try {
+      if (service.managedStart) transition.permitManagedServiceStart(false);
+      await service.stop();
+      transition.restore();
+      if (service.managedStart) transition.permitManagedServiceStart(true);
+      await service.start(transition.previous, true);
+      transition.finishRestoration();
+    } catch (restoration) {
+      throw combineFailures(
+        failure,
+        restoration,
+        "Workbench service recovery is pending. Run 'workbench update --recover'.",
+      );
+    }
+    if (service.restoredMessage) throw new Error(service.restoredMessage, { cause: failure });
+    throw failure;
+  }
 }
