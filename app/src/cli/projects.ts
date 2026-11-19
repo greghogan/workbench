@@ -1,3 +1,4 @@
+import { cacheSpaceLines } from "../core/storage/cache-prune-space.js";
 import type { Command } from "commander";
 import { createInterface } from "node:readline/promises";
 import {
@@ -18,6 +19,7 @@ import { registerCommand } from "./commands.js";
 import { resolve } from "node:path";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { npmWorkbench } from "../core/distribution/launcher-acquisition.js";
+import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
 
@@ -39,7 +41,7 @@ export function registerProjectCommands(program: Command): void {
       try {
         await registerConsumingProject(path, cancellation.signal);
         const directory = resolve(path),
-          selected = readToolPin(directory),
+          selected = process.env[archiveInstallationEnvironment] ? undefined : readToolPin(directory),
           distribution = distributionRoot(directory),
           executing = executingToolPin(distribution);
         if (selected && (!executing || !sameToolPin(selected, executing))) {
@@ -118,6 +120,9 @@ export function registerProjectCommands(program: Command): void {
         console.log(
           `Remove ${JSON.stringify(plan.project)} from registered projects and delete ${formatBytes(plan.bytes)} of owned caches.`,
         );
+        if (plan.blocked.length)
+          console.log("Project removal is blocked. The estimates below apply to clearing eligible caches separately.");
+        for (const line of cacheSpaceLines(plan.space)) console.log(line);
         console.log(`Review SHA-256: ${plan.digest}`);
         for (const report of plan.reports) {
           for (const entry of report.entries)

@@ -1,3 +1,4 @@
+import { onUnix, onWindows, requires } from "../../../fixtures/prerequisite.mts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import {
@@ -84,23 +85,28 @@ test("interactive shells follow the execution platform and Unix preference with 
 });
 
 const hasPowerShell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
-test.skipIf(!hasPowerShell)("PowerShell transport preserves literal native arguments and exit status", () => {
-  const literals = ["", "white space", 'a"b', "a'b", "$(Write-Error injected); & echo unsafe", "%PATH%", "雪"];
-  const invocation = shellCommand(
-    [process.execPath, "-e", "console.log(JSON.stringify(process.argv.slice(1)))", ...literals],
-    "win32",
-  );
-  const result = spawnSync(required(invocation[0], "Expected fixture value"), invocation.slice(1), {
-    encoding: "utf8",
-  });
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual(literals);
-  const failure = shellCommand([process.execPath, "-e", "process.exit(23)"], "win32");
-  expect(spawnSync(required(failure[0], "Expected fixture value"), failure.slice(1)).status).toBe(23);
-});
+test(
+  "PowerShell transport preserves literal native arguments and exit status",
+  requires("PowerShell", hasPowerShell),
+  () => {
+    const literals = ["", "white space", 'a"b', "a'b", "$(Write-Error injected); & echo unsafe", "%PATH%", "雪"];
+    const invocation = shellCommand(
+      [process.execPath, "-e", "console.log(JSON.stringify(process.argv.slice(1)))", ...literals],
+      "win32",
+    );
+    const result = spawnSync(required(invocation[0], "Expected fixture value"), invocation.slice(1), {
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(literals);
+    const failure = shellCommand([process.execPath, "-e", "process.exit(23)"], "win32");
+    expect(spawnSync(required(failure[0], "Expected fixture value"), failure.slice(1)).status).toBe(23);
+  },
+);
 
-test.skipIf(process.platform !== "win32")(
+test(
   "Windows command sessions discover the private cmd launcher and retain arguments and status",
+  onWindows,
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench-windows shell-'")));
     try {
@@ -181,8 +187,9 @@ test("launch failure removes private session files and restores signal listeners
   }
 });
 
-test.skipIf(process.platform === "win32")(
+test(
   "nested Bash, zsh, and fish commands discover the selected distribution without exported functions",
+  onUnix,
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench-shell-nested-")));
     try {
@@ -191,14 +198,21 @@ test.skipIf(process.platform === "win32")(
         join(root, "bundle/main.cjs"),
         "require('node:fs').writeFileSync('nested.json',JSON.stringify({args:process.argv.slice(2),root:process.env.WORKBENCH_SHELL_ROOT}));",
       );
-      for (const shell of ["bash", "zsh", "fish"]) {
+      const shells = [
+        ["bash", "--noprofile", "--norc"],
+        ["zsh", "-f"],
+        ["fish", "--no-config"],
+      ] as const;
+      for (const [shell, ...startupFlags] of shells) {
         if (spawnSync(shell, ["--version"]).status !== 0) continue;
         expect(
           await shellSession(root, root, { path: ".", environment: "nix", profile: "", toolchain: "" }, [
             shell,
+            ...startupFlags,
             "-c",
             "workbench 'literal argument'",
           ]),
+          shell,
         ).toBe(0);
         expect(JSON.parse(readFileSync(join(root, "nested.json"), "utf8"))).toEqual({
           args: ["literal argument"],
@@ -211,8 +225,9 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM", "SIGKILL", "SIGHUP"] as const)(
+test.each(["SIGINT", "SIGTERM", "SIGKILL", "SIGHUP"] as const)(
   "sessions preserve child termination by %s",
+  onUnix,
   async (signal) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench-shell-signal-")));
     try {
@@ -233,7 +248,7 @@ test.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM", "SIGKILL", 
   },
 );
 
-test.skipIf(process.platform === "win32")("termination drains the session child and removes its launcher", async () => {
+test("termination drains the session child and removes its launcher", onUnix, async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench-shell-termination-")));
   let pending;
   const state = { settled: false };
