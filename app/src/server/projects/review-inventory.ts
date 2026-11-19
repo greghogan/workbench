@@ -1,9 +1,9 @@
-import { allCommitReviews, reviewRecordCount } from "../../core/review/review-units.js";
+import { reviewRecordCount } from "../../core/review/review-units.js";
 import { taskReviewInventory } from "./task-review-inventory.js";
-import { reviewTaskOwner, reviewTaskPaths } from "../review/task-review-groups.js";
+import { checkoutReviewUnits, pendingCommitPaths, reviewTaskOwner } from "../review/task-review-groups.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
 import { existsSync, lstatSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { withConfigurationSnapshot } from "../../core/configuration/configuration-snapshot.js";
 import { localCollectionDirectories, resolveLocalCollections } from "../../core/collections/collections.js";
 import {
@@ -14,11 +14,11 @@ import {
 import { GitSnapshot } from "../../core/git/git-snapshot.js";
 import { withRepositoryReads } from "../../core/git/repository-reads.js";
 import { readConfig, readProjects } from "../../core/projects/project-configuration.js";
-import { observeGitInputs } from "../../core/projects/workspace-inputs.js";
+import { observeGitInputs, retryWorkspaceInputs, WorkspaceInputChanged } from "../../core/projects/workspace-inputs.js";
 import { protectedRecordPaths, recordOwnerPath } from "../../core/records/staged-records.js";
 import { ReviewFormatter } from "../../core/review/review-formatting.js";
 import { pendingRecordOutputs } from "../../core/review/review-preparation-state.js";
-import { reviewStatus, reviewGit, ReviewSource } from "../../core/review/review-service.js";
+import { reviewStatus, ReviewSource } from "../../core/review/review-service.js";
 import { reviewFileLimit } from "../../core/review/review-snapshot.js";
 import { inputStamp } from "../../core/runtime/file-identity.js";
 import { readBoundedFile } from "../../core/runtime/file-reads.js";
@@ -50,17 +50,19 @@ export class ReviewInventory {
       [...previous.value.inputs].every(([path, stamp]) => inputStamp(path) === stamp)
     )
       return Promise.resolve(previous.value);
-    return withConfigurationSnapshot(async () => {
-      const value = await withRepositoryReads(() => this.acquire());
-      if (retainedBytes([value.inputs, this.hashes, this.preparation], 16 * 1024 * 1024) <= 16 * 1024 * 1024)
-        this.previous = { value, at: Date.now() };
-      else {
-        this.previous = undefined;
-        this.hashes.clear();
-        this.preparation.clear();
-      }
-      return value;
-    });
+    return retryWorkspaceInputs(() =>
+      withConfigurationSnapshot(async () => {
+        const value = await withRepositoryReads(() => this.acquire());
+        if (retainedBytes([value.inputs, this.hashes, this.preparation], 16 * 1024 * 1024) <= 16 * 1024 * 1024)
+          this.previous = { value, at: Date.now() };
+        else {
+          this.previous = undefined;
+          this.hashes.clear();
+          this.preparation.clear();
+        }
+        return value;
+      }),
+    );
   }
   private async acquire(): Promise<ReviewInventoryResult> {
     const inputs = new Map<string, string>();
@@ -77,15 +79,6 @@ export class ReviewInventory {
         if (!paths.has(path) && !(basename(path) === "review.json" && basename(dirname(path)) === "workbench"))
           paths.set(path, inputStamp(path));
       });
-      const headPath = [...paths.keys()].find((path) => basename(path) === "HEAD");
-      const ref =
-        headPath && existsSync(headPath)
-          ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
-          : undefined;
-      if (ref) {
-        const path = resolve(this.root, reviewGit(this.root, ["rev-parse", "--git-path", ref]).trim());
-        paths.set(path, inputStamp(path));
-      }
       this.git = { snapshot: new GitSnapshot(this.root, { staged: false }), inputs: paths };
     }
     for (const [path, stamp] of this.git.inputs) inputs.set(path, stamp);
@@ -189,17 +182,15 @@ export class ReviewInventory {
         }
       }
     }
-    let standalone = 0;
-    for (const unit of allCommitReviews(this.root, status.head)) {
-      if (!unit.pending) continue;
-      const owner = reviewTaskOwner(reviewTaskPaths(this.root, unit), tasks.byPath);
+    const history = checkoutReviewUnits(this.root, status.head);
+    let standalone = history.problems.length;
+    for (const unit of history.commits) {
+      const owner = reviewTaskOwner(unit.taskPaths, tasks.byPath);
       if (!owner || !tasks.outcomes.has(owner.reference))
-        standalone += reviewRecordCount(
-          unit.changes.filter((change) => !change.approved && !change.charter).map((change) => change.path),
-        );
+        standalone += reviewRecordCount(pendingCommitPaths(unit.changes));
     }
     if (![...inputs].every(([path, stamp]) => inputStamp(path) === stamp))
-      throw new Error("Review inputs changed during acquisition; retrying");
+      throw new WorkspaceInputChanged("Review inputs changed during acquisition");
     return { count: pending.size + standalone + tasks.approvals + tasks.outcomes.size + Number(compatibility), inputs };
   }
 }

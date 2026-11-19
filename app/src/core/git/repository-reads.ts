@@ -7,14 +7,25 @@ interface CommitObject {
   bytes: Buffer;
 }
 
+export interface RepositoryLayout {
+  backend: "files" | "reftable";
+  common: string;
+  checkout: string;
+}
+
 const observations = new AsyncLocalStorage<{
   locations: Map<string, string>;
+  layouts: Map<string, RepositoryLayout>;
+  commits: Map<string, string>;
   objects: WeightedCache<Buffer>;
 }>();
 
 export function withRepositoryReads<T>(action: () => T): T {
   if (observations.getStore()) return action();
-  return observations.run({ locations: new Map(), objects: new WeightedCache(16 * 1024 * 1024) }, action);
+  return observations.run(
+    { locations: new Map(), layouts: new Map(), commits: new Map(), objects: new WeightedCache(16 * 1024 * 1024) },
+    action,
+  );
 }
 
 function repositoryReadKey(root: string, query: string, env: NodeJS.ProcessEnv): string {
@@ -23,6 +34,19 @@ function repositoryReadKey(root: string, query: string, env: NodeJS.ProcessEnv):
     .sort()
     .map((name) => [name, env[name]]);
   return JSON.stringify([resolve(root), query, gitEnvironment]);
+}
+
+/** Only memoize successful peeling of complete immutable object IDs. A name
+ * or an object missing from a partial clone must be resolved afresh. */
+export function peelCommit(root: string, expression: string, read: () => string | undefined) {
+  const commits = observations.getStore()?.commits;
+  if (!commits || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})\^\{commit\}$/.test(expression)) return read();
+  const key = repositoryReadKey(root, expression, process.env);
+  const saved = commits.get(key);
+  if (saved) return saved;
+  const result = read();
+  if (result) commits.set(key, result);
+  return result;
 }
 
 /** Reuse repository locations during an operation. Refs and files at those locations stay live. */
@@ -35,6 +59,17 @@ export function repositoryLocation(root: string, query: string, read: () => stri
   const location = read();
   if (location) current.set(key, location);
   return location;
+}
+
+export function observeLayout(root: string, env: NodeJS.ProcessEnv, read: () => RepositoryLayout | undefined) {
+  const layouts = observations.getStore()?.layouts;
+  if (!layouts) return read();
+  const key = repositoryReadKey(root, "layout", env);
+  const saved = layouts.get(key);
+  if (saved) return saved;
+  const layout = read();
+  if (layout) layouts.set(key, layout);
+  return layout;
 }
 
 /** Only immutable commit object requests can reuse bytes within an operation. */

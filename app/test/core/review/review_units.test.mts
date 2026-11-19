@@ -29,6 +29,23 @@ import { reviewUnitFixture } from "../../fixtures/review-units.mjs";
 
 const { fixture, temporary } = reviewUnitFixture();
 
+test("reviewing a committed record only requires the historical project ownership", () => {
+  const f = fixture();
+  const path = "workbench/projects.toml";
+  const original = readFileSync(join(f.root, path), "utf8");
+  writeFileSync(
+    join(f.root, path),
+    original + '\n[[language_root]]\nlanguage="c"\npath="."\ncompilers.mvsc={minimum="14.0"}\n',
+  );
+  git(f.root, "add", path);
+  expect(() => reviewStatus(f.root, ReviewSource.Staged)).toThrow("unknown field 'mvsc'");
+  const historical = f.commit("Historical decision");
+  writeFileSync(join(f.root, path), original);
+  git(f.root, "add", path);
+  git(f.root, "commit", "-qm", "Fix language configuration");
+  expect(committedReview(f.root, historical).changes.map((change) => change.path)).toContain(f.path);
+});
+
 test("later approval cannot approve an earlier intermediate version, and working edits form another unit", () => {
   const f = fixture(),
     first = f.commit("First choice"),
