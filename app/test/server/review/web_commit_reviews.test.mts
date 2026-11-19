@@ -364,7 +364,7 @@ test("browser reviews immutable commit versions independently and advances throu
     other = git(root, "commit-tree", tree, "-p", first, "-m", "Other branch\n\nWorkbench-Provisional: true");
   git(root, "update-ref", "refs/heads/feature/another", other);
   await web.monitor.reconcile();
-  expect(web.monitor.index?.snapshot.commitReviews.some((unit) => unit.revision === other)).toBe(true);
+  expect(web.monitor.index?.snapshot.commitReviews.map((unit) => unit.revision)).toEqual([first, second]);
   const page = await readWebPage(web, `/history?commit=${first}&layout=split`),
     doc = parseDOM(page.html).window.document;
   expect(page.response.status).toBe(200);

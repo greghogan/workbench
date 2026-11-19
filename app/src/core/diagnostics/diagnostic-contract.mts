@@ -75,6 +75,7 @@ export const DiagnosticOperation = {
   NetworkAcquisition: "network.acquisition",
   ArtifactConnection: "artifact.connection",
   AdvisoryConnection: "advisory.connection",
+  GitPush: "git.push",
   CacheLock: "cache.lock",
   CacheRecovery: "cache.recovery",
   CheckLogs: "checks.logs",
