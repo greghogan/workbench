@@ -6,6 +6,9 @@ compression = "brotli"
 [markdown]
 wrap_width = 120
 
+[git.temporary_branch_prefixes]
+origin = ["ci/"]
+
 [checks]
 environment = "native"
 # Consumer integration acquires SDKs and upstream attestations through the GitHub API.
@@ -35,6 +38,7 @@ data = "delete"
 changes = true
 tasks = true
 task_approvals = true
+signed_commits = true
 
 [commit]
 style = "conventional"
