@@ -43,6 +43,15 @@ export function cachePruneSpace(report: CacheReport, selected: CacheReport) {
       bytes: entry.bytes,
     });
   }
+  for (const entry of report.builders?.entries ?? []) {
+    if (entry.builder === "buildkit" || (!entry.blockedBy && entry.cleanup?.release !== "archive")) continue;
+    held.push({
+      resource: entry.label ?? entry.key,
+      owners: entry.holders ?? (entry.checkout ? [entry.checkout] : []),
+      reason: entry.blockedBy ?? "staging archive can be released while the profile remains pinned",
+      bytes: entry.bytes ?? null,
+    });
+  }
   for (const entry of report.tools?.entries ?? []) {
     if (selectedPaths.has(entry.directory) || !entry.protections.length) continue;
     held.push({
@@ -61,6 +70,7 @@ export function cachePruneSpace(report: CacheReport, selected: CacheReport) {
     selectedImages.some((entry) => !(entry.otherTags ?? []).some((tag) => !selectedTags.has(tag)))
       ? null
       : 0;
+  const managedCleanup = selected.builders?.entries.some((entry) => entry.cleanup);
   return {
     filesystemBytes,
     heldFilesystemBytes,
@@ -70,7 +80,9 @@ export function cachePruneSpace(report: CacheReport, selected: CacheReport) {
       : logicalImageBytes(images.filter((entry) => heldTags.has(entry.reference))),
     imageReclaimableBytes: imageBytes,
     reclaimableBytes:
-      imageBytes === null || report.builders?.issues.length || report.tools?.issues.length ? null : filesystemBytes,
+      imageBytes === null || managedCleanup || report.builders?.issues.length || report.tools?.issues.length
+        ? null
+        : filesystemBytes,
     held,
   };
 }
