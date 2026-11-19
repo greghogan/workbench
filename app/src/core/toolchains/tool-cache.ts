@@ -83,6 +83,30 @@ function managerEnvironment(root?: string, plans?: ReturnType<typeof nativeInsta
   return nativeEnvironment(resolve(root, uv?.root ?? "."), distributionRoot(root), { toolchain: false });
 }
 
+export function toolInstallationGroups(): string[] {
+  return directories(ownedPath(userDirectory("cache"), "toolchains")).flatMap((tool) =>
+    basename(tool) === "vcpkg" ? [] : directories(tool).flatMap(directories),
+  );
+}
+
+/** Older vcpkg installations are checkouts at the revision path. The current layout includes the platform. */
+function vcpkgCacheOperations(): CacheOperation[] {
+  const root = ownedPath(userDirectory("cache"), "toolchains/vcpkg");
+  return directories(root)
+    .filter((path) => /^[a-f0-9]{40}$/.test(basename(path)))
+    .flatMap((revision) => {
+      const platforms = directories(revision).filter((path) =>
+        /^(?:linux|darwin|win32)-[a-z0-9]+$/.test(basename(path)),
+      );
+      // A legacy checkout can contain newer installations. Inspect the platform checkouts separately in that case.
+      const checkouts = platforms.length ? platforms : [revision];
+      return checkouts.flatMap((checkout) => {
+        const operation = inspectUnownedCache(checkout, "vcpkg checkout has no Workbench installation receipt");
+        return operation ? [operation] : [];
+      });
+    });
+}
+
 /** No downloads or manager initialization: inspect only installed toolsets. */
 export function inspectToolCache(
   root?: string,
@@ -91,6 +115,7 @@ export function inspectToolCache(
     registry: ReturnType<typeof projectRegistrySnapshot>;
     requirements: ReturnType<typeof projectRequirementSnapshot>;
     references: ToolReferences;
+    overview?: boolean;
   },
 ): ToolCacheReport {
   const registry = context?.registry ?? projectRegistrySnapshot();
@@ -98,7 +123,7 @@ export function inspectToolCache(
   const keptAssets = registry.kept;
   const entries: ToolCacheEntry[] = [],
     issues: string[] = [];
-  const operations: CacheOperation[] = [];
+  const operations = context?.overview ? [] : vcpkgCacheOperations();
   const activity = inspectToolCacheActivity();
   const blockedBy = activity.blockedBy;
   const references = context?.references ?? inspectToolReferences();
@@ -159,47 +184,50 @@ export function inspectToolCache(
       ...cacheAmount(entry.directory),
     });
   };
-  for (const tool of directories(ownedPath(userDirectory("cache"), "toolchains")))
-    for (const version of directories(tool))
-      for (const target of directories(version)) {
-        operations.push(...inspectCacheOperations(target));
-        for (const directory of directories(target)) {
-          const receipt = ownedPath(directory, ".workbench-artifact");
-          if (!existsSync(receipt) || !lstatSync(receipt).isFile()) {
-            const uncertain = inspectUnownedCache(
-              directory,
-              "Installation receipt is missing or is not a regular file",
-            );
-            if (uncertain) operations.push(uncertain);
-            continue;
-          }
-          if (lstatSync(receipt).size > 256) {
-            issues.push(`${directory}: invalid installation receipt`);
-            const uncertain = inspectUnownedCache(directory, "Invalid installation receipt");
-            if (uncertain) operations.push(uncertain);
-            continue;
-          }
-          const identity = readBoundedFile(receipt, 256, "installation receipt").toString("utf8").trim();
-          if (!/^[a-f0-9]{64}$/.test(identity) || !basename(directory).startsWith(identity.slice(0, 16))) {
-            issues.push(`${directory}: installation receipt does not match its location`);
-            const uncertain = inspectUnownedCache(directory, "Installation receipt does not match its location");
-            if (uncertain) operations.push(uncertain);
-            continue;
-          }
-          add({
-            provider: "workbench",
-            tool: basename(tool),
-            version: basename(version),
-            platform: basename(target),
-            directory,
-            identity,
-            protected:
-              existsSync(`${directory}.lock`) && !heldInstallations.includes(directory)
-                ? ["installation or cleanup lock"]
-                : [],
-          });
-        }
+  for (const target of toolInstallationGroups()) {
+    const version = dirname(target),
+      tool = dirname(version);
+    if (!context?.overview) operations.push(...inspectCacheOperations(target));
+    for (const directory of directories(target)) {
+      const receipt = ownedPath(directory, ".workbench-artifact");
+      if (!existsSync(receipt) || !lstatSync(receipt).isFile()) {
+        const uncertain = context?.overview
+          ? undefined
+          : inspectUnownedCache(directory, "Installation receipt is missing or is not a regular file");
+        if (uncertain) operations.push(uncertain);
+        continue;
       }
+      if (lstatSync(receipt).size > 256) {
+        issues.push(`${directory}: invalid installation receipt`);
+        const uncertain = context?.overview
+          ? undefined
+          : inspectUnownedCache(directory, "Invalid installation receipt");
+        if (uncertain) operations.push(uncertain);
+        continue;
+      }
+      const identity = readBoundedFile(receipt, 256, "installation receipt").toString("utf8").trim();
+      if (!/^[a-f0-9]{64}$/.test(identity) || !basename(directory).startsWith(identity.slice(0, 16))) {
+        issues.push(`${directory}: installation receipt does not match its location`);
+        const uncertain = context?.overview
+          ? undefined
+          : inspectUnownedCache(directory, "Installation receipt does not match its location");
+        if (uncertain) operations.push(uncertain);
+        continue;
+      }
+      add({
+        provider: "workbench",
+        tool: basename(tool),
+        version: basename(version),
+        platform: basename(target),
+        directory,
+        identity,
+        protected:
+          existsSync(`${directory}.lock`) && !heldInstallations.includes(directory)
+            ? ["installation or cleanup lock"]
+            : [],
+      });
+    }
+  }
   const rustHome = resolve(process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"));
   if (existsSync(join(rustHome, "toolchains"))) {
     try {
