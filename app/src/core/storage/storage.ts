@@ -1,8 +1,16 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { mkdirSync } from "node:fs";
 
 export function macStateDirectory(home: string): string {
   return join(home, "Library", "Application Support", "workbench", "state");
+}
+
+/** Large temporary downloads and image staging follow the shared Workbench cache. */
+export function cacheScratchRoot(): string {
+  const directory = join(userDirectory("cache"), "scratch");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  return directory;
 }
 
 /** User records are durable data; reproducible toolchains, downloads, and build products are cache. */
