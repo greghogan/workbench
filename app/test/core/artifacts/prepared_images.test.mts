@@ -31,7 +31,10 @@ import {
 } from "../../../src/core/execution/environments/managed/managed-contract.mjs";
 import { inspectManagedStorePins } from "../../../src/core/storage/managed-store-pins.ts";
 import { pruneBuilderCache } from "../../../src/core/storage/builder-cache.ts";
-import { recordManagedPreparation } from "../../../src/core/storage/managed-preparation.ts";
+import {
+  recordManagedPreparation,
+  startManagedPreparationRetirement,
+} from "../../../src/core/storage/managed-preparation.ts";
 import { keepCacheAsset } from "../../../src/core/projects/project-registry.ts";
 import {
   recordPreparedImage,
@@ -221,8 +224,28 @@ test.skipIf(process.platform !== "linux")(
     let report = await inspectManagedStorePins(root);
     expect(report.issues).toEqual([]);
     expect(report.entries).toHaveLength(1);
-    expect(report.entries[0]).toMatchObject({ status: "preparation pending", checkout: root });
-    expect(report.entries[0]?.blockedBy).toContain("prepare guix --build");
+    expect(report.entries[0]).toMatchObject({
+      status: "abandoned partial preparation",
+      checkout: root,
+      cleanup: { release: "partial" },
+    });
+    expect(report.entries[0]?.blockedBy).toBeUndefined();
+    const entry = required(report.entries[0], "Expected the pending preparation");
+    const journal = required(entry.cleanup?.journal, "Expected a partial retirement journal path");
+    writeFileSync(journal, JSON.stringify({ version: 1, identity: entry.identity, release: "partial" }) + "\n");
+    rmSync(stage, { recursive: true });
+    report = await inspectManagedStorePins(root, undefined, undefined, "pending");
+    expect(report.entries[0]).toMatchObject({ status: "resume partial retirement" });
+    expect(report.entries[0]?.blockedBy).toBeUndefined();
+    startManagedPreparationRetirement(
+      required(entry.receipt, "Expected a partial preparation receipt"),
+      required(entry.identity, "Expected a partial preparation identity"),
+    );
+    rmSync(journal);
+    report = await inspectManagedStorePins(root, undefined, undefined, "pending");
+    expect(report.entries[0]).toMatchObject({ status: "resume partial retirement" });
+    expect(report.entries[0]?.blockedBy).toBeUndefined();
+    mkdirSync(stage);
     renameSync(stage, generation);
     const pin: ManagedStorePin = {
       builder: "guix",
