@@ -1,33 +1,41 @@
-import { retainedProvisionalCommits } from "../git/commit-history.js";
+import { retainedProvisionalVersions } from "../git/commit-history.js";
 import { gitBytes } from "../git/git-snapshot.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { reviewChangeDigest } from "./review-snapshot.js";
+import { committedReviewComparison } from "./review-units.js";
 import type { ReviewChange } from "./review-service.js";
 
+const pair = (path: string, before: string, after: string) => JSON.stringify([path, before, after]);
+
 /** Retention proves existing consent is still needed; it neither creates nor extends consent. */
-export function retainedAcknowledgments(root: string, candidates: readonly ReviewChange[]): Set<string> {
+export function retainedAcknowledgments(root: string, candidates: readonly ReviewChange[], head?: string): Set<string> {
   const retained = new Set<string>();
   if (!candidates.length) return retained;
-  const batches: string[][] = [];
-  let batch: string[] = [],
-    size = 0;
-  for (const path of new Set(candidates.map((change) => change.path))) {
-    const cost = path.length * 2 + 4;
-    if (batch.length && size + cost > 8192) {
-      batches.push(batch);
-      batch = [];
-      size = 0;
+  const mergeDigests = new Set<string>();
+  const linear = new Map<string, string[]>();
+  const paths = new Set<string>();
+  for (const change of candidates) {
+    const digest = reviewChangeDigest(change);
+    if (change.merge) mergeDigests.add(digest);
+    else {
+      const key = pair(change.path, change.before, change.after);
+      const group = linear.get(key);
+      if (group) group.push(digest);
+      else linear.set(key, [digest]);
+      paths.add(change.path);
     }
-    batch.push(path);
-    size += cost;
   }
-  if (batch.length) batches.push(batch);
-  for (const revision of retainedProvisionalCommits(root)) {
-    const parent = gitBytes(root, ["rev-list", "--parents", "-n", "1", revision]).toString().trim().split(" ")[1];
-    for (const paths of batches) {
-      const fields = gitBytes(root, [
+  const commits = retainedProvisionalVersions(root, head);
+  const revisions = commits.filter(({ parents }) => parents.length < 2).map(({ commit }) => commit);
+  const batch = new Array<string>();
+  let size = 0;
+  const scan = (selected: readonly string[]) => {
+    const fields = gitBytes(
+      root,
+      [
         "--literal-pathspecs",
         "diff-tree",
+        "--stdin",
         "--root",
         "--no-commit-id",
         "-r",
@@ -35,35 +43,50 @@ export function retainedAcknowledgments(root: string, candidates: readonly Revie
         "--no-abbrev",
         "--no-renames",
         "-z",
-        ...(parent ? [parent, revision] : [revision]),
         "--",
-        ...paths,
-      ])
-        .toString()
-        .split("\0");
-      if (fields.pop() !== "" || fields.length % 2) throw new InvalidInput("Invalid retained review comparison");
-      for (let index = 0; index < fields.length; index += 2) {
-        const header = fields[index],
-          path = fields[index + 1];
-        const match =
-          /^:([0-7]{6}) ([0-7]{6}) ([a-f0-9]{40}(?:[a-f0-9]{24})?) ([a-f0-9]{40}(?:[a-f0-9]{24})?) [A-Z][0-9]*$/.exec(
-            header ?? "",
-          );
-        const beforeMode = match?.[1],
-          afterMode = match?.[2],
-          before = match?.[3],
-          after = match?.[4];
-        if (!beforeMode || !afterMode || !before || !after || path === undefined)
-          throw new InvalidInput("Invalid retained review file comparison");
-        for (const change of candidates)
-          if (
-            change.path === path &&
-            change.before === `${beforeMode}:${before}` &&
-            change.after === `${afterMode}:${after}`
-          )
-            retained.add(reviewChangeDigest(change));
+        ...batch,
+      ],
+      selected.join("\n") + "\n",
+    )
+      .toString()
+      .split("\0");
+    if (fields.pop() !== "" || fields.length % 2) throw new InvalidInput("Invalid retained review comparison");
+    for (let index = 0; index < fields.length; index += 2) {
+      const match =
+        /^:([0-7]{6}) ([0-7]{6}) ([a-f0-9]{40}(?:[a-f0-9]{24})?) ([a-f0-9]{40}(?:[a-f0-9]{24})?) [A-Z][0-9]*$/.exec(
+          fields[index] ?? "",
+        );
+      const path = fields[index + 1];
+      const [, beforeMode, afterMode, before, after] = match ?? [];
+      if (!beforeMode || !afterMode || !before || !after || path === undefined)
+        throw new InvalidInput("Invalid retained review file comparison");
+      for (const digest of linear.get(pair(path, `${beforeMode}:${before}`, `${afterMode}:${after}`)) ?? [])
+        retained.add(digest);
+    }
+  };
+  const inspect = () => {
+    if (!batch.length) return;
+    const limit = Math.max(1, Math.floor((8 * 1024 * 1024) / (size + 192 * batch.length)));
+    for (let offset = 0; offset < revisions.length; offset += limit) scan(revisions.slice(offset, offset + limit));
+  };
+  for (const path of paths) {
+    const cost = Buffer.byteLength(path) + 4;
+    if (batch.length && size + cost > 8192) {
+      inspect();
+      batch.length = 0;
+      size = 0;
+    }
+    batch.push(path);
+    size += cost;
+  }
+  inspect();
+  if (mergeDigests.size)
+    for (const { commit, parents } of commits) {
+      if (parents.length < 2) continue;
+      for (const change of committedReviewComparison(root, commit).captured.changes) {
+        const digest = reviewChangeDigest(change);
+        if (mergeDigests.has(digest)) retained.add(digest);
       }
     }
-  }
   return retained;
 }

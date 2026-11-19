@@ -132,6 +132,8 @@ export class WorkspaceMonitor extends EventEmitter {
           this.watchDirectories(this.index.snapshot.directories);
           this.problem = "";
           if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
+          if ("gitOperationFinished" in response && response.gitOperationFinished === true)
+            this.emit("gitOperationFinished");
           pending.resolve();
           return;
         }
