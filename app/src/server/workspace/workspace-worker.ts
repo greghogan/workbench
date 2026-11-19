@@ -16,6 +16,7 @@ export function serveWorkspaceWorker(root: string): void {
   const formatter = new ReviewFormatter();
   let queued = Promise.resolve();
   let retryFormatting = false;
+  let gitOperationActive = false;
   let capture: ReturnType<WorkspaceCollector["collect"]> | undefined;
   let previous: ReturnType<WorkspaceCollector["collect"]> | undefined;
   port.on("message", (request: unknown) => {
@@ -51,13 +52,18 @@ export function serveWorkspaceWorker(root: string): void {
         const publicationReused = snapshot.revision === previous?.revision;
         const timings = { collect: collected - started, formatting: performance.now() - collected };
         const response: WorkspaceResponse = publicationReused
-          ? { ok: true, unchanged: { revision: snapshot.revision, collectedAt: new Date().toISOString() } }
+          ? {
+              ok: true,
+              unchanged: { revision: snapshot.revision, collectedAt: new Date().toISOString() },
+              ...(gitOperationActive && !collector.gitOperationActive ? { gitOperationFinished: true } : {}),
+            }
           : { ok: true, snapshot };
         port.postMessage({
           ...response,
           timings,
           cache: { captureReused, publicationReused },
         } satisfies WorkspaceResponse);
+        gitOperationActive = collector.gitOperationActive;
         capture = next;
         previous = snapshot;
         retryFormatting = [...snapshot.reviewPreparation.files.values()].some(
