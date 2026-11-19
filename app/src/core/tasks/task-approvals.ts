@@ -107,6 +107,41 @@ export function taskPlanMatches(scope: string, snapshot: TaskPlanApproval | unde
   return snapshot !== undefined && taskPlanApprovalDigest(snapshot.contents, snapshot.files) === scope;
 }
 
+export function taskDecisionsByReference(decisions: readonly TaskDecision[]): Map<string, TaskDecision[]> {
+  const grouped = new Map<string, TaskDecision[]>();
+  for (const decision of decisions) {
+    const entries = grouped.get(decision.reference) ?? [];
+    entries.push(decision);
+    grouped.set(decision.reference, entries);
+  }
+  return grouped;
+}
+
+export function taskDecisionEvidence(
+  root: string,
+  decisions: readonly TaskDecision[],
+  digest: string,
+  outcome: () => string,
+) {
+  let approval: TaskDecision | undefined;
+  let acceptance: TaskDecision | undefined;
+  let latest: TaskDecision | undefined;
+  let accepted = false;
+  for (const decision of decisions) {
+    if (!latest || Date.parse(decision.updated) >= Date.parse(latest.updated)) latest = decision;
+    if (decision.status === "Approved") {
+      if (!approval || Date.parse(decision.updated) >= Date.parse(approval.updated)) approval = decision;
+    } else {
+      if (!acceptance || Date.parse(decision.updated) >= Date.parse(acceptance.updated)) acceptance = decision;
+      if (!accepted && decision.digest === digest) accepted = acceptedTaskVersion(root, decision) === outcome();
+    }
+  }
+  const latestAccepted =
+    latest?.status === "Accepted" && latest.digest === digest && acceptedTaskVersion(root, latest) === outcome();
+  const acceptanceUnavailable = !!acceptance && !accepted && acceptedTaskVersion(root, acceptance) === undefined;
+  return { approval, acceptance, latest, accepted, latestAccepted, acceptanceUnavailable };
+}
+
 export function retainedAcceptancePlan(root: string, decision: TaskDecision): TaskPlanApproval | undefined {
   const retained = readTaskPlanApproval(root, decision);
   if (retained && acceptedTaskVersion(root, decision) !== taskOutcomeDigest(retained.contents, retained.files))
@@ -144,50 +179,35 @@ export function taskReviewedVersion(
 }
 
 export function attachTaskDecisions(root: string, tasks: TaskRecord[]): void {
-  const approvals = new Map<string, TaskDecision>();
-  const accepted = new Map<string, TaskDecision[]>();
-  const previous = new Set<string>();
+  const decisions = taskDecisionsByReference(readTaskDecisions(root));
   const enforce = readConfig(root).review?.task_approvals === true;
-  for (const decision of readTaskDecisions(root)) {
-    previous.add(decision.reference);
-    if (decision.status === "Approved") approvals.set(decision.reference, decision);
-    else if (enforce) {
-      const outcomes = accepted.get(decision.reference) ?? [];
-      outcomes.push(decision);
-      accepted.set(decision.reference, outcomes);
-    }
-  }
   for (const task of tasks) {
     if (task.archived) continue;
-    if (previous.has(task.reference)) task.previouslyApproved = true;
+    const relevant = decisions.get(task.reference) ?? [];
+    if (relevant.length) task.previouslyApproved = true;
     const files = taskPlanFiles(root, task);
-    let decision = approvals.get(task.reference);
-    let snapshot = decision ? readTaskPlanApproval(root, decision) : undefined;
-    const outcomes = accepted.get(task.reference);
-    const latestOutcome = outcomes?.reduce<TaskDecision | undefined>(
-      (latest, outcome) => (!latest || Date.parse(outcome.updated) >= Date.parse(latest.updated) ? outcome : latest),
-      undefined,
+    const outcome = taskOutcomeDigest(task.contents, files);
+    const evidence = taskDecisionEvidence(
+      root,
+      enforce ? relevant : relevant.filter((decision) => decision.status === "Approved"),
+      task.digest,
+      () => outcome,
     );
-    if (
-      task.metadata.status !== "Planned" &&
-      latestOutcome &&
-      (!decision || Date.parse(latestOutcome.updated) >= Date.parse(decision.updated))
-    ) {
-      const outcome = taskReviewedVersion(root, task, latestOutcome);
-      if (outcome) {
-        decision = latestOutcome;
-        snapshot = outcome;
+    let decision = evidence.approval;
+    let snapshot = decision ? readTaskPlanApproval(root, decision) : undefined;
+    if (task.metadata.status !== "Planned" && evidence.latest?.status === "Accepted") {
+      const reviewed = taskReviewedVersion(root, task, evidence.latest);
+      if (reviewed) {
+        decision = evidence.latest;
+        snapshot = reviewed;
       }
     }
-    task.reviewDigest = taskOutcomeDigest(task.contents, files);
+    task.reviewDigest = outcome;
     task.planDigest = taskPlanDigest(task.contents, files);
-    if (
-      task.metadata.status === "Accepted" &&
-      outcomes?.some(
-        (outcome) => outcome.digest === task.digest && acceptedTaskVersion(root, outcome) === task.reviewDigest,
-      ) === false
-    )
+    if (task.metadata.status === "Accepted" && evidence.acceptance && !evidence.accepted) {
       task.acceptanceNeedsReview = true;
+      if (evidence.acceptanceUnavailable) task.acceptanceEvidenceUnavailable = true;
+    }
     if (!snapshot) continue;
     task.approval = {
       at: snapshot.at,

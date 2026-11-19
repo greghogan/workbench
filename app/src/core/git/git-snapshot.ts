@@ -397,6 +397,7 @@ function treeEntries(output: string): Map<string, GitEntry> {
 /** Capture committed files, optionally include staged changes, and batch bounded immutable-object reads. */
 export class GitSnapshot {
   readonly head: string;
+  readonly targetTree: string | undefined;
   readonly committed: ReadonlyMap<string, GitEntry>;
   readonly staged: ReadonlyMap<string, GitEntry>;
   readonly changedPaths: string[];
@@ -407,6 +408,7 @@ export class GitSnapshot {
     readonly root: string,
     options: { staged?: boolean; tree?: string; base?: string; deltas?: readonly GitDelta[] } = {},
   ) {
+    this.targetTree = options.tree;
     const head =
       options.base === undefined || (options.base === "" && !options.tree && options.staged !== false)
         ? headAt(root)
