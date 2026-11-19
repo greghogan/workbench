@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => ({
   measuredBytes: null as number | null | undefined,
 }));
 vi.mock("../../../src/core/toolchains/tool-cache.ts", () => ({
+  toolInstallationGroups: () => [],
   inspectToolCache: () => {
     const first = fake.report.entries[0];
     if (first) fake.measuredBytes = cacheAmount(first.directory).bytes;
@@ -41,7 +42,10 @@ vi.mock("../../../src/core/toolchains/tool-cache.ts", () => ({
     return Promise.resolve([]);
   },
 }));
-vi.mock("../../../src/core/projects/project-requirements.ts", () => ({ projectRequirements: () => [] }));
+vi.mock("../../../src/core/projects/project-requirements.ts", () => ({
+  projectRequirements: () => [],
+  projectRequirementSnapshot: () => [],
+}));
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
