@@ -1,5 +1,5 @@
 import { describeError } from "../diagnostics/diagnostic-errors.mjs";
-import { inspectBuildkitCache, removeBuildkitCache } from "../artifacts/buildkit.js";
+import { clearBuildkitCache, inspectBuildkitCache, removeBuildkitCache } from "../artifacts/buildkit.js";
 import { withCIProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { managedStoreCleanupActivity, type StoreManager } from "../execution/environments/managed/managed-contract.mjs";
 import { keptCacheAssets } from "../projects/project-registry.js";
@@ -10,12 +10,17 @@ import { inspectManagedBuilderStores } from "./managed-builder-store.js";
 import { inspectManagedStorePins, retireManagedStorePin, type ManagedStoreCleanup } from "./managed-store-pins.js";
 import { acquireProcessLock } from "./process-lock.js";
 import { userDirectory } from "./storage.js";
+import type { CacheSize } from "./cache-size.js";
 
 export interface BuilderCacheEntry {
   key: string;
   builder: string;
+  buildkitRunning?: boolean;
+  clearBuildkit?: boolean;
+  allowPartial?: boolean;
   volumes: string[];
   bytes: number | undefined;
+  measurement?: CacheSize;
   directory?: string;
   checkout?: string;
   receipt?: string;
@@ -24,6 +29,7 @@ export interface BuilderCacheEntry {
   label?: string;
   status?: string;
   blockedBy?: string;
+  holders?: string[];
   cleanup?: ManagedStoreCleanup;
 }
 export interface BuilderCacheReport {
@@ -34,11 +40,12 @@ export interface BuilderCacheReport {
 export async function inspectBuilderCache(
   checkout?: string,
   signal?: AbortSignal,
-  measure = true,
+  measure: boolean | "project" = true,
   held: ReadonlySet<string> = new Set(),
+  discoverBuildkitOwners?: (checkouts: string[]) => void,
 ): Promise<BuilderCacheReport> {
   signal?.throwIfAborted();
-  const report = await inspectBuildkitCache(checkout, signal, measure);
+  const report = await inspectBuildkitCache(checkout, signal, measure !== false, discoverBuildkitOwners);
   if (!checkout) {
     try {
       report.entries.push(...(await inspectManagedBuilderStores(signal, measure)));
@@ -48,19 +55,39 @@ export async function inspectBuilderCache(
     }
   }
   const pins = await inspectManagedStorePins(checkout, signal, held);
+  for (const entry of report.entries) {
+    if (!entry.key.startsWith("managed-")) continue;
+    const holders = new Set(
+      pins.entries.filter((pin) => pin.builder === entry.builder).flatMap((pin) => pin.holders ?? []),
+    );
+    if (holders.size) entry.holders = [...holders].sort();
+  }
   report.entries.push(...pins.entries);
   report.issues.push(...pins.issues);
   return report;
+}
+
+export interface BuilderReclaim {
+  key: string;
+  backend: "buildkit";
+  bytes?: number;
 }
 
 export async function pruneBuilderCache(
   report: BuilderCacheReport,
   progress?: CachePruneObserver,
   validate?: () => void,
-): Promise<void> {
+): Promise<BuilderReclaim[]> {
+  const reclaimed: BuilderReclaim[] = [];
   const groups = new Map<StoreManager | undefined, { entries: BuilderCacheEntry[]; locks: Set<string> }>();
   for (const entry of report.entries) {
-    if (!entry.lock || !entry.receipt || entry.blockedBy) throw new Error(`Builder ${entry.key} is not removable`);
+    if (
+      !entry.lock ||
+      !entry.receipt ||
+      entry.blockedBy ||
+      (entry.cleanup?.release === "partial" && !entry.allowPartial)
+    )
+      throw new Error(`Builder ${entry.key} is not removable`);
     const manager = entry.cleanup?.pin.builder;
     const group = groups.get(manager) ?? { entries: [], locks: new Set<string>() };
     group.entries.push(entry);
@@ -70,7 +97,11 @@ export async function pruneBuilderCache(
   }
   for (const [manager, { entries, locks }] of groups) {
     const prune = async () => {
-      const current = await inspectBuilderCache(undefined, undefined, false, locks);
+      const current = entries.every((entry) => entry.clearBuildkit)
+        ? await inspectBuildkitCache(undefined, undefined, false)
+        : entries.every((entry) => entry.cleanup?.release === "partial")
+          ? await inspectManagedStorePins(undefined, undefined, locks, "pending")
+          : await inspectBuilderCache(undefined, undefined, false, locks);
       if (current.issues.length)
         throw new Error(`Cannot revalidate Docker builder caches: ${current.issues.join("; ")}`);
       const selected = entries.map((entry) => {
@@ -89,7 +120,7 @@ export async function pruneBuilderCache(
           JSON.stringify(actual.volumes) !== JSON.stringify(entry.volumes)
         )
           throw new Error(`Builder ${entry.key} changed or became active; inspect the cache again`);
-        return actual;
+        return { ...actual, ...(entry.clearBuildkit ? { clearBuildkit: true } : {}) };
       });
       validate?.();
       for (const entry of selected) {
@@ -97,7 +128,10 @@ export async function pruneBuilderCache(
           `Builders / ${entry.label ?? entry.key}`,
           async () => {
             if (entry.cleanup) await retireManagedStorePin({ ...entry, cleanup: entry.cleanup }, validate);
-            else await removeBuildkitCache(entry);
+            else if (entry.clearBuildkit) {
+              const bytes = await clearBuildkitCache(entry);
+              reclaimed.push({ key: entry.key, backend: "buildkit", ...(bytes === undefined ? {} : { bytes }) });
+            } else await removeBuildkitCache(entry);
           },
           progress,
         );
@@ -123,4 +157,5 @@ export async function pruneBuilderCache(
       );
     }
   }
+  return reclaimed;
 }

@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-4: Share Nix and Guix preparation stores and prune superseded assets
@@ -54,7 +54,7 @@ unavailable, fail with its name and the startup command where known. For Guix on
 ## Delivery checklist
 
 - [x] Add Nix store reuse, durable profile pins, inventory, and pruning for system and managed stores.
-- [ ] Add Guix store reuse, durable profile pins, inventory, and pruning for system and managed stores.
+- [x] Add Guix store reuse, durable profile pins, inventory, and pruning for system and managed stores.
 
 ## Implementing-agent detail
 
@@ -87,26 +87,31 @@ unavailable, fail with its name and the startup command where known. For Guix on
 
 ## Implementation account
 
-Local image builds use an explicit preparation store selected in personal configuration. System mode probes the daemon
-before assembly. Managed mode selects Docker even when the manager is installed. Prepared image reuse and verification
-bypass store selection. The image publication workflow explicitly selects its managed store on CI runners.
+Local image builds select a preparation store from user configuration. System mode probes the host daemon before
+assembly. Managed mode uses Docker even if the manager is installed on the host. The CI image publication workflow
+explicitly selects managed mode. Pulling or verifying an existing prepared image needs neither backend.
 
-Lock inspection and recovery use the build's architecture-specific operation lock and its child-process evidence.
-Assembly records its store before creating roots. If assembly stops before image registration, inventory shows the
-protected preparation so the same build can be retried.
+Managed builders bind a store under the Workbench cache. Matching bootstrap closures share its database across projects
+and architectures. Profile roots use separate project namespaces, and a manager-wide lock covers changes through image
+import. Assembly records the store before creating roots. Inventory can identify a protected preparation after an
+interruption, using the architecture-specific lock and child-process evidence when recovering it.
 
-Managed builds bind the selected manager's store under the Workbench cache. Matching bootstrap closures share one
-database across projects and target architectures. A manager-wide lock serializes changes through image import. Profile
-roots use separate project namespaces within the shared store. The Builders inventory measures the host directories
-independently of Docker volume registration.
+The Builders inventory measures the host store directories separately from Docker's registrations and project totals. It
+reports which checkouts and profiles keep shared data live. Maintained tests cover root ownership, interruption, and
+preservation of neighboring and architecture-specific pins. BuildKit data can be pruned without removing its builder.
+The BuildKit daemon reports its reclaimed bytes alongside a separate filesystem observation. The partial preparation
+receipt tracks retirement through garbage collection and recovery. Published generations retain their own roots.
 
-Two independent Nix projects shared one managed store and verified their images offline. Removing the owned BuildKit
-data, an image, and the Docker mount left profile roots on disk. The next preparation reopened the same store. Nix
-collection removed the verified staging archives and the superseded profile while both current profiles remained usable.
+Native qualification reopened disposable Nix and Guix stores after Docker removed their volume registrations. For Nix,
+two independent projects shared a managed store and verified their images offline. Removing owned BuildKit data, an
+image, and the Docker mount left their profile roots on disk. A subsequent build reopened the store. Native x64 and
+emulated ARM64 also shared a manager and store, with separate target pins. Both ran their packaged program offline.
 
-Native x64 and emulated ARM64 Nix builds shared the same native manager and store, retained distinct target pins, and
-ran the packaged program with networking disabled on both targets.
+Guix reused its authenticated bootstrap after the Docker mounts were removed and verified that the store and daemon
+database survived. Two projects and a replacement built and ran offline from the managed store. For both Nix and Guix,
+collection removed the superseded profile and verified staging archives while preserving the current profiles.
 
-A Nix daemon in a disposable container exercised the native `nix develop --profile` registrations used by system
-preparation. Both projects selected the same closure, and removing one project's dependency directory preserved the
-other roots.
+Host Guix qualification registered environment, runtime, and manager roots for two owners. Releasing one set preserved
+the other closure and the host's existing roots. A disposable Nix daemon exercised the system backend's
+`nix develop --profile` registrations. Both projects selected the same closure, and removing one dependency directory
+preserved the other project's roots.
