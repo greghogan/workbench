@@ -132,6 +132,8 @@ function canonical(path: string): string {
   return join(canonical(parent), relative(parent, path));
 }
 
+export const latestCheckResult = "latest-result";
+
 export function buildStorageSettings(root?: string): { external: boolean; root: string } {
   const settings = storageSettings(root ? localConfiguration(root).storage : undefined);
   return { ...settings, root: canonical(resolve(settings.root)) };

@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { imageDisplayTag } from "../core/artifacts/image-contract.js";
+import { imageDisplayTag, imageHolders } from "../core/artifacts/image-contract.js";
 import { hasCollectionProject } from "../core/collections/collections.js";
 import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
 import { terminalTable } from "../core/diagnostics/terminal-table.js";
@@ -17,6 +17,7 @@ import { cacheOperations } from "../core/storage/cache-operation-contract.js";
 import { inspectKnownCacheOperations, recoverKnownCacheOperation } from "../core/storage/cache-operation-service.js";
 import type { CachePruneObserver } from "../core/storage/cache-prune-progress.js";
 import { cachePruneSelection, cachePruneSummary } from "../core/storage/cache-prune-selection.js";
+import { cacheSpaceLines } from "../core/storage/cache-prune-space.js";
 import { discoverCacheSizesAsync, measureCacheSize } from "../core/storage/cache-size.js";
 import { inspectToolCacheActivity, withToolCacheAdmission } from "../core/toolchains/tool-cache-lock.js";
 import { refreshToolReferences } from "../core/toolchains/tool-references.js";
@@ -112,23 +113,29 @@ export function printCacheReport(report: CacheReport): void {
     console.log("Local Docker image tags (logical image sizes; reclaimed space unknown):");
     console.log(
       terminalTable(
-        ["PROFILE", "TAG", "IMAGE SIZE", "STATUS"],
+        ["PROFILE", "TAG", "LOGICAL SIZE", "STATUS", "OWNERS / OTHER TAGS"],
         report.images.entries.map((entry) => [
           entry.profile,
           imageDisplayTag(entry.reference),
           formatBytes(entry.bytes),
           entry.blockedBy ?? "removable tag",
+          "catalog" in entry ? imageHolders(entry).join(", ") : "",
         ]),
         { quantities: [2] },
       ),
     );
   } else if (report.checkout === "images") console.log("No owned local image tags found.");
   if (report.builders?.entries.length) {
-    console.log("Owned Docker builder volumes (separate size estimates):");
+    console.log("Owned builder stores and profile roots:");
     console.log(
       terminalTable(
-        ["BUILDER", "SIZE", "STATUS"],
-        report.builders.entries.map((entry) => [entry.key, formatBytes(entry.bytes), entry.blockedBy ?? "removable"]),
+        ["BUILDER", "SIZE", "STATUS", "KNOWN OWNERS"],
+        report.builders.entries.map((entry) => [
+          entry.label ?? entry.key,
+          formatBytes(entry.bytes),
+          entry.blockedBy ?? entry.status ?? "removable",
+          entry.holders?.join(", ") ?? entry.checkout ?? "",
+        ]),
         { quantities: [1] },
       ),
     );
@@ -452,6 +459,7 @@ export function registerCacheCommands(program: Command, root: string): void {
               : `Would remove ${description}.`,
           );
           for (const detail of details) console.log(detail);
+          if (result.space) for (const line of cacheSpaceLines(result.space)) console.log(line);
           console.log("Preview only; add --apply to delete the listed caches.");
         }
       },
