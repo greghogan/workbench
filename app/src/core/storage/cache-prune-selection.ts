@@ -1,5 +1,10 @@
 import { subtractBytes, totalBytes, formatBytes } from "../runtime/byte-size.js";
-import { filterPreparedImages } from "../artifacts/image-contract.js";
+import {
+  filterPreparedImages,
+  imageRemovalCount,
+  logicalImageBytes,
+  imageHolders,
+} from "../artifacts/image-contract.js";
 import type { CacheReport, CacheProject, CacheEntry } from "./build-cache.js";
 import { prunableTools, toolCacheGroup } from "../toolchains/tool-cache.js";
 
@@ -7,16 +12,18 @@ import { prunableTools, toolCacheGroup } from "../toolchains/tool-cache.js";
 export function cachePruneSummary(report: CacheReport): { description: string; details: string[] } {
   const filesystem = [...report.entries, ...(report.tools?.entries ?? [])];
   const builders = report.builders?.entries ?? [];
-  const images = report.images?.entries ?? [];
-  const count = filesystem.length + builders.length + images.length;
+  const imageCount = imageRemovalCount(report.images);
+  const profiles = builders.filter((entry) => entry.cleanup);
+  const volumes = builders.filter((entry) => !entry.cleanup);
+  const count = filesystem.length + builders.length + imageCount;
   if (report.images?.location === "registry")
     return {
-      description: `${String(images.length)} GHCR image ${images.length === 1 ? "version" : "versions"}`,
+      description: `${String(imageCount)} image ${imageCount === 1 ? "version" : "versions"}`,
       details: [],
     };
   if (!count && report.checkout === "images") return { description: "0 local image tags", details: [] };
   if (!count && report.checkout === "builders") return { description: "0 builder stores", details: [] };
-  if (!images.length && !builders.length)
+  if (!imageCount && !builders.length)
     return {
       description: `${String(count)} cache ${count === 1 ? "directory" : "directories"} (${formatBytes(totalBytes(filesystem.map((entry) => entry.bytes)))})`,
       details: [],
@@ -25,11 +32,16 @@ export function cachePruneSummary(report: CacheReport): { description: string; d
     ...(filesystem.length
       ? [`${formatBytes(totalBytes(filesystem.map((entry) => entry.bytes)))} filesystem estimate`]
       : []),
-    ...(builders.length
-      ? [`${formatBytes(totalBytes(builders.map((entry) => entry.bytes)))} builder volume estimate`]
+    ...(volumes.length
+      ? [`${formatBytes(totalBytes(volumes.map((entry) => entry.bytes)))} builder volume estimate`]
       : []),
-    ...(images.length
-      ? [`${String(images.length)} image ${images.length === 1 ? "tag" : "tags"} (reclaimed space unknown)`]
+    ...(profiles.length
+      ? [
+          `${String(profiles.length)} managed store ${profiles.length === 1 ? "cleanup" : "cleanups"} (reclaimed space depends on shared roots)`,
+        ]
+      : []),
+    ...(imageCount
+      ? [`${String(imageCount)} image ${imageCount === 1 ? "tag" : "tags"} (reclaimed space unknown)`]
       : []),
   ];
   return { description: `${String(count)} cache ${count === 1 ? "item" : "items"}`, details };
@@ -37,6 +49,11 @@ export function cachePruneSummary(report: CacheReport): { description: string; d
 
 /** Pure selection: the menu and confirmation describe exactly the same deletion set. */
 export function cachePruneSelection(report: CacheReport, candidates: CacheReport, projects: CacheProject[]) {
+  const imageKeys = new Map<string, string>();
+  if (report.images?.location === "local") {
+    for (const entry of report.images.entries)
+      if (!imageKeys.has(entry.reference)) imageKeys.set(entry.reference, entry.key);
+  }
   const rootKey = (checkout: string, root: string, target: string) =>
     `root:${JSON.stringify([checkout, root, target])}`;
   const entryKey = (entry: CacheEntry) =>
@@ -56,7 +73,9 @@ export function cachePruneSelection(report: CacheReport, candidates: CacheReport
     entries: selectedResults(names),
     ...(candidates.images
       ? {
-          images: filterPreparedImages(candidates.images, (entry) => names.has(`image:${entry.key}`)),
+          images: filterPreparedImages(candidates.images, (entry) =>
+            names.has(`image:${imageKeys.get(entry.reference) ?? entry.key}`),
+          ),
         }
       : {}),
     ...(candidates.builders
@@ -92,14 +111,19 @@ export function cachePruneSelection(report: CacheReport, candidates: CacheReport
         reason:
           report.images?.location === "registry"
             ? `${String(candidates.images?.entries.length ?? 0)} removable versions or tags`
-            : `${formatBytes(sizes(candidates.images?.entries ?? []))} image sizes; ${String(candidates.images?.entries.length ?? 0)}/${String(report.images?.entries.length ?? 0)} removable tags`,
+            : `${formatBytes(logicalImageBytes(candidates.images?.entries ?? []))} logical footprint; ${String(imageRemovalCount(candidates.images))}/${String(imageRemovalCount(report.images))} removable tags`,
         disabled: () => !candidates.images?.entries.length,
-        children: (report.images?.entries ?? []).map((entry) => ({
-          name: `image:${entry.key}`,
-          label: `${entry.profile} (${entry.reference.slice(entry.reference.lastIndexOf(":") + 1)})`,
-          reason: entry.blockedBy ?? ("created" in entry ? entry.created : formatBytes(entry.bytes)),
-          disabled: () => Boolean(entry.blockedBy),
-        })),
+        children: (report.images?.entries ?? [])
+          .filter((entry) => !imageKeys.has(entry.reference) || imageKeys.get(entry.reference) === entry.key)
+          .map((entry) => ({
+            name: `image:${entry.key}`,
+            label: `${entry.profile} (${entry.reference.slice(entry.reference.lastIndexOf(":") + 1)})`,
+            reason: [
+              entry.blockedBy ?? ("created" in entry ? entry.created : formatBytes(entry.bytes)),
+              ...("catalog" in entry ? imageHolders(entry) : []),
+            ].join(" · "),
+            disabled: () => Boolean(entry.blockedBy),
+          })),
       };
     if (project.checkout === "Builders")
       return {
@@ -109,8 +133,8 @@ export function cachePruneSelection(report: CacheReport, candidates: CacheReport
         disabled: () => !candidates.builders?.entries.length,
         children: (report.builders?.entries ?? []).map((entry) => ({
           name: `builder:${entry.key}`,
-          label: entry.key,
-          reason: entry.blockedBy ?? formatBytes(entry.bytes),
+          label: entry.label ?? entry.key,
+          reason: entry.blockedBy ?? entry.status ?? formatBytes(entry.bytes),
           disabled: () => Boolean(entry.blockedBy),
         })),
       };
