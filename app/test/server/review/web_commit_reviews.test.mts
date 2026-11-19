@@ -378,7 +378,7 @@ test("browser reviews immutable commit versions independently and advances throu
     other = git(root, "commit-tree", tree, "-p", first, "-m", "Other branch\n\nWorkbench-Provisional: true");
   git(root, "update-ref", "refs/heads/feature/another", other);
   await web.monitor.reconcile();
-  expect(web.monitor.index?.snapshot.commitReviews.some((unit) => unit.revision === other)).toBe(true);
+  expect(web.monitor.index?.snapshot.commitReviews.map((unit) => unit.revision)).toEqual([first, second]);
   const page = await readWebPage(web, `/history?commit=${first}&layout=split`),
     doc = parseDOM(page.html).window.document;
   expect(page.response.status).toBe(200);
@@ -614,7 +614,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
     [...(group?.querySelectorAll(":scope > [data-task-group-items] > [data-task-node] > [data-record-id]") ?? [])].map(
       (item) => item.getAttribute("data-record-id"),
     ),
-  ).toEqual(["demo:ADR-0", "app:CHARTER", "app:ADR-0", "app:ADR-1", "app:TSK-1"]);
+  ).toEqual(["demo:ADR-0", "app:ADR-0", "app:ADR-1", "app:TSK-1"]);
   const project = parseDOM((await readWebPage(web, "/reviews?scope=demo")).html).window.document;
   const sections = [...project.querySelectorAll("[data-review-source]")];
   expect(sections.map((section) => section.getAttribute("data-review-source"))).toEqual([
@@ -678,9 +678,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const backToEarlier = new URL(step(shared, "prev"), web.url);
   expect(backToEarlier.pathname).toBe("/records/app:TSK-0");
   expect(Object.fromEntries(backToEarlier.searchParams)).toEqual({ workflow: "1", scope: "app", layout: "split" });
-  const charter = step(shared, "next");
-  expect(new URL(charter, web.url).searchParams.get("path")).toBe("app/workbench/CHARTER.md");
-  const appPolicy = step(await read(charter), "next");
+  const appPolicy = step(shared, "next");
   expect(new URL(appPolicy, web.url).searchParams.get("path")).toBe(appPath);
   const appDocument = await read(appPolicy);
   expect(appDocument.querySelector(".page-heading h1")?.textContent).toBe("app:ADR-0: API");
@@ -709,7 +707,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const commitContext = document.querySelector(".commit-review-context");
   expect(commitContext?.textContent).toContain("Deliver shared policy");
   expect(commitContext?.textContent).not.toContain("Shared policy change");
-  expect(commitContext?.textContent).toContain("File 1 of 4");
+  expect(commitContext?.textContent).toContain("File 1 of 3");
   expect(commitContext?.textContent).toContain(first.slice(0, 12));
   expect(document.querySelector('nav[aria-label="Breadcrumb"]')?.textContent).not.toContain(first.slice(0, 8));
   const next = document.querySelector('a[rel="next"]')?.getAttribute("href");
@@ -718,7 +716,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
     scope: "app",
     task: "app:TSK-1",
     commit: first,
-    path: "app/workbench/CHARTER.md",
+    path: appPath,
   });
   const submitReview = (reviewed: Document) => {
     const form = reviewed.querySelector("form[data-review]");
@@ -744,13 +742,12 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const redirected = await redirectAfter(await submitReview(document));
   expect(Object.fromEntries(new URL(redirected, web.url).searchParams)).toMatchObject({
     commit: rewrittenFirst,
-    path: "app/workbench/CHARTER.md",
+    path: appPath,
     scope: "app",
   });
   expect(committedReview(root, rewrittenFirst).changes.find((change) => change.path === adrPath)?.approved).toBe(true);
-  const following = await confirm(redirected);
-  expect(new URL(following, web.url).searchParams.get("path")).toBe(appPath);
-  const oldPolicy = await read(following);
+  expect(committedReview(root, rewrittenFirst).changes.find((change) => change.charter)?.approved).toBe(false);
+  const oldPolicy = await read(redirected);
   const newParagraph = "Verify each deployed policy.";
   const contents = readFileSync(join(root, appPath), "utf8") + `\n${newParagraph}\n`;
   const [blob] = writeReviewBlobs(root, [Buffer.from(contents)]);

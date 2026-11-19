@@ -56,6 +56,7 @@ export const consumerHelpers = {
 
 /** Standalone helpers required by fresh Git installations before development setup. */
 export const bootstrapSources: ReadonlySet<string> = new Set([
+  ".githooks/push-destination.mts",
   "scripts/setup-development.mts",
   "scripts/script-entry.mts",
   "scripts/check-security-results.mts",
@@ -215,6 +216,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   "scripts/managed-attestations.mts",
+  ".githooks/push-destination.mts",
   "scripts/release-rust.mts",
   "scripts/check-coverage-summary.mts",
   "scripts/check-web-browser.mts",
