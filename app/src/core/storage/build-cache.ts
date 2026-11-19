@@ -1,16 +1,26 @@
 import { cacheGenerationIdentity } from "./cache-plan-identity.js";
 import { addBytes, totalBytes } from "../runtime/byte-size.js";
-import { imageDisplayTag, filterPreparedImages } from "../artifacts/image-contract.js";
+import {
+  imageDisplayTag,
+  filterPreparedImages,
+  imageRemovalCount,
+  logicalImageBytes,
+} from "../artifacts/image-contract.js";
+import { cachePruneSpace, type CachePruneSpace } from "./cache-prune-space.js";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { readBoundedFile } from "../runtime/file-reads.js";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   buildCheckout,
+  latestCheckResult,
   buildOwnerKey,
   buildStorageSettings,
   buildStorageRoots,
   pruneEmptyBuildGroups,
   readBuildGeneration,
+  readCheckLogOwner,
+  checkLogRunIdentity,
   withBuildLock,
   buildLockDirectory,
   assertBuildUnused,
@@ -67,6 +77,7 @@ export interface CacheReport {
   builders?: BuilderCacheReport;
   images?: PreparedImageReport;
   retained?: string[];
+  space?: CachePruneSpace;
   operations?: CacheOperation[];
 }
 
@@ -89,6 +100,24 @@ function directories(root: string, pattern?: RegExp): string[] {
     });
 }
 
+/** Discover the directory groups without measuring or opening their generation receipts. */
+export function buildCacheGroups(storageRoot: string, checkout?: string) {
+  const selected = checkout ? buildStorageRoots(storageRoot, { checkout, root: "." }) : undefined;
+  return (["builds", "dependencies", "checks"] as const).flatMap((kind) => {
+    const base = ownedPath(storageRoot, kind === "checks" ? "check-results" : kind);
+    const checkouts = selected
+      ? [
+          dirname(
+            kind === "builds" ? selected.roots : kind === "checks" ? selected.checkRoots : selected.dependencyRoots,
+          ),
+        ]
+      : directories(base, /^[0-9a-z]{19}$/);
+    return checkouts.flatMap((namespace) =>
+      directories(namespace, /^[0-9a-z]{19}$/).map((directory) => ({ kind, directory })),
+    );
+  });
+}
+
 /** Inspect existing receipts only: no registry, missing-checkout probes, setup, or cache creation. */
 export function inspectBuildCache(
   root?: string,
@@ -108,61 +137,75 @@ export function inspectBuildCache(
   const storageRoot = storage ?? buildStorageSettings(root).root;
   const entries: CacheEntry[] = [];
   const operations: CacheOperation[] = [];
-  const selectedRoots = selected ? buildStorageRoots(storageRoot, { checkout: selected, root: "." }) : undefined;
-  for (const kind of ["builds", "dependencies", "checks"] as const) {
-    const base = ownedPath(storageRoot, kind === "checks" ? "check-results" : kind);
-    const checkouts = selectedRoots
-      ? [
-          dirname(
-            kind === "builds"
-              ? selectedRoots.roots
-              : kind === "checks"
-                ? selectedRoots.checkRoots
-                : selectedRoots.dependencyRoots,
-          ),
-        ]
-      : directories(base, /^[0-9a-z]{19}$/);
-    for (const namespace of checkouts) {
-      for (const languageRoot of directories(namespace, /^[0-9a-z]{19}$/)) {
-        operations.push(...inspectCacheOperations(languageRoot));
-        for (const leaf of directoryEntries(languageRoot).sort((a, b) => a.name.localeCompare(b.name))) {
-          if (leaf.name === cacheOperationsDirectory || leaf.name.endsWith(".lock")) continue;
-          const directory = join(languageRoot, leaf.name);
-          if (!leaf.isDirectory() || leaf.isSymbolicLink()) {
-            const uncertain = inspectUnownedCache(directory, "Cache entry is not an ordinary owned directory");
-            if (uncertain) operations.push(uncertain);
-            continue;
-          }
-          if (
-            kind === "checks" &&
-            existsSync(`${directory}.lock`) &&
-            !existsSync(join(directory, ".workbench-check-result.json"))
-          )
-            continue;
-          try {
-            const identity = readBuildGeneration(storageRoot, directory, kind);
-            if (!selected || identity.checkout === selected)
-              entries.push(cacheEntry(storageRoot, kind, directory, identity));
-          } catch (error) {
-            const uncertain = inspectUnownedCache(directory, error instanceof Error ? error.message : String(error));
-            if (uncertain) operations.push(uncertain);
-          }
-        }
+  for (const { kind, directory: languageRoot } of buildCacheGroups(storageRoot, selected)) {
+    operations.push(...inspectCacheOperations(languageRoot));
+    for (const leaf of directoryEntries(languageRoot).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (
+        leaf.name === cacheOperationsDirectory ||
+        leaf.name.endsWith(".lock") ||
+        (kind === "checks" && leaf.name === latestCheckResult && leaf.isFile())
+      )
+        continue;
+      const directory = join(languageRoot, leaf.name);
+      if (!leaf.isDirectory() || leaf.isSymbolicLink()) {
+        const uncertain = inspectUnownedCache(directory, "Cache entry is not an ordinary owned directory");
+        if (uncertain) operations.push(uncertain);
+        continue;
+      }
+      if (
+        kind === "checks" &&
+        existsSync(`${directory}.lock`) &&
+        !existsSync(join(directory, ".workbench-check-result.json"))
+      )
+        continue;
+      try {
+        const identity = readBuildGeneration(storageRoot, directory, kind);
+        if (!selected || identity.checkout === selected)
+          entries.push(cacheEntry(storageRoot, kind, directory, identity));
+      } catch (error) {
+        const uncertain = inspectUnownedCache(directory, error instanceof Error ? error.message : String(error));
+        if (uncertain) operations.push(uncertain);
       }
     }
   }
   for (const namespace of directories(ownedPath(storageRoot, "check-logs"))) {
-    if (!existsSync(join(namespace, ".workbench-check-logs.json"))) continue;
+    const owner = readCheckLogOwner(storageRoot, namespace);
+    if (!owner || (selected && owner.checkout !== selected)) continue;
     for (const directory of directories(namespace, /^(?!.*\.lock$)[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/)) {
-      const identity = readBuildGeneration(storageRoot, directory, "logs");
-      if (!selected || identity.checkout === selected)
-        entries.push(cacheEntry(storageRoot, "logs", directory, identity));
+      entries.push(cacheEntry(storageRoot, "logs", directory, checkLogRunIdentity(owner, basename(directory))));
     }
   }
   const kept = retained;
   for (const entry of entries)
     if (kept.has(entry.directory) && !entry.blockedBy) entry.blockedBy = "explicitly retained";
   return { storageRoot, checkout: selected ?? null, entries, operations };
+}
+
+/** Automatic retention already has an ownership index. Inspect the named candidates directly. */
+export function inspectReferencedBuilds(
+  references: readonly {
+    storageRoot: string;
+    directory: string;
+    kind: BuildCacheKind;
+    identity: BuildIdentity;
+  }[],
+): CacheReport[] {
+  const reports = new Map<string, CacheReport>();
+  for (const { storageRoot, directory, kind, identity } of references) {
+    try {
+      readBuildGeneration(storageRoot, directory, kind, identity);
+    } catch (error) {
+      if (!existsSync(directory)) continue;
+      throw error;
+    }
+    let report = reports.get(storageRoot);
+    if (!report) {
+      report = { storageRoot, checkout: identity.checkout, entries: [], operations: [] };
+      reports.set(storageRoot, report);
+    }
+    report.entries.push(cacheEntry(storageRoot, kind, directory, identity));
+  }
+  return [...reports.values()];
 }
 
 function cacheEntry(storageRoot: string, kind: BuildCacheKind, directory: string, identity: BuildIdentity): CacheEntry {
@@ -223,6 +266,7 @@ export function pruneBuildCache({
         ...new Set(
           selected.flatMap((entry) => [
             ...(entry.kind !== "builds" ? [entry.directory] : []),
+            ...(entry.kind === "checks" ? [ownedPath(dirname(entry.directory), latestCheckResult)] : []),
             ...managedDependencyDirectories(report.storageRoot, entry.identity),
           ]),
         ),
@@ -254,6 +298,14 @@ export function pruneBuildCache({
           `${basename(entry.identity.checkout)} / ${entry.identity.root} / ${entry.kind}`,
           async () => {
             if (entry.kind === "dependencies") releaseGuixProfiles(entry.directory);
+            if (entry.kind === "checks") {
+              const latest = ownedPath(dirname(entry.directory), latestCheckResult);
+              if (
+                existsSync(latest) &&
+                readBoundedFile(latest, 64, "latest check result").toString("utf8") === basename(entry.directory)
+              )
+                await rm(latest);
+            }
             if (entry.kind === "logs") await rm(entry.directory, { recursive: true });
             else await removeOwnedCache(entry.directory);
           },
@@ -330,7 +382,7 @@ export function groupCacheReport(report: CacheReport): CacheProject[] {
     projects.push({
       checkout: "Images",
       count: report.images.entries.length,
-      builds: totalBytes(report.images.entries.map((entry) => entry.bytes)),
+      builds: report.images.location === "local" ? logicalImageBytes(report.images.entries) : undefined,
       dependencies: 0,
       checks: 0,
       tools: 0,
@@ -348,12 +400,12 @@ export function groupCacheReport(report: CacheReport): CacheProject[] {
       checkout: "Builders",
       count: report.builders.entries.length,
       builds: 0,
-      dependencies: totalBytes(report.builders.entries.map((entry) => entry.bytes)),
+      dependencies: totalBytes(report.builders.entries.filter((entry) => !entry.cleanup).map((entry) => entry.bytes)),
       checks: 0,
       tools: 0,
       rows: report.builders.entries.map((entry) => ({
-        root: entry.key,
-        target: "Docker volumes",
+        root: entry.label ?? entry.key,
+        target: entry.blockedBy ?? entry.status ?? "Docker volumes",
         builds: 0,
         dependencies: entry.bytes,
         checks: 0,
@@ -450,7 +502,7 @@ export async function pruneCache({
       entries.length +
         (tools?.entries.length ?? 0) +
         (candidates.builders?.entries.length ?? 0) +
-        (candidates.images?.entries.length ?? 0),
+        imageRemovalCount(candidates.images),
     );
     if (candidates.images) await prunePreparedImages(candidates.images, progress);
     if (candidates.builders) await pruneBuilderCache(candidates.builders, progress);
@@ -485,6 +537,7 @@ export async function pruneCache({
   }
   return {
     ...report,
+    ...(report.images?.location === "registry" ? {} : { space: cachePruneSpace(report, candidates) }),
     retained: candidates.retained ?? [],
     entries,
     ...(tools ? { tools } : {}),

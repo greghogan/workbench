@@ -143,12 +143,12 @@ test("builder ownership corruption retains independently discoverable caches and
     root = f.project("available"),
     tool = f.install("4.0.1"),
     result = f.result(root, tool);
-  const directory = join(f.base, "cache/offline-builders", "a".repeat(64), "guix/volumes");
+  const directory = join(f.base, "cache/docker-builders");
   mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, `${"b".repeat(24)}.json`), "not json");
+  writeFileSync(join(directory, `workbench-buildkit-${"b".repeat(24)}.json`), "not json");
   const value = await collectCacheInventory();
   expect(value.inventory.entries.some((entry) => entry.directory === result.directory)).toBe(true);
-  expect(value.inventory.builders).toBeUndefined();
+  expect(value.inventory.builders?.entries).toEqual([]);
   expect(value.issues).toContainEqual(expect.objectContaining({ component: "builders", phase: "discovery" }));
 });
 test("inventory cancellation is propagated rather than reported as partial success", async () => {
@@ -159,4 +159,20 @@ test("inventory cancellation is propagated rather than reported as partial succe
   await expect(collectCacheInventory(undefined, false, undefined, controller.signal)).rejects.toMatchObject({
     name: "AbortError",
   });
+});
+
+test("vcpkg discovery reports legacy and platform checkouts without walking their port directories", async () => {
+  const f = fixture();
+  const root = join(f.base, "cache/toolchains/vcpkg");
+  const legacy = join(root, "a".repeat(40));
+  const platform = join(root, "b".repeat(40), "linux-x64");
+  for (const checkout of [legacy, platform]) {
+    mkdirSync(join(checkout, "ports", "fmt"), { recursive: true });
+    mkdirSync(join(checkout, "ports", "openssl"), { recursive: true });
+  }
+  const detail = await collectCacheInventory();
+  expect(detail.inventory.tools?.operations?.map(({ directory, state }) => [directory, state])).toEqual([
+    [legacy, "uncertain"],
+    [platform, "uncertain"],
+  ]);
 });
