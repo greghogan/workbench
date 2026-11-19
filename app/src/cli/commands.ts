@@ -83,6 +83,8 @@ const commands: Record<string, Admission> = {
 
   feedback: { registration: true },
 
+  "finalization-run": { internal: true, explicitRoot: true },
+
   format: { project: true, registration: true },
 
   help: { explicitRoot: true },
@@ -150,7 +152,10 @@ const commands: Record<string, Admission> = {
     project: true,
     registration: true,
     explicitRoot: true,
-    children: { "finish-commit": { project: false, registration: false, internal: true } },
+    children: {
+      "finish-commit": { project: false, registration: false, internal: true },
+      "check-push": { project: false, registration: false, internal: true },
+    },
   },
 
   "ruby-package-manager-exec": { internal: true, policy: true },
