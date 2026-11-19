@@ -5,6 +5,7 @@ import { checkAgentPublication, checkAgentUnit, reviewTree } from "../review/age
 import type { pendingCommitReviews } from "../review/review-units.js";
 import { treeTasks } from "../tasks/task-snapshot.js";
 import { InvalidInput } from "../runtime/input-errors.js";
+import { trackingBranchPolicy } from "./temporary-branches.js";
 
 type Unit = ReturnType<typeof pendingCommitReviews>[number];
 type Commit = Pick<Unit, "revision" | "tree" | "parents">;
@@ -52,6 +53,32 @@ function reviewBase(root: string, frontier: ReadonlySet<string>, length: number)
   return result.status === 0 ? result.stdout.trim() : "0".repeat(length);
 }
 
+function publishedUnits(root: string, units: readonly Unit[], boundaries: ReadonlySet<string>): Map<string, string> {
+  const published = new Map<string, string>();
+  const { tracked, temporaryTracking } = trackingBranchPolicy(root);
+  const tips = new Map(tracked.filter(({ ref }) => !temporaryTracking(ref)).map(({ ref, object }) => [object, ref]));
+  if (!tips.size) return published;
+  const range = [...tips.keys(), ...[...boundaries].map((revision) => `^${revision}`)].join("\n") + "\n";
+  // Bound the argument list on Windows. Each walk includes only descendants of these units.
+  for (let offset = 0; offset < units.length; offset += 64) {
+    const candidates = new Set(units.slice(offset, offset + 64).map(({ revision }) => revision));
+    const reachable = new Map(tips);
+    const revisions = gitBytes(
+      root,
+      ["rev-list", "--parents", "--topo-order", "--stdin", ...[...candidates].map((id) => `--ancestry-path=${id}`)],
+      range,
+    );
+    for (const row of revisions.toString().trim().split("\n")) {
+      const [id, ...parents] = row.split(" ");
+      const ref = id && reachable.get(id);
+      if (!ref || !id) continue;
+      if (candidates.has(id)) published.set(id, ref);
+      for (const parent of parents) if (!reachable.has(parent)) reachable.set(parent, ref);
+    }
+  }
+  return published;
+}
+
 /** A retained result authorizes the complete reviewed ancestry it contains, including both sides of a task. */
 export function selectFinalization(root: string, tip: string, units: Unit[]) {
   const selected = new Set<string>(),
@@ -71,6 +98,7 @@ export function selectFinalization(root: string, tip: string, units: Unit[]) {
   };
   const tasksAtParents = ({ parents }: Commit) =>
     parents.map((parent) => tasksAt(byRevision.get(parent)?.tree ?? reviewTree(root, parent)));
+  const published = publishedUnits(root, units, boundaries);
   for (const unit of units) {
     const issues: string[] = [],
       parentTasks = tasksAtParents(unit),
@@ -91,8 +119,8 @@ export function selectFinalization(root: string, tip: string, units: Unit[]) {
     } catch (error) {
       issues.push(explanation(error));
     }
-    const published = text(root, ["for-each-ref", "--format=%(refname)", "--contains", unit.revision, "refs/remotes"]);
-    if (published) issues.push(`Preserve published history reachable through ${published.split("\n").join(", ")}`);
+    const publishedRef = published.get(unit.revision);
+    if (publishedRef) issues.push(`Preserve published history reachable through ${publishedRef}`);
     if (issues.length) problems.set(unit.revision, issues.join("\n"));
     scopes.set(unit.revision, [...owners]);
     for (const owner of owners) {

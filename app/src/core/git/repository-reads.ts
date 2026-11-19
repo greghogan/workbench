@@ -7,14 +7,24 @@ interface CommitObject {
   bytes: Buffer;
 }
 
+export interface RepositoryLayout {
+  backend: "files" | "reftable";
+  common: string;
+  checkout: string;
+}
+
 const observations = new AsyncLocalStorage<{
   locations: Map<string, string>;
+  layouts: Map<string, RepositoryLayout>;
   objects: WeightedCache<Buffer>;
 }>();
 
 export function withRepositoryReads<T>(action: () => T): T {
   if (observations.getStore()) return action();
-  return observations.run({ locations: new Map(), objects: new WeightedCache(16 * 1024 * 1024) }, action);
+  return observations.run(
+    { locations: new Map(), layouts: new Map(), objects: new WeightedCache(16 * 1024 * 1024) },
+    action,
+  );
 }
 
 function repositoryReadKey(root: string, query: string, env: NodeJS.ProcessEnv): string {
@@ -35,6 +45,17 @@ export function repositoryLocation(root: string, query: string, read: () => stri
   const location = read();
   if (location) current.set(key, location);
   return location;
+}
+
+export function observeLayout(root: string, env: NodeJS.ProcessEnv, read: () => RepositoryLayout | undefined) {
+  const layouts = observations.getStore()?.layouts;
+  if (!layouts) return read();
+  const key = repositoryReadKey(root, "layout", env);
+  const saved = layouts.get(key);
+  if (saved) return saved;
+  const layout = read();
+  if (layout) layouts.set(key, layout);
+  return layout;
 }
 
 /** Only immutable commit object requests can reuse bytes within an operation. */

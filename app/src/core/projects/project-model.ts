@@ -51,6 +51,7 @@ export interface CheckOrderDefinition {
 }
 export type Config = Record<string, unknown> & {
   integration?: { branch?: string; remote?: string };
+  git?: { temporary_branch_prefixes?: Record<string, string[]> };
   records?: { archive_branch?: string; archive_group_size?: number };
   collections?: { sources?: CollectionPin[] };
   development?: { default?: string; profiles?: DevelopmentProfile[] };
@@ -59,7 +60,7 @@ export type Config = Record<string, unknown> & {
   tool?: { repository: string; revision: string };
   bundle?: { compression?: "brotli" | "zlib" | "zstd" };
   markdown?: { wrap_width?: number };
-  review?: { changes?: boolean; tasks?: boolean; task_approvals?: boolean };
+  review?: { changes?: boolean; tasks?: boolean; task_approvals?: boolean; signed_commits?: boolean };
   checks?: {
     environment?: string;
     nix_docker_image?: string;

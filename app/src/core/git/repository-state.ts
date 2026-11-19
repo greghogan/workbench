@@ -5,8 +5,8 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record } from "../runtime/values.mjs";
 import { join } from "node:path";
-import { gitBytes } from "./git-snapshot.js";
-import { repositoryLocation, withRepositoryReads } from "./repository-reads.js";
+import { gitLayout } from "./refs.js";
+import { withRepositoryReads } from "./repository-reads.js";
 import { checkoutOwnerLocation, decodeCheckoutOwner } from "../projects/checkout-owner.js";
 import {
   CacheBusy,
@@ -17,9 +17,11 @@ import {
 } from "../storage/cache-lock.js";
 
 export function repositoryStatePath(root: string, ...parts: string[]): string {
-  const common = repositoryLocation(root, "--git-common-dir", () =>
-    gitBytes(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).toString().trim(),
-  );
+  const { common } = gitLayout(root);
+  return repositoryStateDirectory(common, ...parts);
+}
+
+export function repositoryStateDirectory(common: string, ...parts: string[]): string {
   return join(common, "workbench", ...parts);
 }
 const operationKinds = ["archive", "integration", "planning", "finalization", "disposition", "signing"] as const;
