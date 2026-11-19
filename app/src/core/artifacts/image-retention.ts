@@ -232,7 +232,7 @@ export async function autoPrunePreparedImages(
       await retireBuildkitGenerations(root, report, definitions);
     if (userConfigValues()["cache.auto_prune"] !== false) {
       const pins = await inspectManagedStorePins(root);
-      const ready = pins.entries.filter((entry) => !entry.blockedBy);
+      const ready = pins.entries.filter((entry) => !entry.blockedBy && entry.cleanup?.release !== "partial");
       if (pins.issues.length) throw new Error(`Managed store inspection failed: ${pins.issues.join("; ")}`);
       await pruneBuilderCache({ ...pins, entries: ready }, undefined, () => {
         if (userConfigValues()["cache.auto_prune"] === false) throw new Error("Automatic store cleanup was disabled");

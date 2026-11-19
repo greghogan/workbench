@@ -14,7 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { partialManagedStorePin } from "../../../src/core/execution/environments/managed/managed-contract.mjs";
-import { releaseStoreRoots, retainStoreRoots } from "../../../../scripts/builder-store-gc.mjs";
+import {
+  releasePartialStoreRoots,
+  releaseStoreRoots,
+  retainStoreRoots,
+} from "../../../../scripts/builder-store-gc.mjs";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -82,6 +86,25 @@ test("retry publishes an interrupted root set only when its existing links still
   expect(readlinkSync(join(f.directory, next, "0"))).toBe(f.first);
   expect(readlinkSync(join(f.directory, next, "1"))).toBe(f.second);
 });
+test("partial cleanup resumes after quarantine and preserves complete generations", () => {
+  const f = fixture();
+  const complete = "a".repeat(64);
+  const unfinished = "b".repeat(64);
+  f.publish(complete);
+  const stage = join(f.directory, partialManagedStorePin(unfinished));
+  mkdirSync(stage);
+  symlinkSync(f.second, join(stage, "0"), "junction");
+  const retired = join(f.directory, `.retiring-partial-${unfinished}`);
+  renameSync(stage, retired);
+  releasePartialStoreRoots(f.directory, unfinished, f.store);
+  releasePartialStoreRoots(f.directory, unfinished, f.store);
+  expect(existsSync(retired)).toBe(false);
+  expect(readlinkSync(join(f.directory, complete, "0"))).toBe(f.first);
+  expect(() => {
+    releasePartialStoreRoots(f.directory, complete, f.store);
+  }).toThrow(/image receipt/);
+});
+
 test("invalid or missing replacements cannot release existing working roots", () => {
   const f = fixture(),
     old = "a".repeat(64),
