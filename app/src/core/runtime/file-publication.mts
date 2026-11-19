@@ -25,6 +25,7 @@ export interface StagedFile {
 }
 export interface PublicationOptions {
   createParent?: boolean;
+  prepare?: (temporary: string) => void;
 }
 export type FileContents = string | Uint8Array | ((descriptor: number) => void);
 export const publicationTemporaryGlob = ".*.????????-????-????-????-????????????.tmp";
@@ -85,6 +86,7 @@ export function stageFile(
     const written = descriptor;
     descriptor = undefined; // A failed close may have released its descriptor already.
     closeSync(written);
+    options.prepare?.(temporary);
     return staged;
   } catch (error) {
     const failures: unknown[] = [];
@@ -154,7 +156,7 @@ export function publishFile(
   publishCheckedFiles([{ path, contents, expected, ...(mode === undefined ? {} : { mode }) }]);
 }
 
-export interface CheckedFile {
+export interface CheckedFile extends Pick<PublicationOptions, "prepare"> {
   path: string;
   contents: string | Uint8Array;
   expected: Uint8Array | undefined;
@@ -214,7 +216,7 @@ export function publishCheckedFiles(
     completed: string[] = [],
     errors: unknown[] = [];
   try {
-    for (const file of files) staged.push({ file, stage: stageFile(file.path, file.contents, file.mode) });
+    for (const file of files) staged.push({ file, stage: stageFile(file.path, file.contents, file.mode, file) });
     for (const { file, stage } of staged) {
       if (file.expected === undefined) {
         check(file);
