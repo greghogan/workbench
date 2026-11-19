@@ -1,9 +1,10 @@
+import { readPushPlan } from "../../git/push-plan.js";
+import { checkStagedPolicies } from "../../review/commit-policies.js";
+import { classifyPushUpdates } from "../../git/push-preflight.js";
+import { checkPushPublication } from "../../git/push-publication.js";
+import { pushUpdates } from "../../git/push-updates.js";
 import { writeNew } from "../../runtime/file-publication.mjs";
-import { checkArchivePublication } from "../../records/archive-publication.js";
 import { verifyCIImages } from "../ci/ci-images.js";
-import { checkAgentCommit, checkAgentPush } from "../../review/agent-review.js";
-import { checkReview } from "../../review/review-check.js";
-import { checkRecordRetention } from "../../records/record-retention.js";
 import { checkSecrets } from "../../runtime/secrets.js";
 import { resolve } from "node:path";
 import { checkReportDestination, writeCheckReport, type CheckRunResult } from "./check-report.js";
@@ -76,25 +77,52 @@ async function executeGate(
   }
   if (!options.list && mode === "pre-commit" && process.env.WORKBENCH_REVIEW_TREE) {
     const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root;
-    checkRecordRetention(owner, process.env.WORKBENCH_REVIEW_TREE);
-    if (!provisionalCommitRequested(process.env.WORKBENCH_REVIEW_TREE))
-      checkReview(owner, process.env.WORKBENCH_REVIEW_TREE);
-    checkAgentCommit(owner, process.env.WORKBENCH_REVIEW_TREE);
+    checkStagedPolicies(
+      owner,
+      process.env.WORKBENCH_REVIEW_TREE,
+      provisionalCommitRequested(process.env.WORKBENCH_REVIEW_TREE),
+    );
     await checkSecrets(root);
   }
   if (!options.list && mode === "pre-push" && process.env.WORKBENCH_PUSH_TIP) {
-    if (!process.env.WORKBENCH_PUSH_REMOTE) throw new Error("Push review requires the remote revision");
-    if (process.env.WORKBENCH_PUSH_ARCHIVE_CHECKED !== "1")
-      checkArchivePublication(
-        process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root,
-        `${process.env.WORKBENCH_PUSH_LOCAL_REF ?? "HEAD"} ${process.env.WORKBENCH_PUSH_TIP} ${process.env.WORKBENCH_PUSH_REMOTE_REF ?? "HEAD"} ${process.env.WORKBENCH_PUSH_REMOTE}\n`,
-        process.env.WORKBENCH_PUSH_REMOTE_NAME ?? options.remote ?? "",
-      );
-    checkAgentPush(
-      process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root,
-      process.env.WORKBENCH_PUSH_TIP,
-      process.env.WORKBENCH_PUSH_REMOTE,
-    );
+    const tip = process.env.WORKBENCH_PUSH_TIP;
+    const previous = process.env.WORKBENCH_PUSH_REMOTE;
+    if (!previous) throw new Error("Push review requires the remote revision");
+    const repository = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root;
+    const remote = process.env.WORKBENCH_PUSH_REMOTE_NAME ?? options.remote ?? "";
+    const endpoint = process.env.WORKBENCH_PUSH_REMOTE_URL ?? remote;
+    const ref = process.env.WORKBENCH_PUSH_REMOTE_REF ?? "HEAD";
+    const localRef = process.env.WORKBENCH_PUSH_LOCAL_REF ?? "HEAD";
+    const object = process.env.WORKBENCH_PUSH_LOCAL_OBJECT ?? tip;
+    const planPath = process.env.WORKBENCH_PUSH_PLAN;
+    if (planPath) {
+      const plan = readPushPlan(planPath, repository, endpoint, remote);
+      if (
+        !plan.publicationChecked ||
+        !plan.projectUpdates.some(
+          (update) =>
+            update.localRef === localRef &&
+            update.tip === object &&
+            update.remoteRef === ref &&
+            update.previous === previous,
+        )
+      )
+        throw new Error("The outgoing ref has no matching completed push preflight");
+    } else if (process.env.WORKBENCH_PUSH_POLICY_CHECKED !== "1") {
+      const update = pushUpdates(`${localRef} ${tip} ${ref} ${previous}`);
+      const ordinary =
+        process.env.WORKBENCH_PUSH_PREFLIGHT === "1"
+          ? update
+          : classifyPushUpdates(
+              repository,
+              update,
+              remote,
+              endpoint,
+              process.env.WORKBENCH_PUSH_ARCHIVE_CHECKED === "1",
+            ).projectUpdates;
+      if (!ordinary.length) return;
+      await checkPushPublication(repository, ordinary, endpoint, process.env.WORKBENCH_PUSH_PREFLIGHT === "1");
+    }
   }
   const selected = mode === "pre-push" ? online : options;
   if (options.list) {

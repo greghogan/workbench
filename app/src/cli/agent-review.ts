@@ -9,6 +9,8 @@ import {
 } from "../core/review/agent-review.js";
 import { taskReference } from "../core/tasks/task-model.js";
 import { wakeFinalization } from "../core/git/finalization-requests.js";
+import { publishedReceiverCommits } from "../core/git/push-signatures.js";
+import { trustedPreviousRef } from "../core/git/temporary-branches.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../core/diagnostics/diagnostics.mjs";
 
 export function registerAgentReviewCommands(review: Command, root: string): void {
@@ -101,6 +103,9 @@ export function registerAgentReviewCommands(review: Command, root: string): void
     .argument("<tip>")
     .argument("<remote>")
     .action((repository: string, tip: string, remote: string) => {
-      checkAgentPush(repository, tip, remote);
+      const endpoint = process.env.WORKBENCH_PUSH_REMOTE_URL ?? "";
+      const ref = process.env.WORKBENCH_PUSH_REMOTE_REF ?? "";
+      const trusted = trustedPreviousRef(repository, endpoint, ref, tip, remote);
+      checkAgentPush(repository, tip, trusted, () => publishedReceiverCommits(repository, endpoint, tip, remote));
     });
 }

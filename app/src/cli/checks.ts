@@ -1,3 +1,7 @@
+import { pushUpdatesByteLimit, readPushPlan, writePushPlan } from "../core/git/push-plan.js";
+import { readBoundedFile } from "../core/runtime/file-reads.js";
+import { checkPushPublication } from "../core/git/push-publication.js";
+import { pushUpdates } from "../core/git/push-updates.js";
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
 import { RegistryProvider } from "../core/artifacts/registry-management-contract.js";
@@ -73,6 +77,26 @@ export function registerCheckCommands(program: Command, root: string): void {
   const checks = gateCommand("check");
   gateCommand("pre-commit");
   gateCommand("pre-push");
+  registerCommand(program, "push-publication-check", { hidden: true })
+    .argument("<repository>")
+    .argument("<endpoint>")
+    .argument("<updates>")
+    .option("--plan", "Check and complete a push preflight plan")
+    .action(async (repository: string, endpoint: string, updates: string, options: { plan?: boolean }) => {
+      const root = resolve(repository);
+      if (options.plan) {
+        const plan = readPushPlan(updates, root, endpoint);
+        await checkPushPublication(root, plan.projectUpdates, endpoint, true);
+        writePushPlan(updates, { ...plan, publicationChecked: true });
+      } else {
+        await checkPushPublication(
+          root,
+          pushUpdates(readBoundedFile(updates, pushUpdatesByteLimit, "push updates").toString()),
+          endpoint,
+          process.env.WORKBENCH_PUSH_MARKERS_CHECKED === "1",
+        );
+      }
+    });
   registerCommand(program, "checks-session", { hidden: true })
     .argument("<directory>")
     .argument("<environment>")

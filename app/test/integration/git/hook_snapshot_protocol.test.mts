@@ -1,11 +1,14 @@
-import { afterEach, expect, test } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { afterEach, expect, test, vi } from "vitest";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitBytes } from "../../../src/core/git/git-snapshot.ts";
+import { installRepositoryHooks, refreshInstalledPushGuard } from "../../../src/core/git/archive-protection.ts";
+import { syncPushDestinationHelper } from "../../../src/core/projects/projects.ts";
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -118,6 +121,91 @@ test("pre-push rejects provisional history before delegating to a legacy capture
       .every((line) => line.length <= 80),
   ).toBe(true);
   expect(result.stdout).not.toContain("Legacy hook allowed publication");
+});
+
+test.each([false, true])("temporary pushes use the named destination and checked-out policy (routed=%s)", (routed) => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-temporary-push-"));
+  roots.push(root);
+  const distribution = resolve(import.meta.dirname, "../../../..");
+  const receiver = join(root, ".git/receiver");
+  const git = (...args: string[]) => gitBytes(root, args).toString().trim();
+  git("init", "-qb", "main");
+  git("config", "user.name", "Hook fixture");
+  git("config", "user.email", "hook@example.invalid");
+  git("config", "core.hooksPath", ".githooks");
+  git("init", "--bare", "-q", receiver);
+  git("remote", "add", "origin", receiver);
+  git("remote", "add", "mirror", receiver);
+  mkdirSync(join(root, ".githooks"));
+  mkdirSync(join(root, "workbench"));
+  const hook = join(root, ".githooks/pre-push");
+  writeFileSync(hook, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  expect(syncPushDestinationHelper(root, distribution)).toEqual([]);
+  copyFileSync(join(distribution, ".githooks/pre-push"), hook);
+  expect(syncPushDestinationHelper(root, distribution)).toEqual([".githooks/push-destination.mjs"]);
+  expect(syncPushDestinationHelper(root, distribution)).toEqual([]);
+  const config = join(root, "workbench/config.toml");
+  const committed = 'schema_version=1\n[git.temporary_branch_prefixes]\norigin=["ci/"]\n';
+  writeFileSync(config, committed);
+  git("add", ".");
+  git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "Configure temporary branch destination");
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-qc", "draft");
+  writeFileSync(config, committed.replace('"ci/"', '"ci/", "release/"'));
+  git("add", "workbench/config.toml");
+  git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "Draft\n\nWorkbench-Provisional: true");
+  const draft = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  writeFileSync(config, committed.replace('"ci/"', '"ci/", "release/"'));
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
+  if (routed) {
+    installRepositoryHooks(root);
+    const guard = join(root, ".git/workbench/hooks/archive-guard.cjs");
+    writeFileSync(guard, "throw new Error('Old push guard');\n");
+    refreshInstalledPushGuard(root);
+    const modified = statSync(guard, { bigint: true }).mtimeNs;
+    refreshInstalledPushGuard(root);
+    expect(statSync(guard, { bigint: true }).mtimeNs).toBe(modified);
+  }
+  const push = (...args: string[]) => spawnSync("git", ["-C", root, "push", ...args], { encoding: "utf8" });
+  const accepted = push("origin", "draft:refs/heads/ci/probe");
+  expect(accepted.status, accepted.stdout + accepted.stderr).toBe(0);
+  expect(accepted.stdout + accepted.stderr).toContain("Skipping publication checks");
+  expect(git("ls-remote", "origin", "refs/heads/ci/probe")).toBe(`${draft}\trefs/heads/ci/probe`);
+  for (const [remote, ...updates] of [
+    ["origin", "draft:refs/heads/ci/mixed", "draft:refs/heads/main"],
+    ["origin", "draft:refs/heads/release/probe"],
+    ["origin", "draft:refs/tags/ci/probe"],
+    ["mirror", "draft:refs/heads/ci/mirror"],
+  ]) {
+    if (!remote) throw new Error("Fixture needs a remote");
+    const rejected = push(remote, ...updates);
+    expect(rejected.status, rejected.stdout + rejected.stderr).toBe(1);
+    expect(rejected.stderr).toMatch(/provisional commits?/i);
+  }
+  expect(git("ls-remote", "origin", "refs/heads/main", "refs/heads/ci/mixed")).toBe("");
+  expect(git("rev-parse", "HEAD")).toBe(base);
+  if (routed) {
+    writeFileSync(
+      hook,
+      "#!/usr/bin/env bash\n# WORKBENCH_EPHEMERAL_CHECKOUT=1 WORKBENCH_LOCAL_CONFIG_ROOT=\ncat >&2\nexit 37\n",
+    );
+    for (const updates of [
+      ["draft:refs/heads/ci/custom"],
+      ["draft:refs/heads/ci/custom", "main:refs/heads/ordinary"],
+    ]) {
+      const rejected = push("origin", ...updates);
+      expect(rejected.status).toBe(1);
+      for (const update of updates)
+        expect(rejected.stderr).toMatch(new RegExp(` ${update.slice(update.indexOf(":") + 1)} [0-9a-f]+`));
+    }
+    expect(git("ls-remote", "origin", "refs/heads/ci/custom", "refs/heads/ordinary")).toBe("");
+    const wrapper = join(root, ".git/workbench/hooks/pre-push");
+    const modified = readFileSync(wrapper, "utf8") + "\n# User-owned addition\n";
+    writeFileSync(wrapper, modified);
+    refreshInstalledPushGuard(root);
+    expect(readFileSync(wrapper, "utf8")).toBe(modified);
+  }
 });
 
 test.each(["pre-commit", "pre-push"])("%s runs an identical captured hook using only declared tools", (name) => {
