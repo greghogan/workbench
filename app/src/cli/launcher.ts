@@ -6,8 +6,8 @@ import { minimumCliNode } from "../core/distribution/node-runtimes.mjs";
 import { diagnosticOptions } from "../core/diagnostics/diagnostic-contract.mjs";
 import { clipped, formatDiagnosticMessage } from "../core/diagnostics/diagnostic-text.mjs";
 import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
-import { npmWorkbench } from "../core/distribution/launcher-acquisition.js";
-import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
+import { findCachedWorkbench, npmWorkbench } from "../core/distribution/launcher-acquisition.js";
+import { archiveInstallationEnvironment, launchdSocketsActivated } from "../core/distribution/distribution-identity.js";
 import { executingToolPin, readToolPin, toolProjectRoot } from "../core/distribution/launcher-identity.js";
 import { ownsStartupRuntime } from "../core/distribution/launcher-runtime.js";
 import { projectRegistration, Registration } from "../core/projects/project-registry.js";
@@ -60,13 +60,51 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     status: args.includes("--status"),
   });
   const admission = commandAdmission([command, child].filter(Boolean).join(" "));
-  const canSelectProject = !process.env[archiveInstallationEnvironment] && !recovery && root;
-  const pin =
-    command === "install" || command === "uninstall" || command === "project" || command === "update"
-      ? defaultPin
-      : ((canSelectProject ? readToolPin(root) : undefined) ?? defaultPin);
+  const projectCommand = !["install", "uninstall", "project", "update", "logs"].includes(command ?? "");
+  const projectPin = root && projectCommand && !recovery ? readToolPin(root) : undefined;
+  const archive = process.env[archiveInstallationEnvironment];
+  const pin = (archive ? undefined : projectPin) ?? defaultPin;
+  if (
+    command === "executable" &&
+    args.includes("--selection") &&
+    !args.some((argument) => ["--help", "-h", "--help-all"].includes(argument))
+  ) {
+    if (args.slice(args.indexOf(command) + 1).some((argument) => !["--selection", "--json"].includes(argument)))
+      throw new Error("Use workbench executable --selection [--json]");
+    const installed = distribution && (!pin || (own && sameToolPin(own, pin)));
+    const cached = !installed && pin ? await findCachedWorkbench(toolSpecification(pin)) : undefined;
+    const selection = {
+      launcher: process.env.WORKBENCH_ARCHIVE_LAUNCHER ?? process.argv[1] ?? null,
+      project: root ?? null,
+      projectPin: projectPin ?? null,
+      selectedPin: (installed ? own : pin) ?? null,
+      status: installed
+        ? archive
+          ? "archive"
+          : "current installation"
+        : cached
+          ? "npm cache"
+          : "acquisition required",
+      entry: installed ? join(distribution, "bin/workbench.mjs") : (cached ?? null),
+    };
+    if (args.includes("--json")) console.log(JSON.stringify(selection, null, 2));
+    else {
+      console.log(`Launcher: ${selection.launcher ?? "unknown"}`);
+      console.log(`Project pin: ${projectPin ? toolSpecification(projectPin) : "none"}`);
+      console.log(
+        `Selected pin: ${selection.selectedPin ? toolSpecification(selection.selectedPin) : "development checkout"}`,
+      );
+      console.log(`Status: ${selection.status}`);
+      if (selection.entry) console.log(`Executable: ${selection.entry}`);
+    }
+    return;
+  }
   const [major = 0, minor = 0, patch = 0] = minimumCliNode.split(".").map(Number);
   if (distribution && !atLeast(major, minor, patch)) {
+    if (process.env[launchdSocketsActivated] === "1")
+      throw new Error(
+        `The installed Workbench LaunchDaemon requires administrator-owned Node.js ${minimumCliNode} or newer`,
+      );
     if (ownsStartupRuntime()) {
       const { default: bootstrap } = (await import(pathToFileURL(join(distribution, "bundle/bootstrap.cjs")).href)) as {
         default: { restartWithStartupRuntime: (distribution: string) => Promise<boolean> };
