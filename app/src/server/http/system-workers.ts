@@ -12,7 +12,9 @@ import {
   unlinkSync,
 } from "node:fs";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
+import { linuxAccountLauncher } from "../../core/distribution/service-command.js";
 import { processCancellation } from "../../core/runtime/owned-child.mjs";
 import { errorFrom } from "../../core/runtime/values.mjs";
 import { settleCleanup } from "../../core/diagnostics/diagnostic-errors.mjs";
@@ -173,7 +175,13 @@ function forwardingHeaders(headers: IncomingMessage["headers"]) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !remove.has(name)));
 }
 
-function forward(socket: string, token: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+export function forwardAccountRequest(
+  socket: string,
+  token: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+  verified?: Socket,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const headers = {
       ...forwardingHeaders(request.headers),
@@ -181,7 +189,12 @@ function forward(socket: string, token: string, request: IncomingMessage, respon
       authorization: `Bearer ${token}`,
     };
     const outgoing = httpRequest(
-      { socketPath: socket, path: request.url ?? "/", method: request.method, headers },
+      {
+        ...(verified ? { createConnection: () => verified } : { socketPath: socket }),
+        path: request.url ?? "/",
+        method: request.method,
+        headers,
+      },
       (incoming) => {
         response.writeHead(incoming.statusCode ?? 502, forwardingHeaders(incoming.headers));
         incoming.pipe(response);
@@ -243,21 +256,38 @@ async function openWorker(
     throw new Error("The Workbench service runtime directory is too long for a worker socket");
   mkdirSync(staging, { mode: 0o700 });
   chownSync(staging, account.uid, account.gid);
-  const child = spawn(process.execPath, [join(distribution, "bundle/main.cjs"), "web-account", source], {
-    uid: account.uid,
-    gid: account.gid,
-    cwd: account.home,
-    env: {
-      HOME: account.home,
-      USER: account.name,
-      LOGNAME: account.name,
-      PATH: path,
-      WORKBENCH_DISTRIBUTION_ROOT: distribution,
-      [workerToken]: token,
+  const args = [join(distribution, "bundle/main.cjs"), "web-account", source];
+  // Initialize Linux account groups before loading any code under the user's identity.
+  const linux = process.platform === "linux";
+  const child = spawn(
+    linux ? linuxAccountLauncher : process.execPath,
+    linux
+      ? [
+          "--reuid",
+          String(account.uid),
+          "--regid",
+          String(account.gid),
+          "--init-groups",
+          "--",
+          process.execPath,
+          ...args,
+        ]
+      : args,
+    {
+      ...(linux ? {} : { uid: account.uid, gid: account.gid }),
+      cwd: account.home,
+      env: {
+        HOME: account.home,
+        USER: account.name,
+        LOGNAME: account.name,
+        PATH: path,
+        WORKBENCH_DISTRIBUTION_ROOT: distribution,
+        [workerToken]: token,
+      },
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      signal,
     },
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
-    signal,
-  });
+  );
   const exited = new Promise<void>((resolve, reject) => {
     // A successful spawn proves termination at exit, independently of the IPC channel closing.
     child.once(child.pid === undefined ? "close" : "exit", () => {
@@ -294,7 +324,8 @@ async function openWorker(
     if (!listener.isSocket() || listener.uid !== account.uid)
       throw new Error("The Workbench account worker did not publish an authorized socket");
     return {
-      forward: (request: IncomingMessage, response: ServerResponse) => forward(destination, token, request, response),
+      forward: (request: IncomingMessage, response: ServerResponse) =>
+        forwardAccountRequest(destination, token, request, response),
       close,
       exited,
     };
@@ -323,14 +354,16 @@ function removeEmptyDirectory(path: string): void {
 
 export class AccountWorkers {
   private readonly workers = new Map<number, WorkerUse>();
-  private readonly workerPath = accountWorkerPath();
+  private readonly workerPath: string;
   private closed = false;
 
   constructor(
     readonly distribution: string,
     readonly directory: string,
     readonly idleMilliseconds: number,
+    private readonly platform = { serviceAccount, openWorker, accountWorkerPath },
   ) {
+    this.workerPath = platform.accountWorkerPath();
     mkdirSync(directory, { mode: 0o700 });
     chmodSync(directory, 0o711);
     mkdirSync(join(directory, "ready"), { mode: 0o700 });
@@ -345,17 +378,25 @@ export class AccountWorkers {
     }
     if (!use || !sameAccount(use.account, identity)) {
       // Revalidate persistent browser sign-ins before starting a worker with OS authority.
-      const account = serviceAccount(identity.uid);
+      const account = this.platform.serviceAccount(identity.uid);
       if (!account || !sameAccount(account, identity))
         throw new WebError(403, "The Workbench sign-in account is unavailable");
       if (use) {
         clearTimeout(use.idle);
         use.retiring = this.retire(use);
         await use.retiring;
+        if (this.workers.get(identity.uid) === use)
+          throw new WebError(503, "The previous account worker is still stopping");
         return this.request(identity, request, response);
       }
       const cancellation = new AbortController();
-      const worker = openWorker(this.distribution, this.directory, account, this.workerPath, cancellation.signal);
+      const worker = this.platform.openWorker(
+        this.distribution,
+        this.directory,
+        account,
+        this.workerPath,
+        cancellation.signal,
+      );
       const started: WorkerUse = { worker, account, cancellation, requests: 0 };
       this.workers.set(account.uid, started);
       const retire = () => {
@@ -381,7 +422,14 @@ export class AccountWorkers {
   }
 
   private scheduleIdle(use: WorkerUse): void {
-    if (this.closed || !this.idleMilliseconds || use.requests !== 0 || use.retiring) return;
+    if (
+      this.workers.get(use.account.uid) !== use ||
+      this.closed ||
+      !this.idleMilliseconds ||
+      use.requests !== 0 ||
+      use.retiring
+    )
+      return;
     use.idle = setTimeout(() => {
       use.retiring = this.retire(use);
     }, this.idleMilliseconds);
@@ -389,7 +437,14 @@ export class AccountWorkers {
   }
 
   private async retire(use: WorkerUse): Promise<void> {
-    await use.worker.then((worker) => worker.close()).catch(() => undefined);
+    try {
+      await (await use.worker).close();
+      if (this.workers.get(use.account.uid) === use) this.workers.delete(use.account.uid);
+    } catch {
+      // Keep ownership until exit is confirmed. A failed close must not leave waiters retrying a settled promise.
+      delete use.retiring;
+      this.scheduleIdle(use);
+    }
   }
 
   async close(): Promise<void> {
