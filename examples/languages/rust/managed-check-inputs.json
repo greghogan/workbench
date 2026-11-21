@@ -1,59 +1,59 @@
 {
   "schema_version": 1,
   "source_hashes": {
-    "Cargo.lock": "2e9e1894ade1f0ffa02f96b2e3e31afb06a729d8a0a11ca0622f515fcd0cdaf1",
-    "Cargo.toml": "0e6415fc303d7d65603fdde97ae6e3764f180eceb945e2b29db805a4764c9b97"
+    "Cargo.lock": "c036d17f7d39be633ad71224f4a5168baebf14447f5818b5ea8136401d4be1bc",
+    "Cargo.toml": "f8647c65634a3d80d0fa9d41cce246746b634d8bbf87cd16896159302e0184ff"
   },
   "inputs": [
     {
-      "url": "https://static.crates.io/crates/anstream/anstream-1.0.0.crate",
-      "hash": "sha256-gkohL6+W6ays29Cf69NEOPj3EfuE4JqJFgE814Fcoo0=",
-      "destination": "cargo/anstream-1.0.0.crate"
+      "url": "https://static.crates.io/crates/anstream/anstream-1.0.1.crate",
+      "hash": "sha256-hcCXzpRilhHgoV7xB4ov4s47Sg9LRHCOhe6wndXxiOs=",
+      "destination": "cargo/anstream-1.0.1.crate"
     },
     {
-      "url": "https://static.crates.io/crates/anstyle/anstyle-1.0.14.crate",
-      "hash": "sha256-lAs6DKYD0ereUKSEair//V71ep/qwsDi7C4U+erXYAA=",
-      "destination": "cargo/anstyle-1.0.14.crate"
+      "url": "https://static.crates.io/crates/anstyle/anstyle-1.0.15.crate",
+      "hash": "sha256-bHqeNEs1K+94c+Uf9CXC+Q1aoqJS2yuEKJyT/zC+s9c=",
+      "destination": "cargo/anstyle-1.0.15.crate"
     },
     {
-      "url": "https://static.crates.io/crates/anstyle-parse/anstyle-parse-1.0.0.crate",
-      "hash": "sha256-Us5/OLJCMZ98q6poEwVUZwY+zcnTVbu0zgxokIzYEw4=",
-      "destination": "cargo/anstyle-parse-1.0.0.crate"
+      "url": "https://static.crates.io/crates/anstyle-parse/anstyle-parse-1.0.1.crate",
+      "hash": "sha256-oFcaI9IYi0quetwd9FTMgdYjLPN2dPpxesEZ9sdNDcE=",
+      "destination": "cargo/anstyle-parse-1.0.1.crate"
     },
     {
-      "url": "https://static.crates.io/crates/anstyle-query/anstyle-query-1.1.5.crate",
-      "hash": "sha256-QMSPcv1TzSiRBPxkCZq8pz20FmrYbqC0NBq+Za+D2tw=",
-      "destination": "cargo/anstyle-query-1.1.5.crate"
+      "url": "https://static.crates.io/crates/anstyle-query/anstyle-query-1.1.6.crate",
+      "hash": "sha256-dqXPnQX/qch4xEezOwaWBeiQ68020nYfhjZ4c8Lsqn8=",
+      "destination": "cargo/anstyle-query-1.1.6.crate"
     },
     {
-      "url": "https://static.crates.io/crates/anstyle-wincon/anstyle-wincon-3.0.11.crate",
-      "hash": "sha256-KR5qJQ/4bNSoIBEvuImICKNm2Pn1jOFtH1ODU61VdH0=",
-      "destination": "cargo/anstyle-wincon-3.0.11.crate"
+      "url": "https://static.crates.io/crates/anstyle-wincon/anstyle-wincon-3.0.12.crate",
+      "hash": "sha256-LC0AwbLYTO+CPYnU2gKtj/HnbJaeAp2pkLQPFtyDQiE=",
+      "destination": "cargo/anstyle-wincon-3.0.12.crate"
     },
     {
-      "url": "https://static.crates.io/crates/clap/clap-4.6.7.crate",
-      "hash": "sha256-qoh2swCrNbqSGt6j39cBV6RiSbM/lckISuVwl4VHiUY=",
-      "destination": "cargo/clap-4.6.7.crate"
+      "url": "https://static.crates.io/crates/clap/clap-4.6.10.crate",
+      "hash": "sha256-UAZsqWaBPKiVfuFTYXUvGUJKj/Yg2+nImT2fmdmbBLM=",
+      "destination": "cargo/clap-4.6.10.crate"
     },
     {
-      "url": "https://static.crates.io/crates/clap_builder/clap_builder-4.6.7.crate",
-      "hash": "sha256-7AeX+3rrFAbITvrFJpAffsPq0hJPlGtJTnKHnUtUcE0=",
-      "destination": "cargo/clap_builder-4.6.7.crate"
+      "url": "https://static.crates.io/crates/clap_builder/clap_builder-4.6.10.crate",
+      "hash": "sha256-oO2XyW7077PMhOCfo4jfRGPnzDIk7DjXsdnkV0kzNZA=",
+      "destination": "cargo/clap_builder-4.6.10.crate"
     },
     {
-      "url": "https://static.crates.io/crates/clap_derive/clap_derive-4.6.7.crate",
-      "hash": "sha256-+cdRt5QV1OVZ49H88SjgnnIOtnOgbSbPbzktN9dbZuA=",
-      "destination": "cargo/clap_derive-4.6.7.crate"
+      "url": "https://static.crates.io/crates/clap_derive/clap_derive-4.6.9.crate",
+      "hash": "sha256-tMF08R+Um5yoxgWAkl4oK5y9VFR1DlBvCGSLIDgIDNc=",
+      "destination": "cargo/clap_derive-4.6.9.crate"
     },
     {
-      "url": "https://static.crates.io/crates/clap_lex/clap_lex-1.1.1.crate",
-      "hash": "sha256-HBM7xqQb4NGUwwa1UG0V5v7up7HWYEvT+DEN+yypZIY=",
-      "destination": "cargo/clap_lex-1.1.1.crate"
+      "url": "https://static.crates.io/crates/clap_lex/clap_lex-1.1.2.crate",
+      "hash": "sha256-4JIbOHazod+KHJ+RLn+UNCRYAiwuhCiAFYk9g8TWKnk=",
+      "destination": "cargo/clap_lex-1.1.2.crate"
     },
     {
-      "url": "https://static.crates.io/crates/colorchoice/colorchoice-1.0.5.crate",
-      "hash": "sha256-HQdVDJA2vyrgxoTEKX1QP4OCh8g8U2htBTcNDhOa5XA=",
-      "destination": "cargo/colorchoice-1.0.5.crate"
+      "url": "https://static.crates.io/crates/colorchoice/colorchoice-1.0.6.crate",
+      "hash": "sha256-j38RlYQ0yFtu+sCPgpncCL0mMYTOCAIy4haJQM2kNo4=",
+      "destination": "cargo/colorchoice-1.0.6.crate"
     },
     {
       "url": "https://static.crates.io/crates/heck/heck-0.5.0.crate",
@@ -86,9 +86,9 @@
       "destination": "cargo/strsim-0.11.1.crate"
     },
     {
-      "url": "https://static.crates.io/crates/syn/syn-3.0.9.crate",
-      "hash": "sha256-14yN7kx78OFGcwlyVv7WFCzp07haQIGJ0HSCRCFFgjs=",
-      "destination": "cargo/syn-3.0.9.crate"
+      "url": "https://static.crates.io/crates/syn/syn-3.0.10.crate",
+      "hash": "sha256-SunMvqOnsLCUQwNkkMjzSosbdg/TReXA2uCqxxj66nk=",
+      "destination": "cargo/syn-3.0.10.crate"
     },
     {
       "url": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate",
@@ -101,14 +101,14 @@
       "destination": "cargo/utf8parse-0.2.2.crate"
     },
     {
-      "url": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate",
-      "hash": "sha256-8IBSIuV/dSHWpi42+pFjvIkazUIvlx3v6X1k5w0KT+U=",
-      "destination": "cargo/windows-link-0.2.1.crate"
+      "url": "https://static.crates.io/crates/windows-link/windows-link-0.101.0.crate",
+      "hash": "sha256-9OV7Kq5TokDGK2UGmmPq+NX6dH9dDY5nDFIQqYhHvOQ=",
+      "destination": "cargo/windows-link-0.101.0.crate"
     },
     {
-      "url": "https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate",
-      "hash": "sha256-rhNyKby9bN8Pe4CjHfYXZhRQd930lBanKLAss5If8/w=",
-      "destination": "cargo/windows-sys-0.61.2.crate"
+      "url": "https://static.crates.io/crates/windows-sys/windows-sys-0.101.0.crate",
+      "hash": "sha256-7tLfn19FhmTIdDf2dY8NkwhbBkM79msrhMI8GfPSASw=",
+      "destination": "cargo/windows-sys-0.101.0.crate"
     }
   ]
 }

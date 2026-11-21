@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "checksumSHA256": "1c801bb1feeebbb96c710dbf706ab8973e3df89c2e87800ff64c457c5935bb9c",
-  "preparedAt": "2026-11-07T00:22:33.340Z",
-  "pom": "b9f9bd3f0fda74e454c81fa5c7eb72fb66ad0b019a28cf731e9d00356a388b17",
-  "policy": "bc4f306eaeabd2ed649d171fe4e2c19929d32b099d5f08284f012610ff198eac",
-  "previousChecksums": "65bf34bec18971dede4435ef0ec40853f9a878e63695f891e6d968c39e8c38a2",
+  "checksumSHA256": "c07768bcf0167534380364f1ee63101de317be337d585672a5e05c64c86e82cd",
+  "pom": "e0a2646344217cb145f4dc04f8cd6b44e9fdc25c26121c6142bf351975540d45",
+  "policy": "c5c9f3e79b52a80afac6e519cb53f3e89f6d6fb194ab8b1c258634f439bd64d3",
+  "preparedAt": "2026-12-07T19:13:55.950Z",
+  "previousChecksums": "8a0c9066daa395b819cf1275a34db943ed386a0a9c39a2f7daf9cf2ffa5e6f14",
   "resolver": "org.apache.maven.plugins:maven-dependency-plugin:3.11.0:go-offline",
   "artifacts": [
     {
@@ -453,21 +453,6 @@
       "sha256": "bdbdf81072c190ee9a8b181a5c58f5bd917a750fb13a256debbf53f5dbd33a2a",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
-    },
-    {
-      "path": "commons-io/commons-io/2.21.0/commons-io-2.21.0.jar",
-      "sha256": "7d643a2afea8b058b762aa6fb90e5b256f6c729739f8b3784c3370ddc609e88d",
-      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
-      "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/commons-io/commons-io/2.21.0/commons-io-2.21.0.jar.asc",
-      "signatures": [
-        {
-          "fingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "primaryFingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "createdAt": 1762288045,
-          "expiresAt": 0
-        }
-      ]
     },
     {
       "path": "commons-io/commons-io/2.21.0/commons-io-2.21.0.pom",
@@ -947,21 +932,6 @@
       "authentication": "reviewed-pin"
     },
     {
-      "path": "org/apache/commons/commons-lang3/3.19.0/commons-lang3-3.19.0.pom",
-      "sha256": "d7463906ab3081ff42cf3531eb793b240fb0ca3f1c26fd58fc84fb23032a72b7",
-      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
-      "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/commons/commons-lang3/3.19.0/commons-lang3-3.19.0.pom.asc",
-      "signatures": [
-        {
-          "fingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "primaryFingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "createdAt": 1758320464,
-          "expiresAt": 0
-        }
-      ]
-    },
-    {
       "path": "org/apache/commons/commons-lang3/3.20.0/commons-lang3-3.20.0.jar",
       "sha256": "69e5c9fa35da7a51a5fd2099dfe56a2d8d32cf233e2f6d770e796146440263f4",
       "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
@@ -1004,6 +974,36 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/commons/commons-lang3/3.22.0/commons-lang3-3.22.0.jar",
+      "sha256": "2ea88052c8662bf51874f4159467ba24b040b22dfd54d2596e11936896c76192",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/commons/commons-lang3/3.22.0/commons-lang3-3.22.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "primaryFingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "createdAt": 1794147054,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/apache/commons/commons-lang3/3.22.0/commons-lang3-3.22.0.pom",
+      "sha256": "f2d1b011aa010af1b40c7c7ac3067914ca101f13da7f9cf6fc6771c8a9e82518",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/commons/commons-lang3/3.22.0/commons-lang3-3.22.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "primaryFingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "createdAt": 1794147054,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/commons/commons-parent/102/commons-parent-102.pom",
       "sha256": "1a3775fa4b265910941ca7f09c6b0df4b30f61e301f03dbebbfd35c49ca740af",
       "identity": "Previously reviewed project checksum",
@@ -1026,6 +1026,21 @@
       "sha256": "31a68daabb4b361453788b9045ac87a6ae87c705e578facd99e4d9ddb6a481e9",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/commons/commons-parent/107/commons-parent-107.pom",
+      "sha256": "3b38ba6b152b096162e883b3f10ef1c40a8f37cf9d9392a34cab8fd580a98ffa",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/commons/commons-parent/107/commons-parent-107.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "primaryFingerprint": "F4DD59C90148BDC52BEB90A4530AA5F25C25011F",
+          "createdAt": 1793191395,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/commons/commons-parent/14/commons-parent-14.pom",
@@ -1182,21 +1197,6 @@
       "sha256": "d189ff2c0027e96bb65d31e6f227ed2af966169b36af1e973dd5ba08926dc7b5",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
-    },
-    {
-      "path": "org/apache/commons/commons-parent/88/commons-parent-88.pom",
-      "sha256": "8bf726150d1d6a43ba0aa92060e552933caf2873aa193952d9d496470fa9fbd8",
-      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
-      "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/commons/commons-parent/88/commons-parent-88.pom.asc",
-      "signatures": [
-        {
-          "fingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "primaryFingerprint": "2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB",
-          "createdAt": 1758051994,
-          "expiresAt": 0
-        }
-      ]
     },
     {
       "path": "org/apache/commons/commons-parent/91/commons-parent-91.pom",
@@ -1445,6 +1445,21 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/maven/doxia/doxia-core/2.2.0/doxia-core-2.2.0.pom",
+      "sha256": "57e97797b4a70a3b0e63f40df628568446d0a06c231d7b67970876ee19e4652b",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-core/2.2.0/doxia-core-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411889,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/maven/doxia/doxia-integration-tools/2.1.0/doxia-integration-tools-2.1.0.jar",
       "sha256": "05c5d3b498e94a4107f5851c87aebde155e7dea24c1dd4edf983bae3d11727b2",
       "identity": "Previously reviewed project checksum",
@@ -1455,6 +1470,36 @@
       "sha256": "7105423e4018234c65eda7a4d3ccc9256f696e1efe18ed5520cbc1fc766ec20e",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-integration-tools/2.2.0/doxia-integration-tools-2.2.0.jar",
+      "sha256": "d6be915c0611908f48fcaf9d206eb433d6448370e5141fdbe8f27474330929fc",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-integration-tools/2.2.0/doxia-integration-tools-2.2.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969438,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-integration-tools/2.2.0/doxia-integration-tools-2.2.0.pom",
+      "sha256": "872db7a3ecb765a086bd3a6c454690dec84bd05dd19348ecd8537dcc3f32f082",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-integration-tools/2.2.0/doxia-integration-tools-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969438,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/doxia/doxia-module-apt/2.0.0/doxia-module-apt-2.0.0.jar",
@@ -1493,6 +1538,36 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/maven/doxia/doxia-module-xhtml5/2.2.0/doxia-module-xhtml5-2.2.0.jar",
+      "sha256": "2be337a6420ad016de8f75684df585556ffa74005166f0b7e67910bb42bca630",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-module-xhtml5/2.2.0/doxia-module-xhtml5-2.2.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411919,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-module-xhtml5/2.2.0/doxia-module-xhtml5-2.2.0.pom",
+      "sha256": "6555bedcba825b02d452392c5abeedfb63c4f5af66e2fe3ba04cbed0467a7092",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-module-xhtml5/2.2.0/doxia-module-xhtml5-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411919,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/maven/doxia/doxia-modules/2.0.0/doxia-modules-2.0.0.pom",
       "sha256": "9c56654ceff62d08b19b802d7d4d77dca54b17548b9802a0ba493f72f2adaf34",
       "identity": "Previously reviewed project checksum",
@@ -1503,6 +1578,21 @@
       "sha256": "cf434af14ebbc4f9f42b16d6aac66520f50fb896c24f66bbedffb5362a594b5f",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-modules/2.2.0/doxia-modules-2.2.0.pom",
+      "sha256": "739ae9300f796b9ede99c3e2108c84717a67d4a176f08b8618a956c2c66dab62",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-modules/2.2.0/doxia-modules-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411895,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/doxia/doxia-sink-api/1.0/doxia-sink-api-1.0.jar",
@@ -1542,6 +1632,21 @@
       "sha256": "618112f616b84b9cd87165a81c998563c7f114e2b9f39eaeaa09260a1135570c",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-sink-api/2.2.0/doxia-sink-api-2.2.0.pom",
+      "sha256": "29c1f9a8329ba29806f98fb2ec78768870c7def2cc8be435617680577662cfaf",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-sink-api/2.2.0/doxia-sink-api-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411875,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/doxia/doxia-site-model/2.0.0/doxia-site-model-2.0.0.jar",
@@ -1586,6 +1691,21 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/maven/doxia/doxia-site-model/2.2.0/doxia-site-model-2.2.0.pom",
+      "sha256": "da18f417999221120b5e415a29a2002b6481b80c0dc98a54bff2b945311e4b74",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-site-model/2.2.0/doxia-site-model-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969417,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/maven/doxia/doxia-site-renderer/2.1.0/doxia-site-renderer-2.1.0.jar",
       "sha256": "dcff71b635559695643d8a7ecec3c22d8437ab5a46db54dbcd28b9585b8668b0",
       "identity": "Previously reviewed project checksum",
@@ -1596,6 +1716,36 @@
       "sha256": "d9dbd1701f0ec785f139c1a65a796a7ab5194ab52ac1d7219294b54bb52007b2",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-site-renderer/2.2.0/doxia-site-renderer-2.2.0.jar",
+      "sha256": "d5af662472bcec962ebafdb8522b97a8ff48c0e15708c545080516767e231cd0",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-site-renderer/2.2.0/doxia-site-renderer-2.2.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969453,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-site-renderer/2.2.0/doxia-site-renderer-2.2.0.pom",
+      "sha256": "2f617ee9fa11e1bb39e576ec3c1871c5bde457beb61551b7e35de9f5d89222db",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-site-renderer/2.2.0/doxia-site-renderer-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969453,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/doxia/doxia-sitetools/2.0.0/doxia-sitetools-2.0.0.pom",
@@ -1619,6 +1769,21 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/maven/doxia/doxia-sitetools/2.2.0/doxia-sitetools-2.2.0.pom",
+      "sha256": "235da32c3308975b45e5dad41d3e9e84640c8dd8997046aba7bf17f5bb56db20",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-sitetools/2.2.0/doxia-sitetools-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969400,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/maven/doxia/doxia-skin-model/2.1.0/doxia-skin-model-2.1.0.jar",
       "sha256": "6ec34a33e393592f6d22cc39b7eab38fac4b5d8941c60187a299696a5b7c8e00",
       "identity": "Previously reviewed project checksum",
@@ -1629,6 +1794,36 @@
       "sha256": "3c56ea282ef335d58772a10ac0571b88f8962299c171cfbb3031edc34b8f534e",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-skin-model/2.2.0/doxia-skin-model-2.2.0.jar",
+      "sha256": "e5a2356096b2bc90ee0d5d55098a308dbf6203df8b3e533800d856c1aaddcdb6",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-skin-model/2.2.0/doxia-skin-model-2.2.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969426,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia-skin-model/2.2.0/doxia-skin-model-2.2.0.pom",
+      "sha256": "612c0429671ac71fd5107e7e5b81d4f4f01626982a21f61ba7eea4a907e5fcdc",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia-skin-model/2.2.0/doxia-skin-model-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1795969426,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/doxia/doxia/1.0/doxia-1.0.pom",
@@ -1647,6 +1842,21 @@
       "sha256": "60d320f3a7b36047cc2969397aa8f0ce673afcd88a60ef04e2b032b7c0011969",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/doxia/doxia/2.2.0/doxia-2.2.0.pom",
+      "sha256": "f25a08df2ae9e6770a2aa494eba72640e928764b790b2ef42308b9e1c0613c1d",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/doxia/doxia/2.2.0/doxia-2.2.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1791411867,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/maven-archiver/3.6.2/maven-archiver-3.6.2.jar",
@@ -2055,6 +2265,21 @@
       "sha256": "2032531f05994121c2fdb5df7235ed548f53d294d0b7ac45e797148d85a30ee2",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/apache/maven/reporting/maven-reporting-api/4.1.0/maven-reporting-api-4.1.0.pom",
+      "sha256": "3eee840e20c50c7893903aebb2274a42ee453f3ac17c52aef45846c49f5f6274",
+      "identity": "Apache Maven release publisher; see .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/reporting/maven-reporting-api/4.1.0/maven-reporting-api-4.1.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1792784873,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/apache/maven/reporting/maven-reporting-impl/4.0.0/maven-reporting-impl-4.0.0.jar",
@@ -2504,6 +2729,21 @@
       "authentication": "reviewed-pin"
     },
     {
+      "path": "org/apache/maven/shared/maven-shared-components/50/maven-shared-components-50.pom",
+      "sha256": "1760444b5cc1fac2e37885231499f2296a2941a4d08e64b6990ec300d2f79fdf",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/apache/maven/shared/maven-shared-components/50/maven-shared-components-50.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
+          "primaryFingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
+          "createdAt": 1789677183,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
       "path": "org/apache/maven/shared/maven-shared-incremental/1.1/maven-shared-incremental-1.1.jar",
       "sha256": "61988e54486a5dc38f06c70fdae5b108556c63bd433697b9f4305fcdb30fa40e",
       "identity": "Previously reviewed project checksum",
@@ -2813,16 +3053,34 @@
       ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-archiver/4.15.0/plexus-archiver-4.15.0.jar",
-      "sha256": "897010dfebcc9339f36abef8b3b2a6879f49a8b93d83e3881b9fb6b0b382cd5b",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-archiver/4.16.1/plexus-archiver-4.16.1.jar",
+      "sha256": "0a364a5b219ebc20220ddfbcc883374c915728da9a0894173193ce471d309640",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-archiver/4.16.1/plexus-archiver-4.16.1.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796517162,
+          "expiresAt": 0
+        }
+      ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-archiver/4.15.0/plexus-archiver-4.15.0.pom",
-      "sha256": "30fac4a85af7199ab3a8edbbfe7fab293c98f788cf92f33f1836a87672089106",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-archiver/4.16.1/plexus-archiver-4.16.1.pom",
+      "sha256": "ffca580800f3a56aab53b632905dc3db6fda83f316e526f0b806a97867b23834",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-archiver/4.16.1/plexus-archiver-4.16.1.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796517162,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/codehaus/plexus/plexus-archiver/4.9.2/plexus-archiver-4.9.2.pom",
@@ -2999,31 +3257,31 @@
       "authentication": "reviewed-pin"
     },
     {
-      "path": "org/codehaus/plexus/plexus-i18n/1.2.0/plexus-i18n-1.2.0.jar",
-      "sha256": "b69dfdd8703ba6dce00eacc2879a7eefdbc0a4dd83f0ac4963ca9341783e144c",
+      "path": "org/codehaus/plexus/plexus-i18n/1.2.1/plexus-i18n-1.2.1.jar",
+      "sha256": "acc97e6dce96c742f149972bf9110d601b3e04ee54754b025237940ef8c7faa2",
       "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
       "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-i18n/1.2.0/plexus-i18n-1.2.0.jar.asc",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-i18n/1.2.1/plexus-i18n-1.2.1.jar.asc",
       "signatures": [
         {
           "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
           "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
-          "createdAt": 1787150640,
+          "createdAt": 1796509458,
           "expiresAt": 0
         }
       ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-i18n/1.2.0/plexus-i18n-1.2.0.pom",
-      "sha256": "6f49aa6c21fa9487783cf5a2972028d0ca15c8741ccc042c2bd3f3e791eaf86e",
+      "path": "org/codehaus/plexus/plexus-i18n/1.2.1/plexus-i18n-1.2.1.pom",
+      "sha256": "abcf0aedd449a1092fa1bcdcc49a08f1ce2da8a3256c02bebcbbe5fe98c68777",
       "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
       "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-i18n/1.2.0/plexus-i18n-1.2.0.pom.asc",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-i18n/1.2.1/plexus-i18n-1.2.1.pom.asc",
       "signatures": [
         {
           "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
           "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
-          "createdAt": 1787150640,
+          "createdAt": 1796509458,
           "expiresAt": 0
         }
       ]
@@ -3098,16 +3356,34 @@
       ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-io/3.8.0/plexus-io-3.8.0.jar",
-      "sha256": "e388633a2cf05d2569c0a3887351f3f34e777dde5c5482bfb9749c2ecb9f483b",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-io/3.8.3/plexus-io-3.8.3.jar",
+      "sha256": "b3179e6316b8e35d9735bb05bd165c1c1fc537b0b9fce94619352a58f59877ad",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-io/3.8.3/plexus-io-3.8.3.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796516199,
+          "expiresAt": 0
+        }
+      ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-io/3.8.0/plexus-io-3.8.0.pom",
-      "sha256": "3df9925f62a2fbe0cd5d156aebd297c7b1eef4f8164d95da847359081ed30dfe",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-io/3.8.3/plexus-io-3.8.3.pom",
+      "sha256": "3734ad99e0b21bb46e8d10d3e7752ce42f9c158de3d5272d940b4b03b43ae3c9",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-io/3.8.3/plexus-io-3.8.3.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796516200,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/codehaus/plexus/plexus-java/1.6.0/plexus-java-1.6.0.jar",
@@ -3158,16 +3434,49 @@
       "authentication": "reviewed-pin"
     },
     {
-      "path": "org/codehaus/plexus/plexus-utils/3.6.2/plexus-utils-3.6.2.jar",
-      "sha256": "7c2cdf8b4a02a2ee3f0514b8d74ad5eb6e2365eeb073a5cabd6f2d61d8f871df",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-utils/3.6.4/plexus-utils-3.6.4.pom",
+      "sha256": "96c819f798094a6f0430af0fa4b57fa0c0cb39a01f794e1fe4f40bafba3d241f",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-utils/3.6.4/plexus-utils-3.6.4.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1794699067,
+          "expiresAt": 0
+        }
+      ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-utils/3.6.2/plexus-utils-3.6.2.pom",
-      "sha256": "5ee26b9f0529038802fc1c205a5ce55be5eff247af0a5e5b55cf831652c173ed",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
+      "path": "org/codehaus/plexus/plexus-utils/3.7.0/plexus-utils-3.7.0.jar",
+      "sha256": "89f182529e4919ff6206481b42a6f36984ef8368c2c9fbb2f0b729d72cbe0c2b",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-utils/3.7.0/plexus-utils-3.7.0.jar.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796509700,
+          "expiresAt": 0
+        }
+      ]
+    },
+    {
+      "path": "org/codehaus/plexus/plexus-utils/3.7.0/plexus-utils-3.7.0.pom",
+      "sha256": "020fc98b55401c07716446f6a7cc77ab3db9cb21ff07f7ca7cd61e3924df27a0",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-utils/3.7.0/plexus-utils-3.7.0.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796509700,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/codehaus/plexus/plexus-utils/4.0.2/plexus-utils-4.0.2.pom",
@@ -3188,43 +3497,37 @@
       "authentication": "reviewed-pin"
     },
     {
-      "path": "org/codehaus/plexus/plexus-utils/4.1.0/plexus-utils-4.1.0.jar",
-      "sha256": "6a2fe69e98301882bb2bb05afe36414eb82d6f7c63299cccdb2dc02b4358a968",
-      "identity": "Previously reviewed project checksum",
-      "authentication": "reviewed-pin"
-    },
-    {
       "path": "org/codehaus/plexus/plexus-utils/4.1.0/plexus-utils-4.1.0.pom",
       "sha256": "449f00ecf08a9e78ec67661ac3b155b6a4493c90aeb4dcb7e2869eef1f067127",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
     },
     {
-      "path": "org/codehaus/plexus/plexus-velocity/2.3.0/plexus-velocity-2.3.0.jar",
-      "sha256": "6c9078006d851125b487d31cc3d81ec9e3208b43a9c7a7e2cae5e713ddc654f4",
+      "path": "org/codehaus/plexus/plexus-utils/4.3.0/plexus-utils-4.3.0.jar",
+      "sha256": "e8984b1f5c10e1b9e7abcce7f073f215b99b5a50b185256b7cb55575aefb96b5",
       "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
       "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-velocity/2.3.0/plexus-velocity-2.3.0.jar.asc",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-utils/4.3.0/plexus-utils-4.3.0.jar.asc",
       "signatures": [
         {
-          "fingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
-          "primaryFingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
-          "createdAt": 1760267671,
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796509661,
           "expiresAt": 0
         }
       ]
     },
     {
-      "path": "org/codehaus/plexus/plexus-velocity/2.3.0/plexus-velocity-2.3.0.pom",
-      "sha256": "69c26997c69b867194d28f942bc916e81c9a02886f446a927b56254f49ff71e0",
+      "path": "org/codehaus/plexus/plexus-utils/4.3.0/plexus-utils-4.3.0.pom",
+      "sha256": "7b961059c12ced91908509eefbeab937f715abbe6c24cb836e46565b0991d2ca",
       "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
       "authentication": "signature",
-      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-velocity/2.3.0/plexus-velocity-2.3.0.pom.asc",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus-utils/4.3.0/plexus-utils-4.3.0.pom.asc",
       "signatures": [
         {
-          "fingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
-          "primaryFingerprint": "84789D24DF77A32433CE1F079EB80E92EB2135B1",
-          "createdAt": 1760267671,
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1796509661,
           "expiresAt": 0
         }
       ]
@@ -3333,6 +3636,21 @@
       "sha256": "dbc7d80d79d3760fed777bea9e41b1c0a370442ea8ecf930d04a6a5620d36b6e",
       "identity": "Previously reviewed project checksum",
       "authentication": "reviewed-pin"
+    },
+    {
+      "path": "org/codehaus/plexus/plexus/28/plexus-28.pom",
+      "sha256": "f67dc540a194ffd4872e01478d3cb09622acc5de14403df4e6e5ac9c487d8ce8",
+      "identity": "Upstream release publisher; independently established full fingerprints and sources in .mvn/keys/README.md",
+      "authentication": "signature",
+      "proof": "https://maven-central.storage-download.googleapis.com/maven2/org/codehaus/plexus/plexus/28/plexus-28.pom.asc",
+      "signatures": [
+        {
+          "fingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "primaryFingerprint": "32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA",
+          "createdAt": 1794699205,
+          "expiresAt": 0
+        }
+      ]
     },
     {
       "path": "org/codehaus/plexus/plexus/5.1/plexus-5.1.pom",
