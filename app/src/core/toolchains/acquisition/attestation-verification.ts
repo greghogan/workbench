@@ -37,7 +37,7 @@ export function verifyAttestation(
         const verifier = new Verifier(toTrustMaterial(root), {
           ctlogThreshold: root.ctlogs.length ? 1 : 0,
           tlogThreshold: root.tlogs.length ? 1 : 0,
-          tsaThreshold: root.tlogs.length ? 0 : 1,
+          timestampThreshold: root.tlogs.length ? 0 : 1,
         });
         verifier.verify(toSignedEntity(bundle), {
           subjectAlternativeName: identity,

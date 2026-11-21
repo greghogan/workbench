@@ -59,7 +59,7 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>4.1.0</version>
+            <version>4.3.0</version>
           </dependency>
         </dependencies>
       </plugin>
@@ -113,7 +113,7 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>4.1.0</version>
+            <version>4.3.0</version>
           </dependency>
           <dependency>
             <groupId>org.apache.maven.reporting</groupId>
@@ -133,12 +133,12 @@
           <dependency>
             <groupId>org.apache.maven.doxia</groupId>
             <artifactId>doxia-site-renderer</artifactId>
-            <version>2.1.0</version>
+            <version>2.2.0</version>
           </dependency>
           <dependency>
             <groupId>org.apache.maven.doxia</groupId>
             <artifactId>doxia-integration-tools</artifactId>
-            <version>2.1.0</version>
+            <version>2.2.0</version>
             <exclusions>
               <exclusion>
                 <groupId>org.codehaus.plexus</groupId>
@@ -149,7 +149,7 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-i18n</artifactId>
-            <version>1.2.0</version>
+            <version>1.2.1</version>
           </dependency>
         </dependencies>
       </plugin>
@@ -162,7 +162,7 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>3.6.2</version>
+            <version>3.7.0</version>
           </dependency>
         </dependencies>
       </plugin>
@@ -211,12 +211,12 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>3.6.2</version>
+            <version>3.7.0</version>
           </dependency>
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-archiver</artifactId>
-            <version>4.15.0</version>
+            <version>4.16.1</version>
           </dependency>
         </dependencies>
         <configuration>
@@ -249,12 +249,12 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>3.6.2</version>
+            <version>3.7.0</version>
           </dependency>
           <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
-            <version>3.21.0</version>
+            <version>3.22.0</version>
           </dependency>
         </dependencies>
       </plugin>
@@ -267,12 +267,12 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>4.1.0</version>
+            <version>4.3.0</version>
           </dependency>
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-archiver</artifactId>
-            <version>4.15.0</version>
+            <version>4.16.1</version>
           </dependency>
         </dependencies>
         <configuration>
@@ -291,12 +291,12 @@
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-utils</artifactId>
-            <version>3.6.2</version>
+            <version>3.7.0</version>
           </dependency>
           <dependency>
             <groupId>org.codehaus.plexus</groupId>
             <artifactId>plexus-archiver</artifactId>
-            <version>4.15.0</version>
+            <version>4.16.1</version>
           </dependency>
         </dependencies>
         <configuration>

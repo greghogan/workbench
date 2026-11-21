@@ -1,6 +1,6 @@
 import { interfaceBoundaries, centralizedProjectPaths } from "../../../../scripts/module-boundaries.mts";
 import tseslint from "typescript-eslint";
-import { ESLint, Linter, type Linter as LintTypes } from "eslint";
+import { ESLint, Linter } from "eslint";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
@@ -15,7 +15,8 @@ test("project paths are centralized in production while independent layout fixtu
     ["app/src/core/projects/project-paths.ts", 'void "workbench/state.toml";', false],
     ["app/test/core/records/record_allocation_lock.test.mts", 'void "workbench/state.toml";', false],
   ] as const) {
-    const configuration = (await eslint.calculateConfigForFile(file)) as LintTypes.Config;
+    const configuration = await eslint.calculateConfigForFile(file);
+    if (!configuration) throw new Error(`Missing ESLint configuration for ${file}`);
     const issues = lint.verify(
       code,
       {
@@ -64,7 +65,8 @@ test("shared services cannot import CLI presentation while startup can compose i
     ["app/src/cli/launcher.ts", "../core/distribution/node-runtimes.mjs", false],
     ["app/src/cli/collections.ts", "../core/collections/collection-service.js", false],
   ] as const) {
-    const configuration = (await eslint.calculateConfigForFile(file)) as LintTypes.Config;
+    const configuration = await eslint.calculateConfigForFile(file);
+    if (!configuration) throw new Error(`Missing ESLint configuration for ${file}`);
     const rule = configuration.rules?.["no-restricted-imports"];
     const issues = lint.verify(
       `import { capability } from ${JSON.stringify(module)};`,
@@ -95,7 +97,8 @@ test("static DOM tests require owned windows while controller sessions retain th
     ["app/test/server/views/web_source_navigation.test.mts", "./fixtures/dom.mjs", "parseDOM", false],
     ["app/test/server/browser/web_client.test.mts", "jsdom", "JSDOM", false],
   ] as const) {
-    const configuration = (await eslint.calculateConfigForFile(file)) as LintTypes.Config;
+    const configuration = await eslint.calculateConfigForFile(file);
+    if (!configuration) throw new Error(`Missing ESLint configuration for ${file}`);
     const rule = configuration.rules?.["no-restricted-imports"];
     const issues = lint.verify(`import { ${symbol} } from ${JSON.stringify(module)};`, {
       rules: rule ? { "no-restricted-imports": rule } : {},
@@ -155,9 +158,10 @@ test("Node services reject browser globals while explicit DOM inputs and browser
     ["app/src/core/citations/citation-html.ts", "function parse(window) { return window.document; }", false],
     ["app/src/server/browser/client.ts", "document.querySelector('main');", false],
   ] as const) {
-    const configuration = (await eslint.calculateConfigForFile(file)) as LintTypes.Config;
+    const configuration = await eslint.calculateConfigForFile(file);
+    if (!configuration) throw new Error(`Missing ESLint configuration for ${file}`);
     const issues = lint.verify(code, {
-      languageOptions: { globals: configuration.languageOptions?.globals ?? {} },
+      languageOptions: { globals: configuration.languageOptions.globals ?? {} },
       rules: Object.fromEntries(
         ["no-restricted-globals", "no-restricted-syntax"].flatMap((name) =>
           configuration.rules?.[name] ? [[name, configuration.rules[name]]] : [],

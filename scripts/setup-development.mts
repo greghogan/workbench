@@ -56,6 +56,38 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
   });
   const lifecycle = process.env.npm_lifecycle_event === "prepare";
   const pin = readFileSync(join(root, ".node-version"), "utf8").trim();
+  if (process.env.WORKBENCH_TOOLCHAIN && process.versions.node !== pin && !preparedDependenciesMatch(root)) {
+    // Source dependencies can require a newer Node than the runtime under test.
+    const distribution = resolve(process.env.WORKBENCH_DISTRIBUTION_ROOT ?? root);
+    const cancellation = processCancellation();
+    const launcher = join(distribution, "bin/workbench.mjs");
+    const options = {
+      cwd: root,
+      env: { ...process.env, WORKBENCH_TOOLCHAIN: undefined, WORKBENCH_TOOLCHAIN_ROOT: undefined },
+      signal: cancellation.signal,
+    };
+    try {
+      if (process.env.WORKBENCH_OFFLINE !== "1") {
+        const installation = await runOwnedChild(
+          process.execPath,
+          [launcher, "tools", "install", "--path", ".", "--tool", "node"],
+          options,
+        );
+        const failure = processFailure("Install the pinned development Node", installation);
+        if (failure) throw failure;
+      }
+      const result = await runOwnedChild(
+        process.execPath,
+        [launcher, "native-exec", root, "--", "node", fileURLToPath(import.meta.url), ...args],
+        options,
+      );
+      const failure = processFailure("Prepare source dependencies with development Node", result);
+      if (failure) throw failure;
+      return;
+    } finally {
+      cancellation.close();
+    }
+  }
   if (!process.features.typescript)
     throw new Error(`Source setup requires native TypeScript support; use the development Node.js ${pin}`);
   const { minimumCliNode } = await import("../app/src/core/distribution/node-runtimes.mts");
