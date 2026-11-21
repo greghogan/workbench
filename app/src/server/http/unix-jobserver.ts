@@ -16,15 +16,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import { HostActivitySampler } from "../../core/execution/checks/host-activity.js";
-import { configuredMachineAdmission } from "../../core/execution/checks/machine-admission.js";
+import { IdleMonitor, configuredMachineAdmission } from "../../core/execution/checks/machine-admission.js";
 import {
   administratorOwned,
   jobserverClaim,
   jobserverPaths,
   jobserverProject,
   jobserverProtocol,
+  maximumJobserverWorkers,
   readJobFrames,
   sendJobFrame,
+  unixWorkerFifoSupported,
 } from "../../core/execution/checks/unix-jobserver-protocol.js";
 import type { WorkLease } from "../../core/execution/checks/work-admission.mjs";
 import { writeNew } from "../../core/runtime/file-publication.mjs";
@@ -32,6 +34,7 @@ import { readBoundedFile } from "../../core/runtime/file-reads.js";
 import { errorFrom, isRecord } from "../../core/runtime/values.mjs";
 import { inspectProcessOwner } from "../../core/storage/process-lock.js";
 import { listenUnix } from "./http-listener.js";
+import { UnixWorkerPipe } from "./unix-worker-pipe.js";
 
 interface Claim {
   uid: number;
@@ -131,12 +134,13 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
     throw new Error("The jobserver socket path is occupied");
   if (endpoint) unlinkSync(paths.socket);
 
+  const idle = new IdleMonitor();
   const admission = configuredMachineAdmission(preferences);
   const sampler = new HostActivitySampler();
   const recovered = recoverClaims(paths.receipts);
-  const active = new Map<string, { claim: Claim; lease: WorkLease; socket: Socket }>();
+  const active = new Map<string, { claim: Claim; lease: WorkLease; socket: Socket; pipe?: UnixWorkerPipe }>();
   const connections = new Set<Socket>();
-  const pending = new Map<Socket, string | undefined>();
+  const pending = new Map<Socket, { reason: string; sent: number } | undefined>();
   const claims = new Set<string>();
   const stop = new AbortController();
   admission.observe({ memoryPressure: true });
@@ -149,6 +153,7 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
     admission.close();
     for (const socket of connections) socket.destroy();
   };
+  let workerPoolRecovering = false;
   const server = createServer((socket) => {
     const disconnect = new AbortController();
     let requested = false;
@@ -175,7 +180,13 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
         typeof request.claim !== "string" ||
         !jobserverClaim.test(request.claim) ||
         typeof request.project !== "string" ||
-        !jobserverProject.test(request.project)
+        !jobserverProject.test(request.project) ||
+        (request.workers !== undefined &&
+          (!unixWorkerFifoSupported ||
+            typeof request.workers !== "number" ||
+            !Number.isSafeInteger(request.workers) ||
+            request.workers < 1 ||
+            request.workers > maximumJobserverWorkers))
       ) {
         reject("Invalid machine job request");
         return;
@@ -183,6 +194,7 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
       requested = true;
       socket.setTimeout(0);
       const identifier = request.claim;
+      const workers = typeof request.workers === "number" ? request.workers : undefined;
       const claim = authorise(join(paths.inbox, identifier));
       if (!claim || claims.has(identifier) || recovered.has(identifier)) {
         reject("Could not verify the account owning the machine job");
@@ -191,6 +203,7 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
       id = identifier;
       claims.add(identifier);
       pending.set(socket, undefined);
+      idle.wake();
       void admission
         .acquire(request.project, disconnect.signal)
         .then(async (lease) => {
@@ -199,13 +212,20 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
             await lease.release();
             return;
           }
+          let pipe: UnixWorkerPipe | undefined;
           try {
+            if (workers !== undefined) {
+              pipe = new UnixWorkerPipe(join(paths.inbox, `${identifier}.fifo`), claim.uid, workers - 1, lease);
+              // Some tools check the pool only when dispatching work, so lend available slots before their first check.
+              pipe.supply(active.size === 0 ? maximumJobserverWorkers : 1);
+            }
             writeNew(join(paths.receipts, identifier), JSON.stringify(claim), 0o600);
           } catch (error) {
+            pipe?.close();
             await lease.release();
             throw error;
           }
-          active.set(identifier, { claim, lease, socket });
+          active.set(identifier, { claim, lease, socket, ...(pipe ? { pipe } : {}) });
           sendJobFrame(socket, { state: "granted" });
         })
         .catch(() => {
@@ -225,26 +245,63 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
   }
   const monitoring = (async () => {
     while (!stop.signal.aborted) {
+      if (!recovered.size && !pending.size && !active.size) {
+        admission.observe({ memoryPressure: true });
+        await idle.wait(stop.signal);
+        continue;
+      }
       for (const [id, claim] of recovered)
         if (drained(join(paths.inbox, id), claim)) {
           unlinkSync(join(paths.receipts, id));
           recovered.delete(id);
         }
-      for (const [id, { claim, lease, socket }] of active)
+      for (const [id, { claim, lease, socket, pipe }] of active)
         if (socket.destroyed && drained(join(paths.inbox, id), claim)) {
+          pipe?.close();
           unlinkSync(join(paths.receipts, id));
           active.delete(id);
           claims.delete(id);
           await lease.release();
         }
-      if (recovered.size || active.size || pending.size)
-        admission.observe(recovered.size ? { memoryPressure: true } : await sampler.sample());
-      else admission.observe({ memoryPressure: true });
-      const reason = recovered.size ? "cleanup of previously admitted work" : admission.inspect().reason;
+      const pipes = [...active.values()].flatMap(({ pipe, socket }) => (pipe ? [{ pipe, socket }] : []));
+      if (!pipes.length) workerPoolRecovering = false;
+      if (recovered.size || workerPoolRecovering || (!active.size && !pending.size))
+        admission.observe({ memoryPressure: true });
+      else admission.observe(await sampler.sample());
+      if (!recovered.size && !workerPoolRecovering) {
+        try {
+          for (const { pipe, socket } of pipes) {
+            const action = admission.workerAction();
+            if (action === "withdraw") pipe.withdraw();
+            else if (action === "supply" && pending.size === 0 && !socket.destroyed)
+              pipe.supply(pipes.length === 1 ? maximumJobserverWorkers : 1);
+          }
+        } catch (error) {
+          workerPoolRecovering = true;
+          admission.observe({ memoryPressure: true });
+          diagnostic(
+            LogLevel.Warn,
+            DiagnosticOperation.WebService,
+            DiagnosticOutcome.Waiting,
+            {},
+            error,
+            "Machine worker admission paused until the current build tools exit",
+          );
+        }
+      }
+      const reason = recovered.size
+        ? "cleanup of previously admitted work"
+        : workerPoolRecovering
+          ? "worker pool recovery"
+          : admission.inspect().reason;
       if (reason)
         for (const [socket, previous] of pending)
-          if (previous !== reason && !socket.destroyed && !socket.writableNeedDrain) {
-            pending.set(socket, reason);
+          if (
+            (previous?.reason !== reason || performance.now() - previous.sent >= 5_000) &&
+            !socket.destroyed &&
+            !socket.writableNeedDrain
+          ) {
+            pending.set(socket, { reason, sent: performance.now() });
             sendJobFrame(socket, { state: "waiting", reason });
           }
       await delay(250, undefined, { signal: stop.signal });
@@ -262,6 +319,7 @@ export async function startUnixJobserver(runtime: string, preferences: ReturnTyp
         });
       });
       await monitoring;
+      for (const { pipe } of active.values()) pipe?.close();
       if (monitoringFailure) throw monitoringFailure;
     },
   };
