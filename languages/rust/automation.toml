@@ -36,7 +36,7 @@ stages = []
 [[command]]
 name = "doctests"
 role = "docs"
-command = [ "cargo", "test", "--doc", "--locked" ]
+command = [ "node", "{workbench}/scripts/check-rust.mjs", "--doctests" ]
 
 [[command]]
 name = "API documentation"
@@ -71,15 +71,24 @@ stages = []
 name = "miri portable"
 role = "miri"
 command = [ "node", "scripts/miri.mjs", "portable", "{workbench}" ]
-stages = []
+extended = true
 environment = "native"
+
+[command.ci]
+operating_systems = [ "linux" ]
+environments = [ "native", "devcontainer" ]
 
 [[command]]
 name = "miri avx2"
 role = "miri"
 command = [ "node", "scripts/miri.mjs", "avx2", "{workbench}" ]
-stages = []
+extended = true
 environment = "native"
+
+[command.ci]
+operating_systems = [ "linux" ]
+architectures = [ "x64" ]
+environments = [ "native", "devcontainer" ]
 
 
 [[command]]
@@ -103,7 +112,7 @@ stages = []
 [[command]]
 name = "compatibility doctests"
 role = "compatibility-test"
-command = ["cargo", "test", "--workspace", "--doc", "--locked"]
+command = [ "node", "{workbench}/scripts/check-rust.mjs", "--doctests" ]
 stages = []
 
 [[command]]
