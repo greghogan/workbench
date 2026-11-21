@@ -28,7 +28,10 @@ interface WaitingJob {
 const maximumWaitingJobs = 4096;
 const recoverySamples = 2;
 
-export type MachineLease = WorkLease;
+export interface MachineLease extends WorkLease {
+  reserveWorkers(maximum: number): number;
+  returnWorkers(count: number): void;
+}
 
 /** The transport authenticates callers and releases a lease after its owned processes finish. */
 export class MachineAdmission {
@@ -36,6 +39,7 @@ export class MachineAdmission {
   private lastProject: string | undefined;
   private waiting = 0;
   private active = 0;
+  private reservedWorkers = 0;
   private closed = false;
   private activity: HostActivity = {};
   private cpuBlocked = false;
@@ -52,20 +56,27 @@ export class MachineAdmission {
       if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid machine admission limits");
   }
 
+  private memoryBlocked() {
+    const { availableMemory, memoryPressure } = this.activity;
+    return (
+      memoryPressure === true ||
+      (availableMemory === undefined ? this.active > 0 : availableMemory < this.limits.memoryReserve)
+    );
+  }
+
   private blocked(): WaitReason | undefined {
     if (this.active >= this.limits.maxJobs) return "job limit";
-    if (this.active >= this.limits.workerSlots) return "worker slots";
-    const { availableMemory, memoryPressure } = this.activity;
-    if (
-      memoryPressure ||
-      (availableMemory === undefined ? this.active > 0 : availableMemory < this.limits.memoryReserve)
-    )
-      return "memory pressure";
+    if (this.active + this.reservedWorkers >= this.limits.workerSlots) return "worker slots";
+    if (this.memoryBlocked()) return "memory pressure";
     if (this.cpuBlocked) return "CPU saturation";
     if (this.now() < this.settlingUntil) return "job startup";
     return undefined;
   }
 
+  workerAction() {
+    if (!this.waiting) return "supply";
+    return this.blocked() === "worker slots" ? "withdraw" : "hold";
+  }
   inspect() {
     return {
       active: this.active,
@@ -143,11 +154,28 @@ export class MachineAdmission {
       this.settlingUntil = this.now() + this.limits.settlingMs;
       job.unsubscribe();
       let released = false;
+      let workers = 0;
       job.resolve({
+        reserveWorkers: (maximum) => {
+          positiveInteger(maximum, "maximum workers to reserve");
+          if (released || this.closed || this.waiting || this.cpuBlocked || this.memoryBlocked()) return 0;
+          const count = Math.min(maximum, this.limits.workerSlots - this.active - this.reservedWorkers);
+          workers += count;
+          this.reservedWorkers += count;
+          return count;
+        },
+        returnWorkers: (count) => {
+          positiveInteger(count, "returned worker count");
+          if (released || count > workers) throw new Error("Machine job returned worker slots it did not reserve");
+          workers -= count;
+          this.reservedWorkers -= count;
+          this.drain();
+        },
         release: () => {
           if (released) return;
           released = true;
           this.active--;
+          this.reservedWorkers -= workers;
           this.drain();
         },
       });
@@ -155,14 +183,37 @@ export class MachineAdmission {
   }
 }
 
-export function configuredMachineAdmission(preferences: ReturnType<typeof userConfigValues>): MachineAdmission {
+export function configuredMachineAdmission(
+  preferences: ReturnType<typeof userConfigValues>,
+  jobLimit?: number,
+): MachineAdmission {
   const cpus = availableParallelism();
   return new MachineAdmission({
-    maxJobs: Number(preferences["daemon.job_limit"] ?? cpus),
-    workerSlots: Number(preferences["daemon.worker_slots"] ?? cpus),
+    maxJobs: jobLimit ?? Number(preferences["daemon.job_limit"] ?? cpus),
+    workerSlots: jobLimit ?? Number(preferences["daemon.worker_slots"] ?? cpus),
     memoryReserve: Number(
       preferences["daemon.memory_reserve_bytes"] ?? Math.min(1024 ** 3, Math.floor(totalmem() / 20)),
     ),
     settlingMs: 500,
   });
+}
+
+/** One monitor owns this waiter. It registers synchronously after checking for work. */
+export class IdleMonitor {
+  private resume: (() => void) | undefined;
+  wake() {
+    this.resume?.();
+  }
+  async wait(signal: AbortSignal) {
+    if (signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      this.resume = () => {
+        signal.removeEventListener("abort", wake);
+        this.resume = undefined;
+        resolve();
+      };
+      const wake = this.resume;
+      signal.addEventListener("abort", wake, { once: true });
+    });
+  }
 }
