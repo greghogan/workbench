@@ -212,6 +212,7 @@ JS
 if [[ $scope == system ]]; then
     check_protected_port
     "${external_installer[@]}" config set --scope global daemon.worker_idle_seconds 2
+    "${external_installer[@]}" config set --scope global daemon.job_limit 1
 fi
 service_runtime=()
 if [[ $scope == system ]]; then
@@ -272,6 +273,11 @@ entry_digest=$(sudo -n sha256sum "$fixture/damaged-launcher" | awk '{print $1}')
 sudo -n cmp -s "$fixture/damaged-launcher" "$install_bin/.workbench-installation/repair/workbench-$entry_digest"
 [[ $("${management[@]}" show --property=MainPID --value "$native_unit") == "$started_pid" ]]
 sudo -n test -f "$data"
+if [[ $scope == system ]]; then
+    sudo -n install -m 0644 "$scripts/../app/test/integration/distribution/unix-jobserver-fixture.mts" "$fixture/jobserver-test.mts"
+    sudo -n "$fixture/node" "$fixture/jobserver-test.mts" \
+        "$fixture/runtime" "${release[1]}" "$fixture/workbench/workbench-source.json" "$home" "$uid" "$gid" "$second_home" "$second_uid" "$second_gid"
+fi
 if [[ $scope == user ]]; then
     alternate="$home/alternate"
     elsewhere=("${account_env[@]}" "XDG_CONFIG_HOME=$alternate" "${release[@]}")
@@ -423,14 +429,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [port, runtime, firstAccount, secondAccount, secondHome, ...registries] = process.argv.slice(1);
+const [port, runtime, firstAccount, secondAccount, firstHome, secondHome, ...registries] = process.argv.slice(1);
 const origin = new URL(`http://127.0.0.1:${port}`).origin;
 const signIns = Array.from(readFileSync(0, "utf8").matchAll(/^Sign-in username: ([^\r\n:]+)\nSign-in password: ([A-Za-z0-9_-]{43})$/gm));
 assert.deepEqual(signIns.map((entry) => entry[1]), [firstAccount, secondAccount]);
 assert.equal(new Set(signIns.map((entry) => entry[2])).size, 2, "Independent OS accounts must have different credentials");
 const users = registries.map((registry, index) => {
   const projects = JSON.parse(registry);
-  assert.equal(projects.length, 1, "Each OS account should own one registration");
+  const home = index === 0 ? firstHome : secondHome;
+  assert.deepEqual(projects.map((project) => project.path), [home + "/project"],
+    `Unexpected project registrations for ${signIns[index][1]}`);
   return {
     href: `/projects/${projects[0].id}/`,
     authorization: "Basic " + Buffer.from(signIns[index][1] + ":" + signIns[index][2]).toString("base64"),
@@ -499,7 +507,7 @@ assert.equal(signedOut.status, 200);
 assert.equal((await browse(users[0])).status, 401);
 assert.equal((await browse(users[1])).status, 200);
 JS
-    )" "$port" "$fixture/runtime" "$account" "$second_account" "$second_home" "$first_projects" "$second_projects"
+    )" "$port" "$fixture/runtime" "$account" "$second_account" "$home" "$second_home" "$first_projects" "$second_projects"
     echo 'Verified isolated project access, account revalidation at worker startup, and independent sign-out.'
 fi
 
@@ -594,6 +602,8 @@ before=$(main_pid)
 failed_candidate="$fixture/failed-start.tar.gz"
 failed_checksum=$(archive_checksum "$failed_candidate")
 [[ $failed_checksum != "$next_checksum" && $failed_checksum != "$checksum" ]]
+# Test the failed release's startup, independently of the rapid restarts above.
+"${management[@]}" reset-failed "$native_unit"
 before=$(main_pid)
 if "${installed[@]}" update --archive "$failed_candidate" --sha256 "$failed_checksum"; then
     echo 'The update accepted a replacement that cannot start its service' >&2
