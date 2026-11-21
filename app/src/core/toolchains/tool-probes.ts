@@ -60,6 +60,17 @@ export function probeScript(
   enforce: boolean,
   managed = false,
 ): string[] {
+  if (probe.executable === "mvn") {
+    // A version probe needs the installed launcher, independent of any project's .mvn files and path.
+    command = [
+      "sh",
+      "-eu",
+      "-c",
+      'launcher=$(command -v "$1"); shift; cd "$(dirname "$launcher")"; export MAVEN_SKIP_RC=1 MAVEN_BASEDIR=.; unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_HOME M2_HOME; exec "./${launcher##*/}" "$@"',
+      "workbench-maven-version",
+      ...command,
+    ];
+  }
   const lines = [
     [
       "workbench_probe",

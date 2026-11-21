@@ -1,4 +1,4 @@
-@mermaid-js/tiny@12.3.0
+@mermaid-js/tiny@12.4.1
 =======================
 
 The MIT License (MIT)

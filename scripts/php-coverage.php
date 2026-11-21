@@ -3,13 +3,10 @@
 declare(strict_types=1);
 
 require $argv[3];
-$coverage = require $argv[1];
+$coverage = (new \SebastianBergmann\CodeCoverage\Serialization\Unserializer())->unserialize($argv[1]);
 $root = realpath($argv[2]);
 require_once __DIR__ . '/php-coverage-scope.php';
 $sourcePaths = workbenchPhpCoveragePaths($root);
-if (!is_array($coverage) || ($coverage['buildInformation']['phpCodeCoverage']['serializationFormat'] ?? null) !== 4) {
-    throw new RuntimeException('Unsupported PHP coverage serialization format');
-}
 $data = $coverage['codeCoverage'];
 $base = $coverage['basePath'];
 $files = [];

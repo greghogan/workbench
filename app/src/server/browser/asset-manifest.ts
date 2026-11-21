@@ -4,8 +4,8 @@ export const assetManifest = {
   client: { path: "/assets/client.js", digest: "5be47e18cd9de84a2cfa999b595b9b981cfd4124cab138084f1d45c84f502779" },
   diagrams: {
     path: "/assets/diagrams.html",
-    digest: "db3dee1395a7c93c9205a10fc0d2c1e669264fec6d43ea450af371ac96e86bdf",
-    scriptHash: "aKC/rLuFfe9ZX6XOXGZKH2Ttn+nK5hwNjrC1aacQTZU=",
+    digest: "4f257245fc9c8cf1b3189a98f16ddd62a58f016a208e41f7399e4fb756327ef3",
+    scriptHash: "wsJQ4a/vcphUHMPBnogkeZ62uldlNXt2wxgT/qnxTrk=",
     file: "app/resources/browser/diagrams.html.br",
   },
 } as const;

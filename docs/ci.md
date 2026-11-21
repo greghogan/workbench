@@ -314,7 +314,8 @@ share one archive and versioned run report, with separate command logs; a failed
 independent profiles.
 
 Maintainer-only root checks declare `ci.toolchain = false` in `workbench/automation.toml`. They run under the declared
-development pins on every configured OS, while alternate Node profiles retain the complete behavior suite and browser
-checks. The selector applies only to the CI stage; ordinary commit checks and explicit role checks keep their scope.
+development pins on every configured OS. Alternate Node profiles prepare source dependencies with the development
+Node pin and run the complete behavior suite and browser checks on the selected runtime. The selector applies only
+to the CI stage; ordinary commit checks and explicit role checks keep their scope.
 Other consumers can select a named tool profile with `ci.toolchain = "PROFILE"`. Unspecified checks run on every
 profile.
