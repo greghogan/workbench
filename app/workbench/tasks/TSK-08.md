@@ -37,7 +37,7 @@ the service is explicit.
 ## Delivery checklist
 
 - [x] Share adaptive command admission across projects and accounts through the system service.
-- [ ] Share worker slots on Linux through per-job FIFOs.
+- [x] Share worker slots on Linux through per-job FIFOs.
 - [ ] Share worker slots on macOS through per-job FIFOs, including in scoped checks.
 - [ ] Share worker slots on Windows through per-job named semaphores.
 
@@ -84,6 +84,11 @@ projects and uses one shared job limit, CPU and memory observations, and the cal
 execute under the requesting account. Linux and macOS use protected local sockets, and Windows uses the authenticated
 SCM channel and Windows Job Objects. Interrupted work keeps its lease until its processes exit. Ordinary checks use
 local scheduling when the service is unavailable.
+
+Compatible GNU Make, Ninja, CMake with Ninja, and Cargo builds on Linux and macOS share worker slots through job-owned
+FIFOs. Each command keeps its implicit slot. The service lends and reclaims extra slots, gives waiting projects access
+to idle slots, and pauses admission when token accounting needs recovery. Windows admits commands. Explicit parallel
+settings and inherited jobservers keep their existing scheduling.
 
 ## Verification
 
