@@ -35,8 +35,55 @@ export function processGone(pid: number): boolean {
   }
 }
 
+interface ProcessLockStatus {
+  pid?: number;
+  abandoned: boolean;
+  requiresRecovery?: true;
+}
+
+export function inspectProcessOwner(value: unknown): (ProcessLockStatus & { pid: number; token: string }) | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const owner = value as Partial<Omit<ProcessOwner, "uncertain">> & { uncertain?: unknown };
+  if (
+    owner.version !== 1 ||
+    owner.host !== hostname() ||
+    !validPid(owner.pid) ||
+    typeof owner.token !== "string" ||
+    !owner.token ||
+    typeof owner.launching !== "boolean" ||
+    (owner.uncertain !== undefined && owner.uncertain !== true) ||
+    !Array.isArray(owner.children) ||
+    owner.children.length > 4096 ||
+    !owner.children.every(
+      (child: unknown) =>
+        child &&
+        typeof child === "object" &&
+        "pid" in child &&
+        validPid(child.pid) &&
+        "group" in child &&
+        typeof child.group === "boolean" &&
+        (!("confirmation" in child) || child.confirmation === true),
+    )
+  )
+    return undefined;
+  const dead = processGone(owner.pid);
+  const missingProof =
+    owner.uncertain === true || owner.launching || owner.children.some((child) => child.confirmation === true);
+  return {
+    ...(dead && missingProof ? { requiresRecovery: true as const } : {}),
+    pid: owner.pid,
+    token: owner.token,
+    abandoned:
+      dead &&
+      !missingProof &&
+      owner.children.every((child) =>
+        child.group ? process.platform !== "win32" && processGone(-child.pid) : processGone(child.pid),
+      ),
+  };
+}
+
 /** Read-only inspection. Unknown hosts, incomplete launches and surviving descendants retain ownership. */
-export function inspectProcessLock(directory: string): { pid?: number; abandoned: boolean; requiresRecovery?: true } {
+export function inspectProcessLock(directory: string): ProcessLockStatus {
   try {
     if (!lstatSync(directory).isDirectory()) return { abandoned: false };
     const entries = readdirSync(directory);
@@ -44,43 +91,14 @@ export function inspectProcessLock(directory: string): { pid?: number; abandoned
     const file = join(directory, "owner.json"),
       stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 256 * 1024) return { abandoned: false };
-    const owner = JSON.parse(readBoundedFile(file, 256 * 1024, "process lock owner").toString("utf8")) as Partial<
-      Omit<ProcessOwner, "uncertain">
-    > & { uncertain?: unknown };
-    if (
-      owner.version !== 1 ||
-      owner.host !== hostname() ||
-      !validPid(owner.pid) ||
-      typeof owner.token !== "string" ||
-      !owner.token ||
-      typeof owner.launching !== "boolean" ||
-      (owner.uncertain !== undefined && owner.uncertain !== true) ||
-      !Array.isArray(owner.children) ||
-      owner.children.length > 4096 ||
-      !owner.children.every(
-        (child: unknown) =>
-          child &&
-          typeof child === "object" &&
-          "pid" in child &&
-          validPid(child.pid) &&
-          "group" in child &&
-          typeof child.group === "boolean" &&
-          (!("confirmation" in child) || child.confirmation === true),
-      )
-    )
-      return { abandoned: false };
-    const dead = processGone(owner.pid);
-    const missingProof =
-      owner.uncertain === true || owner.launching || owner.children.some((child) => child.confirmation === true);
+    const owner = inspectProcessOwner(
+      JSON.parse(readBoundedFile(file, 256 * 1024, "process lock owner").toString("utf8")),
+    );
+    if (!owner) return { abandoned: false };
     return {
       pid: owner.pid,
-      abandoned:
-        dead &&
-        !missingProof &&
-        owner.children.every((child) =>
-          child.group ? process.platform !== "win32" && processGone(-child.pid) : processGone(child.pid),
-        ),
-      ...(dead && missingProof ? { requiresRecovery: true } : {}),
+      abandoned: owner.abandoned,
+      ...(owner.requiresRecovery ? { requiresRecovery: true } : {}),
     };
   } catch {
     return { abandoned: false };
