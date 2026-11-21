@@ -9,6 +9,8 @@ export function administratorOwned(owner: number | bigint): boolean {
 export const jobserverProtocol = 1;
 export const jobserverClaim = /^[a-f0-9-]{36}$/;
 export const jobserverProject = /^[a-f0-9]{64}$/;
+export const maximumJobserverWorkers = 4096;
+export const unixWorkerFifoSupported = process.platform === "linux" || process.platform === "darwin";
 
 export function jobserverPaths(runtime: string) {
   return {
