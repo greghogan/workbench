@@ -8,6 +8,7 @@ export function imageEntry(
     key: "image-fixture",
     checkout: "/project",
     profile: "native",
+    profiles: ["native"],
     reference: "example.invalid/project:fixture",
     image: "sha256:abc",
     bytes: 0,

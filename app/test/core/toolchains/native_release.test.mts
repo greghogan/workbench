@@ -33,7 +33,11 @@ test.skipIf(process.platform === "win32").each(["", "gcc-current"])(
     else if (args.includes('release')) {
       mkdirSync(output, { recursive: true });
       writeFileSync(join(output, 'application.txt'), 'verified external artifact');
-    } else if (!args.includes('release-verify') || readFileSync(join(output, 'application.txt'), 'utf8') !== 'verified external artifact') process.exit(7);
+    } else {
+      const extracted = process.env.WORKBENCH_RELEASE_ARTIFACT;
+      if (!args.includes('release-verify') || !extracted || extracted === output ||
+          readFileSync(join(extracted, 'application.txt'), 'utf8') !== 'verified external artifact') process.exit(7);
+    }
   `,
     );
     const result = spawnSync(process.execPath, [join(repository, "scripts/ci-run.mjs"), "release"], {
@@ -50,8 +54,12 @@ test.skipIf(process.platform === "win32").each(["", "gcc-current"])(
       encoding: "utf8",
     });
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const archive = join(reports, "release-artifacts/0.tar.gz");
-    const extracted = spawnSync("tar", ["-xOf", archive, "./application.txt"], { encoding: "utf8" });
+    const [format, member] =
+      process.platform === "linux"
+        ? ["tar.gz", "release/application.txt"]
+        : ["zip", "external artifacts/application.txt"];
+    const archive = join(reports, `release-artifacts/0.${format}`);
+    const extracted = spawnSync("tar", ["-xOf", archive, member], { encoding: "utf8" });
     expect(extracted.status, extracted.stderr).toBe(0);
     expect(extracted.stdout).toBe("verified external artifact");
     expect(readFileSync(join(project, "app/dist/old.txt"), "utf8")).toBe("previous local artifact");
@@ -93,6 +101,7 @@ test
     "app/src/core/execution/checks/check-detail-data.mjs",
     "app/src/core/runtime/values.mjs",
     "scripts/native-c-checks.mjs",
+    "scripts/cmake-targets.mjs",
     "app/src/core/toolchains/compiler-catalog.mjs",
     "app/src/core/artifacts/engineering-run.mjs",
   ]) {
@@ -106,9 +115,17 @@ test
   };
   executable(
     "cmake",
-    `import { writeFileSync } from "node:fs";
+    `import { mkdirSync, writeFileSync } from "node:fs";
        import { dirname, join } from "node:path";
-       if (process.argv[2] === "--build") {
+       if (process.argv.includes("-B")) {
+         const reply = join(process.argv[process.argv.indexOf("-B") + 1], ".cmake/api/v1/reply");
+         mkdirSync(reply, { recursive: true });
+         for (const [name, value] of Object.entries({
+           "index-1": {reply: {"codemodel-v2": {jsonFile: "model.json"}}},
+           model: {configurations: [{projects: [{targetIndexes: [0]}], targets: [{jsonFile: "target.json"}]}]},
+           target: {name: "application", type: "EXECUTABLE", nameOnDisk: "count", artifacts: [{path: "count"}]}
+         })) writeFileSync(join(reply, name + ".json"), JSON.stringify(value));
+       } else if (process.argv[2] === "--build") {
          writeFileSync(join(process.argv[3], "count"), ${JSON.stringify(
            `#!${process.execPath}\nconsole.log(process.argv[2] === '--json' ? JSON.stringify({count: process.argv[4] === '' ? 0 : 3}) : ${String(outcome === "standalone-fails" ? 4 : 3)});\n`,
          )}, { mode: 0o755 });

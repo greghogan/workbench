@@ -1,4 +1,5 @@
-import { configFromData, languageRootsFromData } from "../../../src/core/projects/project-configuration.ts";
+import { readArtifactCatalog, releasePackageRows } from "../../../src/core/artifacts/artifact-catalog.ts";
+import { readConfig, readLanguageRoots, readProjects } from "../../../src/core/projects/project-configuration.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,22 +7,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { parse } from "smol-toml";
 
 const repository = resolve(import.meta.dirname, "../../../..");
 test("every example declares both managed release builders and source-owned behavioral verification", () => {
-  const projects = parse(readFileSync(join(repository, "workbench/projects.toml"), "utf8"));
-  const config = configFromData(
-    parse(readFileSync(join(repository, "workbench/config.toml"), "utf8")),
-    undefined,
-    "fixture",
-  );
-  for (const root of languageRootsFromData(projects, "fixture").filter(({ path }) => path !== ".")) {
+  const config = readConfig(repository);
+  const packages = releasePackageRows(readArtifactCatalog(repository));
+  const owners = new Map(readProjects(repository).map(({ id, path }) => [path, id]));
+  for (const root of readLanguageRoots(repository).filter(({ path }) => path !== ".")) {
     expect(readFileSync(join(repository, root.path, "LICENSE"))).toEqual(readFileSync(join(repository, "LICENSE")));
     for (const profile of required(
       required(config.development, "Expected fixture value: config.development").profiles,
       "Expected fixture value",
-    ).filter((profile) => profile.offline)) {
+    ).filter((profile) => profile.offline && profile.offline.kind !== "toolchain")) {
       const names =
         profile.builder === "nix"
           ? ["package.nix"]
@@ -34,14 +31,9 @@ test("every example declares both managed release builders and source-owned beha
           expect(required(profile.offline, "Expected fixture value").inputs).toContain(authority);
       }
     }
-    for (const builder of ["nix", "guix"]) {
-      expect(
-        required(
-          required(config.release, "Expected fixture value: config.release").profiles,
-          "Expected fixture value",
-        ).some((profile) => profile.path === root.path && profile.builder === builder),
-      ).toBe(true);
-    }
+    const owner = required(owners.get(root.path), `${root.path} must own its packaging recipes`);
+    const builders = packages.filter(({ definition }) => definition.owner === owner).map(({ builder }) => builder);
+    expect(builders).toEqual(expect.arrayContaining(["nix", "guix"]));
     if (root.language === "go") continue;
     const check = JSON.parse(readFileSync(join(repository, root.path, "managed-release-check.json"), "utf8")) as {
       image: string;
@@ -61,12 +53,12 @@ test("every example declares both managed release builders and source-owned beha
   }
 });
 
-test.skipIf(process.platform !== "linux").each([false, true])(
-  "managed release preparation preserves literal paths and verifies artifacts (host Nix: %s)",
-  (hostNix) => {
+test.skipIf(process.platform !== "linux")(
+  "managed release preparation preserves literal paths and verifies the exported package in isolation",
+  () => {
     const root = mkdtempSync(join(tmpdir(), "workbench-managed-contract-"));
-    const source = join(root, "source space 雪;$(touch unexpected-source)"),
-      output = join(root, "artifacts space 雪;$(touch unexpected-output)"),
+    const source = join(root, 'source ", space 雪;$(touch unexpected-source)'),
+      output = join(root, 'artifacts ", space 雪;$(touch unexpected-output)'),
       commands = join(root, "commands");
     const image = `fixture/image@sha256:${"a".repeat(64)}`;
     const packagePath = `/nix/store/${"a".repeat(32)}-application`;
@@ -85,7 +77,6 @@ test.skipIf(process.platform !== "linux").each([false, true])(
         join(commands, "nix"),
         `#!/usr/bin/env node
 require('node:fs').appendFileSync(process.env.CALLS,JSON.stringify(['nix',...process.argv.slice(2)])+'\\n');
-if(process.argv.includes('--version')) process.exit(process.env.HOST_NIX==='1'?0:1);
 process.stdout.write(process.env.PACKAGE+'\\n');
 `,
       );
@@ -119,7 +110,6 @@ else if(args[0]==='exec' && args.includes('--workdir')) {
         WORKBENCH_CI_DOCKER: docker,
         WORKBENCH_RELEASE_OUTPUT: output,
         WORKBENCH_CPUS: "2",
-        HOST_NIX: hostNix ? "1" : "0",
         PACKAGE: packagePath,
         CALLS: join(root, "calls.jsonl"),
       };
@@ -129,7 +119,7 @@ else if(args[0]==='exec' && args.includes('--workdir')) {
           env: { ...env, ...extra },
           encoding: "utf8",
         });
-      const prepared = run("package-managed.mjs", ["nix", image]);
+      const prepared = run("package-managed.mjs", ["nix"]);
       expect(prepared.status, prepared.stdout + prepared.stderr).toBe(0);
       expect(existsSync(join(source, "unexpected-source"))).toBe(false);
       expect(existsSync(join(source, "unexpected-output"))).toBe(false);
@@ -146,20 +136,18 @@ else if(args[0]==='exec' && args.includes('--workdir')) {
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line) as string[]);
-      if (hostNix) {
-        const reference = required(
-          calls()
-            .find((args) => args[0] === "nix" && args.includes("build"))
-            ?.at(-1),
-          "Missing Nix source reference",
-        );
-        expect(fileURLToPath(reference.replace(/^path:/, "file://").replace(/#default$/, ""))).toBe(source);
-      }
+      const reference = required(
+        calls()
+          .find((args) => args[0] === "nix" && args.includes("build"))
+          ?.at(-1),
+        "Missing Nix source reference",
+      );
+      expect(fileURLToPath(reference.replace(/^path:/, "file://").replace(/#default$/, ""))).toBe(source);
       const creation = calls().find((args) => args[0] === "create");
       expect(creation).toContain("--network=none");
       expect(
         required(creation, "Expected fixture value").filter((value: string) => value.startsWith("type=bind")),
-      ).toEqual([`type=bind,src=${output},dst=/artifacts,readonly`]);
+      ).toEqual([`type=bind,"src=${output.replaceAll('"', '""')}",dst=/artifacts,readonly`]);
       expect(readFileSync(join(output, "closure.nar"), "utf8")).toBe("fixture closure");
       const failed = run("verify-managed.mjs", [output, source, image, "nix"], { BAD_RESULT: "1" });
       expect(failed.status).not.toBe(0);
