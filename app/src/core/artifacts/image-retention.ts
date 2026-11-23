@@ -5,6 +5,7 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { userDirectory } from "../storage/storage.js";
 import { imageHash, imageDigest, type LocalImageReport } from "./image-contract.js";
 import { inspectPreparedImages, prunePreparedImages } from "./prepared-images.js";
+import { localImageReferences, preparedImageEvidence } from "./local-images.js";
 import { projectRegistrySnapshot, keptCacheAssets } from "../projects/project-registry.js";
 import { pruneBuilderCache } from "../storage/builder-cache.js";
 import { inspectBuildkitCache } from "./buildkit.js";
@@ -70,6 +71,31 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
 // Assembly alone cannot prove that another platform's builder store has a working replacement.
 const pendingImages = (report: LocalImageReport, root: string) =>
   report.entries.some((entry) => entry.checkout === root && !entry.verified);
+const profileKey = ({ profile, platform }: { profile: string; platform?: string }) =>
+  JSON.stringify([profile, platform]);
+
+function imagePruneInventory(root: string, limit: number): LocalImageReport {
+  const empty: LocalImageReport = { location: "local", entries: [], issues: [] };
+  if (limit === 0) return empty;
+  const owned = preparedImageEvidence(empty.issues, root);
+  if (empty.issues.length || owned.length <= limit) return empty;
+  let listed: ReadonlySet<string>;
+  try {
+    listed = localImageReferences();
+  } catch (error) {
+    empty.issues.push(error instanceof Error ? error.message : String(error));
+    return empty;
+  }
+  const counts = new Map<string, number>();
+  for (const { record } of owned) {
+    if (record.checkout !== root || !listed.has(record.reference)) continue;
+    const key = profileKey(record);
+    const count = (counts.get(key) ?? 0) + 1;
+    if (count > limit) return inspectPreparedImages(undefined, undefined, true, listed);
+    counts.set(key, count);
+  }
+  return empty;
+}
 
 async function retireBuildkitGenerations(
   root: string,
@@ -150,7 +176,7 @@ export function supersededImages(
   const groups = new Map<string, LocalImageReport["entries"]>();
   for (const entry of report.entries) {
     if (entry.checkout !== root || !entry.platform) continue;
-    const key = JSON.stringify([entry.profile, entry.platform]);
+    const key = profileKey(entry);
     const group = groups.get(key) ?? [];
     group.push(entry);
     groups.set(key, group);
@@ -183,8 +209,8 @@ export async function autoPrunePreparedImages(
   definitions?: (architecture?: string) => ReadonlyMap<string, string>,
   signal?: AbortSignal,
 ): Promise<void> {
-  signal?.throwIfAborted();
   try {
+    signal?.throwIfAborted();
     const config = userConfigValues();
     if (
       config["cache.auto_prune"] === false ||
@@ -194,13 +220,9 @@ export async function autoPrunePreparedImages(
     const projects = projectRegistrySnapshot().projects;
     if (projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))) return;
     const owners = new Set([root, ...projects.map((project) => project.path)]);
-    const report = inspectPreparedImages();
-    const entries = supersededImages(
-      report,
-      root,
-      acceptedProfiles(report, owners).images,
-      config["cache.max_image_generations"] as number,
-    );
+    const limit = config["cache.max_image_generations"] as number;
+    const report = definitions ? inspectPreparedImages() : imagePruneInventory(root, limit);
+    const entries = supersededImages(report, root, acceptedProfiles(report, owners).images, limit);
     if (entries.length)
       await prunePreparedImages({ ...report, entries }, undefined, () => {
         const fresh = inspectPreparedImages();
@@ -227,10 +249,12 @@ export async function autoPrunePreparedImages(
         command: "automatic prepared image pruning",
         images: entries.length,
       });
+    signal?.throwIfAborted();
     if (definitions && userConfigValues()["cache.auto_prune"] !== false)
       await retireBuildkitGenerations(root, report, definitions);
     if (userConfigValues()["cache.auto_prune"] !== false) {
       const pins = await inspectManagedStorePins(root);
+      signal?.throwIfAborted();
       const ready = pins.entries.filter((entry) => !entry.blockedBy);
       if (pins.issues.length) throw new Error(`Managed store inspection failed: ${pins.issues.join("; ")}`);
       await pruneBuilderCache({ ...pins, entries: ready }, undefined, () => {
@@ -238,6 +262,7 @@ export async function autoPrunePreparedImages(
       });
     }
   } catch (error) {
+    signal?.throwIfAborted();
     try {
       diagnostic(
         LogLevel.Warn,
