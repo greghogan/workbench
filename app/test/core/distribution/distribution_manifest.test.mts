@@ -47,6 +47,7 @@ test("a prepared candidate retains its original manifest independently of subseq
     sha256: createHash("sha256").update(contents).digest("hex"),
   });
   const runtime = JSON.parse(readFileSync(join(staged.directory, "package.json"), "utf8")) as Record<string, unknown>;
+  expect(runtime).toMatchObject({ os: [process.platform], cpu: [process.arch] });
   expect(runtime.scripts).toBeUndefined();
   expect(runtime.devDependencies).toBeUndefined();
   const rejected = fixture();

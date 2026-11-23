@@ -9,6 +9,8 @@ import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 export interface EngineeringCommandOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  /** Cleanup commands can supply their own deadline after the run has been cancelled. */
+  signal?: AbortSignal;
   capture?: boolean;
   input?: string;
   limit?: number;
@@ -35,7 +37,7 @@ export class EngineeringRun {
     const context = {
       cwd: options.cwd ?? process.cwd(),
       env: options.env ?? process.env,
-      signal: this.signal,
+      signal: options.signal ?? this.signal,
       owner: this.scratch.owner,
       stopDescendantsOnExit: true,
       ...(options.input === undefined ? {} : { input: options.input }),
@@ -60,7 +62,10 @@ export class EngineeringRun {
   }
   async run(command: string, args: string[], options: EngineeringCommandOptions = {}): Promise<string> {
     const outcome = await this.command(command, args, options);
-    const failure = processFailure(basename(command), outcome, outcome);
+    const failure = processFailure(basename(command), outcome, outcome, {
+      cwd: options.cwd ?? process.cwd(),
+      env: options.env ?? process.env,
+    });
     if (failure) throw failure;
     return outcome.stdout;
   }

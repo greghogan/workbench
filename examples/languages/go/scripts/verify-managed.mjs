@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { mountFields } from "./docker-mount.mjs";
 import { runApptainer } from "./apptainer.mjs";
-const [artifact, builder, format, nixImage, containerDockerfile, source] = process.argv.slice(2);
-if (!artifact || !builder || !format || !containerDockerfile || !source)
+const [artifact, builder, format, nixImage, containerDockerfile, source, project, distribution] = process.argv.slice(2);
+if (!artifact || !builder || !format || !containerDockerfile || !source || !project || !distribution)
   throw new Error("Specify the artifact, builder, format, image, Dockerfile, and source");
 function run(command, args, capture = false) {
   const env = { ...process.env };
@@ -21,9 +22,7 @@ function run(command, args, capture = false) {
     );
   return result.stdout?.trim();
 }
-const base = /^FROM (\S+@sha256:[0-9a-f]{64})$/m.exec(readFileSync(containerDockerfile, "utf8"))?.[1];
-if (!base) throw new Error("verification needs a digest-pinned Linux base");
-const mount = `type=bind,src=${resolve(artifact)},dst=/artifacts,readonly`;
+const mount = mountFields("type=bind", `src=${resolve(artifact)}`, "dst=/artifacts", "readonly");
 if (format === "docker") {
   const image = `workbench-count-${builder}:${builder === "guix" ? "latest" : "local"}`;
   const previous = spawnSync("docker", ["image", "inspect", image], { encoding: "utf8" });
@@ -59,7 +58,7 @@ if (format === "docker") {
     ),
     "3",
   );
-} else if (["squashfs", "apptainer"].includes(format)) {
+} else if (format === "squashfs") {
   if (builder !== "guix") throw new Error("the reference Apptainer workflow uses a Guix Squashfs pack");
   const args = [
     "exec",
@@ -72,8 +71,10 @@ if (format === "docker") {
     "a",
     "banana",
   ];
-  assert.equal(runApptainer(artifact, resolve(source), nixImage, args, true), "3");
+  assert.equal(runApptainer(artifact, resolve(source), nixImage, project, distribution, args, true), "3");
 } else {
+  const base = /^FROM (\S+@sha256:[0-9a-f]{64}) AS base$/m.exec(readFileSync(containerDockerfile, "utf8"))?.[1];
+  if (!base) throw new Error("Verification needs the digest-pinned Linux base stage");
   const script =
     "mkdir /tmp/package; tar -xzf /artifacts/count.tar.gz -C /tmp/package; /tmp/package/bin/count a banana";
   assert.equal(
@@ -85,7 +86,9 @@ if (format === "docker") {
         "--network=none",
         "--mount",
         mount,
-        ...(builder === "guix" && format === "relocatable" ? ["--security-opt=seccomp=unconfined"] : []),
+        ...(builder === "guix" && format === "relocatable"
+          ? ["--cap-add=SYS_ADMIN", "--security-opt=seccomp=unconfined", "--security-opt=apparmor=unconfined"]
+          : []),
         ...(builder === "guix" && format === "portable" ? ["--env", "GUIX_EXECUTION_ENGINE=proot"] : []),
         base,
         "sh",

@@ -24,6 +24,9 @@ dependencies. Separate coverage builds do not replace selected-compiler tests. P
 linkage, and ABI identities across dependency builds and binary caches. Dependency resolution and direct build-system
 fetches use immutable inputs.
 
+Use the project's build targets for coverage, hardening, and release verification. Derive them from the build when
+unambiguous and let projects select targets explicitly. Projects define how to exercise their shipped executables.
+
 Use clang-format, broad clang-tidy analysis, and supported address/undefined-behavior sanitizers. C boundaries state
 ownership, buffer lengths, errors, and FFI contracts. C++ prefers standard ownership and view types and explicit
 exception contracts. Confine raw-pointer and intrinsic operations to narrow documented interfaces.
