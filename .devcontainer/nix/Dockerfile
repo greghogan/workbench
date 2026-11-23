@@ -1,4 +1,4 @@
-FROM nixos/nix@sha256:f159a58f390677f41e8e900a74b6e2f9c7f27b364122ae6acf7a652ce6c551c0 AS base
+FROM nixos/nix@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS base
 COPY flake.nix flake.lock /tmp/bootstrap/
 RUN nix --extra-experimental-features 'nix-command flakes' build --no-update-lock-file \
     --out-link /opt/workbench-bootstrap path:/tmp/bootstrap#bootstrap \

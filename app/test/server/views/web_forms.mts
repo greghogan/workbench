@@ -10,8 +10,8 @@ export function webFormContracts(): void {
     path: "workbench/decisions/ADR-00.md",
     digest: "exact",
     review_layout: DifferenceLayout.Inline,
-    reviewed: "yes" as const,
     human_written: "no" as const,
+    reviewed: "yes" as const,
   };
   const review = { action: Route.Approve, fields, csrf: "session", context, children: () => null };
   mutationForm(review);

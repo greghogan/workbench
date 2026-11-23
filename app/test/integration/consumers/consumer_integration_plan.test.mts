@@ -14,7 +14,7 @@ import { resolveNativeTool } from "../../../src/core/toolchains/native/native-in
 import { runConsumerSuite } from "./consumer-integration-scenarios.ts";
 import { CheckCancellation } from "../../../src/core/execution/checks/check-cancellation.ts";
 import { readLanguageRoots } from "../../../src/core/projects/project-configuration.ts";
-import { ciCoverage } from "../../../src/core/execution/ci/ci.ts";
+import { ciCoverage } from "../../../src/core/execution/ci/ci-coverage.ts";
 import { createOwnedScratch } from "../../../src/core/runtime/owned-scratch.mjs";
 const roots: string[] = [];
 afterEach(() => {

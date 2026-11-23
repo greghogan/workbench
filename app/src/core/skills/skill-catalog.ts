@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 import { readConfig, readLanguageRoots } from "../projects/project-configuration.js";
 import { hasCollectionProject } from "../collections/collections.js";
+import { ciCoverage } from "../execution/ci/ci-coverage.js";
 import { readChecks } from "../execution/checks/check-configuration.js";
 
 export interface SkillIdentity {
@@ -120,9 +121,10 @@ export function skillApplicability(root: string, catalog: Skill[]): Map<string, 
   const languages = new Set(project ? readLanguageRoots(root).map((entry) => entry.language) : []);
   const config = project ? readConfig(root) : undefined;
   const environments = new Set(
-    [...(project ? readChecks(root).map((check) => check.environment) : []), ...(config?.ci?.environments ?? [])].map(
-      (environment) => (environment === "nix-docker" ? "nix" : environment),
-    ),
+    [
+      ...(project ? readChecks(root).map((check) => check.environment) : []),
+      ...(config ? (ciCoverage(root, config)?.roots.flatMap((entry) => entry.environments) ?? []) : []),
+    ].map((environment) => (environment === "nix-docker" ? "nix" : environment)),
   );
   return new Map(
     catalog.map((skill) => [

@@ -2,7 +2,23 @@
              (guix build-system gnu) ((guix licenses) #:prefix license:)
              (gnu packages))
 
-(define runtime (specification->package "php"))
+;; PHP 8.5.14 on AArch64 needs more than 4 KiB just to emit the JIT stubs.
+;; With 16 KiB GH-25165 runs out of space in a side trace as intended.
+;; Recheck the upstream fixture when updating the channel.
+(define runtime
+  (let ((php (specification->package "php")))
+    (if (and (target-aarch64?) (string=? (package-version php) "8.5.14"))
+        (package/inherit php
+          (arguments
+           (substitute-keyword-arguments (package-arguments php)
+             ((#:phases phases)
+              #~(modify-phases #$phases
+                  (add-after 'unpack 'size-jit-regression-buffer
+                    (lambda _
+                      (substitute* "ext/opcache/tests/jit/gh25165.phpt"
+                        (("opcache[.]jit_buffer_size=4K")
+                         "opcache.jit_buffer_size=16K")))))))))
+        php)))
 
 (package
   (name "workbench-php-reference")
