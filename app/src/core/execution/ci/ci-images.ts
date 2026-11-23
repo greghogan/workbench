@@ -4,9 +4,11 @@ import { mapWork } from "../checks/work-admission.mjs";
 import { processCancellation } from "../../runtime/owned-child.mjs";
 import { record, string, strings } from "../../runtime/values.mjs";
 import { imageDigest, RegistryAvailability } from "../../artifacts/image-contract.js";
+import { readArtifactCatalog, releasePackageRows, type ArtifactPlanEntry } from "../../artifacts/artifact-catalog.js";
 import { executeCI, CILifecycle } from "./support/ci-lifecycle.mjs";
 import { offlineProfile, offlineInputs, offlineImageReference } from "../../artifacts/offline-profiles.js";
 import { readConfig } from "../../projects/project-configuration.js";
+import { InvalidInput } from "../../runtime/input-errors.js";
 import { ciTargets } from "./ci-targets.js";
 import { registryImageStatus } from "../../artifacts/registry-images.js";
 import { pushCIDestinations } from "./ci-destinations.js";
@@ -101,20 +103,48 @@ export async function acquireCIImage(
   }
 }
 
-/** Inspect only the published manifests required by the configured CI target catalog; never pull or build. */
+export function ciPackageImageProfiles(root: string, rows: readonly ArtifactPlanEntry[]) {
+  const profiles = new Map<"nix" | "guix", string>();
+  for (const { builder } of rows) {
+    if (builder === "native" || profiles.has(builder)) continue;
+    const name = readConfig(root).ci?.images?.[builder];
+    if (!name) throw new InvalidInput(`${builder} CI release packaging requires ci.images.${builder}`);
+    const profile = offlineProfile(root, name);
+    if (profile.builder !== builder || profile.offline.kind !== "toolchain")
+      throw new InvalidInput(`ci.images.${builder} must select a ${builder} toolchain image for release packaging`);
+    profiles.set(builder, name);
+  }
+  return profiles;
+}
+
+/** Check published image manifests required by source checks, release packaging, and tagged releases. */
 export async function verifyCIImages(root: string, remote?: string, url?: string): Promise<void> {
   const configured: Partial<Record<string, string>> = readConfig(root).ci?.images ?? {};
-  if (!Object.keys(configured).length) return;
-  const references = new Map<string, string>();
-  const targets = ciTargets(root);
+  const targets = Object.keys(configured).length ? ciTargets(root) : [];
   const selections = new Map<string, { name: string; architecture: string }>();
   for (const target of targets) {
-    if (target.os !== "linux" || !["native", "environment"].includes(target.kind)) continue;
+    if (target.os !== "linux") continue;
     const builder = target.environment === "nix-docker" ? "nix" : target.environment;
     const name = configured[builder];
     if (!name) continue;
     selections.set(`${name}/${target.architecture}`, { name, architecture: target.architecture });
   }
+  const catalog = readArtifactCatalog(root);
+  const packages = releasePackageRows(catalog).filter((row) => !row.ciSkipReason);
+  const tag = catalog.publication.tag;
+  if (tag)
+    packages.push(
+      ...releasePackageRows(catalog, { profiles: tag.profiles, targets: tag.targets.map(({ name }) => name) }),
+    );
+  const packageProfiles = ciPackageImageProfiles(root, packages);
+  for (const { builder, platform } of packages) {
+    const name = builder === "native" ? undefined : packageProfiles.get(builder);
+    if (!name) continue;
+    const architecture = platform.slice("linux-".length);
+    selections.set(`${name}/${architecture}`, { name, architecture });
+  }
+  if (!selections.size) return;
+  const references = new Map<string, string>();
   const destinations = pushCIDestinations(root, remote, url);
   for (const { name, architecture } of selections.values()) {
     const profile = offlineProfile(root, name);

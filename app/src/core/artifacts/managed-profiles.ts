@@ -1,16 +1,17 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
 import { compactDigest } from "../runtime/compact-digest.js";
+import { readBoundedFile, withStableFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { distributionRoot } from "../projects/project-context.js";
 import type { BuildPaths } from "./builds.js";
 
-type ProfileRole = "environment" | "pending" | "runtime" | "manager" | "image";
-const roles: ProfileRole[] = ["environment", "pending", "runtime", "manager", "image"];
+type ProfileRole = "environment" | "toolchain" | "pending" | "runtime" | "manager" | "image";
+const roles: ProfileRole[] = ["environment", "toolchain", "pending", "runtime", "manager", "image"];
 const receipt = (role: ProfileRole) => `.workbench-guix-${role === "environment" ? "" : `${role}-`}root.json`;
 const suffix = (role: ProfileRole) => (role === "environment" ? "" : `-${role}`);
 const owner = (directory: string) => createHash("sha256").update(directory).digest("hex") + "\n";
@@ -28,20 +29,37 @@ function profileLink(profile: string): boolean {
 function ownsProfile(profile: string, directory: string): boolean {
   const linked = profileLink(profile);
   const marker = ownerFile(profile);
-  const metadata = lstatSync(marker, { throwIfNoEntry: false });
-  if (!metadata) {
-    if (linked) throw new Error(`${profile}: Guix profile has no ownership marker`);
+  const expected = owner(directory);
+  try {
+    withStableFile(marker, (descriptor, metadata) => {
+      const contents = Buffer.alloc(expected.length);
+      if (
+        metadata.uid !== process.getuid?.() ||
+        metadata.size !== contents.length ||
+        readSync(descriptor, contents) !== contents.length ||
+        contents.toString("utf8") !== expected
+      )
+        throw new Error(`${profile}: Guix root belongs to another dependency cache`);
+    });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (linked) throw new Error(`${profile}: Guix profile has no ownership marker`, { cause: error });
     return false;
   }
-  if (!metadata.isFile() || metadata.uid !== process.getuid?.() || readFileSync(marker, "utf8") !== owner(directory))
-    throw new Error(`${profile}: Guix root belongs to another dependency cache`);
-  return true;
 }
 
 function recordedProfile(directory: string, role: ProfileRole): string | undefined {
   const path = ownedPath(directory, receipt(role));
-  if (!existsSync(path)) return;
-  const { path: profile } = JSON.parse(readFileSync(path, "utf8")) as { path?: unknown };
+  let profile: unknown;
+  try {
+    ({ path: profile } = JSON.parse(readBoundedFile(path, 4096, "Guix profile receipt").toString("utf8")) as {
+      path?: unknown;
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return;
+  }
   const names = [rootName(directory, role), legacyRootName(directory, role)];
   if (
     typeof profile !== "string" ||
@@ -55,7 +73,8 @@ function recordedProfile(directory: string, role: ProfileRole): string | undefin
 }
 
 export function managedProfilePath(paths: BuildPaths, role: ProfileRole = "environment"): string {
-  if (paths.identity.environment !== "guix") return join(paths.dependencies, "profile");
+  if (paths.identity.environment !== "guix")
+    return join(paths.dependencies, role === "toolchain" ? "toolchain-profile" : "profile");
   const state = process.env.GUIX_STATE_DIRECTORY ?? "/var/guix";
   if (!isAbsolute(state)) throw new Error("GUIX_STATE_DIRECTORY must be absolute");
   // An unprivileged daemon cannot traverse private XDG cache directories. Keep only the public store link here.

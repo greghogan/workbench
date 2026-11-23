@@ -29,6 +29,9 @@ interface State {
   target_commitish: string;
   body: string;
   draft: boolean;
+  prerelease: boolean;
+  latest?: boolean;
+  published_at?: string;
   assets: { name: string }[];
 }
 let state: State | undefined = existsSync(stateFile)
@@ -43,6 +46,7 @@ if (args[0] === "api") {
   if (path === "graphql")
     console.log(JSON.stringify({ data: { repository: { release: state ? { databaseId: 1 } : null } } }));
   else if (path.endsWith("/releases/1")) console.log(JSON.stringify(state));
+  else if (path.endsWith("/releases?per_page=100")) console.log(JSON.stringify([state ? [state] : []]));
   else if (path.includes("/actions/runs/")) console.log(readFileSync(join(root, "run.json"), "utf8"));
   else if (path.includes("/releases/tags/")) {
     if (state && path.endsWith("/" + state.tag_name)) console.log(JSON.stringify(state));
@@ -63,7 +67,7 @@ if (args[0] === "api") {
   const tag = required(args[2], "Missing tag");
   if (args[1] === "create") {
     if (state) throw new Error("Release exists");
-    state = { tag_name: tag, target_commitish: option("--target"), body: option("--notes"), draft: true, assets: [] };
+    state = { tag_name: tag, target_commitish: option("--target"), body: option("--notes"), draft: true, prerelease: args.includes("--prerelease"), assets: [] };
   } else {
     if (state?.tag_name !== tag) throw new Error("Missing release");
     if (args[1] === "upload") {
@@ -73,9 +77,17 @@ if (args[0] === "api") {
       copy(source, join(root, "assets", name));
       state.assets.push({ name });
     } else if (args[1] === "download") {
-      for (const asset of state.assets) copy(join(root, "assets", asset.name), join(option("--dir"), asset.name));
-    } else if (args[1] === "edit") state.draft = false;
-    else throw new Error("Unexpected release command");
+      const names = args.flatMap((value, index) =>
+        value === "--pattern" ? [required(args[index + 1], "Missing asset pattern")] : [],
+      );
+      const selected = state.assets.filter(({ name }) => names.includes(name));
+      if (!selected.length) throw new Error("No asset matched the requested names");
+      for (const asset of selected) copy(join(root, "assets", asset.name), join(option("--dir"), asset.name));
+    } else if (args[1] === "edit") {
+      state.draft = false;
+      state.latest = args.includes("--latest=true");
+      state.published_at = "2026-10-01T03:02:01Z";
+    } else throw new Error("Unexpected release command");
   }
   writeFileSync(stateFile, JSON.stringify(state));
 } else throw new Error("Unexpected command");

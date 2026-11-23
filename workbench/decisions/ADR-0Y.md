@@ -13,14 +13,18 @@ the temporary remote branches retain their commit IDs. An authorized push to a t
 unsigned commits. Ordinary remote branches and published tags protect shared history. Pushes to ordinary branches and
 tags require the usual publication checks.
 
-Promised native platform support requires native execution evidence. Native jobs may use verified host installations or
-ADR-S prepared images. CI may assemble container environments when preparation is lightweight; otherwise, pull published
-prepared images and fail if retrieval fails. Restored and reacquired tools receive the same integrity and host ABI
-checks; verification never advances pins.
+Promised native platform support requires native execution evidence. Derive prepared environments from the artifact
+catalog in ADR-S. CI can use verified host tools or prepared toolchain images and restore locked project dependencies
+separately. Qualify toolchain images for their target before using them in CI. Verify restored and reacquired tools
+against the declared pins and host ABI.
+
+Preserve distinct platforms, toolchains, and build settings in CI coverage. Equivalent variants can share source checks.
+Verify each packaged format on its promised target.
 
 Pin external workflow components immutably, grant minimum permissions, bound job durations, and expose independent
-failures. Restrict publication credentials to authorized publication jobs and source revisions. Publish preparation
-images only after verification.
+failures. Restrict publication credentials to authorized publication jobs and source revisions. Use explicit publication
+by default. Projects may separately enable publication on selected branch pushes and version tags. Each publication
+requires matching verification.
 
 Provide local rehearsal sharing checks, profiles, images, and artifact verification with hosted CI. Preserve the
 checkout and index, isolate outputs, coordinate shared caches, and retain diagnostics without implicit emulation.

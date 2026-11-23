@@ -28,7 +28,8 @@ import { checkAdvisories } from "../core/execution/checks/advisories.js";
 import { ChecksCancelled } from "../core/execution/checks/check-cancellation.js";
 import { observeCommand } from "../core/execution/checks/test-timing.js";
 import { finalizationCommand, resumeFinalization, wakeFinalization } from "../core/git/finalization-requests.js";
-import { inspectCICache, type CacheInspectionRequest } from "../core/execution/ci/ci-cache-inspection.js";
+import type { CacheInspectionRequest } from "../core/execution/ci/ci-cache-inspection.js";
+import { planCICache } from "../core/execution/ci/ci-cache-plan.js";
 import { readConfig } from "../core/projects/project-configuration.js";
 import { distributionRoot, projectRoot } from "../core/projects/project-context.js";
 import { registrationRoot } from "../core/projects/project-registration.js";
@@ -60,6 +61,7 @@ import { registerCommitCommands } from "./commits.js";
 import { completionCandidates, completionScript, installCompletion } from "./completion.js";
 import { registerConfigurationCommands } from "./configuration.js";
 import { registerDevelopmentCommands } from "./development.js";
+import { registerArtifactCommands } from "./artifacts.js";
 import { registerEnvironmentInternals } from "./environment-internals.js";
 import { registerExperimentCommands } from "./experiments.js";
 import { registerFeedbackCommands } from "./feedback-commands.js";
@@ -115,10 +117,15 @@ export function createCLI(root: string = projectRoot()) {
     // The final diagnostic presenter reports parse errors once, including structured causes.
     outputError: () => undefined,
   });
-  registerCommand(program, "ci-cache-inspect", { hidden: true })
+  registerCommand(program, "ci-cache-plan", { hidden: true })
     .argument("<request>")
     .action((request: string) => {
-      console.log(JSON.stringify(inspectCICache(root, JSON.parse(request) as CacheInspectionRequest)));
+      const { target, cache, compressionLevel } = JSON.parse(request) as {
+        target: CacheInspectionRequest["target"];
+        cache: string;
+        compressionLevel?: string;
+      };
+      console.log(JSON.stringify(planCICache(root, target, cache, compressionLevel)));
     });
   program.name("workbench").description("Shared agentic software-development context and workflows");
   registerCommand(program, finalizationCommand, { hidden: true }).action(async () => {
@@ -331,6 +338,7 @@ export function createCLI(root: string = projectRoot()) {
     .action((requested?: string) => validate(requested ? resolve(requested) : root));
   registerEnvironmentInternals(program, root);
   registerDevelopmentCommands(program, root);
+  registerArtifactCommands(program, root);
   registerToolCommands(program, root);
   registerToolInternals(program, root);
   registerCheckCommands(program, root);
@@ -399,8 +407,8 @@ export function createCLI(root: string = projectRoot()) {
       showFullHelp = false;
     }
   }
-  function sync(): number {
-    return synchronize(root);
+  function sync(report?: (message: string) => void): number {
+    return synchronize(root, true, report);
   }
   // Inspection and reconciliation remain available while compatibility review is stale.
   program.hook("preAction", async (_program, action) => {
