@@ -6,6 +6,12 @@ import { relativePath } from "../runtime/paths.js";
 import { readRegistryManagement } from "../artifacts/registry-management-contract.js";
 import { readCIDestinations } from "../execution/ci/ci-hosting.js";
 import {
+  defaultReleaseVersioning,
+  releaseSchemes,
+  validateReleaseVersioning,
+  type ReleaseVersioning,
+} from "../artifacts/release-version.mjs";
+import {
   validateDevelopmentProfiles,
   validateReleaseProfiles,
   validateProfileDefaults,
@@ -224,7 +230,19 @@ export const projectFields = {
   bundle: { compression: choice("brotli", "zlib", "zstd") },
   development: { default: text, profiles: validateDevelopmentProfiles },
   toolchains: { profiles: validateToolProfiles },
-  release: { profiles: validateReleaseProfiles },
+  release: {
+    profiles: validateReleaseProfiles,
+    versioning: (value, location) => {
+      table({ scheme: choice(...releaseSchemes), pattern: text })(value, location);
+      const settings = value as ReleaseVersioning;
+      if (!Object.hasOwn(settings, "scheme")) fail(`${location}.scheme`, releaseSchemes.join(", "));
+      try {
+        validateReleaseVersioning(settings);
+      } catch (cause) {
+        throw new InvalidInput(`${location}: invalid release versioning`, { cause });
+      }
+    },
+  },
   citations: {
     library_dir: (value, location) => {
       text(value, location);
@@ -293,6 +311,7 @@ export const projectOptionDefaults = {
   "development.profiles": value([]),
   "toolchains.profiles": value([]),
   "release.profiles": value([]),
+  "release.versioning": value(defaultReleaseVersioning),
   "citations.library_dir": behavior("Explicit value required"),
 } satisfies Record<ProjectOption, OptionDefault>;
 

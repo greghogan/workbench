@@ -37,12 +37,23 @@ export function pushCIDestinations(root: string, remote?: string, url?: string):
 }
 
 export function ciDestination(root: string, name: string): CIDestination {
-  const selected = readConfig(root).ci?.destinations?.find((entry) => entry.remote === name);
-  if (!selected) throw new Error(`Unknown CI destination: ${name}`);
+  const destinations = readConfig(root).ci?.destinations ?? [];
+  const selected = destinations.find((entry) => entry.remote === name);
+  if (!selected)
+    throw new Error(
+      destinations.length
+        ? `Unknown CI destination '${name}'. Configured destinations: ${destinations.map((entry) => entry.remote).join(", ")}.`
+        : "No CI destinations are configured. Run 'workbench ci setup --remote REMOTE' to configure one.",
+    );
   return selected;
 }
 
-export function pairedRegistries(provider: CIProvider, repository: string, builders: string[], registry?: string) {
+export function pairedRegistries(
+  provider: CIProvider,
+  repository: string,
+  images: readonly (readonly [string, "development" | "toolchain"])[],
+  registry?: string,
+) {
   const url = new URL(repository);
   const base =
     registry ??
@@ -51,10 +62,10 @@ export function pairedRegistries(provider: CIProvider, repository: string, build
       : provider === CIProvider.GitLab && url.hostname === "gitlab.com"
         ? `registry.gitlab.com${url.pathname}`
         : undefined);
-  if (!base && builders.length)
+  if (!base && images.length)
     throw new Error("Self-hosted CI requires --registry HOST/NAMESPACE when prepared images are configured");
   if (!base) return {};
   return Object.fromEntries(
-    builders.map((builder) => [builder, `${base}/development-${builder}`.toLowerCase()]),
+    images.map(([builder, kind]) => [builder, `${base}/${kind}-${builder}`.toLowerCase()]),
   ) as Partial<Record<ImageBuilder, string>>;
 }

@@ -15,13 +15,30 @@ export function planCI(environment = process.env, root = process.cwd()) {
       }),
     ),
   );
-  const summary = `## CI coverage\n\n${String(matrix.native.include.length)} native platform jobs; ${String(matrix.environments.include.length)} managed environments. Every configured root is checked.\n`;
+  const platforms = matrix.native.include.map((platform) => ({
+    ...platform,
+    packages:
+      matrix.packages?.include.filter((job) => job.os === platform.os && job.architecture === platform.architecture) ??
+      [],
+  }));
+  const readers = platforms.flatMap(({ os, runner }) =>
+    os === "macos" || os === "windows" ? [{ reader: os === "macos" ? "VoiceOver" : "NVDA", runner }] : [],
+  );
+  const releases = platforms
+    .filter(({ os, architecture, packages }) =>
+      packages.some((job) => job.packages.includes(`native.${os}-${architecture}.archive.workbench-release`)),
+    )
+    .map(({ os, architecture }) => os + "-" + architecture);
+  const summary =
+    `## CI coverage\n\n${String(matrix.native.include.length)} native platform jobs, ` +
+    `${String(matrix.environments.include.length)} managed environments, ` +
+    `and ${String(matrix.packages?.include.length ?? 0)} release package groups. Every configured root is checked.\n`;
   console.log(summary);
   if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, summary);
   if (environment.GITHUB_OUTPUT)
     appendFileSync(
       environment.GITHUB_OUTPUT,
-      `matrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${environment.GITHUB_RUN_ID ?? "local"}-${environment.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
+      `platforms=${JSON.stringify({ include: platforms })}\nreaders=${JSON.stringify({ include: readers })}\nreleases=${JSON.stringify(releases)}\nmatrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${environment.GITHUB_RUN_ID ?? "local"}-${environment.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
     );
   if (environment.RUNNER_TEMP)
     writeFileSync(join(environment.RUNNER_TEMP, "workbench-ci-plan.json"), JSON.stringify(matrix) + "\n");
