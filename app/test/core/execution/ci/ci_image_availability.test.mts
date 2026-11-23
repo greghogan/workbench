@@ -12,6 +12,7 @@ import {
   offlineImageReference,
 } from "../../../../src/core/artifacts/offline-profiles.ts";
 import { registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
+import * as artifactCatalog from "../../../../src/core/artifacts/artifact-catalog.ts";
 import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 
 vi.mock("../../../../src/core/toolchains/acquisition/network-command.mts", () => ({ acquireCommand: vi.fn() }));
@@ -78,6 +79,37 @@ test("availability covers the configured image platforms once without acquiring 
     "ghcr.io/fixture/nix:linux-x64-inputs",
   ]);
   expect(executeCI).not.toHaveBeenCalled();
+});
+
+test("a package-only target requires the matching published toolchain image", async () => {
+  vi.spyOn(artifactCatalog, "readArtifactCatalog").mockReturnValue(
+    artifactCatalog.decodeArtifactCatalog(
+      {
+        schema_version: 1,
+        targets: { arm: { platform: "linux-arm64" } },
+        recipes: { release: { owner: "fixture", inputs: ["flake.lock"], build: ["true"], verify: ["true"] } },
+        profiles: {
+          nix: {
+            builder: "nix",
+            projects: ["fixture"],
+            variants: [{ target: "arm", kind: "release", recipe: "release", formats: ["archive"] }],
+          },
+        },
+      },
+      new Set(["fixture"]),
+    ),
+  );
+  vi.mocked(offlineProfile).mockReturnValue({
+    name: "nix",
+    builder: "nix",
+    workspace: "devcontainer",
+    offline: { kind: "toolchain", inputs: [], verify: [], registry: "ghcr.io/fixture/nix" },
+  });
+  await verifyCIImages("/fixture");
+  expect(registryImageStatus).toHaveBeenCalledWith("ghcr.io/fixture/nix:linux-arm64-inputs", expect.anything());
+
+  vi.mocked(readConfig).mockReturnValue({});
+  await expect(verifyCIImages("/fixture")).rejects.toThrow("nix CI release packaging requires ci.images.nix");
 });
 
 test("missing images and unavailable registries block the push with actionable distinctions", async () => {

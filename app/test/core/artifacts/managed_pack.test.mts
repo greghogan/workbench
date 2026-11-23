@@ -50,7 +50,7 @@ test.each([false, true])("Guix packs declare only applicable top-level links (st
   const check = site ? { site: "share/site" } : { commands: [{ argv: ["{bin}/count", "a", "banana"], stdout: "3\n" }] };
   const { root, output } = fixture(check);
   vi.stubEnv("WORKBENCH_PROJECT_ROOT", join(root, "project"));
-  prepareManagedPackage("guix", undefined, output, root);
+  prepareManagedPackage("guix", output, root);
   const pack = state.calls.find((args) => args.includes("pack"));
   expect(
     required(pack, "Expected fixture value: pack")[required(pack, "Expected fixture value: pack").indexOf("-C") + 1],
@@ -69,7 +69,7 @@ test("failed managed builds never produce accepted package metadata", () => {
   const { root, output } = fixture({ site: "share/site" });
   state.fail = true;
   expect(() => {
-    prepareManagedPackage("guix", undefined, output, root);
+    prepareManagedPackage("guix", output, root);
   }).toThrow(/builder failed/);
   expect(existsSync(join(output, "managed-release.json"))).toBe(false);
 });
