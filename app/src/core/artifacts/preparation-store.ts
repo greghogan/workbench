@@ -1,3 +1,5 @@
+import { withCacheActivity, withCacheLock } from "../storage/cache-lock.js";
+import { acquireProcessLock, type ProcessLock } from "../storage/process-lock.js";
 import { userConfigValues } from "../configuration/user-config.js";
 import { UserFacingError } from "../diagnostics/diagnostic-errors.mjs";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
@@ -27,7 +29,7 @@ async function startupCommand(units: string[], cwd: string): Promise<string | un
   return undefined;
 }
 
-/** Call only for a local build. Reusing or verifying an existing image requires no store. */
+/** Call only for a local build. Builds select the store before invoking the package manager. */
 export async function selectPreparationStore(builder: string, cwd: string) {
   if (builder !== "nix" && builder !== "guix") return undefined;
   const manager = managers[builder];
@@ -37,7 +39,7 @@ export async function selectPreparationStore(builder: string, cwd: string) {
   if (setting === PreparationStore.Managed) return setting;
   if (setting !== PreparationStore.System)
     throw new UserFacingError(
-      `${manager.name} image preparation is disabled.\n\nEnable it with:\n  ${configure} system\n  ${configure} managed`,
+      `${manager.name} preparation is disabled.\n\nEnable it with:\n  ${configure} system\n  ${configure} managed`,
     );
   try {
     await executeCI(builder, manager.probe, { cwd, capture: true });
@@ -49,4 +51,32 @@ export async function selectPreparationStore(builder: string, cwd: string) {
       { cause },
     );
   }
+}
+
+/** A stopped builder is recoverable only after its owned processes and containers are gone. */
+export function withPreparationActivity<T>(
+  directory: string,
+  activity: string,
+  action: (owner: ProcessLock) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  let owner: ProcessLock | undefined;
+  return withCacheActivity(activity, () =>
+    withCacheLock(
+      directory,
+      async () => {
+        owner = acquireProcessLock(activity, true);
+        if (!owner) throw new Error(`Preparation activity is active or uncertain: ${activity}`);
+        return action(owner);
+      },
+      undefined,
+      signal,
+      {
+        beforeRelease: () => {
+          if (!owner) throw new Error(`Preparation ownership could not be established; preserving ${directory}.lock`);
+          owner.release();
+        },
+      },
+    ),
+  );
 }

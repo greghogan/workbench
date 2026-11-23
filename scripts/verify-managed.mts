@@ -1,3 +1,4 @@
+import { mountFields } from "../app/src/core/execution/environments/managed/managed-contract.mjs";
 import { record, required, string, isStringArray } from "../app/src/core/runtime/values.mjs";
 import { type SpawnSyncOptionsWithStringEncoding, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -5,9 +6,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
-const [artifact, source, nixImage, builder] = process.argv.slice(2);
+const [artifact, source, nixImage, builder, repository] = process.argv.slice(2);
 const directory = resolve(required(artifact, "Missing release artifact"));
 const sourceRoot = resolve(required(source, "Missing release source"));
 const metadata = record(
@@ -57,7 +58,7 @@ try {
     name,
     "--network=none",
     "--mount",
-    `type=bind,src=${directory},dst=/artifacts,readonly`,
+    mountFields("type=bind", `src=${directory}`, "dst=/artifacts", "readonly"),
     base,
     "sleep",
     "infinity",
@@ -109,7 +110,14 @@ try {
       path,
     ]);
     container(["cp", `${name}:/tmp/verified-site`, site]);
-    execute(process.execPath, [join(sourceRoot, "scripts/check-site.mjs"), site], { cwd: temporary });
+    const root = resolve(required(repository, "Missing site verifier project"));
+    const cli = resolve(import.meta.dirname, "../bin/workbench.mjs");
+    const selection = ["--path", relative(root, sourceRoot).split(sep).join("/"), "--environment", "native"];
+    execute(process.execPath, [cli, "prepare", ...selection], { cwd: root });
+    execute(process.execPath, [cli, "check", "--role", "release-verify", "--no-cache", ...selection], {
+      cwd: root,
+      env: { ...process.env, WORKBENCH_RELEASE_ARTIFACT: temporary },
+    });
   } else {
     if (!Array.isArray(checkMetadata.commands) || !checkMetadata.commands.length)
       throw new Error("Release verification must contain behavioral commands");
