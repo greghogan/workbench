@@ -128,7 +128,7 @@ Noninteractive subprocesses do not trigger direnv's prompt hook, even after appr
 
 From a clean project checkout, run `workbench update FULL_COMMIT` with a launcher that follows the project pin.
 The update validates the new revision and leaves a diff to review and commit. An archive-managed service keeps its own
-release selection. See [updating the project pin](installations.md#update-a-project-pin).
+release selection. See [updating the project pin](installations.md#select-a-project-revision).
 
 [Collection updates](collections.md) reconcile the upstream Git revision with project policy edits. Review changed
 ADRs before accepting them.
