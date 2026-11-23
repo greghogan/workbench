@@ -5,6 +5,11 @@ import type { RegistryManagement } from "./registry-management.js";
 
 export const imageHash = (value: string) => createHash("sha256").update(value).digest("hex");
 export const imageDigest = /^sha256:[a-f0-9]{64}$/;
+export const imageTagLockDirectory = () => join(userDirectory("cache"), "prepared-images", "tag-locks");
+/** Checkout/profile locks protect receipts. A Docker tag can also be shared by unrelated checkouts. */
+export function imageTagLock(reference: string): string {
+  return join(imageTagLockDirectory(), imageHash(reference));
+}
 export enum ImageExecution {
   Native = "native",
   Binfmt = "binfmt",
@@ -62,13 +67,14 @@ export function imageDisplayTag(reference: string): string {
 export function localPreparedReference(reference: string): boolean {
   const separator = reference.indexOf(":");
   return (
-    /^workbench-prepared-[a-f0-9]{24}$/.test(reference.slice(0, separator)) &&
+    /^workbench-(prepared|candidate)-[a-f0-9]{24}$/.test(reference.slice(0, separator)) &&
     parsePreparedTag(reference.slice(separator + 1)) !== undefined
   );
 }
 const protectionMessages = {
   changed: "image no longer matches its verification receipt",
   attached: "referenced by a Docker container",
+  shared: "also owned by another checkout; select the tag across all owning checkouts",
   locked: "active or recovery-required preparation lock",
   unrelatedTags: "version also has tags outside Workbench's prepared-image namespace",
   retained: "explicitly retained",
@@ -90,6 +96,8 @@ interface ImageEntry {
   blockedBy?: string;
 }
 export interface LocalImageEntry extends ImageEntry {
+  owners?: { checkout: string; profile: string; retained?: true }[];
+  otherTags?: string[];
   catalog: string;
   receipt: string;
   verificationHost?: string;
@@ -100,6 +108,7 @@ export interface LocalImageEntry extends ImageEntry {
   inputs?: string;
 }
 export interface RegistryImageEntry extends ImageEntry {
+  profiles: string[];
   management: RegistryManagement;
   endpoint: string;
   tags: string[];
@@ -117,6 +126,28 @@ export interface RegistryImageReport {
 }
 export type PreparedImageEntry = LocalImageEntry | RegistryImageEntry;
 export type PreparedImageReport = LocalImageReport | RegistryImageReport;
+/** Count a single image once across its aliases. Different images can still share layers. */
+export function logicalImageBytes(entries: readonly PreparedImageEntry[]): number {
+  return [...new Map(entries.map((entry) => [entry.image, entry.bytes])).values()].reduce(
+    (sum, bytes) => sum + bytes,
+    0,
+  );
+}
+export function imageCheckoutHolders(entry: LocalImageEntry): string[] {
+  return (entry.owners ?? [{ checkout: entry.checkout, profile: entry.profile }]).map(
+    (owner) => `${owner.checkout} (${owner.profile})${"retained" in owner ? " · explicitly retained" : ""}`,
+  );
+}
+export function imageHolders(entry: LocalImageEntry): string[] {
+  return [...imageCheckoutHolders(entry), ...(entry.otherTags ?? [])];
+}
+/** Several checkouts can own receipts for the same local Docker tag. */
+export function imageRemovalCount(report: PreparedImageReport | undefined): number {
+  if (!report) return 0;
+  return report.location === "local"
+    ? new Set(report.entries.map((entry) => entry.reference)).size
+    : report.entries.length;
+}
 export function filterPreparedImages<T extends PreparedImageReport>(
   report: T,
   predicate: (entry: PreparedImageEntry) => boolean,

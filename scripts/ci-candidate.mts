@@ -6,17 +6,32 @@ import { execFileSync } from "node:child_process";
 import { record, string, required } from "../app/src/core/runtime/values.mjs";
 import { bundleCacheFile, reuseBundles } from "./bundle-cache.mts";
 
+export function hostTarget() {
+  const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
+  return os + "-" + process.arch;
+}
+
+export function isReleaseTarget(target: unknown): target is string {
+  return typeof target === "string" && /^(linux-(x64|arm64)|macos-arm64|windows-x64)$/.test(target);
+}
+
 export interface CICandidate {
   version: 1;
   repository: string;
   revision: string;
   release: string;
+  target: string;
   sha256: string;
   bundleBuildSha256?: string;
 }
 
 /** Bind the portable archive to the exact source revision before transferring or executing it. */
-export function readCandidate(directory: string, repository: string, revision: string): CICandidate {
+export function readCandidate(
+  directory: string,
+  repository: string,
+  revision: string,
+  expectedTarget?: string,
+): CICandidate {
   const value = record(JSON.parse(readFileSync(join(directory, "candidate.json"), "utf8")), "Invalid CI candidate");
   const release = string(value.release, "Missing candidate release");
   const sha256 = createHash("sha256")
@@ -24,6 +39,8 @@ export function readCandidate(directory: string, repository: string, revision: s
     .digest("hex");
   if (
     value.version !== 1 ||
+    !isReleaseTarget(value.target) ||
+    (expectedTarget !== undefined && value.target !== expectedTarget) ||
     value.repository !== repository ||
     value.revision !== revision ||
     !/^[0-9a-f]{40}$/.test(revision) ||
@@ -47,17 +64,23 @@ export function readCandidate(directory: string, repository: string, revision: s
     repository,
     revision,
     release,
+    target: value.target,
     sha256,
     ...(bundleBuildSha256 === undefined ? {} : { bundleBuildSha256 }),
   };
 }
 
+export function candidateRevision(root = process.cwd()): string {
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const dirty = execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: root });
+  if (dirty.length) throw new Error("Candidate must be built from a clean selected revision");
+  return revision;
+}
+
 export function recordCandidate(directory: string, environment = process.env): CICandidate {
   const repository = required(environment.GITHUB_REPOSITORY, "Missing candidate repository");
   const revision = required(environment.GITHUB_SHA, "Missing candidate revision");
-  const current = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const dirty = execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  if (current !== revision || dirty.length) throw new Error("Candidate must be built from a clean selected revision");
+  if (candidateRevision() !== revision) throw new Error("Candidate must be built from a clean selected revision");
   const metadata = record(JSON.parse(readFileSync("package.json", "utf8")), "Invalid package metadata");
   let bundleBuildSha256: string | undefined;
   if (existsSync(bundleCacheFile)) {
@@ -75,6 +98,7 @@ export function recordCandidate(directory: string, environment = process.env): C
     version: 1,
     repository,
     revision,
+    target: hostTarget(),
     release: string(metadata.version, "Missing package version"),
     sha256: createHash("sha256")
       .update(readFileSync(join(directory, "workbench-artifacts/workbench.tar.gz")))
