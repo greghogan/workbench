@@ -20,7 +20,7 @@
 - `scripts/ci-guix-bootstrap.mts`, `scripts/ci-guix-bootstrap.scm`: retain and import signed pinned Guix runtime closures on disposable hosted runners.
 - `scripts/ci-native-prerequisites.mts`: prepares hosted SDK dependencies for native Ruby and PHP runtimes.
 - `scripts/ci-cache-metrics.mts`: records cache footprint and elapsed verification-window evidence.
-- `.github/workflows/publication.yml`: separately prepares, natively verifies, and publishes development images with package write authority.
+- `.github/workflows/publication.yml`, `.github/workflows/publish-image.yml`, `.github/actions/prepare-image-host/action.yml`: schedule each prepared image independently and isolate registry write authority from image builds.
 - `scripts/ci-hosted.mts`: Runs the exact configured targets on a hosted native platform or in its prepared environment.
 - `scripts/prepare-development.mts`: Prepares toolchains, dependency archives and pnpm policy metadata, and verifies fresh offline builds.
 - `scripts/managed-input-recipes.mts`, `scripts/refresh-managed-inputs.mts`: Derive standalone Nix/Guix source packages and refresh pinned proof metadata.
@@ -32,12 +32,15 @@
 - `scripts/prepare-screen-reader.mts`, `scripts/check-screen-reader.mts`, `scripts/screen-reader-assets.json`: Prepare verified platform browsers and Windows NVDA/macOS VoiceOver tools and retain real screen-reader workflow evidence from the disposable demonstration.
 - `scripts/check-workflows.mts`: Validates workflow files and project runner configuration without requiring Git metadata.
 - `scripts/managed-process.mts`: Own preparation child lifetimes, bounded capture, cancellation, safe shutdown despite uncertain ownership, release only after confirmed drainage, and command discovery.
+- `app/src/core/execution/environments/managed/profile-transfer.mts`, `scripts/verify-guix-profile-archive.scm`: Transfer selected profiles with
+  target and root metadata, and verify Guix archive signatures before restoring store objects.
+- `scripts/restore-store-archive.mts`: Restore and pin transferred profiles in the disposable offline verification store.
 - `scripts/managed-files.mts`: Validate source declarations and atomically replace generated metadata after acquisition and generation finish.
 - `scripts/verify-managed-preparation.mts`: Rehearses offline Nix and Guix images with host pins or a disposable managed store, including remount and pruning.
 - `scripts/prepare-guix-profiles.mts`: Realizes independent Guix channel groups, retains per-root profiles and matching runtimes, and passes only realized store paths to image assembly.
 - `scripts/pnpm-metadata.mts`: Retains locked package policy metadata through a disposable importer and the verified package manager.
 - `browser.nix`, `browser.scm`: Package the pinned browser test engine with managed Linux runtime closures and verify its native platform coverage and pairing with the locked Playwright driver.
-- `scripts/native-c-checks.mts`, `scripts/cmake/WorkbenchCompiler.cmake`: Share native C/C++ check orchestration and standalone compiler policy across both references.
+- `scripts/native-c-checks.mts`, `scripts/cmake-targets.mts`, `scripts/cmake/WorkbenchCompiler.cmake`: Share native C/C++ check orchestration and standalone compiler policy across both references.
 - `scripts/native-coverage.mts`: Canonicalize LLVM source selections and reject reports that silently fall back to instrumented files outside the requested scope.
 - `scripts/native-cpu.h`, `scripts/native-cpu-test.c`: Supply copied, independently tested CPU capability predicates.
 - `scripts/test-failures.mts`: Keep bounded failed-test assertions in retained gate excerpts.
@@ -58,8 +61,9 @@
   in an offline KVM guest overlay and report authenticated listener startup before discarding guest state.
 - `scripts/ci-platform.mts`: Groups configured target phases by operation and profile, rejecting missing or duplicated work.
 - `scripts/ci-candidate.mts`, `scripts/ci-release-ready.mts`: Binds the shared portable candidate to successful complete CI and immutable source identity.
-- `.github/workflows/release.yml`, `scripts/publish-release.mts`: Explicitly promotes the exact tested main candidate to GitHub Releases and verifies downloaded published bytes.
-- `scripts/release-contract.mts`, `scripts/github-release.mts`: Separate release proof validation from authenticated GitHub transport, including exact pending-draft and published-tag lookup, retried read operations, and private complete-download publication.
+- `.github/workflows/release.yml`, `scripts/publish-release.mts`: Promote the exact tested main candidate and native ZIPs to GitHub Releases and verify published bytes.
+- `scripts/release-contract.mts`, `app/src/core/artifacts/github-release.mts`: Validate release proof and share immutable
+  GitHub publication between the CLI and hosted workflows.
 - `scripts/accessibility-criteria.mts`: Maps automated browser results to partial WCAG criterion evidence without claiming full conformance.
 - `scripts/ci-actions.json`: Own immutable workflow component pins shared by generation, maintenance discovery, derived workflow publication and strict workflow checks.
 - `scripts/ci-acquire.mts`, `scripts/ci-errors.mts`: Apply acquisition policy and actionable annotations and summaries at hosted CI boundaries without replaying tests.
