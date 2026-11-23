@@ -29,6 +29,7 @@ import {
 interface DockerImage {
   Id: string;
   Size: number;
+  RepoTags?: string[];
   Config: { Labels?: Record<string, string> };
 }
 interface ImageRecord {
@@ -46,6 +47,7 @@ interface ImageRecord {
   verificationMethod?: ImageExecution;
   storePin?: ManagedStorePin;
   priorStorePins?: StorePinEvidence[];
+  claim?: "releasing" | "released";
 }
 interface StorePinEvidence {
   profile: string;
@@ -75,7 +77,7 @@ function catalogPath(value: Pick<ImageRecord, "checkout" | "reference">): string
   return join(userDirectory("cache"), "prepared-images", hash(value.checkout), `${hash(value.reference)}.json`);
 }
 
-/** Local ownership and verification history survive deletion, including images whose verification failed. */
+/** Adopt the tag for this checkout. Keep verification and manager roots independently of local tag ownership. */
 export function recordPreparedImage(
   checkout: string,
   profile: string,
@@ -93,7 +95,21 @@ export function recordPreparedImage(
     | "storePin"
   >,
 ): void {
-  const record: ImageRecord = { ...receipt, version: 1, checkout, profile, reference };
+  const record: ImageRecord = {
+    version: 1,
+    checkout,
+    profile,
+    reference,
+    image: receipt.image,
+    inputs: receipt.inputs,
+    platform: receipt.platform,
+    ...(receipt.assembled ? { assembled: receipt.assembled } : {}),
+    ...(receipt.verified ? { verified: receipt.verified } : {}),
+    ...(receipt.published ? { published: receipt.published } : {}),
+    ...(receipt.verificationHost ? { verificationHost: receipt.verificationHost } : {}),
+    ...(receipt.verificationMethod ? { verificationMethod: receipt.verificationMethod } : {}),
+    ...(receipt.storePin ? { storePin: receipt.storePin } : {}),
+  };
   const path = catalogPath(record);
   withCacheLockSync(path, () => {
     if (existsSync(path)) {
@@ -103,8 +119,13 @@ export function recordPreparedImage(
           !record.verified &&
           previous.verified &&
           (!record.storePin || JSON.stringify(previous.storePin) === JSON.stringify(record.storePin))
-        )
+        ) {
+          if (previous.claim) {
+            delete previous.claim;
+            writeAtomic(path, JSON.stringify(previous, null, 2) + "\n", 0o600);
+          }
           return;
+        }
         if (!record.storePin && previous.storePin) record.storePin = previous.storePin;
       }
       const group = (pin: StorePinEvidence) =>
@@ -134,6 +155,7 @@ function readRecord(path: string): ImageRecord {
   const value = JSON.parse(readFileSync(path, "utf8")) as ImageRecord;
   if (
     value.version !== 1 ||
+    (value.claim !== undefined && !["releasing", "released"].includes(value.claim)) ||
     typeof value.checkout !== "string" ||
     !isAbsolute(value.checkout) ||
     typeof value.profile !== "string" ||
@@ -195,6 +217,12 @@ export function storePinForImage(
     .reverse()
     .find((pin) => pin.profile === profile && pin.image === image && pin.inputs === inputs)?.storePin;
 }
+
+export function preparedImageRecord(checkout: string, reference: string): ImageRecord | undefined {
+  const path = catalogPath({ checkout, reference });
+  if (existsSync(path)) return readRecord(path);
+  return undefined;
+}
 /** Drop retired roots without discarding the image's verification or newer pin evidence. */
 export function forgetPreparedStorePin(path: string, owner: string, inputs: string, pin: ManagedStorePin): void {
   withCacheLockSync(path, () => {
@@ -216,7 +244,11 @@ export function forgetPreparedStorePin(path: string, owner: string, inputs: stri
   });
 }
 
-export function preparedImageEvidence(issues: string[], checkout?: string): { path: string; record: ImageRecord }[] {
+export function preparedImageEvidence(
+  issues: string[],
+  checkout?: string,
+  reference?: string,
+): { path: string; record: ImageRecord }[] {
   const base = join(userDirectory("cache"), "prepared-images");
   const result: { path: string; record: ImageRecord }[] = [];
   const children = (directory: string): string[] => {
@@ -231,7 +263,10 @@ export function preparedImageEvidence(issues: string[], checkout?: string): { pa
     if (checkout && owner !== hash(checkout)) continue;
     try {
       const directory = ownedPath(base, owner);
-      for (const file of children(directory).filter((name) => /^[a-f0-9]{64}\.json$/.test(name))) {
+      const files = reference
+        ? [`${hash(reference)}.json`]
+        : children(directory).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+      for (const file of files) {
         try {
           const path = ownedPath(directory, file);
           result.push({ path, record: readRecord(path) });
@@ -247,30 +282,76 @@ export function preparedImageEvidence(issues: string[], checkout?: string): { pa
   return result;
 }
 
+/** Called with the tag lock held, before Workbench changes the engine-wide tag. */
+export function otherImageClaims(checkout: string, reference: string): ImageRecord[] {
+  const issues: string[] = [];
+  const evidence = preparedImageEvidence(issues, undefined, reference);
+  if (issues.length) throw new Error(`Cannot verify image ownership: ${issues.join("; ")}`);
+  const pending = evidence.filter(({ record }) => record.claim === "releasing");
+  // Docker may have removed the tag before a crash prevented the ownership updates.
+  if (pending.length && !run("docker", ["image", "ls", "--quiet", "--filter", `reference=${reference}`])) {
+    for (const { path, record } of pending) {
+      setImageClaim(path, "released");
+      record.claim = "released";
+    }
+  }
+  return evidence
+    .map(({ record }) => record)
+    .filter((record) => record.claim !== "released" && record.checkout !== checkout);
+}
+
+export function setImageClaim(path: string, claim: "releasing" | "released"): void {
+  withCacheLockSync(path, () => {
+    const record = readRecord(path);
+    record.claim = claim;
+    writeAtomic(path, JSON.stringify(record, null, 2) + "\n", 0o600);
+  });
+}
+
+export function localImageReferences(): ReadonlySet<string> {
+  return new Set(run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).split("\n").filter(Boolean));
+}
+
 /** Inspect recorded ownership. Docker protects all container references, including stopped containers. */
-export function inspectPreparedImages(checkout?: string, references?: ReadonlySet<string>): LocalImageReport {
+export function inspectPreparedImages(
+  checkout?: string,
+  references?: ReadonlySet<string>,
+  protections = true,
+  inventory?: ReadonlySet<string>,
+): LocalImageReport {
   const report: LocalImageReport = { location: "local", entries: [], issues: [] };
-  const kept = keptCacheAssets();
-  const owned = preparedImageEvidence(report.issues, checkout).filter(
-    ({ record }) => !references || references.has(record.reference),
+  const kept = protections ? keptCacheAssets() : new Set<string>();
+  const evidence = preparedImageEvidence(report.issues, protections ? undefined : checkout).filter(
+    ({ record }) => record.claim !== "released",
   );
+  const ownersByTag = new Map<string, { checkout: string; profile: string; retained?: true }[]>();
+  for (const { record, path } of evidence) {
+    const owners = ownersByTag.get(record.reference) ?? [];
+    owners.push({
+      checkout: record.checkout,
+      profile: record.profile,
+      ...(kept.has(path) ? { retained: true as const } : {}),
+    });
+    ownersByTag.set(record.reference, owners);
+  }
+  const owned = evidence
+    .filter(({ record }) => !checkout || record.checkout === checkout)
+    .filter(({ record }) => !references || references.has(record.reference));
   if (!owned.length) return report;
   try {
-    const listed = new Set(
-      run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).split("\n").filter(Boolean),
-    );
+    const listed = inventory ?? localImageReferences();
     const selected = owned.filter(({ record }) => listed.has(record.reference));
+    const tags = [...new Set(selected.map(({ record }) => record.reference))];
     const images = new Map<string, DockerImage>();
-    for (let offset = 0; offset < selected.length; offset += 100) {
-      const batch = selected.slice(offset, offset + 100);
-      const inspected = JSON.parse(
-        run("docker", ["image", "inspect", ...batch.map(({ record }) => record.reference)]),
-      ) as DockerImage[];
+    for (let offset = 0; offset < tags.length; offset += 100) {
+      const batch = tags.slice(offset, offset + 100);
+      const inspected = JSON.parse(run("docker", ["image", "inspect", ...batch])) as DockerImage[];
       if (inspected.length !== batch.length) throw new Error("Docker returned an incomplete image inventory");
-      batch.forEach(({ record }, index) => {
+      batch.forEach((tag, index) => {
         const image = inspected[index];
-        if (!image) throw new Error(`Docker returned no image for ${record.reference}`);
-        images.set(record.reference, image);
+        if (!image || !Number.isSafeInteger(image.Size) || image.Size < 0)
+          throw new Error(`Docker returned an incomplete image or size for ${tag}`);
+        images.set(tag, image);
       });
     }
     const attached = new Map<string, boolean>();
@@ -278,11 +359,16 @@ export function inspectPreparedImages(checkout?: string, references?: ReadonlySe
       const image = images.get(record.reference);
       if (!image) throw new Error(`Docker returned no image for ${record.reference}`);
       const lock = imageProfileLock(record.checkout, record.profile, record.platform.slice("linux-".length));
+      const owners = ownersByTag.get(record.reference) ?? [];
+      const otherTags = (image.RepoTags ?? [])
+        .filter((tag) => tag !== record.reference && tag !== "<none>:<none>")
+        .sort();
       let reason: ImageProtection | undefined;
       if (image.Id !== record.image || image.Config.Labels?.["org.workbench.inputs"] !== record.inputs)
         reason = "changed";
       else if (kept.has(path)) reason = "retained";
-      else {
+      else if (checkout && owners.length > 1) reason = "shared";
+      else if (protections) {
         if (!attached.has(record.image))
           attached.set(
             record.image,
@@ -305,6 +391,8 @@ export function inspectPreparedImages(checkout?: string, references?: ReadonlySe
         lock,
         identity: hash(JSON.stringify(record)),
         catalog: path,
+        ...(owners.length > 1 ? { owners } : {}),
+        ...(otherTags.length ? { otherTags } : {}),
         receipt: imageProfileReceipt(record.checkout, record.profile, record.platform.slice("linux-".length)),
         platform: record.platform,
         inputs: record.inputs,
@@ -314,6 +402,12 @@ export function inspectPreparedImages(checkout?: string, references?: ReadonlySe
         ...(record.verificationMethod ? { verificationMethod: record.verificationMethod } : {}),
         ...imageProtection(reason),
       });
+    }
+    const protectedTags = new Map(
+      report.entries.filter((entry) => entry.blockedReason).map((entry) => [entry.reference, entry.blockedReason]),
+    );
+    for (const entry of report.entries) {
+      if (!entry.blockedReason) Object.assign(entry, imageProtection(protectedTags.get(entry.reference)));
     }
   } catch (error) {
     report.issues.push(error instanceof Error ? error.message : String(error));

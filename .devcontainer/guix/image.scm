@@ -7,7 +7,9 @@
   (profile
    (content (specifications->manifest
              '("bash" "coreutils" "findutils" "grep" "sed" "git" "gnupg"
-               "node" "nss-certs" "net-base" "tar" "gzip" "xz" "which")))))
+               "node" "nss-certs" "net-base" "tar" "gzip" "xz" "which"
+               ;; Reusable build tools for lock-derived profiles and compiled dependencies.
+               "diffutils" "file" "glibc:static" "make" "patch" "zstd")))))
 (define runtime (canonicalize-path (getenv "WORKBENCH_GUIX_TIME_MACHINE_PROFILE")))
 (define libc (specification->package "glibc"))
 
