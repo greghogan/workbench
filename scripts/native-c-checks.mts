@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { cmakeTargetOutputs, requestCMakeTargets, type CMakeTargetSelection } from "./cmake-targets.mjs";
 import { withEngineeringRun, type EngineeringCommandOptions } from "../app/src/core/artifacts/engineering-run.mjs";
 
 import {
@@ -13,7 +14,7 @@ import {
   writeFileSync,
   copyFileSync,
 } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -36,10 +37,15 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
   const builds = configuredBuilds;
   const debug = join(builds, "debug");
   const policy = JSON.parse(readFileSync("workbench/quality.json", "utf8")) as {
+    cmake?: CMakeTargetSelection;
     slow_test_seconds: number;
     coverage: Record<string, number>;
   };
-  const suffix = process.platform === "win32" ? ".exe" : "";
+  function releaseBinary(build: string) {
+    const [binary] = cmakeTargetOutputs(build, "release", policy.cmake);
+    assert.ok(binary);
+    return binary;
+  }
   const requestedCompiler = process.env.WORKBENCH_COMPILER ?? "clang";
   if (!isCompilerFamily(requestedCompiler)) throw new Error("Select a declared native compiler");
   const selectedCompiler: CompilerFamily = requestedCompiler;
@@ -56,6 +62,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
   }
   await withEngineeringRun(builds, "native-check", async (job) => {
     const managed = process.env.WORKBENCH_MANAGED_COMPILER === "1";
+    const useVcpkg = !managed && existsSync(join(root, "vcpkg.json"));
     const parallelism = String(cpuBudget());
     process.env.CTEST_PARALLEL_LEVEL = parallelism;
     const run = (
@@ -109,7 +116,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         entry.isDirectory() ? files(join(directory, entry.name)) : [join(directory, entry.name)],
       );
     }
-    const sources = ["src", "include", "tests"].flatMap(files).filter((file) => /\.(?:c|cpp|h|hpp)$/.test(file));
+    const sources = ["src", "include", "tests"]
+      .filter((dir) => existsSync(dir))
+      .flatMap(files)
+      .filter((file) => /\.(?:c|cpp|h|hpp)$/.test(file));
     function compilerArguments(compiler: CompilerFamily = selectedCompiler) {
       const executable =
         compiler === selectedCompiler ? process.env[language === "c" ? "WORKBENCH_CC" : "WORKBENCH_CXX"] : undefined;
@@ -118,7 +128,8 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       ];
     }
     async function configure(directory: string, options: string[] = [], compiler: CompilerFamily = selectedCompiler) {
-      if (!managed) {
+      requestCMakeTargets(directory);
+      if (useVcpkg) {
         await run(process.execPath, [
           join(distribution, "bin/workbench.mjs"),
           "vcpkg-prepare",
@@ -149,9 +160,9 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
           "-DWORKBENCH_PGO=off",
           "-DWORKBENCH_STATIC_ANALYSIS=OFF",
           "-DWORKBENCH_HARDENING=OFF",
-          ...(managed
-            ? compilerArguments(compiler)
-            : [`-DCMAKE_TOOLCHAIN_FILE=${join(directory, "workbench-vcpkg.cmake")}`]),
+          ...(useVcpkg
+            ? [`-DCMAKE_TOOLCHAIN_FILE=${join(directory, "workbench-vcpkg.cmake")}`]
+            : compilerArguments(compiler)),
           ...((process.env[language === "c" ? "WORKBENCH_C_STANDARD" : "WORKBENCH_CXX_STANDARD"] ??
           process.env.WORKBENCH_LANGUAGE_STANDARD)
             ? [
@@ -204,7 +215,16 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
 
     async function verifyRelease(directory: string) {
       await test(directory);
-      await run(process.execPath, [join(root, "scripts/release-verify.mjs"), directory]);
+      const binary = releaseBinary(directory);
+      await verifyBinaryDirectory(dirname(binary));
+      return binary;
+    }
+
+    async function verifyBinaryDirectory(directory: string) {
+      await run(process.execPath, [
+        join(root, policy.cmake?.release_verifier ?? "scripts/release-verify.mjs"),
+        directory,
+      ]);
     }
 
     async function rejectLto(name: string, options: string[], diagnostic: RegExp) {
@@ -218,7 +238,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
           join(builds, `lto-reject-${name}`),
           "-G",
           "Ninja",
-          ...(managed
+          ...(!useVcpkg
             ? compilerArguments()
             : [
                 `-DCMAKE_TOOLCHAIN_FILE=${join(builds, "lto-off", "workbench-vcpkg.cmake")}`,
@@ -236,7 +256,16 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       console.log(`Verified LTO rejection: ${name}`);
     }
 
-    if (role === "format" || role === "format-write") {
+    if (role === "release-verify") {
+      await verifyBinaryDirectory(
+        resolve(
+          process.env.WORKBENCH_RELEASE_ARTIFACT ??
+            process.env.WORKBENCH_RELEASE_OUTPUT ??
+            process.env.WORKBENCH_DIST_DIR ??
+            "dist",
+        ),
+      );
+    } else if (role === "format" || role === "format-write") {
       await run("clang-format", [...(role === "format" ? ["--dry-run", "--Werror"] : ["-i"]), ...sources]);
     } else if (role === "lint") {
       await run("clang-tidy", ["--verify-config"]);
@@ -302,15 +331,17 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         configure,
         test,
         verify: verifyRelease,
+        verifyBinaryDirectory,
+        releaseBinary,
         run,
         job,
       });
     } else if (role === "hardening") {
       const directory = join(builds, "hardened");
       await configure(directory, ["-DCMAKE_BUILD_TYPE=Release", "-DWORKBENCH_HARDENING=ON"]);
-      await verifyRelease(directory);
+      const binary = await verifyRelease(directory);
       const { inspectHardening } = await import("./executable-hardening.mjs");
-      console.log(JSON.stringify(inspectHardening(readFileSync(join(directory, `count${suffix}`)))));
+      console.log(JSON.stringify(inspectHardening(readFileSync(binary))));
     } else if (role === "build" || role === "release") {
       const directory = role === "release" ? join(builds, "release") : debug;
       await configure(
@@ -320,10 +351,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
           : [],
       );
       if (role === "release") {
-        await verifyRelease(directory);
+        const binary = await verifyRelease(directory);
         const output = resolve(process.env.WORKBENCH_RELEASE_OUTPUT ?? process.env.WORKBENCH_DIST_DIR ?? "dist");
         mkdirSync(output, { recursive: true });
-        copyFileSync(join(directory, `count${suffix}`), join(output, `count${suffix}`));
+        copyFileSync(binary, join(output, basename(binary)));
         copyFileSync("LICENSE", join(output, "LICENSE"));
       } else await run("cmake", ["--build", directory, "--parallel", parallelism]);
     } else if (role === "lto") {
@@ -364,11 +395,9 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         await run("llvm-profdata", ["merge", "-sparse", ...profiles, "-o", merged]);
         const sourceFiles = nativeCoverageSources(sources.filter((file) => !file.startsWith(`tests${sep}`)));
         const coverageArgs = [
-          join(instrumented, `count_test${suffix}`),
-          "-object",
-          join(instrumented, `count${suffix}`),
-          "-object",
-          join(instrumented, `cpu_test${suffix}`),
+          ...cmakeTargetOutputs(instrumented, "coverage", policy.cmake).flatMap((path, index) =>
+            index ? ["-object", path] : [path],
+          ),
           `-instr-profile=${merged}`,
           ...sourceFiles,
         ];

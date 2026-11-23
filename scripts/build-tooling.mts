@@ -267,7 +267,7 @@ export async function buildTooling({
       if (!output) throw new Error(`${source}: fixture compilation produced no output`);
       code = output.text;
     } else {
-      const guixBootstrap = policy.source === "scripts/prepare-managed-development.mts";
+      const guixBootstrap = policy.source === "scripts/managed-builder.mts";
       const result = await transform(readFileSync(source, "utf8"), {
         loader: "ts",
         target: "es2022",

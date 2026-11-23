@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { compilerCatalog, type CompilerFamily } from "../app/src/core/toolchains/compiler-catalog.mjs";
 import type { EngineeringRun, EngineeringCommandOptions } from "../app/src/core/artifacts/engineering-run.mjs";
 import { optimizationInputs, fileSHA256, publishOptimization } from "./optimization-artifact.mjs";
@@ -13,7 +13,9 @@ interface NativePGOContext {
   job: EngineeringRun;
   configure: (directory: string, options?: string[]) => Promise<void>;
   test: (directory: string, profiles?: string) => Promise<void>;
-  verify: (directory: string) => Promise<void>;
+  verify: (directory: string) => Promise<string>;
+  verifyBinaryDirectory: (directory: string) => Promise<void>;
+  releaseBinary: (directory: string) => string;
   run: (command: string, args?: string[], options?: EngineeringCommandOptions & { stdio?: "pipe" }) => Promise<string>;
 }
 const files = (root: string): string[] =>
@@ -27,14 +29,14 @@ export async function nativePGO(context: NativePGOContext): Promise<void> {
     throw new Error("The example PGO workflow supports Clang and GCC; msvc PGO is not configured");
   const recipe = fileURLToPath(import.meta.url);
   const inputs = await optimizationInputs(context.job, process.cwd(), context.builds, recipe);
-  const name = `count${process.platform === "win32" ? ".exe" : ""}`;
+  const profiles = join(context.job.directory, "profiles");
+  const training = join(context.job.directory, "generate");
+  const optimized = join(context.job.directory, "use");
+  mkdirSync(profiles);
+  const flags = ["-DCMAKE_BUILD_TYPE=Release", `-DWORKBENCH_PGO_DIRECTORY=${profiles}`];
+  await context.configure(training, [...flags, "-DWORKBENCH_PGO=generate"]);
+  const name = basename(context.releaseBinary(training));
   await publishOptimization(context.job, join(context.builds, "pgo"), name, async (stage) => {
-    const profiles = join(context.job.directory, "profiles"),
-      training = join(context.job.directory, "generate"),
-      optimized = join(context.job.directory, "use");
-    mkdirSync(profiles);
-    const flags = ["-DCMAKE_BUILD_TYPE=Release", `-DWORKBENCH_PGO_DIRECTORY=${profiles}`];
-    await context.configure(training, [...flags, "-DWORKBENCH_PGO=generate"]);
     await context.test(training, profiles);
     const raw = files(profiles).filter((path) => path.endsWith(context.compiler === "clang" ? ".profraw" : ".gcda"));
     assert.ok(raw.length, "Training produced no compiler profiles; PGO verification cannot continue");
@@ -45,14 +47,9 @@ export async function nativePGO(context: NativePGOContext): Promise<void> {
     if (context.compiler === "clang")
       await context.run("llvm-profdata", ["merge", "-o", join(profiles, "merged.profdata"), ...raw]);
     await context.configure(optimized, [...flags, "-DWORKBENCH_PGO=use"]);
-    await context.verify(optimized);
-    copyFileSync(join(optimized, name), join(stage, name));
-    assert.equal(
-      (await context.run(join(stage, name), ["--json", "r", "cherry"], { cwd: stage, stdio: "pipe" })).trim(),
-      '{"count":2}',
-      "Independent relocated optimized native result",
-    );
-    assert.equal((await context.run(join(stage, name), ["z", "pizza"], { cwd: stage, stdio: "pipe" })).trim(), "2");
+    const binary = await context.verify(optimized);
+    copyFileSync(binary, join(stage, name));
+    await context.verifyBinaryDirectory(stage);
     assert.deepEqual(
       await optimizationInputs(context.job, process.cwd(), context.builds, recipe),
       inputs,

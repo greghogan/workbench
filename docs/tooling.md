@@ -201,6 +201,19 @@ ABI-relevant environment. `VCPKG_BINARY_SOURCES` can configure a remote cache. B
 explicit overrides when a dependency needs an exact exception. The C/C++ dependency-refresh skills cover both
 declarations.
 
+### CMake target selection
+
+The shared C and C++ runner reads CMake's configured targets. Coverage includes the root project's executables and
+shared or module libraries. Release verification and hardening use the installed executable, or the sole executable
+when the project has no installation rule. Workbench follows the target's output name and directory.
+
+Projects with several shipped executables can select one by target name in `workbench/quality.json`. Set
+`cmake.release_target` for release checks or `cmake.coverage_targets` to select the binaries measured by LLVM.
+The project's `scripts/release-verify.mjs` receives the directory containing the executable and checks its behavior.
+Set `cmake.release_verifier` to use a different project verification script.
+Projects using a different build system can configure their own check commands.
+
+
 ## Terminal presentation
 
 Long help, including `--help-all`, uses a built-in pager when both input and output are interactive terminals. Space or
@@ -520,7 +533,7 @@ selected build storage. Workbench removes its raw V8 dumps and merge inputs afte
 Prepared release artifacts are regenerable products, including after their publication elsewhere. External storage
 selection applies to them alongside other build products; `workbench cache` includes their size under builds.
 `make clean` and cache pruning remove them, while `make distclean` additionally removes project dependencies.
-Preparation is explicit through `make release` or `workbench release prepare`; full CI also runs configured release
+Preparation is explicit through `make release` or `workbench artifact build PROFILE --kind release`. Full CI runs configured release
 preparation and verification without publishing. Ordinary commit gates do not prepare releases.
 
 Cache inspection groups check logs and successful gate results with their owning checkout under `CHECKS`. Normal pruning
@@ -528,8 +541,8 @@ removes both along with build products; `--dependencies` additionally removes in
 active runs and preserves directories whose ownership cannot be established.
 
 `workbench paths` reports the selected root's `WORKBENCH_DIST_DIR`; pass `--toolchain NAME` when inspecting a named
-compiler/runtime profile. Named release profiles use the checkout root's generation and report their exact artifact
-paths through `workbench release prepare --json`. Recipes may use `WORKBENCH_RELEASE_OUTPUT` to select a specific
+compiler/runtime profile. `workbench artifact build PROFILE --kind release --json` reports the retained artifact and
+the generation that owns it. Recipes may use `WORKBENCH_RELEASE_OUTPUT` to select a specific
 staging directory; otherwise adapters use `WORKBENCH_DIST_DIR`, then fall back to project-local `dist/` when running
 independently. Changing storage preference leaves existing artifacts in their previous locations; regeneration and
 cleanup are explicit.
