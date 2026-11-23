@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "source_hashes": {
-    ".composer-version": "f526f5e7f214e4916c51e16a61fb1be5d530d67e44c65d86db25b8416463b10c"
+    ".composer-version": "f3b7e57bf498318bd1d5da88dfa954ec7e6fc5e89744f0c26d02c4e1de61dd8b"
   },
   "inputs": [
     {
-      "url": "https://getcomposer.org/download/2.11.0/composer.phar",
-      "hash": "sha256-lnTxKioYEQDYiev9C0UQgFs+lM6leGmxSzg3U9YCWZs=",
+      "url": "https://getcomposer.org/download/2.11.3/composer.phar",
+      "hash": "sha256-BPiwA9pOOiRZBWWR+/69ArTcPlresVhha5DPVaZRE+w=",
       "destination": "bootstrap/composer.phar"
     },
     {
-      "url": "https://getcomposer.org/download/2.11.0/composer.phar.asc",
-      "hash": "sha256-1ayMKPHr2MXWpu9pIxfw+/78duzp3KQWyxb+0SWQUgY=",
+      "url": "https://getcomposer.org/download/2.11.3/composer.phar.asc",
+      "hash": "sha256-vzo2Qyfs8QaH+um3inxJ/TII6a5BcJC97QoFGOp3r2o=",
       "destination": "bootstrap/composer.phar.asc"
     }
   ]

@@ -10,7 +10,6 @@ import { builderCPUArguments, cpuBudget } from "../app/src/core/execution/checks
 
 export function prepareManagedPackage(
   builder: string,
-  nixImage: string | undefined,
   output = process.env.WORKBENCH_RELEASE_OUTPUT,
   source = resolve("."),
 ) {
@@ -43,20 +42,24 @@ export function prepareManagedPackage(
   );
   let packagePath;
   if (builder === "guix") {
-    const arguments_ = [
-      "time-machine",
-      "-C",
-      guixChannelFile(process.env.WORKBENCH_PROJECT_ROOT ?? source, source),
-      ...builderCPUArguments("guix", cpus),
-      "--",
-    ];
+    const preparedGuix = process.env.WORKBENCH_RELEASE_GUIX;
+    const guix = preparedGuix ?? "guix";
+    const arguments_ = preparedGuix
+      ? []
+      : [
+          "time-machine",
+          "-C",
+          guixChannelFile(process.env.WORKBENCH_PROJECT_ROOT ?? source, source),
+          ...builderCPUArguments("guix", cpus),
+          "--",
+        ];
     packagePath = storePath(
-      run("guix", [...arguments_, "build", ...builderCPUArguments("guix", cpus), "-f", "package.scm"], "pipe"),
+      run(guix, [...arguments_, "build", ...builderCPUArguments("guix", cpus), "-f", "package.scm"], "pipe"),
       "gnu",
     );
     const pack = storePath(
       run(
-        "guix",
+        guix,
         [
           ...arguments_,
           "pack",
@@ -73,31 +76,8 @@ export function prepareManagedPackage(
     );
     copyFileSync(pack, join(output, "package.tar.gz"));
   } else {
-    if (!nixImage || !/@sha256:[a-f0-9]{64}$/.test(nixImage))
-      throw new Error("Nix execution requires a digest-pinned builder image");
-    if ([source, output].some((path) => path.includes(","))) throw new Error("Docker mounts cannot contain commas");
-    const hostNix = spawnSync("nix", ["--version"], { env, stdio: "ignore" }).status === 0;
-    const execute = (command: "nix" | "nix-store", args: readonly string[], stdout: "pipe" | number) =>
-      hostNix
-        ? run(command, args, stdout)
-        : run(
-            "docker",
-            [
-              "run",
-              "--rm",
-              "--network=host",
-              "--mount",
-              `type=bind,src=${source},dst=/source,readonly`,
-              "--mount",
-              `type=volume,src=workbench-nix-${required(nixImage.split("@sha256:")[1], "Missing Nix image digest").slice(0, 16)},dst=/nix`,
-              nixImage,
-              command,
-              ...args,
-            ],
-            stdout,
-          );
     packagePath = storePath(
-      execute(
+      run(
         "nix",
         [
           ...builderCPUArguments("nix", cpus),
@@ -107,19 +87,19 @@ export function prepareManagedPackage(
           "--no-update-lock-file",
           "--no-link",
           "--print-out-paths",
-          `path:${hostNix ? pathToFileURL(source).pathname : "/source"}#default`,
+          `path:${pathToFileURL(source).pathname}#default`,
         ],
         "pipe",
       ),
       "nix",
     );
-    const paths = execute("nix-store", ["--query", "--requisites", packagePath], "pipe")
+    const paths = run("nix-store", ["--query", "--requisites", packagePath], "pipe")
       .split(/\r?\n/)
       .map((path) => storePath(path, "nix"));
     if (!paths.includes(packagePath)) throw new Error("Nix closure does not contain the selected package");
     const archive = openSync(join(output, "closure.nar"), "w");
     try {
-      execute("nix-store", ["--export", ...paths], archive);
+      run("nix-store", ["--export", ...paths], archive);
     } finally {
       closeSync(archive);
     }
@@ -133,9 +113,4 @@ export function prepareManagedPackage(
 }
 
 if (isMainScript(import.meta.url))
-  prepareManagedPackage(
-    required(process.argv[2], "Missing managed builder"),
-    process.argv[3],
-    process.argv[4],
-    process.argv[5],
-  );
+  prepareManagedPackage(required(process.argv[2], "Missing managed builder"), process.argv[3], process.argv[4]);
