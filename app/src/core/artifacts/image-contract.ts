@@ -5,6 +5,11 @@ import type { RegistryManagement } from "./registry-management.js";
 
 export const imageHash = (value: string) => createHash("sha256").update(value).digest("hex");
 export const imageDigest = /^sha256:[a-f0-9]{64}$/;
+export const imageTagLockDirectory = () => join(userDirectory("cache"), "prepared-images", "tag-locks");
+/** Checkout/profile locks protect receipts. A Docker tag can also be shared by unrelated checkouts. */
+export function imageTagLock(reference: string): string {
+  return join(imageTagLockDirectory(), imageHash(reference));
+}
 export enum ImageExecution {
   Native = "native",
   Binfmt = "binfmt",
@@ -62,13 +67,14 @@ export function imageDisplayTag(reference: string): string {
 export function localPreparedReference(reference: string): boolean {
   const separator = reference.indexOf(":");
   return (
-    /^workbench-prepared-[a-f0-9]{24}$/.test(reference.slice(0, separator)) &&
+    /^workbench-(prepared|candidate)-[a-f0-9]{24}$/.test(reference.slice(0, separator)) &&
     parsePreparedTag(reference.slice(separator + 1)) !== undefined
   );
 }
 const protectionMessages = {
   changed: "image no longer matches its verification receipt",
   attached: "referenced by a Docker container",
+  shared: "also owned by another checkout; select the tag across all owning checkouts",
   locked: "active or recovery-required preparation lock",
   unrelatedTags: "version also has tags outside Workbench's prepared-image namespace",
   retained: "explicitly retained",
@@ -102,6 +108,7 @@ export interface LocalImageEntry extends ImageEntry {
   inputs?: string;
 }
 export interface RegistryImageEntry extends ImageEntry {
+  profiles: string[];
   management: RegistryManagement;
   endpoint: string;
   tags: string[];

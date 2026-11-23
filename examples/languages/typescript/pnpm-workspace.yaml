@@ -2,6 +2,6 @@ allowBuilds:
   esbuild@0.28.2: true
 engineStrict: true
 
-# Security override for GHSA-g3hv-75wg-m249 until lint dependencies adopt minimatch 11.
+# Keep lint dependencies on a patched minimatch release.
 overrides:
-  minimatch: 11.0.3
+  minimatch: 11.0.10

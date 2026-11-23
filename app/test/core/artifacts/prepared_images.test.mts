@@ -15,10 +15,18 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { withCacheLock } from "../../../src/core/storage/cache-lock.ts";
 import { autoPrunePreparedImages } from "../../../src/core/artifacts/image-retention.ts";
-import { imageProfileLock, imageProfileReceipt, preparedImageTag } from "../../../src/core/artifacts/image-contract.ts";
+import {
+  imageProfileLock,
+  imageProfileReceipt,
+  imageTagLock,
+  preparedImageTag,
+} from "../../../src/core/artifacts/image-contract.ts";
 import {
   forgetPreparedStorePin,
+  otherImageClaims,
+  setImageClaim,
   preparedImageEvidence,
   storePinForImage,
 } from "../../../src/core/artifacts/local-images.ts";
@@ -191,7 +199,11 @@ test("verified image history provides local ownership, sizes, and survives expli
   expect(state.removed).toEqual([reference]);
   expect(events).toHaveLength(2);
   expect(inspectPreparedImages(root).entries).toEqual([]);
-  expect(readFileSync(required(entry, "Expected fixture value: entry").catalog)).toEqual(catalog);
+  const stored = (contents: Buffer) => JSON.parse(contents.toString()) as Record<string, unknown>;
+  expect(stored(readFileSync(required(entry, "Expected fixture value: entry").catalog))).toEqual({
+    ...stored(catalog),
+    claim: "released",
+  });
 });
 
 test.skipIf(process.platform !== "linux")(
@@ -405,6 +417,48 @@ test("local pruning never claims unrecorded images or another checkout's verifie
   expect(inspectPreparedImages(root).entries).toHaveLength(1);
 });
 
+test("pruning one local tag shared across checkouts requires both owners and removes it once", async () => {
+  const { root, reference, receipt } = fixture();
+  const other = join(root, "other");
+  vi.stubEnv("WORKBENCH_STATE_HOME", join(root, "state"));
+  const original = inspectPreparedImages(root);
+  recordPreparedImage(other, "guix", reference, receipt);
+  await expect(prunePreparedImages(original)).rejects.toThrow("select all owning checkouts");
+  const report = inspectPreparedImages();
+  expect(report.entries).toHaveLength(2);
+  await expect(prunePreparedImages(inspectPreparedImages(root))).rejects.toThrow("another checkout");
+  expect(state.removed).toEqual([]);
+  const dockerImage = required(state.images.get(reference), "shared image");
+  expect(inspectPreparedImages(root).entries[0]?.owners).toEqual(
+    expect.arrayContaining([{ checkout: other, profile: "guix" }]),
+  );
+  await withCacheLock(imageTagLock(reference), async () => {
+    await expect(prunePreparedImages(report)).rejects.toThrow(/busy/);
+  });
+  const catalog = required(report.entries[0], "Expected first owner").catalog;
+  keepCacheAsset(catalog, true);
+  expect(inspectPreparedImages().entries.every((entry) => entry.blockedReason === "retained")).toBe(true);
+  await expect(prunePreparedImages(report)).rejects.toThrow(/changed or became active/);
+  keepCacheAsset(catalog, false);
+  await prunePreparedImages(report);
+  expect(state.removed).toEqual([reference]);
+  // Recreating the same tag restores only the checkout that adopted it again.
+  state.images.set(reference, dockerImage);
+  recordPreparedImage(other, "guix", reference, receipt);
+  expect(inspectPreparedImages().entries.map((entry) => entry.checkout)).toEqual([other]);
+  expect(inspectPreparedImages(other).entries[0]?.blockedBy).toBeUndefined();
+});
+
+test("a new checkout completes an interrupted prune only after Docker has removed the tag", () => {
+  const { root, reference } = fixture();
+  const entry = required(inspectPreparedImages().entries[0], "recorded image");
+  setImageClaim(entry.catalog, "releasing");
+  expect(otherImageClaims(join(root, "other"), reference)).toHaveLength(1);
+  state.images.delete(reference);
+  expect(otherImageClaims(join(root, "other"), reference)).toEqual([]);
+  expect(JSON.parse(readFileSync(entry.catalog, "utf8"))).toMatchObject({ claim: "released", image: entry.image });
+});
+
 test("assembled images remain removable after failed verification without claiming successful preparation", async () => {
   const { root, reference, receipt } = fixture();
   const next = {
@@ -532,13 +586,17 @@ test("GHCR inventory offers only prepared-image tags and protects versions with 
   await expect(prunePreparedImages(protected_)).rejects.toThrow(/not removable/);
 });
 
-test("a registry version stays protected while its profile prepares the matching architecture", async () => {
+test("a shared registry version stays protected while either profile prepares a matching architecture", async () => {
   const { root } = fixture();
-  const lock = imageProfileLock(root, "guix", "x64") + ".lock";
+  const config = join(root, "workbench/config.toml");
+  const contents = readFileSync(config, "utf8");
+  const profile = contents.slice(contents.indexOf("[[development.profiles]]"));
+  writeFileSync(config, contents + "\n" + profile.replace('name="guix"', 'name="alternate"'));
+  const lock = imageProfileLock(root, "alternate", "x64") + ".lock";
   mkdirSync(lock, { recursive: true });
   const report = await inspectRegistryImages(root);
   expect(report.entries).toHaveLength(1);
-  expect(report.entries[0]).toMatchObject({ profile: "guix", blockedReason: "locked" });
+  expect(report.entries[0]).toMatchObject({ profiles: ["guix", "alternate"], blockedReason: "locked" });
   await expect(prunePreparedImages(report)).rejects.toThrow(/not removable/);
   expect(state.removed).toEqual([]);
 });

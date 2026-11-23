@@ -1,11 +1,13 @@
 import { ImageExecution, ImagePreparation, RegistryAvailability } from "../core/artifacts/image-contract.js";
-import { inspectOfflineImages } from "../core/artifacts/offline-profiles.js";
+import { explainOfflineImages, inspectOfflineImages } from "../core/artifacts/offline-profiles.js";
 import { UserFacingError, formatDiagnosticSections } from "../core/diagnostics/diagnostics.mjs";
+import { boundedText } from "../core/diagnostics/diagnostic-text.mjs";
 import { terminalTable } from "../core/diagnostics/terminal-table.js";
 import { runCommand } from "../core/execution/checks/check-command.js";
 import { chooseItems, terminalAvailable } from "./terminal/terminal-choice.js";
 
 export interface ImageOptions {
+  explain?: boolean;
   require?: boolean;
   json?: boolean;
   list?: boolean;
@@ -27,6 +29,8 @@ export function runOfflineOperation(
     refreshBootstrap?: boolean;
     architecture?: string;
     assembleOnly?: boolean;
+    allowHostedBuild?: boolean;
+    json?: boolean;
   } = {},
 ): void {
   runCommand(
@@ -44,12 +48,16 @@ export function runOfflineOperation(
       ...(options.fresh ? ["--fresh"] : []),
       ...(options.refreshBootstrap ? ["--refresh-bootstrap"] : []),
       ...(options.assembleOnly ? ["--assemble-only"] : []),
+      ...(options.allowHostedBuild ? ["--allow-hosted-build"] : []),
       ...(options.architecture ? ["--architecture", options.architecture] : []),
     ],
     "native",
     root,
     undefined,
     false,
+    false,
+    {},
+    options.json ? { output: "stderr" } : {},
   );
 }
 
@@ -82,6 +90,29 @@ function present(rows: ImageState): void {
 
 /** Inspect first; preparation and publication each require their own terminal selection. */
 export async function developmentImages(root: string, profiles: string[], options: ImageOptions): Promise<void> {
+  if (options.explain) {
+    const rows = explainOfflineImages(root, profiles, options.architecture);
+    if (options.json) console.log(JSON.stringify(rows, null, 2));
+    else if (!rows.length) console.log("No development image profiles are configured.");
+    else
+      for (const row of rows) {
+        console.log(
+          `${row.profile} (${row.platform}): ${row.status === "unavailable" ? "comparison unavailable" : `recipe ${row.status}`}`,
+        );
+        console.log(`  Current: ${row.reference}`);
+        if (row.baseline) console.log(`  Last verified: ${row.baseline.inputs} (${row.baseline.verified})`);
+        if (row.reason) console.log(`  ${row.reason}`);
+        for (const change of row.changes ?? []) {
+          const values = [change.before, change.after]
+            .filter((value) => value !== undefined)
+            .map((value) => boundedText(JSON.stringify(value), 160).text);
+          console.log(
+            `  ${change.change} ${change.kind} ${JSON.stringify(change.name)}${change.detail ? ` (${change.detail})` : ""}${values.length ? `: ${values.join(" → ")}` : ""}`,
+          );
+        }
+      }
+    return;
+  }
   let rows = await inspectOfflineImages(root, profiles, options.architecture);
   if (options.json) console.log(JSON.stringify(rows, null, 2));
   else present(rows);
