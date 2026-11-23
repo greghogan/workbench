@@ -19,6 +19,7 @@ certificate changes through the dependency preparation workflow in
 | `3F068505A1DF611935F03FB1A1011D0A89C9E497` | [Domtrip release keys](https://github.com/maveniverse/domtrip/blob/993ea899ea344ff037a1dc9fda72e03a13cc4bb5/KEYS)      |
 | `475F3B8E59E6E63AA78067482C7B12F2A511E325` | [QOS release keys](https://github.com/qos-ch/reload4j/blob/343b83bc3866daf2e742cc2fd1affc416c6bc880/KEYS)              |
 | `6A814B1F869C2BBEAB7CB7271A2A1C94BDE89688` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
+| `716EE302674CDBB2E660E1B44DB5EA09F2E3C800` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
 | `84789D24DF77A32433CE1F079EB80E92EB2135B1` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
 | `88BE34F94BDB2B5357044E2E3A387D43964143E3` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
 | `9AC5712CABE9635B65663AB0711C0A9A896FE336` | [Zstd JNI maintainer](https://github.com/luben.gpg)                                                                    |
@@ -32,5 +33,6 @@ certificate changes through the dependency preparation workflow in
 | `D196A5E3E70732EEB2E5007F1861C322C56014B2` | [Apache Commons release keys](https://downloads.apache.org/commons/KEYS)                                               |
 | `D6F1BC78607808EC8E9F69437A8860944FAD5F62` | [Apache Commons release keys](https://downloads.apache.org/commons/KEYS)                                               |
 | `EA23DB1360D9029481E7F2EFECDFEA3CB4493B94` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
+| `F4DD59C90148BDC52BEB90A4530AA5F25C25011F` | [Apache Commons release keys](https://downloads.apache.org/commons/KEYS)                                               |
 | `FA77DCFEF2EE6EB2DEBEDD2C012579464D01C06A` | [Apache Maven release keys](https://downloads.apache.org/maven/KEYS)                                                   |
 | `FF6E2C001948C5F2F38B0CC385911F425EC61B51` | [JUnit release keys](https://github.com/junit-team/junit-framework/blob/840b69fba7e0ac2f82fe9815bd497c56040be9d9/KEYS) |

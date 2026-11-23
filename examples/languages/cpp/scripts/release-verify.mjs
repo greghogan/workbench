@@ -5,7 +5,13 @@ import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const root = resolve(process.argv[3] ?? process.cwd());
-const artifacts = resolve(process.argv[2] ?? process.env.WORKBENCH_DIST_DIR ?? join(root, "dist"));
+const artifacts = resolve(
+  process.argv[2] ??
+    process.env.WORKBENCH_RELEASE_ARTIFACT ??
+    process.env.WORKBENCH_RELEASE_OUTPUT ??
+    process.env.WORKBENCH_DIST_DIR ??
+    join(root, "dist"),
+);
 const temporary = mkdtempSync(join(tmpdir(), "workbench-release-check-"));
 const suffix = process.platform === "win32" ? ".exe" : "";
 function run(command, args, cwd = temporary) {

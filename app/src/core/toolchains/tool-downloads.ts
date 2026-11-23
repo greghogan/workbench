@@ -87,7 +87,8 @@ export async function download(
   const temporary = `${target}.${randomUUID()}.partial`;
   const deadline = AbortSignal.timeout(artifactLimits.milliseconds);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-  if (asset.attestation) await authenticateAttestation(asset.attestation, asset.sha256, signal);
+  if (asset.attestation && !asset.attestation.format)
+    await authenticateAttestation(asset.attestation, asset.sha256, signal);
   if (asset.checksums) await authenticateChecksums(asset.checksums, asset.sha256, signal);
   if (asset.repository) await authenticateRepository(asset.repository, asset, signal, download);
   const cached = existsSync(target);
@@ -126,6 +127,8 @@ export async function download(
         throw new Error(`tool artifact checksum mismatch: ${redact(asset.url)}`);
       }
       await signature?.finish();
+      if (asset.attestation?.format === "message-signature")
+        await authenticateAttestation(asset.attestation, asset.sha256, signal, cached ? target : temporary);
       if (!cached) renameSync(temporary, target);
       return target;
     } catch (error) {

@@ -217,7 +217,8 @@ export function assetFor(
         string,
         Record<string, Record<string, ToolAsset>>
       >;
-      const selected = assets[tool.name]?.[tool.version]?.[platform];
+      const platforms = assets[tool.name]?.[tool.version];
+      const selected = platforms?.[platform] ?? platforms?.any;
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
       if (

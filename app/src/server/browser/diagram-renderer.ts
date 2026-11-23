@@ -32,7 +32,14 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
         .trim()
         .split(/[\s,]+/)
         .map(Number);
-      if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height))
+      if (
+        width === undefined ||
+        height === undefined ||
+        width <= 0 ||
+        height <= 0 ||
+        !Number.isFinite(width) ||
+        !Number.isFinite(height)
+      )
         throw new Error("Diagram dimensions are unavailable");
       response = { type: DiagramMessage.Complete, id: request.id, svg, width, height };
     } catch {
