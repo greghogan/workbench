@@ -79,7 +79,7 @@ stages = []
 
 [[command]]
 role = "release-verify"
-command = [ "node", "scripts/release-verify.mjs" ]
+command = [ "node", "scripts/check.mjs", "release-verify", "{workbench}" ]
 stages = []
 
 [[command]]

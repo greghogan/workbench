@@ -3,13 +3,15 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { parse as yamlParse, stringify as yamlStringify } from "yaml";
-import { readProjects } from "../projects/project-configuration.js";
+import { readProjects, selectProject } from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
 import { rootOf } from "../projects/project-context.js";
 import { scan } from "./record-files.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { type Project } from "../projects/project-model.js";
 import { createRecord } from "./record-creation.js";
+import { withCacheLock } from "../storage/cache-lock.js";
+import { StateConflict } from "../runtime/input-errors.js";
 
 interface Notes {
   summary: string;
@@ -83,15 +85,15 @@ function identity(document: Partial<Release>, path: string): void {
 }
 function validateArtifacts(artifacts: Partial<Artifact>[] | undefined, path: string): void {
   if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error(`${path}: 'artifacts' must be nonempty`);
-  const targets = new Set<string>();
+  const filenames = new Set<string>();
   for (const artifact of artifacts) {
     fields(artifact, ["target", "file", "url", "bytes", "sha256"], `${path}: artifact`);
     token(artifact.target, "artifacts.target", path);
     token(artifact.file, "artifacts.file", path);
     if (/[/\\]/.test(artifact.file) || artifact.file === "." || artifact.file === "..")
       throw new Error(`${path}: artifact 'file' must be a filename without directory components`);
-    if (targets.has(artifact.target)) throw new Error(`${path}: duplicate artifact target '${artifact.target}'`);
-    targets.add(artifact.target);
+    if (filenames.has(artifact.file)) throw new Error(`${path}: duplicate artifact filename '${artifact.file}'`);
+    filenames.add(artifact.file);
     if (
       typeof artifact.url !== "string" ||
       !URL.canParse(artifact.url) ||
@@ -176,19 +178,44 @@ export async function addRelease(root: string, specificationPath: string, projec
     };
   });
   validateArtifacts(artifacts, specificationPath);
-  return createRecord(root, "REL", projectId, (number, project) =>
-    yamlStringify({
-      id: `${project.id}-REL-${number}`,
-      version: specification.version,
-      revision: specification.revision,
-      tag: specification.tag,
-      released: specification.released,
-      yanked: false,
-      notes: specification.notes,
-      artifacts,
-      ...(specification.extensions ? { extensions: specification.extensions } : {}),
-    }),
-  );
+  const project = selectProject(root, projectId);
+  return withCacheLock(join(root, "workbench", "release-publication"), async () => {
+    for (const candidate of scan(rootOf(root, project), "REL")) {
+      const prior = parseRelease(readText(candidate.path), candidate.path, candidate.number, project.id);
+      if (prior.tag !== specification.tag) continue;
+      if (
+        prior.revision !== specification.revision ||
+        prior.version !== specification.version ||
+        prior.artifacts.length !== artifacts.length ||
+        prior.artifacts.some(
+          ({ target, file, url, bytes, sha256 }) =>
+            !artifacts.some(
+              (entry) =>
+                entry.target === target &&
+                entry.file === file &&
+                entry.url === url &&
+                entry.bytes === bytes &&
+                entry.sha256 === sha256,
+            ),
+        )
+      )
+        throw new StateConflict("An existing release record describes a different publication");
+      return candidate.path;
+    }
+    return createRecord(root, "REL", project.id, (number) =>
+      yamlStringify({
+        id: `${project.id}-REL-${number}`,
+        version: specification.version,
+        revision: specification.revision,
+        tag: specification.tag,
+        released: specification.released,
+        yanked: false,
+        notes: specification.notes,
+        artifacts,
+        ...(specification.extensions ? { extensions: specification.extensions } : {}),
+      }),
+    );
+  });
 }
 
 export function renderReleaseIndex(root: string, project: Project): string {
@@ -198,8 +225,8 @@ export function renderReleaseIndex(root: string, project: Project): string {
     const document = parseRelease(readText(record.path), record.path, record.number, project.id);
     if (document.yanked) continue;
     for (const artifact of document.artifacts) {
-      const identity = `${document.version}\u0000${artifact.target}`;
-      if (seen.has(identity)) throw new Error(`${record.path}: duplicate release version and target`);
+      const identity = `${document.version}\u0000${artifact.target}\u0000${artifact.file}`;
+      if (seen.has(identity)) throw new Error(`${record.path}: duplicate release archive for version and target`);
       seen.add(identity);
       output +=
         `${document.version}\t${artifact.target}\t${artifact.url}\t${String(artifact.bytes)}\t${artifact.sha256}\t` +

@@ -17,11 +17,88 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, afterEach, vi } from "vitest";
+import {
+  exportManagedProfiles,
+  importManagedProfiles,
+  managedProfileArchive,
+  readManagedProfileArchive,
+} from "../../../src/core/execution/environments/managed/profile-transfer.mts";
 const distribution = resolve(import.meta.dirname, "../../../..");
 const temporary: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const directory of temporary.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+test.skipIf(process.platform !== "linux")(
+  "Guix imports the archive payload it verified after a path replacement",
+  async () => {
+    const folder = mkdtempSync(join(tmpdir(), "workbench-manager-export-"));
+    temporary.push(folder);
+    const file = join(folder, managedProfileArchive);
+    const root = `/gnu/store/${"a".repeat(32)}-profile`;
+    const profiles = [{ path: ".", profile: root, runtime: root, manager: root }];
+    const payload = Buffer.alloc(160 * 1024, Buffer.from([0, 148, 255]));
+    writeFileSync(join(folder, "payload"), payload);
+    writeFileSync(
+      join(folder, "guix"),
+      `#!/bin/sh
+set -eu
+cd "$FIXTURE"
+case "$1:$2" in
+  archive:--export) /bin/cat payload ;;
+  repl:*) /bin/cat > verified; /bin/mv replacement "$ARCHIVE" ;;
+  archive:--import) /bin/cat > imported ;;
+  gc:--requisites) printf '%s\n' "$3" ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const env = { PATH: folder, FIXTURE: folder, ARCHIVE: file, WORKBENCH_IMAGE_ARCHITECTURE: "x64" };
+    await exportManagedProfiles("guix", profiles, folder, env);
+    const replacement = readFileSync(file);
+    replacement.fill(0xff, replacement.length - payload.length);
+    writeFileSync(join(folder, "replacement"), replacement);
+    const restored = await importManagedProfiles(
+      file,
+      { builder: "guix", architecture: "x64", kind: "development", roots: ["."] },
+      { env, guixVerifier: "verify" },
+    );
+    expect(restored).toEqual(profiles);
+    expect(readFileSync(file).equals(replacement)).toBe(true);
+    expect(readFileSync(join(folder, "verified")).equals(payload)).toBe(true);
+    expect(readFileSync(join(folder, "imported")).equals(payload)).toBe(true);
+  },
+);
+
+test("a managed transfer matches the requested roots before any payload reaches a manager", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "workbench-manager-transfer-"));
+  temporary.push(folder);
+  const file = join(folder, "dev.archive");
+  const expected = { builder: "nix", architecture: "x64", kind: "development", roots: [".", "apps/client"] } as const;
+  const profiles = [
+    { path: ".", profile: `/nix/store/${"a".repeat(32)}-root` },
+    { path: "apps/client", profile: `/nix/store/${"b".repeat(32)}-client` },
+  ];
+  const payload = Buffer.from([0, 148, 255]);
+  const writeArchive = (selected: typeof profiles) => {
+    const metadata = Buffer.from(JSON.stringify({ version: 1, ...expected, profiles: selected }));
+    const prefix = Buffer.alloc(4);
+    prefix.writeUInt32BE(metadata.length);
+    writeFileSync(file, Buffer.concat([prefix, metadata, payload]));
+  };
+
+  writeArchive(profiles);
+  const selection = { ...expected, roots: [...expected.roots] };
+  expect(await readManagedProfileArchive(file, selection)).toEqual(profiles);
+  const isolated = { env: { PATH: folder } };
+  await expect(importManagedProfiles(file, { ...selection, architecture: "arm64" }, isolated)).rejects.toThrow(
+    /manager, architecture, and kind/,
+  );
+  await expect(importManagedProfiles(file, { ...selection, roots: ["."] }, isolated)).rejects.toThrow(/project roots/);
+  writeArchive([{ path: ".", profile: `/gnu/store/${"a".repeat(32)}-wrong-store` }]);
+  await expect(importManagedProfiles(file, selection, isolated)).rejects.toThrow(/immutable store output/);
 });
 
 test.skipIf(process.platform !== "linux")(
@@ -32,7 +109,7 @@ test.skipIf(process.platform !== "linux")(
     mkdirSync(config);
     vi.stubEnv("WORKBENCH_CONFIG_HOME", config);
     vi.stubEnv("PATH", bin);
-    await expect(selectPreparationStore("guix", root)).rejects.toThrow("Guix image preparation is disabled");
+    await expect(selectPreparationStore("guix", root)).rejects.toThrow("Guix preparation is disabled");
     expect(await selectPreparationStore("native", root)).toBeUndefined();
     writeFileSync(join(config, "config.toml"), '[preparation]\nguix_store = "system"\n');
     writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nprintf 'loaded\\n'\n", { mode: 0o755 });
@@ -358,20 +435,11 @@ test.skipIf(process.platform !== "linux")(
 test.skipIf(process.platform !== "linux").each(["nix", "guix"])(
   "%s projects with the same bootstrap share cache storage across target architectures",
   async (builder) => {
-    const first = fixture(),
-      second = fixture('second, project "mounted"');
+    const first = storeProject(builder),
+      second = storeProject(builder, 'second, project "mounted"');
     first.env.WORKBENCH_CACHE_HOME = join(first.base, 'cache, "shared"');
     second.env.WORKBENCH_CACHE_HOME = first.env.WORKBENCH_CACHE_HOME;
     second.env.WORKBENCH_IMAGE_ARCHITECTURE = process.arch === "arm64" ? "x64" : "arm64";
-    for (const source of [first, second]) {
-      source.env.FIXTURE_BUILDER = builder;
-      writeFileSync(join(source.root, "channels.scm"), "fixture channel pin");
-      if (builder === "guix") {
-        mkdirSync(join(source.root, "scripts"));
-        for (const file of [".devcontainer/guix/Dockerfile", "scripts/ci-guix-bootstrap.scm"])
-          copyFileSync(join(distribution, file), join(source.root, file));
-      }
-    }
     const original = await run(first, builder),
       reused = await run(second, builder);
     expect(original.code, original.output).toBe(0);
@@ -436,5 +504,48 @@ test.skipIf(process.platform !== "linux").each(["nix", "guix"])(
     );
     expect(create.args).toContain(`linux/${process.arch === "x64" ? "amd64" : "arm64"}`);
     expect(create.args).toContain(`WORKBENCH_IMAGE_ARCHITECTURE=${architecture}`);
+  },
+);
+
+function storeProject(builder: string, project?: string) {
+  const source = fixture(project);
+  source.env.FIXTURE_BUILDER = builder;
+  writeFileSync(join(source.root, "channels.scm"), "fixture channel pin");
+  if (builder === "guix") {
+    mkdirSync(join(source.root, "scripts"));
+    for (const file of [".devcontainer/guix/Dockerfile", "scripts/ci-guix-bootstrap.scm"])
+      copyFileSync(join(distribution, file), join(source.root, file));
+  }
+  return source;
+}
+
+test.skipIf(process.platform !== "linux").each(["nix", "guix"] as const)(
+  "%s release recipes run in the registered builder store with read-only sources",
+  async (builder) => {
+    const project = storeProject(builder, 'checkout, "quoted"');
+    const output = join(project.base, 'release, "quoted"');
+    mkdirSync(output);
+    const command = ["node", "/workbench/scripts/package-managed.mjs", builder];
+    const result = await run(project, builder, [
+      "scripts/prepare-managed-release.mjs",
+      builder,
+      project.root,
+      "other",
+      output,
+      ...command,
+    ]);
+    expect(result.code, result.output).toBe(0);
+    const call = required(
+      result.calls.find(({ name, args }) => name === "docker" && args[0] === "create"),
+      "Expected managed release container",
+    ).args;
+    expect(call).toContain(`type=bind,"src=${project.root.replaceAll('"', '""')}",dst=/preparation,readonly`);
+    expect(call).toContain(`type=bind,"src=${output.replaceAll('"', '""')}",dst=/output`);
+    expect(call).toContain("/preparation/other");
+    expect(call).toEqual(
+      expect.arrayContaining([expect.stringMatching(`^type=volume,src=workbench-managed-${builder}-`)]),
+    );
+    expect(call.slice(-6)).toEqual(["/workbench/scripts/managed-builder-daemon.sh", builder, "release", ...command]);
+    expect(call.includes("--security-opt=apparmor=unconfined")).toBe(builder === "guix");
   },
 );
