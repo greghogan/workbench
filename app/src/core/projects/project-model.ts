@@ -1,4 +1,5 @@
 import type { DevelopmentProfile, ReleaseProfile, ToolProfile } from "../artifacts/profile-schema.js";
+import type { ReleaseVersioning } from "../artifacts/release-version.mjs";
 import type { RegistryCapability } from "../artifacts/registry-management-contract.js";
 import type { CollectionPin } from "../collections/collection-schema.js";
 import type { TargetDefinition } from "../execution/checks/check-targets.js";
@@ -57,7 +58,7 @@ export type Config = Record<string, unknown> & {
   collections?: { sources?: CollectionPin[] };
   development?: { default?: string; profiles?: DevelopmentProfile[] };
   toolchains?: { profiles?: ToolProfile[] };
-  release?: { profiles?: ReleaseProfile[] };
+  release?: { profiles?: ReleaseProfile[]; versioning?: ReleaseVersioning };
   tool?: { repository: string; revision: string };
   bundle?: { compression?: "brotli" | "zlib" | "zstd" };
   markdown?: { wrap_width?: number };
