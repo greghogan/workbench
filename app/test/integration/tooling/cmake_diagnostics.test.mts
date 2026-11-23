@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
+import { DiagnosticCapture } from "../../../src/core/diagnostics/diagnostic-text.mjs";
 
 const distribution = resolve(import.meta.dirname, "../../../..");
 const failures = [
@@ -60,12 +61,25 @@ exit 42
           encoding: "utf8",
         },
       );
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toMatch(/cmake failed \(pid=\d+, status=42, signal=null\)/);
-      if (blocked) expect(result.stderr).toContain("Could not retain CMake failure logs");
-      else {
-        expect(result.stderr).toContain(failure.message);
-        expect(readFileSync(join(root, "coverage/cmake/debug", failure.retained), "utf8")).toBe(failure.message + "\n");
+      try {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toMatch(/cmake failed \(pid=\d+, status=42, signal=null\)/);
+        if (blocked) expect(result.stderr).toContain("Could not retain CMake failure logs");
+        else {
+          expect(result.stderr).toContain(failure.message);
+          expect(readFileSync(join(root, "coverage/cmake/debug", failure.retained), "utf8")).toBe(
+            failure.message + "\n",
+          );
+        }
+      } catch (error) {
+        const capture = new DiagnosticCapture();
+        capture.add(
+          Buffer.from(
+            `status=${String(result.status)} signal=${String(result.signal)}\n${String(result.error ?? "")}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+          ),
+        );
+        console.error(capture.text());
+        throw error;
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

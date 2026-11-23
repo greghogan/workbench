@@ -38,10 +38,7 @@ offline_profile = "guix"
 
 [recipes.workbench-release]
 owner = "workbench-app"
-inputs = [
-  "LICENSE", "README.md", "package.json", "pnpm-lock.yaml", "app/src", "app/resources", "bin",
-  "languages", "skills", "scripts",
-]
+inputs = ["LICENSE", "README.md", "package.json", "pnpm-lock.yaml", "app/src", "app/resources", "bin", "languages", "skills", "scripts"]
 build = ["{node}", "{root}/scripts/package-workbench.mts", "--archive", "{artifact}"]
 verify = ["{node}", "{root}/scripts/workbench-release-archive.mjs", "{artifact}"]
 verify_inputs = ["scripts/workbench-release-archive.mjs", "app/src/core/distribution/release-archive.ts", "app/src/core/artifacts/release-directory.ts"]
@@ -268,34 +265,6 @@ package = {}
 build = ["{node}","{workbench}/scripts/package-managed.mjs","guix"]
 verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","guix"]
 
-[recipes.perl-nix-closure]
-owner = "workbench-perl"
-inputs = ["LICENSE","examples/languages/perl","scripts/package-managed.mjs","scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}","{workbench}/scripts/package-managed.mjs","nix"]
-verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","nix"]
-
-[recipes.perl-guix-portable]
-owner = "workbench-perl"
-inputs = ["LICENSE","examples/languages/perl","scripts/package-managed.mjs","scripts/verify-managed.mjs","channels.scm"]
-package = {}
-build = ["{node}","{workbench}/scripts/package-managed.mjs","guix"]
-verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","guix"]
-
-[recipes.raku-nix-closure]
-owner = "workbench-raku"
-inputs = ["LICENSE","examples/languages/raku","scripts/package-managed.mjs","scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}","{workbench}/scripts/package-managed.mjs","nix"]
-verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","nix"]
-
-[recipes.raku-guix-portable]
-owner = "workbench-raku"
-inputs = ["LICENSE","examples/languages/raku","scripts/package-managed.mjs","scripts/verify-managed.mjs","channels.scm"]
-package = {}
-build = ["{node}","{workbench}/scripts/package-managed.mjs","guix"]
-verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","guix"]
-
 [recipes.ruby-nix-closure]
 owner = "workbench-ruby"
 inputs = ["LICENSE","examples/languages/ruby","scripts/package-managed.mjs","scripts/verify-managed.mjs"]
@@ -463,32 +432,6 @@ builder = "guix"
 projects = ["workbench-java"]
 variants = [{ target = "linux-x64", kind = "release", recipe = "java-guix-portable", formats = ["archive"] }]
 
-[profiles.perl-nix-closure]
-builder = "nix"
-projects = ["workbench-perl"]
-variants = [{ target = "linux-x64", kind = "release", recipe = "perl-nix-closure", formats = ["archive"] }]
-
-[profiles.perl-guix-portable]
-builder = "guix"
-projects = ["workbench-perl"]
-variants = [{ target = "linux-x64", kind = "release", recipe = "perl-guix-portable", formats = ["archive"] }]
-
-[profiles.raku-nix-closure]
-builder = "nix"
-projects = ["workbench-raku"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "raku-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "raku-nix-closure", formats = ["archive"] },
-]
-
-[profiles.raku-guix-portable]
-builder = "guix"
-projects = ["workbench-raku"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "raku-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "raku-guix-portable", formats = ["archive"] },
-]
-
 [profiles.ruby-nix-closure]
 builder = "nix"
 projects = ["workbench-ruby"]
@@ -531,7 +474,6 @@ container_config = ".devcontainer/devcontainer.json"
 registry = "ghcr.io/greghogan/workbench/development-native"
 inputs = [
   ".devcontainer/Dockerfile",
-  "app/src/core/toolchains/native/linux-sdk.mts",
   ".node-version",
   ".pnpmfile.cjs",
   ".npmrc",
@@ -565,58 +507,6 @@ inputs = [
   "examples/languages/javascript/package.json",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
-  "examples/languages/kotlin/.java-version",
-  "examples/languages/kotlin/.mvn",
-  "examples/languages/kotlin/.tool-versions",
-  "examples/languages/kotlin/gradle/.java-version",
-  "examples/languages/kotlin/gradle/.mvn",
-  "examples/languages/kotlin/gradle/.tool-versions",
-  "examples/languages/kotlin/gradle/gradle/kotlin-native-toolchain.json",
-  "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
-  "examples/languages/kotlin/pom.xml",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/racket/.tool-versions",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/haskell/workbench-count.cabal",
-  "examples/languages/haskell/cabal.project",
-  "examples/languages/haskell/cabal.project.freeze",
-  "examples/languages/haskell/hackage-lock.json",
-  "examples/languages/haskell/managed-check-inputs.json",
-  "examples/languages/haskell/managed-extra-inputs.json",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/.llvm-version",
-  "examples/languages/nim/.gcc-version",
-  "examples/languages/nim/.msvc-version",
-  "examples/languages/nim/.windows-sdk-version",
-  "examples/languages/nim/workbench_count.nimble",
-  "examples/languages/nim/nimble.lock",
-  "examples/languages/nim/managed-check-inputs.json",
-  "examples/languages/nim/managed-extra-inputs.json",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/ocaml/.ocaml-version",
-  "examples/languages/ocaml/workbench_count.opam",
-  "examples/languages/ocaml/workbench_count.opam.locked",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
-  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
-  "examples/languages/ocaml/opam-repository.json",
-  "examples/languages/ocaml/managed-check-inputs.json",
-  "examples/languages/racket/info.rkt",
-  "examples/languages/racket/racket.lock.json",
-  "examples/languages/elixir/mix.exs",
-  "examples/languages/elixir/mix.lock",
-  "examples/languages/lua/.llvm-version",
-  "examples/languages/lua/.tool-versions",
-  "examples/languages/lua/luarocks-archives.json",
-  "examples/languages/lua/luarocks.lock",
-  "examples/languages/lua/workbench-count-0.1.0-1.rockspec",
-  "examples/languages/perl/.perl-version",
-  "examples/languages/perl/cpanfile",
-  "examples/languages/perl/cpanfile.snapshot",
-  "examples/languages/perl/cpan-archives.json",
-  "examples/languages/raku/.tool-versions",
-  "examples/languages/raku/META6.json",
-  "examples/languages/raku/raku.lock.json",
   "examples/languages/php/.composer",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.php-version",
@@ -631,7 +521,6 @@ inputs = [
   "examples/languages/ruby/.ruby-version",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
-  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/rust/.tool-versions",
   "examples/languages/rust/Cargo.lock",
   "examples/languages/rust/Cargo.toml",
@@ -648,14 +537,10 @@ inputs = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "scripts/bootstrap-tools.json",
-  "scripts/haskell-check-tools",
   "scripts/keys",
   "scripts/llvm-assets.json",
   "scripts/native-assets.json",
   "scripts/package-manager",
-  "scripts/prepare-development.mjs",
-  "scripts/prepare-image-tools.mjs",
-  "scripts/split-prepared-inputs.mjs",
 ]
 verify = ["node", "{workbench}/scripts/prepare-development.mjs", "native", "--verify"]
 
@@ -666,34 +551,11 @@ workspace = "host"
 container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-nix"
-paths = [
-  ".",
-  "examples/frameworks/react",
-  "examples/languages/c",
-  "examples/languages/cpp",
-  "examples/languages/elixir",
-  "examples/languages/haskell",
-  "examples/languages/nim",
-  "examples/languages/ocaml",
-  "examples/languages/racket",
-  "examples/languages/go",
-  "examples/languages/java",
-  "examples/languages/javascript",
-  "examples/languages/kotlin",
-  "examples/languages/kotlin/gradle",
-  "examples/languages/lua",
-  "examples/languages/perl",
-  "examples/languages/php",
-  "examples/languages/python",
-  "examples/languages/raku",
-  "examples/languages/ruby",
-  "examples/languages/rust",
-  "examples/languages/typescript",
-]
 inputs = [
   ".devcontainer/nix/image.nix",
   ".tool-versions",
   "browser.nix",
+  "scripts/native-assets.json",
   ".pnpmfile.cjs",
   ".npmrc",
   "check-inputs.nix",
@@ -744,105 +606,6 @@ inputs = [
   "examples/languages/javascript/package.nix",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
-  "examples/languages/kotlin/.mvn/checksums/checksums.sha256",
-  "examples/languages/kotlin/.tool-versions",
-  "examples/languages/kotlin/check-inputs.nix",
-  "examples/languages/kotlin/flake.lock",
-  "examples/languages/kotlin/flake.nix",
-  "examples/languages/kotlin/gradle/.mvn/checksums/checksums.sha256",
-  "examples/languages/kotlin/gradle/.tool-versions",
-  "examples/languages/kotlin/gradle/check-inputs.nix",
-  "examples/languages/kotlin/gradle/flake.lock",
-  "examples/languages/kotlin/gradle/flake.nix",
-  "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
-  "examples/languages/kotlin/gradle/managed-check-inputs.json",
-  "examples/languages/kotlin/gradle/managed-extra-inputs.json",
-  "examples/languages/kotlin/managed-check-inputs.json",
-  "examples/languages/kotlin/managed-extra-inputs.json",
-  "examples/languages/kotlin/package.nix",
-  "examples/languages/kotlin/pom.xml",
-  "examples/languages/racket/.tool-versions",
-  "examples/languages/racket/check-inputs.nix",
-  "examples/languages/racket/flake.lock",
-  "examples/languages/racket/flake.nix",
-  "examples/languages/racket/managed-check-inputs.json",
-  "examples/languages/racket/info.rkt",
-  "examples/languages/racket/racket.lock.json",
-  "examples/languages/racket/package.nix",
-  "examples/languages/racket/scripts/managed-release.sh",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/ocaml/.ocaml-version",
-  "examples/languages/ocaml/workbench_count.opam",
-  "examples/languages/ocaml/workbench_count.opam.locked",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
-  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
-  "examples/languages/ocaml/opam-repository.json",
-  "examples/languages/ocaml/managed-check-inputs.json",
-  "examples/languages/ocaml/flake.nix",
-  "examples/languages/ocaml/package.nix",
-  "examples/languages/ocaml/check-inputs.nix",
-  "examples/languages/ocaml/flake.lock",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/.llvm-version",
-  "examples/languages/nim/.gcc-version",
-  "examples/languages/nim/.msvc-version",
-  "examples/languages/nim/.windows-sdk-version",
-  "examples/languages/nim/workbench_count.nimble",
-  "examples/languages/nim/nimble.lock",
-  "examples/languages/nim/managed-check-inputs.json",
-  "examples/languages/nim/managed-extra-inputs.json",
-  "examples/languages/nim/flake.nix",
-  "examples/languages/nim/package.nix",
-  "examples/languages/nim/check-inputs.nix",
-  "examples/languages/nim/flake.lock",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/haskell/workbench-count.cabal",
-  "examples/languages/haskell/cabal.project",
-  "examples/languages/haskell/cabal.project.freeze",
-  "examples/languages/haskell/hackage-lock.json",
-  "examples/languages/haskell/managed-check-inputs.json",
-  "examples/languages/haskell/managed-extra-inputs.json",
-  "examples/languages/haskell/flake.nix",
-  "examples/languages/haskell/package.nix",
-  "examples/languages/haskell/check-inputs.nix",
-  "examples/languages/haskell/flake.lock",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/elixir/check-inputs.nix",
-  "examples/languages/elixir/flake.lock",
-  "examples/languages/elixir/flake.nix",
-  "examples/languages/elixir/managed-check-inputs.json",
-  "examples/languages/elixir/managed-extra-inputs.json",
-  "examples/languages/elixir/mix.exs",
-  "examples/languages/elixir/mix.lock",
-  "examples/languages/elixir/package.nix",
-  "examples/languages/elixir/scripts/locked-hex.exs",
-  "examples/languages/lua/.tool-versions",
-  "examples/languages/lua/check-inputs.nix",
-  "examples/languages/lua/flake.lock",
-  "examples/languages/lua/flake.nix",
-  "examples/languages/lua/luarocks-archives.json",
-  "examples/languages/lua/luarocks.lock",
-  "examples/languages/lua/managed-check-inputs.json",
-  "examples/languages/lua/managed-extra-inputs.json",
-  "examples/languages/lua/package.nix",
-  "examples/languages/lua/scripts/install-dev-tools.sh",
-  "examples/languages/perl/cpanfile",
-  "examples/languages/perl/cpanfile.snapshot",
-  "examples/languages/perl/cpan-archives.json",
-  "examples/languages/perl/check-inputs.nix",
-  "examples/languages/perl/flake.lock",
-  "examples/languages/perl/flake.nix",
-  "examples/languages/perl/managed-check-inputs.json",
-  "examples/languages/perl/package.nix",
-  "examples/languages/raku/META6.json",
-  "examples/languages/raku/raku.lock.json",
-  "examples/languages/raku/check-inputs.nix",
-  "examples/languages/raku/flake.lock",
-  "examples/languages/raku/flake.nix",
-  "examples/languages/raku/managed-check-inputs.json",
-  "examples/languages/raku/package.nix",
-  "examples/languages/raku/scripts/install-release.sh",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.composer/checksums.json",
   "examples/languages/php/check-inputs.nix",
@@ -869,7 +632,6 @@ inputs = [
   "examples/languages/python/uv.lock",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
-  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/ruby/check-inputs.nix",
   "examples/languages/ruby/flake.lock",
   "examples/languages/ruby/flake.nix",
@@ -912,36 +674,13 @@ workspace = "host"
 container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-guix"
-paths = [
-  ".",
-  "examples/frameworks/react",
-  "examples/languages/c",
-  "examples/languages/cpp",
-  "examples/languages/elixir",
-  "examples/languages/haskell",
-  "examples/languages/nim",
-  "examples/languages/ocaml",
-  "examples/languages/racket",
-  "examples/languages/go",
-  "examples/languages/java",
-  "examples/languages/javascript",
-  "examples/languages/kotlin",
-  "examples/languages/kotlin/gradle",
-  "examples/languages/lua",
-  "examples/languages/perl",
-  "examples/languages/php",
-  "examples/languages/python",
-  "examples/languages/raku",
-  "examples/languages/ruby",
-  "examples/languages/rust",
-  "examples/languages/typescript",
-]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
   ".devcontainer/guix/image.scm",
   ".tool-versions",
   "browser.scm",
+  "scripts/native-assets.json",
   ".pnpmfile.cjs",
   ".npmrc",
   "channels.scm",
@@ -990,97 +729,6 @@ inputs = [
   "examples/languages/javascript/package.scm",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
-  "examples/languages/kotlin/.mvn/checksums/checksums.sha256",
-  "examples/languages/kotlin/.tool-versions",
-  "examples/languages/kotlin/check-inputs.scm",
-  "examples/languages/kotlin/gradle/.mvn/checksums/checksums.sha256",
-  "examples/languages/kotlin/gradle/.tool-versions",
-  "examples/languages/kotlin/gradle/check-inputs.scm",
-  "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
-  "examples/languages/kotlin/gradle/managed-check-inputs.json",
-  "examples/languages/kotlin/gradle/managed-extra-inputs.json",
-  "examples/languages/kotlin/gradle/manifest.scm",
-  "examples/languages/kotlin/managed-check-inputs.json",
-  "examples/languages/kotlin/managed-extra-inputs.json",
-  "examples/languages/kotlin/ktlint.scm",
-  "examples/languages/kotlin/manifest.scm",
-  "examples/languages/kotlin/package.scm",
-  "examples/languages/kotlin/pom.xml",
-  "examples/languages/racket/.tool-versions",
-  "examples/languages/racket/check-inputs.scm",
-  "examples/languages/racket/manifest.scm",
-  "examples/languages/racket/managed-check-inputs.json",
-  "examples/languages/racket/info.rkt",
-  "examples/languages/racket/racket.lock.json",
-  "examples/languages/racket/package.scm",
-  "examples/languages/racket/scripts/managed-release.sh",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/ocaml/.ocaml-version",
-  "examples/languages/ocaml/workbench_count.opam",
-  "examples/languages/ocaml/workbench_count.opam.locked",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
-  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
-  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
-  "examples/languages/ocaml/opam-repository.json",
-  "examples/languages/ocaml/managed-check-inputs.json",
-  "examples/languages/ocaml/manifest.scm",
-  "examples/languages/ocaml/package.scm",
-  "examples/languages/ocaml/check-inputs.scm",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/.llvm-version",
-  "examples/languages/nim/.gcc-version",
-  "examples/languages/nim/.msvc-version",
-  "examples/languages/nim/.windows-sdk-version",
-  "examples/languages/nim/workbench_count.nimble",
-  "examples/languages/nim/nimble.lock",
-  "examples/languages/nim/managed-check-inputs.json",
-  "examples/languages/nim/managed-extra-inputs.json",
-  "examples/languages/nim/manifest.scm",
-  "examples/languages/nim/package.scm",
-  "examples/languages/nim/check-inputs.scm",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/haskell/workbench-count.cabal",
-  "examples/languages/haskell/cabal.project",
-  "examples/languages/haskell/cabal.project.freeze",
-  "examples/languages/haskell/hackage-lock.json",
-  "examples/languages/haskell/managed-check-inputs.json",
-  "examples/languages/haskell/managed-extra-inputs.json",
-  "examples/languages/haskell/manifest.scm",
-  "examples/languages/haskell/package.scm",
-  "examples/languages/haskell/check-inputs.scm",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/elixir/check-inputs.scm",
-  "examples/languages/elixir/managed-check-inputs.json",
-  "examples/languages/elixir/managed-extra-inputs.json",
-  "examples/languages/elixir/manifest.scm",
-  "examples/languages/elixir/mix.exs",
-  "examples/languages/elixir/mix.lock",
-  "examples/languages/elixir/package.scm",
-  "examples/languages/elixir/scripts/locked-hex.exs",
-  "examples/languages/lua/.tool-versions",
-  "examples/languages/lua/check-inputs.scm",
-  "examples/languages/lua/luarocks-archives.json",
-  "examples/languages/lua/luarocks.lock",
-  "examples/languages/lua/managed-check-inputs.json",
-  "examples/languages/lua/managed-extra-inputs.json",
-  "examples/languages/lua/manifest.scm",
-  "examples/languages/lua/package.scm",
-  "examples/languages/lua/scripts/install-dev-tools.sh",
-  "examples/languages/perl/cpanfile",
-  "examples/languages/perl/cpanfile.snapshot",
-  "examples/languages/perl/cpan-archives.json",
-  "examples/languages/perl/check-inputs.scm",
-  "examples/languages/perl/managed-check-inputs.json",
-  "examples/languages/perl/manifest.scm",
-  "examples/languages/perl/package.scm",
-  "examples/languages/raku/META6.json",
-  "examples/languages/raku/raku.lock.json",
-  "examples/languages/raku/check-inputs.scm",
-  "examples/languages/raku/managed-check-inputs.json",
-  "examples/languages/raku/manifest.scm",
-  "examples/languages/raku/package.scm",
-  "examples/languages/raku/release-manifest.scm",
-  "examples/languages/raku/scripts/install-release.sh",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.composer/checksums.json",
   "examples/languages/php/check-inputs.scm",
@@ -1105,7 +753,6 @@ inputs = [
   "examples/languages/python/uv.lock",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
-  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/ruby/check-inputs.scm",
   "examples/languages/ruby/managed-check-inputs.json",
   "examples/languages/ruby/manifest.scm",
@@ -1142,31 +789,23 @@ verify = ["node", "{workbench}/scripts/prepare-development.mjs", "guix", "--veri
 name = "native-toolchain"
 builder = "native"
 workspace = "host"
-container_config = ".devcontainer/toolchain/devcontainer.json"
+container_config = ".devcontainer/toolchain.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-native"
 verify = [
   "sh", "-ec",
-  'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native --inspect-abi',
+  'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native',
   "verify-native-tools", "{workbench}",
-]
-verify_inputs = [
-  "app/src/cli/tool-internals.ts",
-  "app/src/core/toolchains/native/native-elf-abi.ts",
-  "app/src/core/toolchains/native/native-tools.ts",
 ]
 inputs = [
   ".devcontainer/Dockerfile",
-  "app/src/core/toolchains/native/linux-sdk.mts",
   ".node-version",
   ".tool-versions",
   "examples/frameworks/react/.node-version",
-  "examples/languages/c/.gcc-version",
   "examples/languages/c/.llvm-version",
   "examples/languages/c/.tool-versions",
   "examples/languages/c/.vcpkg-version",
-  "examples/languages/cpp/.gcc-version",
   "examples/languages/cpp/.llvm-version",
   "examples/languages/cpp/.tool-versions",
   "examples/languages/cpp/.vcpkg-version",
@@ -1174,23 +813,6 @@ inputs = [
   "examples/languages/java/.java-version",
   "examples/languages/java/.tool-versions",
   "examples/languages/javascript/.node-version",
-  "examples/languages/kotlin/.java-version",
-  "examples/languages/kotlin/.tool-versions",
-  "examples/languages/kotlin/gradle/.java-version",
-  "examples/languages/kotlin/gradle/.tool-versions",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/racket/.tool-versions",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/.llvm-version",
-  "examples/languages/nim/.gcc-version",
-  "examples/languages/nim/.msvc-version",
-  "examples/languages/nim/.windows-sdk-version",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/lua/.llvm-version",
-  "examples/languages/lua/.tool-versions",
-  "examples/languages/perl/.perl-version",
-  "examples/languages/raku/.tool-versions",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.php-version",
   "examples/languages/php/.xdebug-version",
@@ -1200,14 +822,11 @@ inputs = [
   "examples/languages/rust/rust-toolchain.toml",
   "examples/languages/typescript/.node-version",
   "scripts/bootstrap-tools.json",
-  "scripts/haskell-check-tools",
   "scripts/keys",
   "scripts/llvm-assets.json",
   "scripts/native-assets.json",
-  "scripts/prepare-image-tools.mjs",
+  "scripts/prepare-development.mjs",
   "scripts/split-prepared-inputs.mjs",
-  "languages/c/llvm-filter.json",
-  "languages/cpp/llvm-filter.json",
 ]
 [[development.profiles]]
 name = "nix-toolchain"
@@ -1217,7 +836,6 @@ container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-nix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket", "examples/languages/ocaml"]
 inputs = [
   ".devcontainer/nix/image.nix",
   "browser.nix",
@@ -1233,41 +851,6 @@ inputs = [
   "examples/languages/java/flake.nix",
   "examples/languages/javascript/flake.lock",
   "examples/languages/javascript/flake.nix",
-  "examples/languages/kotlin/flake.lock",
-  "examples/languages/kotlin/flake.nix",
-  "examples/languages/kotlin/gradle/flake.lock",
-  "examples/languages/kotlin/gradle/flake.nix",
-  "examples/languages/kotlin/gradle/managed-extra-inputs.json",
-  "examples/languages/kotlin/managed-extra-inputs.json",
-  "examples/languages/racket/check-inputs.nix",
-  "examples/languages/racket/flake.nix",
-  "examples/languages/racket/managed-check-inputs.json",
-  "examples/languages/racket/racket.lock.json",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/ocaml/flake.nix",
-  "examples/languages/ocaml/managed-check-inputs.json",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/flake.nix",
-  "examples/languages/nim/managed-check-inputs.json",
-  "examples/languages/nim/managed-extra-inputs.json",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/haskell/flake.nix",
-  "examples/languages/haskell/managed-check-inputs.json",
-  "examples/languages/haskell/managed-extra-inputs.json",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/elixir/check-inputs.nix",
-  "examples/languages/elixir/flake.lock",
-  "examples/languages/elixir/flake.nix",
-  "examples/languages/elixir/managed-check-inputs.json",
-  "examples/languages/lua/check-inputs.nix",
-  "examples/languages/lua/flake.lock",
-  "examples/languages/lua/flake.nix",
-  "examples/languages/lua/managed-check-inputs.json",
-  "examples/languages/lua/scripts/install-dev-tools.sh",
-  "examples/languages/perl/flake.lock",
-  "examples/languages/perl/flake.nix",
-  "examples/languages/raku/flake.lock",
-  "examples/languages/raku/flake.nix",
   "examples/languages/php/flake.lock",
   "examples/languages/php/flake.nix",
   "examples/languages/python/flake.lock",
@@ -1280,6 +863,7 @@ inputs = [
   "examples/languages/typescript/flake.nix",
   "flake.lock",
   "flake.nix",
+  "scripts/native-assets.json",
   "scripts/prepare-nix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "nix", "{image}"]
@@ -1291,7 +875,6 @@ container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-guix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket", "examples/languages/ocaml"]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
@@ -1306,37 +889,6 @@ inputs = [
   "examples/languages/go/manifest.scm",
   "examples/languages/java/manifest.scm",
   "examples/languages/javascript/manifest.scm",
-  "examples/languages/kotlin/gradle/managed-extra-inputs.json",
-  "examples/languages/kotlin/gradle/manifest.scm",
-  "examples/languages/kotlin/managed-extra-inputs.json",
-  "examples/languages/kotlin/ktlint.scm",
-  "examples/languages/kotlin/manifest.scm",
-  "examples/languages/racket/check-inputs.scm",
-  "examples/languages/racket/manifest.scm",
-  "examples/languages/racket/package.scm",
-  "examples/languages/racket/managed-check-inputs.json",
-  "examples/languages/racket/racket.lock.json",
-  "examples/languages/ocaml/.tool-versions",
-  "examples/languages/ocaml/manifest.scm",
-  "examples/languages/ocaml/managed-check-inputs.json",
-  "examples/languages/nim/.tool-versions",
-  "examples/languages/nim/manifest.scm",
-  "examples/languages/nim/managed-check-inputs.json",
-  "examples/languages/nim/managed-extra-inputs.json",
-  "examples/languages/haskell/.tool-versions",
-  "examples/languages/haskell/manifest.scm",
-  "examples/languages/haskell/managed-check-inputs.json",
-  "examples/languages/haskell/managed-extra-inputs.json",
-  "examples/languages/elixir/.tool-versions",
-  "examples/languages/elixir/check-inputs.scm",
-  "examples/languages/elixir/managed-check-inputs.json",
-  "examples/languages/elixir/manifest.scm",
-  "examples/languages/lua/check-inputs.scm",
-  "examples/languages/lua/managed-check-inputs.json",
-  "examples/languages/lua/manifest.scm",
-  "examples/languages/lua/scripts/install-dev-tools.sh",
-  "examples/languages/perl/manifest.scm",
-  "examples/languages/raku/manifest.scm",
   "examples/languages/php/manifest.scm",
   "examples/languages/python/manifest.scm",
   "examples/languages/ruby/manifest.scm",
@@ -1345,417 +897,7 @@ inputs = [
   "examples/languages/typescript/manifest.scm",
   "manifest.scm",
   "scripts/ci-guix-bootstrap.scm",
+  "scripts/native-assets.json",
   "scripts/prepare-guix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]
-
-[recipes.lua-native]
-owner = "workbench-lua"
-inputs = ["LICENSE", "examples/languages/lua"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
-verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "lua", "{artifact}"]
-
-[profiles.lua-native]
-builder = "native"
-projects = ["workbench-lua"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
-]
-
-[recipes.lua-nix-closure]
-owner = "workbench-lua"
-inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.lua-nix-closure]
-builder = "nix"
-projects = ["workbench-lua"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
-]
-
-[recipes.lua-guix-portable]
-owner = "workbench-lua"
-inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.lua-guix-portable]
-builder = "guix"
-projects = ["workbench-lua"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
-]
-
-[recipes.kotlin-jvm]
-owner = "workbench-kotlin"
-inputs = [
-  "LICENSE",
-  "examples/languages/kotlin/.java-version",
-  "examples/languages/kotlin/.mvn",
-  "examples/languages/kotlin/.tool-versions",
-  "examples/languages/kotlin/LICENSE",
-  "examples/languages/kotlin/pom.xml",
-  "examples/languages/kotlin/scripts",
-  "examples/languages/kotlin/src",
-]
-package = {}
-build = ["{node}", "scripts/check.mjs", "release", "{workbench}"]
-verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "kotlin", "{artifact}"]
-
-[profiles.kotlin-jvm]
-builder = "native"
-projects = ["workbench-kotlin"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
-]
-
-[recipes.kotlin-multiplatform]
-owner = "workbench-kotlin"
-path = "examples/languages/kotlin/gradle"
-inputs = ["LICENSE", "examples/languages/kotlin/gradle"]
-verify_inputs = ["examples/languages/kotlin/gradle/scripts/check-packages.mjs", "scripts/managed-process.mjs"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "archive"]
-verify = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-verify-archive", "{source}/gradle", "{artifact}"]
-
-[profiles.kotlin-multiplatform]
-builder = "native"
-projects = ["workbench-kotlin"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
-]
-
-[recipes.kotlin-nix-closure]
-owner = "workbench-kotlin"
-inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.kotlin-nix-closure]
-builder = "nix"
-projects = ["workbench-kotlin"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
-]
-
-[recipes.kotlin-guix-portable]
-owner = "workbench-kotlin"
-inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.kotlin-guix-portable]
-builder = "guix"
-projects = ["workbench-kotlin"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
-]
-
-[recipes.elixir-native]
-owner = "workbench-elixir"
-inputs = ["LICENSE", "examples/languages/elixir"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
-verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "elixir", "{artifact}"]
-
-[profiles.elixir-native]
-builder = "native"
-projects = ["workbench-elixir"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
-]
-
-[recipes.elixir-nix-closure]
-owner = "workbench-elixir"
-inputs = ["LICENSE", "examples/languages/elixir", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.elixir-nix-closure]
-builder = "nix"
-projects = ["workbench-elixir"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "elixir-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "elixir-nix-closure", formats = ["archive"] },
-]
-
-[recipes.elixir-guix-portable]
-owner = "workbench-elixir"
-inputs = ["LICENSE", "examples/languages/elixir", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.elixir-guix-portable]
-builder = "guix"
-projects = ["workbench-elixir"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
-]
-
-[recipes.racket-native]
-owner = "workbench-racket"
-inputs = ["LICENSE", "examples/languages/racket"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "racket-package-exec", "release"]
-verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "racket", "{artifact}"]
-verify_inputs = ["scripts/verify-word-count-release.mjs"]
-
-[profiles.racket-native]
-builder = "native"
-projects = ["workbench-racket"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "racket-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "racket-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "racket-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "racket-native", formats = ["archive"] },
-]
-
-[recipes.racket-nix-closure]
-owner = "workbench-racket"
-inputs = ["LICENSE", "examples/languages/racket", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.racket-nix-closure]
-builder = "nix"
-projects = ["workbench-racket"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "racket-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "racket-nix-closure", formats = ["archive"] },
-]
-
-[recipes.racket-guix-portable]
-owner = "workbench-racket"
-inputs = ["LICENSE", "examples/languages/racket", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.racket-guix-portable]
-builder = "guix"
-projects = ["workbench-racket"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
-]
-
-[recipes.ocaml-native]
-owner = "workbench-ocaml"
-inputs = ["LICENSE", "examples/languages/ocaml"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "release"]
-verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
-verify_inputs = ["examples/languages/ocaml/scripts/release-verify.mjs"]
-
-[profiles.ocaml-native]
-builder = "native"
-projects = ["workbench-ocaml"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
-]
-
-[recipes.ocaml-nix-closure]
-owner = "workbench-ocaml"
-inputs = ["LICENSE", "examples/languages/ocaml", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.ocaml-nix-closure]
-builder = "nix"
-projects = ["workbench-ocaml"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "ocaml-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "ocaml-nix-closure", formats = ["archive"] },
-]
-
-[recipes.ocaml-guix-portable]
-owner = "workbench-ocaml"
-inputs = ["LICENSE", "examples/languages/ocaml", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.ocaml-guix-portable]
-builder = "guix"
-projects = ["workbench-ocaml"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
-]
-
-
-[recipes.nim-native]
-owner = "workbench-nim"
-inputs = ["LICENSE", "examples/languages/nim"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "nim-package-exec", "release"]
-verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
-verify_inputs = ["examples/languages/nim/scripts/release-verify.mjs"]
-
-[profiles.nim-native]
-builder = "native"
-projects = ["workbench-nim"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "nim-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "nim-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "nim-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "nim-native", formats = ["archive"] },
-]
-
-[recipes.nim-nix-closure]
-owner = "workbench-nim"
-inputs = ["LICENSE", "examples/languages/nim", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.nim-nix-closure]
-builder = "nix"
-projects = ["workbench-nim"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "nim-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "nim-nix-closure", formats = ["archive"] },
-]
-
-[recipes.nim-guix-portable]
-owner = "workbench-nim"
-inputs = ["LICENSE", "examples/languages/nim", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.nim-guix-portable]
-builder = "guix"
-projects = ["workbench-nim"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
-]
-
-
-[recipes.haskell-native]
-owner = "workbench-haskell"
-inputs = ["LICENSE", "examples/languages/haskell"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "release"]
-verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
-verify_inputs = ["examples/languages/haskell/scripts/release-verify.mjs"]
-
-[profiles.haskell-native]
-builder = "native"
-projects = ["workbench-haskell"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
-]
-
-[recipes.haskell-nix-closure]
-owner = "workbench-haskell"
-inputs = ["LICENSE", "examples/languages/haskell", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.haskell-nix-closure]
-builder = "nix"
-projects = ["workbench-haskell"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "haskell-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "haskell-nix-closure", formats = ["archive"] },
-]
-
-[recipes.haskell-guix-portable]
-owner = "workbench-haskell"
-inputs = ["LICENSE", "examples/languages/haskell", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.haskell-guix-portable]
-builder = "guix"
-projects = ["workbench-haskell"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
-]
-
-[recipes.zig-native]
-owner = "workbench-zig"
-inputs = ["LICENSE", "examples/languages/zig"]
-package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "zig-build-exec", "release"]
-verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
-verify_inputs = ["examples/languages/zig/scripts/release-verify.mjs"]
-
-[profiles.zig-native]
-builder = "native"
-projects = ["workbench-zig"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "zig-native", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "zig-native", formats = ["archive"] },
-  { target = "macos-arm64", kind = "release", recipe = "zig-native", formats = ["archive"] },
-  { target = "windows-x64", kind = "release", recipe = "zig-native", formats = ["archive"] },
-]
-
-[recipes.zig-nix-closure]
-owner = "workbench-zig"
-inputs = ["LICENSE", "examples/languages/zig", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
-
-[profiles.zig-nix-closure]
-builder = "nix"
-projects = ["workbench-zig"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "zig-nix-closure", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "zig-nix-closure", formats = ["archive"] },
-]
-
-[recipes.zig-guix-portable]
-owner = "workbench-zig"
-inputs = ["LICENSE", "examples/languages/zig", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
-package = {}
-build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
-verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
-
-[profiles.zig-guix-portable]
-builder = "guix"
-projects = ["workbench-zig"]
-variants = [
-  { target = "linux-x64", kind = "release", recipe = "zig-guix-portable", formats = ["archive"] },
-  { target = "linux-arm64", kind = "release", recipe = "zig-guix-portable", formats = ["archive"] },
-]

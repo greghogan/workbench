@@ -87,9 +87,21 @@ export function managedStoreDirectory(cacheRoot: string, builder: string): strin
   if (builder !== "nix" && builder !== "guix") throw new Error("Invalid preparation store manager");
   return join(cacheRoot, "managed-stores", builder);
 }
+export const managedReleaseActivity = (cacheRoot: string, builder: StoreManager) =>
+  `${managedStoreDirectory(cacheRoot, builder)}.release`;
 export const managedStoreCleanupLabel = "org.workbench.store-cleanup";
 export const managedStoreCleanupActivity = (cacheRoot: string, builder: StoreManager) =>
   `${managedStoreDirectory(cacheRoot, builder)}.cleanup`;
+/** Nested package builds start a store daemon and use its native build isolation. */
+export function managedBuilderPermissions(builder: StoreManager): string[] {
+  return [
+    "--cap-add=SYS_ADMIN",
+    "--cap-add=NET_ADMIN",
+    "--security-opt=seccomp=unconfined",
+    ...(builder === "guix" ? ["--security-opt=apparmor=unconfined"] : []),
+    "--ulimit=nofile=65536:65536",
+  ];
+}
 /** Docker reads --mount fields as a CSV record. */
 export function mountFields(...fields: string[]): string {
   return fields.map((field) => (/[",\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field)).join(",");

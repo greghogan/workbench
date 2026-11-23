@@ -44,7 +44,8 @@ in pkgs.dockerTools.buildLayeredImage {
   name = "workbench-nix-prepared";
   compressor = "none";
   includeNixDB = true;
-  contents = [ runtime environments accounts start ];
+  # Managed CI assembles lock-derived input bundles with runCommand.
+  contents = [ runtime environments accounts start pkgs.stdenvNoCC ];
   config = {
     Cmd = [ "${start}/bin/workbench-start" ];
     Env = [ "PATH=/bin" "NIX_SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt" "NIX_CONFIG=experimental-features = nix-command flakes\n" ];

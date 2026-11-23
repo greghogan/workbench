@@ -2,12 +2,13 @@ import { promised } from "../fixtures/promised.mjs";
 import { required } from "../../src/core/runtime/invariants.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { developmentImages, runOfflineOperation } from "../../src/cli/development-images.ts";
-import { inspectOfflineImages } from "../../src/core/artifacts/offline-profiles.ts";
+import { explainOfflineImages, inspectOfflineImages } from "../../src/core/artifacts/offline-profiles.ts";
 import { chooseItems, terminalAvailable } from "../../src/cli/terminal/terminal-choice.ts";
 import { runCommand } from "../../src/core/execution/checks/check-command.ts";
 import { terminal } from "../fixtures/terminal.mjs";
 
 vi.mock("../../src/core/artifacts/offline-profiles.ts", () => ({
+  explainOfflineImages: vi.fn<typeof explainOfflineImages>(),
   inspectOfflineImages: vi.fn<typeof import("../../src/core/artifacts/offline-profiles.ts").inspectOfflineImages>(),
 }));
 vi.mock("../../src/cli/terminal/terminal-choice.ts", () => ({
@@ -97,6 +98,43 @@ interactive(
     expect(vi.mocked(runCommand).mock.calls).toHaveLength(2);
     for (const call of vi.mocked(runCommand).mock.calls)
       expect(call[2].slice(-2)).toEqual(["--architecture", architecture]);
+  },
+);
+
+test.each([false, true])(
+  "input explanations describe the selected target without contacting a registry (JSON: %s)",
+  async (json) => {
+    const explanation = {
+      profile: "native",
+      platform: "linux-arm64",
+      reference: "example:image",
+      currentInputs: "a".repeat(64),
+      status: "changed",
+      changes: [
+        { kind: "file", change: "added", name: "app/pin" },
+        {
+          kind: "setting",
+          change: "changed",
+          name: "native.toolchains[node-22].tools.node",
+          before: "22.23.4",
+          after: "22.23.5",
+        },
+      ],
+    } as const;
+    const result = [{ ...explanation, changes: [...explanation.changes] }];
+    vi.mocked(explainOfflineImages).mockReturnValue(result);
+    await developmentImages(root, ["native"], { architecture: "arm64", explain: true, json });
+    expect(explainOfflineImages).toHaveBeenCalledWith(root, ["native"], "arm64");
+    expect(inspectOfflineImages).not.toHaveBeenCalled();
+    expect(chooseItems).not.toHaveBeenCalled();
+    expect(runCommand).not.toHaveBeenCalled();
+    if (json) expect(console.log).toHaveBeenCalledWith(JSON.stringify(result, null, 2));
+    else {
+      expect(console.log).toHaveBeenCalledWith('  added file "app/pin"');
+      expect(console.log).toHaveBeenCalledWith(
+        '  changed setting "native.toolchains[node-22].tools.node": "22.23.4" → "22.23.5"',
+      );
+    }
   },
 );
 
