@@ -14,7 +14,10 @@ Use the selected environment and the distribution's `ruby-package-manager-exec` 
 compatibility with every supported Ruby line. A general upgrade includes major versions; narrower requests retain their
 scope. Update exact development requirements before an explicit `BUNDLE_FROZEN=false` invocation of `bundle update`, and
 use `bundle lock --add-checksums` to retain checksum coverage for all configured platforms. Inspect platform variants
-and native extension requirements.
+and native extension requirements. Query the RubyGems attestations endpoint for each changed public archive. For
+published signatures, review the workflow identity and retain the selected bundle and its compact JSON digest in
+`workbench/gem-publishers.json`. Verify the locked archive through frozen setup. Regenerate enabled managed inputs so the same proof is available
+offline. An empty registry response and an unavailable registry have different meanings.
 
 Changing `BUNDLED WITH` also requires reviewed bootstrap acquisition metadata in `scripts/native-assets.json`; record
 the gem's upstream SHA-256 and available authentication. Ordinary installs stay frozen and never record new checksums.

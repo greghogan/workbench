@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { policyExecutionEnvironment } from "../collections/policy-compatibility.js";
 import { setConfiguration } from "../configuration/config-command.js";
-import { gitHookNames, matchesReleasedHook } from "../projects/projects.js";
+import { gitHookFiles, matchesReleasedHook } from "../projects/projects.js";
 import { distributionRoot } from "../projects/project-context.js";
 import { parseSkillIdentities, skillCatalog, skillChanges } from "../skills/skill-catalog.js";
 import { withCacheLock } from "../storage/cache-lock.js";
@@ -51,7 +51,7 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
         "prepared skill catalog",
       );
       const updatableHooks = new Set(
-        gitHookNames
+        gitHookFiles
           .map((name) => `.githooks/${name}`)
           .filter((path) => previousDistribution && matchesReleasedHook(root, previousDistribution, path)),
       );

@@ -53,7 +53,7 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
       cancellation.signal.throwIfAborted();
       prepareMavenRepository(sources, (source) => required(files.get(source.url), "Missing acquired Maven input"));
     }
-    if (existsSync(join(directory, ".xdebug-version")))
+    if (process.platform === "linux" && existsSync(join(directory, ".xdebug-version")))
       await run(process.execPath, [
         join(distribution, "bin/workbench.mjs"),
         "php-coverage-exec",

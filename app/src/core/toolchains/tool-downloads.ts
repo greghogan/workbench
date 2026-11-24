@@ -1,5 +1,7 @@
-import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
+import { createWindowsDirectoryAlias } from "../runtime/windows-directory-alias.js";
+import type { ProcessLock } from "../storage/process-lock.js";
+import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
 import { execute } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
@@ -10,12 +12,14 @@ import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
 import {
   chmodSync,
+  closeSync,
   createReadStream,
   createWriteStream,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -44,7 +48,8 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp } from "../artifacts/runtime-builds.js";
+import { buildRuby, buildPhp, buildPerl } from "../artifacts/runtime-builds.js";
+import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
 import { assertAssetHost } from "./tool-host.js";
@@ -59,7 +64,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php";
+  build?: "ruby" | "php" | "perl";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -180,13 +185,13 @@ export async function extractArchive(
     return extractZipArchive(archive, destination, asset.strip, limits, asset.zipLinks, undefined, signal);
   if (asset.format === "7z") return extractSevenZip(archive, destination, asset.strip, limits);
   await boundTarArchive(archive, limits, signal);
-  if (process.platform === "win32" && !process.env.SystemRoot)
-    throw new Error("SystemRoot is required to locate Windows tar.exe");
   const windows = process.platform === "win32";
+  if (windows && !process.env.SystemRoot) throw new Error("SystemRoot is required to locate Windows tar.exe");
   const tar = windows
     ? join(required(process.env.SystemRoot, "expected process.env.SystemRoot"), "System32/tar.exe")
     : "tar";
-  const runTar = async (mode: string, args: string[], options: Parameters<typeof execute>[2]) => {
+  // bsdtar otherwise interprets UTF-8 ustar names using the Windows ANSI code page.
+  const runTar = async (mode: string, args: string[], options: Parameters<typeof execute>[2], owner?: ProcessLock) => {
     const invocation = windows ? [mode, "-", "--options=hdrcharset=UTF-8", ...args] : [mode, resolve(archive), ...args];
     if (signal) {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.milliseconds)]);
@@ -200,6 +205,7 @@ export async function extractArchive(
             cwd: options?.cwd ?? process.cwd(),
             env: { ...process.env, LC_ALL: "C" },
             signal: deadline,
+            ...(owner ? { owner, stopDescendantsOnExit: true } : {}),
             ...(input ? { input } : {}),
           },
           options?.maxBuffer,
@@ -211,7 +217,14 @@ export async function extractArchive(
         input?.destroy();
       }
     }
-    return execute(tar, [mode, resolve(archive), ...(windows ? ["--options=hdrcharset=UTF-8"] : []), ...args], options);
+    if (!windows) return execute(tar, invocation, options);
+    // Windows tar interprets archive filename arguments using the active code page. Open the path in Node.
+    const input = openSync(archive, "r");
+    try {
+      return execute(tar, invocation, { ...options, stdin: input });
+    } finally {
+      closeSync(input);
+    }
   };
   const members = archiveListing(
     await runTar("-tf", [], {
@@ -261,9 +274,14 @@ export async function extractArchive(
       parent = posix.dirname(parent);
     }
   }
-  const selection = include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined;
+  // CreateProcessW cannot start tar with a working directory of MAX_PATH or longer.
+  // A short junction keeps extraction on the destination volume without copying the payload.
+  const alias =
+    windows && resolve(destination).length >= 260 ? await createWindowsDirectoryAlias(destination) : undefined;
+  const scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
   try {
-    const list = selection ? join(selection, "paths") : undefined;
+    const cwd = alias?.path ?? destination;
+    const list = include && scratch ? join(scratch, "paths") : undefined;
     if (list) writeFileSync(list, members.filter((member) => include?.(archivePath(member))).join("\0") + "\0");
     await runTar(
       "-xf",
@@ -272,17 +290,20 @@ export async function extractArchive(
         "-C",
         ".",
         // --null also makes GNU tar's names literal; BSD tar does not support --verbatim-files-from.
-        ...(list ? ["--no-recursion", "--null", "--files-from", resolve(list)] : []),
+        ...(list ? ["--no-recursion", "--null", "--files-from", relative(cwd, list)] : []),
       ],
-      { timeout: limits.milliseconds, cwd: destination },
+      { timeout: limits.milliseconds, cwd },
+      alias?.owner,
     );
   } finally {
-    if (selection) rmSync(selection, { recursive: true, force: true });
+    if (alias) alias.release();
+    else if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
   // Detect dangling/escaping links too; installation is published only after validation.
   const canonicalDestination = realpathSync(destination);
   const verify = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      signal?.throwIfAborted();
       const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         const pathWithin = relative(canonicalDestination, realpathSync(path));
@@ -339,6 +360,7 @@ async function installLockedAsset(directory: string, asset: ToolAsset): Promise<
     return;
   }
   if (existsSync(directory)) throw new Error(`${directory}: incomplete or foreign installation; refusing to overwrite`);
+  if (asset.build) reportImageTool(asset.build, "acquire");
   const archive = asset.filter ? undefined : await download(asset);
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
   await withCacheInstallation(directory, asset.format !== "binary" || asset.build !== undefined, async (staging) => {
@@ -388,6 +410,7 @@ async function installLockedAsset(directory: string, asset: ToolAsset): Promise<
     } else content = await extractArchive(required(archive, "expected verified archive download"), staging, asset);
     if (asset.build === "ruby") content = buildRuby(content, staging, directory, execute);
     if (asset.build === "php") content = buildPhp(content, staging, directory, execute);
+    if (asset.build === "perl") content = buildPerl(content, staging, directory, execute);
     if (asset.phpExtensions) {
       if (process.platform !== "win32" || asset.phpExtensions.some((name) => !/^[a-z]+$/.test(name)))
         throw new Error("invalid native PHP extension configuration");
