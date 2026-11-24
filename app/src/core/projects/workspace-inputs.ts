@@ -3,7 +3,7 @@ import { reviewAuthorityPath } from "../review/review-authority.js";
 import { gitOperationMarkers, gitReferenceInputs } from "../git/refs.js";
 export { inputStamp } from "../runtime/file-identity.js";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { reviewGit } from "../review/review-service.js";
 import { required } from "../runtime/invariants.js";
 import { StateConflict } from "../runtime/input-errors.js";
@@ -74,37 +74,40 @@ export function observeGitInputs(
     const origin = values[index];
     if (origin?.startsWith("file:")) observe(resolve(root, origin.slice(5)));
   }
-  // Missing included files and default global rule files also invalidate a capture when created.
-  const includes = spawnSync(
+  // Include files resolve from their declaring file. Git resolves relative rule files
+  // from the checkout. Observe missing files too, so creating them invalidates a capture.
+  const rules = spawnSync(
     "git",
-    ["-C", root, "config", "--path", "--show-origin", "--null", "--get-regexp", "^include.*\\.path$"],
+    [
+      "-C",
+      root,
+      "config",
+      "--path",
+      "--show-origin",
+      "--null",
+      "--get-regexp",
+      "^(include.*\\.path|core\\.(excludesfile|attributesfile))$",
+    ],
     { encoding: "utf8" },
   );
-  if (includes.error || (includes.status !== 0 && includes.status !== 1))
-    throw new Error("cannot inspect Git configuration inputs");
-  const entries = includes.stdout.split("\0");
+  if (rules.error || (rules.status !== 0 && rules.status !== 1))
+    throw new Error("cannot inspect Git configuration inputs", { cause: rules.error ?? rules.stderr.trim() });
+  const global = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git");
+  let ignore = join(global, "ignore");
+  let attributes = join(global, "attributes");
+  const entries = rules.stdout.split("\0");
   for (let index = 0; index + 1 < entries.length; index += 2) {
-    const origin = entries[index],
-      value = entries[index + 1]?.split("\n").slice(1).join("\n");
-    if (origin?.startsWith("file:") && value)
-      observe(
-        value.startsWith("~/")
-          ? join(homedir(), value.slice(2))
-          : isAbsolute(value)
-            ? value
-            : resolve(dirname(resolve(root, origin.slice(5))), value),
-      );
+    const origin = entries[index];
+    const entry = required(entries[index + 1], "Missing Git configuration value");
+    const split = entry.indexOf("\n");
+    if (split < 0) continue;
+    const name = entry.slice(0, split),
+      value = entry.slice(split + 1);
+    if (name === "core.excludesfile") ignore = value;
+    else if (name === "core.attributesfile") attributes = value;
+    else if (origin?.startsWith("file:") && value) observe(resolve(root, dirname(origin.slice(5)), value));
   }
-  const excludes = spawnSync("git", ["-C", root, "config", "--path", "--get", "core.excludesFile"], {
-    encoding: "utf8",
-  });
-  if (excludes.error || (excludes.status !== 0 && excludes.status !== 1))
-    throw new Error("cannot inspect Git ignore inputs");
-  observe(
-    excludes.status === 0
-      ? resolve(root, excludes.stdout.trim())
-      : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/ignore"),
-  );
+  for (const path of [ignore, attributes]) if (path && path !== gitNullConfiguration) observe(resolve(root, path));
   observe(reviewAuthorityPath(root));
   const branch =
     headPath && existsSync(headPath)

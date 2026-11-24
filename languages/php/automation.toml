@@ -70,6 +70,7 @@ stages = [ "ci" ]
 [[command]]
 role = "dependency-lock"
 requires_setup = false
+online = true
 command = [ "node", "scripts/check.mjs", "dependency-lock", "{workbench}" ]
 stages = []
 
