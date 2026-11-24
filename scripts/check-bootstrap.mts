@@ -1,3 +1,4 @@
+import { bootstrapEnvironment } from "./bootstrap-environment.mjs";
 import { record, required } from "../app/src/core/runtime/values.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -16,18 +17,7 @@ try {
     preload,
     `require("node:fs").appendFileSync(${JSON.stringify(trace)},JSON.stringify({version:process.versions.node,entry:process.argv[1]})+"\\n");`,
   );
-  const env: NodeJS.ProcessEnv = { ...process.env, NODE_OPTIONS: `--require ${JSON.stringify(preload)}` };
-  for (const name of [
-    "GUIX_ENVIRONMENT",
-    "IN_NIX_SHELL",
-    "WORKBENCH_SHELL_ENVIRONMENT",
-    "WORKBENCH_PREPARED",
-    "WORKBENCH_DEVCONTAINER",
-    "WORKBENCH_COMPATIBILITY_RUNTIME",
-    "WORKBENCH_EXECUTING_SPEC",
-    "WORKBENCH_PROJECT_ROOT",
-  ])
-    Reflect.deleteProperty(env, name);
+  const env = bootstrapEnvironment(preload);
   const entry = join(distribution, "bin/workbench.mjs");
   const result = spawnSync(process.execPath, [entry, "--help"], { cwd: temporary, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stdout + result.stderr);

@@ -14,6 +14,7 @@
 - `scripts/check-release.mts`: Verifies the checksummed release tarball outside the checkout.
 - `scripts/check-node-runtime.mts`: Verifies supported installed Node execution and rejects unsupported interpreters
   before loading commands.
+- `scripts/bootstrap-environment.mts`: Isolates the launcher probes from inherited development shell settings.
 - `scripts/check-bootstrap.mts`: Verifies real older-Node handoff to the pinned CLI runtime.
 - `scripts/build-tooling.mts`: Emit and check plain-Node helpers, typed configuration, and standalone subprocess
   fixtures with source maps.
