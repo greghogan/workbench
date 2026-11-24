@@ -8,7 +8,7 @@ import { parse } from "smol-toml";
 import { citationLibrarySetting } from "../citations/citations.js";
 import { projectNameField, type CommitStyle } from "../configuration/config-schema.js";
 import { editToml } from "../configuration/toml-edit.js";
-import { executingToolPin } from "../distribution/launcher-identity.js";
+import { initialToolPin } from "../distribution/project-tool-pin.js";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
 import { readText } from "../runtime/files.js";
 import { required } from "../runtime/invariants.js";
@@ -49,17 +49,14 @@ export function planProject(
   const configPath = projectPaths.config;
   const configText = edits.read(configPath);
   if (configText === undefined) {
-    const tool = executingToolPin(distributionRoot(root));
+    const tool = initialToolPin(distributionRoot(root));
     edits.create(
       configPath,
-      `schema_version = ${String(workspaceSchemaVersion)}\n\n[markdown]\nwrap_width = 120\n\n[checks]\nenvironment = "native"\n` +
+      `schema_version = ${String(workspaceSchemaVersion)}\n\n[tool]\nrepository = ${JSON.stringify(tool.repository)}\nrevision = ${JSON.stringify(tool.revision)}\n` +
+        '\n[markdown]\nwrap_width = 120\n\n[checks]\nenvironment = "native"\n' +
         (options.recordsOnly ? "allow_empty = true\n" : "") +
-        'nix_docker_image = "nixos/nix@sha256:0d9c872db1ca2f3eaa4a095baa57ed9b72c09d53a0905a4428813f61f0ea98db"\n' +
         '\n[compatibility]\nrequired = false\ndata = "ask"\n\n[commit]\n' +
-        `style = "${options.commitStyle ?? "unrestricted"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n` +
-        (tool
-          ? `\n[tool]\nrepository = ${JSON.stringify(tool.repository)}\nrevision = ${JSON.stringify(tool.revision)}\n`
-          : ""),
+        `style = "${options.commitStyle ?? "unrestricted"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n`,
     );
   } else {
     const config = readConfig(root);
@@ -94,7 +91,7 @@ function git(root: string, args: string[]): string {
 
 export const gitHookNames = ["pre-commit", "pre-push", "commit-msg", "post-commit"] as const;
 const pushDestinationHelper = ".githooks/push-destination.mjs";
-export const gitHookFiles = [...gitHookNames, "push-destination.mjs"] as const;
+export const gitHookFiles = [...gitHookNames, "verify-staged.mjs", "push-destination.mjs"] as const;
 
 function regularHook(root: string, path: string): string | undefined {
   if (!lstatSync(join(root, ".githooks"), { throwIfNoEntry: false })?.isDirectory()) return;
@@ -138,7 +135,7 @@ function hookDifference(local: string, replacement: string): string {
 }
 
 export function refreshReleasedHooks(root: string, previous: string | undefined, next: string): void {
-  for (const name of gitHookNames) {
+  for (const name of gitHookFiles) {
     const path = `.githooks/${name}`;
     const local = regularHook(root, path);
     if (local === undefined || matchesReleasedHook(root, next, path)) continue;
@@ -175,7 +172,7 @@ export function preflightGitHooks(root: string, distribution: string): void {
         );
     }
   }
-  for (const name of gitHookNames) {
+  for (const name of gitHookFiles) {
     const source = ownedPath(distribution, `.githooks/${name}`);
     if (!existsSync(source)) throw new Error(`missing Workbench ${name} hook`);
     const target = ownedPath(root, `.githooks/${name}`);

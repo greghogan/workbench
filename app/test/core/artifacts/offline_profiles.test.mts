@@ -24,6 +24,8 @@ import {
   offlineProfile,
   withOfflineProfileLock,
   offlineInputs,
+  offlineInputManifest,
+  explainOfflineImages,
   offlineImageReference,
   offlineCandidateReference,
   offlineReceiptPath,
@@ -68,6 +70,7 @@ interface OfflineState {
   tree: string | undefined;
   binfmtUnavailable: boolean;
   guestMachine: string | undefined;
+  guestIdentity: string;
 }
 const state = vi.hoisted((): OfflineState => ({
   tools: "",
@@ -89,6 +92,7 @@ const state = vi.hoisted((): OfflineState => ({
   tree: undefined,
   binfmtUnavailable: false,
   guestMachine: undefined,
+  guestIdentity: "",
 }));
 vi.mock("../../../src/core/toolchains/acquisition/network-command.mts", () => ({
   acquireCommand: vi.fn<typeof import("../../../src/core/toolchains/acquisition/network-command.mts").acquireCommand>(
@@ -187,6 +191,7 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (import
         if (command === process.execPath) return JSON.stringify({ configuration: state.config });
         if (command === "docker" && args[0] === "info")
           return args.includes("{{.Architecture}}") ? (process.arch === "arm64" ? "aarch64" : "x86_64") : state.daemon;
+        if (command === "docker" && args[0] === "run" && args.includes("--pull=never")) return state.guestIdentity;
         if (command === "git") return "frozen-head";
         if (command === "docker" && args[0] === "exec" && args.at(-2) === "uname" && args.at(-1) === "-m")
           return state.guestMachine ?? (state.platform === "amd64" ? "x86_64" : "aarch64");
@@ -234,6 +239,7 @@ beforeEach(() => {
   state.tree = undefined;
   state.binfmtUnavailable = false;
   state.guestMachine = undefined;
+  state.guestIdentity = `${String(process.getuid?.())}:${String(process.getgid?.())}`;
   state.target = "ghcr.io/example/offline:test";
   state.digest = `ghcr.io/example/offline@sha256:${"b".repeat(64)}`;
   state.registryDigest = undefined;
@@ -523,6 +529,54 @@ linuxTest("image identities normalize executable permissions as a Git checkout d
   expect(offlineInputs(root, profile)).toBe(executable);
 });
 
+test("native image identities follow the toolchains prepared for each target and selected root", () => {
+  const path = join(root, "workbench/config.toml");
+  const document = parse(readFileSync(path, "utf8"));
+  const windows = { name: "windows-a", paths: ["app"], platforms: ["windows-x64"], tools: { go: "1.22.1" } };
+  const arm = { name: "arm", paths: ["app"], platforms: ["linux-arm64"], tools: { go: "1.22.1" } };
+  const write = (enabled: string[]) => {
+    writeFileSync(
+      path,
+      stringify({
+        ...document,
+        ci: {
+          operating_systems: ["linux", "windows"],
+          architectures: { linux: ["x64", "arm64"] },
+          toolchains: enabled,
+        },
+        toolchains: { profiles: [windows, arm] },
+      }),
+    );
+  };
+  const tags = () => [offlineInputs(root, profile, "x64"), offlineInputs(root, profile, "arm64")] as const;
+  write([windows.name, arm.name]);
+  const [x64, arm64] = tags();
+  windows.name = "windows-b";
+  windows.tools.go = "1.22.2";
+  arm.platforms.push("windows-x64");
+  write([windows.name, arm.name]);
+  expect(tags()).toEqual([x64, arm64]);
+  arm.tools.go = "1.22.3";
+  write([windows.name, arm.name]);
+  const [updatedX64, updatedArm64] = tags();
+  expect(updatedX64).toBe(x64);
+  expect(updatedArm64).not.toBe(arm64);
+  write([windows.name]);
+  const disabled = tags();
+  expect(disabled[1]).not.toBe(updatedArm64);
+  const explicit = { ...profile, toolchain: arm.name };
+  const explicitBefore = offlineInputs(root, explicit, "arm64");
+  arm.tools.go = "1.22.4";
+  write([windows.name]);
+  expect(tags()).toEqual(disabled);
+  expect(offlineInputs(root, explicit, "arm64")).not.toBe(explicitBefore);
+
+  write([windows.name, arm.name]);
+  const registry = join(root, "workbench/projects.toml");
+  writeFileSync(registry, readFileSync(registry, "utf8") + 'ci_platforms=["linux-x64"]\n');
+  expect(tags()).toEqual(disabled);
+});
+
 test("source and executable updates reuse dependency images while declared pins invalidate them", () => {
   const input = offlineInputs(root, profile);
   writeFileSync(join(root, "app/source.go"), "changed");
@@ -571,6 +625,66 @@ test("offline definitions reject lifecycle effects, hidden mounts, compose, and 
     }).toThrow();
 });
 
+test("recipe explanations identify a named tool version only on targets selecting that toolchain", () => {
+  const path = join(root, "workbench/config.toml");
+  const config = parse(readFileSync(path, "utf8"));
+  const node22 = { name: "node-22", tools: { node: "22.23.4" }, paths: ["app"], platforms: ["linux-arm64"] };
+  const node24 = {
+    name: "node-24",
+    tools: { node: "24.22.3" },
+    paths: ["app"],
+    platforms: ["linux-arm64", "linux-x64"],
+  };
+  const configure = () => {
+    writeFileSync(
+      path,
+      stringify({
+        ...config,
+        ci: {
+          operating_systems: ["linux"],
+          architectures: { linux: ["arm64", "x64"] },
+          toolchains: ["node-22", "node-24"],
+        },
+        toolchains: { profiles: [node22, node24] },
+      }),
+    );
+  };
+  configure();
+  for (const target of ["x64", "arm64"]) {
+    const receipt = offlineReceiptPath(root, "offline", target);
+    mkdirSync(join(receipt, ".."), { recursive: true });
+    writeFileSync(
+      receipt,
+      JSON.stringify({
+        version: 1,
+        profile: "offline",
+        platform: `linux-${target}`,
+        verified: new Date(0).toISOString(),
+        image: state.image,
+        inputs: offlineInputs(root, profile, target),
+        inputManifest: offlineInputManifest(root, profile, target),
+      }),
+    );
+  }
+  node22.tools.node = "22.23.5";
+  configure();
+  const changes = (target: string) => explainOfflineImages(root, ["offline"], target)[0]?.changes;
+  expect(changes("x64")).toEqual([]);
+  expect(changes("arm64")).toEqual([
+    {
+      kind: "setting",
+      name: "native.toolchains[node-22].tools.node",
+      change: "changed",
+      before: "22.23.4",
+      after: "22.23.5",
+    },
+  ]);
+  node22.platforms = ["linux-x64"];
+  configure();
+  expect(changes("arm64")).toEqual([{ kind: "setting", name: "native.toolchains[node-22]", change: "removed" }]);
+  expect(changes("x64")).toEqual([{ kind: "setting", name: "native.toolchains[node-22]", change: "added" }]);
+});
+
 linuxTest("preparation accepts only a fresh offline execution and records immutable image identity", async () => {
   const projectFiles = readdirSync(root, { recursive: true }).sort();
   state.config.containerUser = "node";
@@ -578,6 +692,9 @@ linuxTest("preparation accepts only a fresh offline execution and records immuta
   await prepareOfflineProfile(root, "offline");
   const receipt = preparedOfflineProfile(root, profile);
   expect(receipt.image).toBe(state.image);
+  expect(explainOfflineImages(root, ["offline"])).toMatchObject([
+    { status: "unchanged", baseline: { inputs: receipt.inputs } },
+  ]);
   const create = state.calls.find((call) => call[1] === "create");
   expect(create).toContain("--network=none");
   expect(create).toContain("EXAMPLE=offline");
@@ -600,6 +717,18 @@ linuxTest("preparation accepts only a fresh offline execution and records immuta
   expect(readdirSync(root, { recursive: true }).sort()).toEqual(projectFiles);
   writeFileSync(join(root, "app/pin"), "different");
   expect(() => preparedOfflineProfile(root, profile)).toThrow(/stale/);
+  const calls = state.calls.length;
+  expect(explainOfflineImages(root, ["offline"])).toMatchObject([
+    {
+      status: "changed",
+      changes: [{ kind: "file", change: "changed", name: "app/pin" }],
+    },
+  ]);
+  const foreign = process.arch === "arm64" ? "x64" : "arm64";
+  expect(explainOfflineImages(root, ["offline"], foreign)).toMatchObject([
+    { platform: `linux-${foreign}`, status: "unavailable" },
+  ]);
+  expect(state.calls).toHaveLength(calls);
 });
 
 linuxTest.each(["absent", "inherited", "overridden"] as const)(
@@ -636,6 +765,21 @@ linuxTest("failed verification preserves the previous receipt and removes the ow
   expect(readFileSync(path, "utf8")).toBe(before);
   expect(state.calls.some((call) => call[1] === "image" && call[2] === "rm")).toBe(true);
   expect(existsSync(`${path}.lock`)).toBe(false);
+});
+
+linuxTest("a prepared tag cannot replace an image held by another checkout", async () => {
+  const reference = offlineImageReference(root, "offline");
+  const other = join(temporary, "other-checkout");
+  const pinned = `sha256:${"c".repeat(64)}`;
+  localImages.recordPreparedImage(other, "offline", reference, {
+    inputs: offlineInputs(root, profile),
+    platform: `linux-${process.arch}`,
+    image: pinned,
+    verified: new Date().toISOString(),
+  });
+  await expect(prepareOfflineProfile(root, "offline", { build: true })).rejects.toThrow(other);
+  expect(state.calls).not.toContainEqual(["docker", "tag", state.image, reference]);
+  expect(existsSync(offlineReceiptPath(root, "offline"))).toBe(false);
 });
 
 linuxTest("missing host CLI gives the installation command and releases the preparation lock", async () => {
@@ -911,7 +1055,7 @@ linuxTest("interruption after failed retrieval does not admit a fallback build",
     await expect(prepareOfflineProfile(root, "offline")).rejects.toThrow(/interrupted/);
     expect(state.calls.some((call) => call[1] === "pull")).toBe(true);
     expect(state.calls.some((call) => call[0] === "build")).toBe(false);
-    expect(registry.warning).not.toHaveBeenCalled();
+    expect(registry.warning).not.toHaveBeenCalledWith(expect.stringContaining("locally."));
     expect(existsSync(offlineReceiptPath(root, "offline"))).toBe(false);
     expect(existsSync(`${offlineReceiptPath(root, "offline")}.lock`)).toBe(false);
   } finally {
@@ -925,7 +1069,7 @@ linuxTest("retrieved image identity failures stop preparation without a fallback
   try {
     await expect(prepareOfflineProfile(root, "offline")).rejects.toThrow(/input label does not match/);
     expect(state.calls.some((call) => call[0] === "build" || call[1] === "create")).toBe(false);
-    expect(registry.warning).not.toHaveBeenCalled();
+    expect(registry.warning).not.toHaveBeenCalledWith(expect.stringContaining("locally."));
     expect(existsSync(offlineReceiptPath(root, "offline"))).toBe(false);
     expect(existsSync(`${offlineReceiptPath(root, "offline")}.lock`)).toBe(false);
   } finally {
@@ -1431,6 +1575,27 @@ linuxTest("a CI operation restores only its selected toolchain inputs once for b
   );
   expect(workspaces[0]).toContain("/checkout,dst=/workbench");
   expect(workspaces.slice(1)).toEqual(Array.from({ length: 2 }, () => `type=bind,src=${root},dst=/workbench`));
+});
+
+linuxTest("a differently owned guest isolates host paths and exports reports even when its command fails", async () => {
+  const reports = join(temporary, "reports");
+  mkdirSync(reports);
+  state.guestIdentity = "200001:200002";
+  state.fail = "failing-check";
+  await expect(
+    withPreparedProfile(root, "offline", { image: state.image }, (run) =>
+      run(["failing-check"], { reports, network: "none" }),
+    ),
+  ).rejects.toThrow(/selected failure/);
+  const create = state.calls.find((call) => call[1] === "create");
+  expect(create).toContain(`type=bind,src=${root},dst=/run/workbench-host-source,readonly`);
+  expect(create).toContain(`type=bind,src=${reports},dst=/run/workbench-host-reports,readonly`);
+  const container = required(create, "Expected container creation")[
+    required(create, "Expected container creation").indexOf("--name") + 1
+  ];
+  expect(typeof container).toBe("string");
+  expect(state.calls.at(-2)).toEqual(["docker", "cp", `${String(container)}:/reports/.`, reports]);
+  expect(state.calls.at(-1)).toEqual(["docker", "rm", "--force", container]);
 });
 
 linuxTest("architecture operations overlap while another operation on the same architecture waits", async () => {

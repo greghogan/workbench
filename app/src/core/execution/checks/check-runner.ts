@@ -2,7 +2,7 @@ import { recordCheckActivity } from "./check-coordination.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { RetainedProcessLogs } from "../../storage/retained-process-logs.js";
 import type { ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
-import { CheckMessage, readCheckMessage, retainedCheckFile } from "./check-protocol.js";
+import { checkAdmissionDigest, CheckMessage, readCheckMessage, retainedCheckFile } from "./check-protocol.js";
 import { performance } from "node:perf_hooks";
 import {
   writeDiagnosticText,
@@ -19,7 +19,13 @@ import {
 } from "../../diagnostics/diagnostics.mjs";
 import { startLogRun, finishLogRun, logRetention } from "../../storage/logs/log-storage.js";
 import { processFailure } from "../../runtime/process-outcome.mjs";
-import { CheckReport, writeCheckReport, type CheckCacheReport, type CheckRunResult } from "./check-report.js";
+import {
+  CheckReport,
+  writeCheckReport,
+  type CheckCacheReport,
+  type CheckPhaseObserver,
+  type CheckRunResult,
+} from "./check-report.js";
 import { checkDetailPrefix } from "./check-detail-data.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -30,7 +36,8 @@ import { distributionRoot } from "../../projects/project-context.js";
 import { buildCheckout, buildStorageSettings, prepareCheckLogs, checkLogDirectory } from "../../artifacts/builds.js";
 import { withCacheLock } from "../../storage/cache-lock.js";
 import { checkExecution } from "./check-resources.js";
-import { CheckControl, checkControlPrefix } from "./check-control.js";
+import { checkExecutionResources } from "../environments/execution-resources.js";
+import { CheckControl, checkControlPrefix, checkBatches } from "./check-control.js";
 import { required } from "../../runtime/invariants.js";
 import { cpuEnvironment } from "./cpu-budget.mjs";
 import { findUnixJobserver } from "./unix-jobserver-client.js";
@@ -50,6 +57,7 @@ export async function runCheckGroups(
   recordReport?: (report: CheckRunResult) => void,
   cache?: CheckCacheReport,
   buildProducts?: Map<string, string>,
+  observe?: CheckPhaseObserver,
 ): Promise<CheckRunResult> {
   const total = plan.sessions.reduce((sum, session) => sum + session.checks.length, 0);
   const progress = new CheckProgress(total);
@@ -73,6 +81,34 @@ export async function runCheckGroups(
   let notifyChange: (() => void) | undefined;
   let diagnostics = Promise.resolve();
   const verbose = options.verbose ?? currentExecutionEnvironment().WORKBENCH_VERBOSE === "1";
+  const perSessionWidth = Math.min(3, allocation.cpuLimit ?? allocation.availableCpus);
+  const privateChecks = new Map<string, Set<string>>();
+  for (const { directory, group } of plan.isolated ?? []) {
+    const names = privateChecks.get(directory) ?? new Set<string>();
+    for (const check of group.checks) if (group.checks.length === 1) names.add(check);
+    privateChecks.set(directory, names);
+  }
+  const widths = plan.sessions.map(({ checks, environment, directory }) =>
+    verbose || environment !== "native"
+      ? 1
+      : Math.min(
+          perSessionWidth,
+          Math.max(
+            1,
+            ...checkBatches(checks, perSessionWidth, privateChecks.get(directory)).map((batch) => batch.length),
+          ),
+        ),
+  );
+  const parallelSlots = widths.some((width) => width > 1)
+    ? Math.min(
+        checkExecutionResources(
+          root,
+          widths.reduce((total, width) => total + width, 0),
+        ).maxJobs,
+        Math.max(concurrency, Math.floor(process.availableMemory() / (3 * 1024 ** 3))),
+      )
+    : concurrency;
+  let activeSlots = 0;
   const storageRoot = buildStorageSettings(root).root;
   const checkout = currentExecutionEnvironment().WORKBENCH_LOCAL_CONFIG_ROOT ?? buildCheckout(root);
   const run = randomUUID();
@@ -153,7 +189,7 @@ export async function runCheckGroups(
   };
   cancellation.signal.addEventListener("abort", interrupt, { once: true });
 
-  async function execute(index: number): Promise<void> {
+  async function execute(index: number, parallelJobs: number): Promise<void> {
     const session = plan.sessions[index];
     if (!session) throw new Error("missing check session");
     const id = String(index);
@@ -169,7 +205,20 @@ export async function runCheckGroups(
     let workerFailure: Error | undefined;
     let failedCheck: CheckPlan["sessions"][number]["checks"][number] | undefined;
     const token = randomBytes(16).toString("hex");
-    const control = new CheckControl(token, session.checks.length);
+    const control = new CheckControl(
+      token,
+      session.checks.length,
+      checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory)).map((batch) => batch.length),
+      parallelJobs,
+    );
+    const detailForStep = (text: string) => {
+      const tag = /^([1-9][0-9]*)\t/.exec(text.slice(checkDetailPrefix.length));
+      return report.detail(
+        index,
+        tag ? checkDetailPrefix + text.slice(checkDetailPrefix.length + tag[0].length) : text,
+        tag ? Number(tag[1]) : undefined,
+      );
+    };
     const setupStep = session.checks.reduce((last, check, index) => (check.role === "setup" ? index + 1 : last), 0);
     const retained = new RetainedProcessLogs(logPath, errorPath, logFailure);
     const line = (text: string) => {
@@ -202,7 +251,7 @@ export async function runCheckGroups(
       }
       if (text.startsWith(checkDetailPrefix)) {
         try {
-          const stored = report.detail(index, text);
+          const stored = detailForStep(text);
           if (!verbose && stored?.check.status === CheckState.Failed)
             for (const line of checkDetailLines(stored.detail)) progress.message(`  ${label}: ${line}`);
         } catch (failure) {
@@ -217,7 +266,7 @@ export async function runCheckGroups(
       if (verbose && text.length > 0) progress.message(`[${path}] ${text}`);
     };
     const longLine = (text: string) => {
-      if (text.startsWith(checkDetailPrefix) && Buffer.byteLength(text) > 16384) report.detail(index, text);
+      if (text.startsWith(checkDetailPrefix) && Buffer.byteLength(text) > 16384) detailForStep(text);
       if (verbose) progress.message(`[${path}] ${text}`);
     };
     const stdout = new CheckLines(line, longLine),
@@ -227,11 +276,12 @@ export async function runCheckGroups(
       cancellation.checkpoint();
       const selection: CheckSelection = { ...options };
       selection.checkNames = session.checks.map((check) => check.name);
-      if (plan.isolated)
-        selection.isolationGroups = plan.isolated
-          .filter(({ directory }) => directory === session.directory)
-          .map(({ group }) => group);
-      const productKeys = new Set(selection.isolationGroups?.flatMap(({ build }) => (build ? [build.key] : [])));
+      selection.parallelJobs = parallelJobs;
+      const isolationGroups = (plan.isolated ?? [])
+        .filter(({ directory }) => directory === session.directory)
+        .map(({ group }) => group);
+      selection.isolationDigest = checkAdmissionDigest(isolationGroups);
+      const productKeys = new Set(isolationGroups.flatMap(({ build }) => (build ? [build.key] : [])));
       if (machineJobserver) selection.machineJobserver = machineJobserver;
       delete selection.path;
       delete selection.project;
@@ -266,8 +316,16 @@ export async function runCheckGroups(
           },
         );
         workers.add(child);
+        const phases = new Set<string>();
         child.on("message", (value: unknown) => {
           const message = readCheckMessage(value);
+          if (message?.type === CheckMessage.Phase) {
+            if (!phases.has(message.phase.name)) {
+              phases.add(message.phase.name);
+              observe?.({ ...message.phase, root: path, environment: session.environment });
+            }
+            return;
+          }
           if (message?.type === CheckMessage.BuildProducts) {
             for (const [key, digest] of message.products) if (productKeys.has(key)) buildProducts?.set(key, digest);
             return;
@@ -310,9 +368,12 @@ export async function runCheckGroups(
             message.type === CheckMessage.Ready &&
             child?.connected
           )
-            child.send({ type: cancellation.cancelled ? CheckMessage.Cancel : CheckMessage.Start }, (failure) => {
-              if (failure && child?.connected) child.disconnect();
-            });
+            child.send(
+              cancellation.cancelled ? { type: CheckMessage.Cancel } : { type: CheckMessage.Start, isolationGroups },
+              (failure) => {
+                if (failure && child?.connected) child.disconnect();
+              },
+            );
         });
         if (child.stdout) {
           child.stdout.on("data", (chunk: Buffer) => {
@@ -427,7 +488,8 @@ export async function runCheckGroups(
               });
               if (await cancellation.ready()) {
                 for (const index of pending) {
-                  if (active.size >= concurrency || failures.length || admissionFailed) break;
+                  if (active.size >= concurrency || activeSlots >= parallelSlots || failures.length || admissionFailed)
+                    break;
                   if (
                     dependencies[index]?.some(
                       (dependency) =>
@@ -438,13 +500,19 @@ export async function runCheckGroups(
                     continue;
 
                   pending.delete(index);
+                  const slots = Math.min(
+                    required(widths[index], "Missing check session width"),
+                    parallelSlots - activeSlots,
+                  );
+                  activeSlots += slots;
                   active.set(
                     index,
-                    execute(index)
+                    execute(index, slots)
                       .catch((failure: unknown) => {
                         failures.push(failure instanceof Error ? failure : new Error(String(failure)));
                       })
                       .finally(() => {
+                        activeSlots -= slots;
                         active.delete(index);
                       }),
                   );

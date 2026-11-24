@@ -86,7 +86,8 @@ export function recordCandidate(directory: string, environment = process.env): C
   let bundleBuildSha256: string | undefined;
   if (existsSync(bundleCacheFile)) {
     const prepared = readPreparedBundles(process.cwd());
-    if (!prepared) throw new Error("Candidate bundles must match the selected source");
+    if (!prepared || prepared.obsolete.some((path) => existsSync(path)))
+      throw new Error("Candidate bundles must match the selected source");
     const bytes = Buffer.from(JSON.stringify(prepared.value) + "\n");
     mkdirSync(join(directory, "bundle"), { recursive: true });
     for (const { path, bytes: contents } of prepared.files) writeFileSync(join(directory, path), contents);
@@ -112,7 +113,13 @@ export function activateCandidate(directory: string, environment = process.env, 
     required(environment.GITHUB_REPOSITORY, "Missing repository"),
     required(environment.GITHUB_SHA, "Missing revision"),
   );
-  if (!candidate.bundleBuildSha256 || !reuseBundles(directory, root, "bundle-build.json", candidate.bundleBuildSha256))
+  if (
+    !candidate.bundleBuildSha256 ||
+    !reuseBundles(directory, root, {
+      receiptFile: "bundle-build.json",
+      expectedReceiptDigest: candidate.bundleBuildSha256,
+    })
+  )
     throw new Error("CI candidate bundles do not match this checkout or are incomplete");
 }
 

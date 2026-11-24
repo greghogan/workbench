@@ -1,6 +1,16 @@
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync, readFileSync, mkdtempSync, rmSync, lstatSync, realpathSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  lstatSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { createHash } from "node:crypto";
@@ -10,8 +20,8 @@ import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { isMainScript } from "./script-entry.mjs";
 import { record, string } from "../app/src/core/runtime/values.mjs";
 
-function pnpmDocument(path: string): Record<string, unknown> {
-  const documents = parseAllDocuments(readFileSync(path, "utf8"));
+function pnpmDocument(path: string, contents = readFileSync(path)): Record<string, unknown> {
+  const documents = parseAllDocuments(contents.toString("utf8"));
   for (const document of documents) {
     const [error] = document.errors;
     if (error) throw error;
@@ -19,21 +29,47 @@ function pnpmDocument(path: string): Record<string, unknown> {
   return record(documents.at(-1)?.toJSON(), `${path}: invalid pnpm metadata`);
 }
 
-/** A prepared tree must match the project lock, not just contain the build tool. */
-export function preparedDependenciesMatch(root: string): boolean {
+function preparedGraph(root: string) {
   const metadata = join(root, "node_modules/.modules.yaml");
-  if (!existsSync(metadata) || !existsSync(join(root, "node_modules/esbuild"))) return false;
-  const manifest = record(JSON.parse(readFileSync(join(root, "package.json"), "utf8")), "Invalid package metadata");
-  const modules = pnpmDocument(metadata);
-  if (modules.packageManager !== manifest.packageManager || typeof modules.virtualStoreDir !== "string") return false;
-  const installed = join(resolve(dirname(realpathSync.native(metadata)), modules.virtualStoreDir), "lock.yaml");
-  if (!existsSync(installed)) return false;
-  const expected = pnpmDocument(join(root, "pnpm-lock.yaml"));
-  if (!isDeepStrictEqual(expected, pnpmDocument(installed))) return false;
+  const compiler = join(root, "node_modules/esbuild");
+  if (!existsSync(metadata) || !existsSync(compiler)) return;
+  const manifestPath = join(root, "package.json");
+  const lock = join(root, "pnpm-lock.yaml");
   const hook = join(root, ".pnpmfile.cjs");
-  const checksum = existsSync(hook)
-    ? `sha256-${createHash("sha256").update(readFileSync(hook)).digest("base64")}`
-    : undefined;
+  const metadataBytes = readFileSync(metadata);
+  const modules = pnpmDocument(metadata, metadataBytes);
+  if (typeof modules.virtualStoreDir !== "string") return;
+  const installed = join(resolve(dirname(realpathSync.native(metadata)), modules.virtualStoreDir), "lock.yaml");
+  if (!existsSync(installed)) return;
+  const manifestBytes = readFileSync(manifestPath);
+  const expectedLock = readFileSync(lock);
+  const preparedLock = readFileSync(installed);
+  const hookBytes = existsSync(hook) ? readFileSync(hook) : undefined;
+  const identity = createHash("sha256").update(JSON.stringify([installed, realpathSync.native(compiler)]));
+  for (const bytes of [metadataBytes, manifestBytes, expectedLock, preparedLock, hookBytes])
+    if (bytes) identity.update(String(bytes.length) + "\0").update(bytes);
+    else identity.update("absent\0");
+  return {
+    identity: identity.digest("hex"),
+    modules,
+    manifestBytes,
+    lock,
+    installed,
+    expectedLock,
+    preparedLock,
+    hookBytes,
+  };
+}
+
+function matchesPreparedGraph(graph: ReturnType<typeof preparedGraph>): boolean {
+  if (!graph) return false;
+  const { modules, manifestBytes, lock, installed, expectedLock, preparedLock, hookBytes } = graph;
+  const manifest = record(JSON.parse(manifestBytes.toString("utf8")), "Invalid package metadata");
+  if (modules.packageManager !== manifest.packageManager) return false;
+  const expected = pnpmDocument(lock, expectedLock);
+  if (!expectedLock.equals(preparedLock) && !isDeepStrictEqual(expected, pnpmDocument(installed, preparedLock)))
+    return false;
+  const checksum = hookBytes ? `sha256-${createHash("sha256").update(hookBytes).digest("base64")}` : undefined;
   if (expected.pnpmfileChecksum !== checksum) return false;
   const importer = record(record(expected.importers, "Missing pnpm importers")["."], "Missing project importer");
   for (const kind of ["dependencies", "devDependencies", "optionalDependencies"]) {
@@ -44,6 +80,11 @@ export function preparedDependenciesMatch(root: string): boolean {
       if (record(selected[name], "Invalid installed dependency").specifier !== specifier) return false;
   }
   return true;
+}
+
+/** A prepared tree must match the project lock, not just contain the build tool. */
+export function preparedDependenciesMatch(root: string): boolean {
+  return matchesPreparedGraph(preparedGraph(root));
 }
 
 /** Source installation builds disposable bundles before invoking the Workbench CLI. */
@@ -57,10 +98,14 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
       "build-only": { type: "boolean" },
       "reuse-prepared": { type: "boolean" },
       "verify-prepared": { type: "boolean" },
+      "prepared-proof": { type: "string" },
+      "prepared-proof-output": { type: "string" },
     },
   });
   if (values["verify-prepared"] || process.env.WORKBENCH_CHECK_SCOPED === "1") {
-    if (!preparedDependenciesMatch(root)) throw new Error("Prepare the locked dependencies before running checks");
+    const graph = preparedGraph(root);
+    if (!(values["prepared-proof"] && graph?.identity === values["prepared-proof"]) && !matchesPreparedGraph(graph))
+      throw new Error("Prepare the locked dependencies before running checks");
     return;
   }
   const lifecycle = process.env.npm_lifecycle_event === "prepare";
@@ -107,12 +152,18 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
     if ((running[index] ?? 0) < (minimum[index] ?? 0))
       throw new Error(`Source setup requires Node.js ${minimumCliNode} or newer; use development Node.js ${pin}`);
   }
-  if (values["build-only"] || lifecycle) {
-    const { reuseBundles } = await import("./bundle-cache.mts");
-    if (reuseBundles(root)) return;
-    if (values.dependencies && reuseBundles(resolve(values.dependencies), root)) return;
-  }
   const provider = values.dependencies ? resolve(values.dependencies) : undefined;
+  const { bundleInputDigest, reuseBundles } = await import("./bundle-cache.mts");
+  let observedInputs: string | undefined;
+  const destinationInputs = () => {
+    observedInputs ??= bundleInputDigest(root);
+    return observedInputs;
+  };
+  const bundleInputs = { destinationInputs };
+  if (values["build-only"] || lifecycle) {
+    if (reuseBundles(root, root, bundleInputs)) return;
+    if (provider && reuseBundles(provider, root, bundleInputs)) return;
+  }
   const cancellation = processCancellation();
   const { npmCommand, npmRuntimeEnvironment } = await import("../app/src/core/toolchains/npm-command.ts");
   const environment: NodeJS.ProcessEnv = {
@@ -191,7 +242,8 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
         }
       }
     }
-    const prepared = preparedDependenciesMatch(root);
+    let graph = preparedGraph(root);
+    const prepared = matchesPreparedGraph(graph);
     if (
       !prepared &&
       ["node_modules", "node_modules/.modules.yaml"].some((path) =>
@@ -247,12 +299,10 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
       );
     } else if (!prepared) {
       const npm = npmCommand();
-      const manager = join(root, "scripts/package-manager");
+      const managerInputs = join(root, "scripts/package-manager");
       const manifest = record(JSON.parse(readFileSync(join(root, "package.json"), "utf8")), "Invalid package metadata");
-      const lock = record(
-        JSON.parse(readFileSync(join(manager, "package-lock.json"), "utf8")),
-        "Invalid package-manager lock",
-      );
+      const lockText = readFileSync(join(managerInputs, "package-lock.json"), "utf8");
+      const lock = record(JSON.parse(lockText), "Invalid package-manager lock");
       const packages = record(lock.packages, "Missing bootstrap packages");
       const selected = record(packages["node_modules/pnpm"], "Missing locked package manager");
       if (
@@ -271,18 +321,17 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
         )
           throw new Error("Bootstrap packages require HTTPS and strong integrity hashes");
       }
-      await run(npm.command, [
-        ...npm.prefix,
-        "ci",
-        "--prefix",
-        manager,
-        "--ignore-scripts",
-        "--include=optional",
-        "--no-audit",
-        "--no-fund",
-      ]);
-      await run(npm.command, [...npm.prefix, "audit", "signatures", "--prefix", manager]);
       temporary = mkdtempSync(join(tmpdir(), "workbench-source-setup-"));
+      const manager = join(realpathSync(temporary), "manager");
+      mkdirSync(manager);
+      copyFileSync(join(managerInputs, "package.json"), join(manager, "package.json"));
+      writeFileSync(join(manager, "package-lock.json"), lockText);
+      await run(
+        npm.command,
+        [...npm.prefix, "ci", "--ignore-scripts", "--include=optional", "--no-audit", "--no-fund"],
+        manager,
+      );
+      await run(npm.command, [...npm.prefix, "audit", "signatures"], manager);
       const replace = existsSync(join(root, "node_modules"));
       if (replace && lstatSync(join(root, "node_modules")).isSymbolicLink())
         throw new Error(
@@ -301,21 +350,16 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
         configuredVirtualStore ?? localVirtualStore,
       ]);
     }
-    if (!prepared && !preparedDependenciesMatch(root))
-      throw new Error("Prepared source dependencies do not match the declared pins");
-    await run(process.execPath, [join(root, "scripts/build-tooling.mts"), "--maintainers-only"]);
-    const { reuseBundles } = await import("./bundle-cache.mts");
-    if (!reuseBundles(root)) {
-      const { compileBundles, publishBundles } = await import("./bundle-build.mjs");
-      const { collectToolingArtifacts } = await import("./build-tooling.mts");
-      const { verifyRuntimeDependencies } = await import("./runtime-dependencies.mjs");
-      cancellation.signal.throwIfAborted();
-      console.error("Building local Workbench bundles…");
-      const bundles = await compileBundles(root, cancellation.signal);
-      verifyRuntimeDependencies({ root, artifacts: collectToolingArtifacts(root), ...bundles });
-      publishBundles(root, bundles);
+    if (!prepared) {
+      graph = preparedGraph(root);
+      if (!matchesPreparedGraph(graph)) throw new Error("Prepared source dependencies do not match the declared pins");
     }
     if (temporary && !configuredVirtualStore && !values["build-only"] && !lifecycle) {
+      // The compiler's child process must release the bootstrap executable before pnpm can replace it on Windows.
+      await run(process.execPath, [join(root, "scripts/setup-development.mjs"), "--build-only"], root, {
+        ...environment,
+        WORKBENCH_SOURCE_SETUP: undefined,
+      });
       await run(process.execPath, [
         join(root, "bin/workbench.mjs"),
         "package-manager-exec",
@@ -336,6 +380,27 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
         !lstatSync(localVirtualStore).isSymbolicLink()
       )
         rmSync(localVirtualStore, { recursive: true });
+    } else {
+      const { buildTooling, collectToolingArtifacts } = await import("./build-tooling.mts");
+      const sourceInputs = destinationInputs();
+      cancellation.signal.throwIfAborted();
+      await buildTooling({ root, operation: "prepare-development", sourceInputs, signal: cancellation.signal });
+      cancellation.signal.throwIfAborted();
+      if (!reuseBundles(root, root, bundleInputs)) {
+        const { compileBundles, publishBundles } = await import("./bundle-build.mjs");
+        const { verifyRuntimeDependencies } = await import("./runtime-dependencies.mjs");
+        cancellation.signal.throwIfAborted();
+        console.error("Building local Workbench bundles…");
+        const bundles = await compileBundles(root, cancellation.signal, sourceInputs);
+        verifyRuntimeDependencies({ root, artifacts: collectToolingArtifacts(root), ...bundles });
+        publishBundles(root, bundles);
+      }
+    }
+    if (values["prepared-proof-output"] && graph) {
+      const current = preparedGraph(root);
+      if (current?.identity !== graph.identity)
+        throw new Error("Prepared dependencies changed during source setup; retry");
+      writeFileSync(values["prepared-proof-output"], graph.identity, { flag: "wx", mode: 0o600 });
     }
   } finally {
     cancellation.close();
