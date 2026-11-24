@@ -1,3 +1,3 @@
 # Task map
 
-No unfinished tasks.
+- [workbench-app:TSK-A](tasks/TSK-0A.md): Scoped acquisition, builds, and checks (Approved)

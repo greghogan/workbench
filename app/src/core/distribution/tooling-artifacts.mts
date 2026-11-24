@@ -69,6 +69,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/check-bootstrap.mts",
   "scripts/check-coverage-summary.mts",
   "app/src/core/execution/checks/check-detail-data.mts",
+  "app/src/core/execution/checks/coverage-contract.mts",
   "scripts/check-node-runtime.mts",
   "scripts/check-pgo.mts",
   "scripts/check-python.mts",

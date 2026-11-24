@@ -258,7 +258,7 @@ test.each(["../external", "/absolute", "a/.git/config", "C:/external", "."])(
   },
 );
 
-test("record-only commits preserve evidence while committed coverage baseline changes invalidate it", async () => {
+test("record-only commits preserve evidence and a coverage baseline affects only coverage checks", async () => {
   const f = fixture();
   const commit = () =>
     f.git(
@@ -284,11 +284,23 @@ test("record-only commits preserve evidence while committed coverage baseline ch
   await f.run();
   expect(f.executions()).toBe(1);
   mkdirSync(join(f.root, "coverage"));
-  writeFileSync(join(f.root, "coverage/coverage-summary.json"), "{}");
+  const baseline = join(f.root, "coverage/coverage-summary.json");
+  writeFileSync(baseline, "{}");
   f.git("add", ".");
   commit();
   await f.run();
+  expect(f.executions()).toBe(1);
+
+  const session = required(f.plan.sessions[0], "Expected a fixture session");
+  required(session.checks[0], "Expected a fixture check").role = "coverage";
+  await f.run();
+  await f.run();
   expect(f.executions()).toBe(2);
+  writeFileSync(baseline, '{"value.js":{"lines":{"covered":1,"total":2}}}');
+  f.git("add", ".");
+  commit();
+  await f.run();
+  expect(f.executions()).toBe(3);
 });
 
 test.each(["checks", "environment", "tools", "allocation"])(
