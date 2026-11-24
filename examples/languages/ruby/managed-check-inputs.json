@@ -2,9 +2,260 @@
   "schema_version": 1,
   "source_hashes": {
     "Gemfile": "d725554ce872a6958ef129b26711805e65b7d3f46d567354fd5e25d384c22b80",
-    "Gemfile.lock": "e2d378b849a04c7233710c5835440561db50b8f1fc7f969060d8364993945548"
+    "Gemfile.lock": "e2d378b849a04c7233710c5835440561db50b8f1fc7f969060d8364993945548",
+    "workbench/gem-publishers.json": "f649e5ebe836d325687b9e0980aeb33d544179c142a1ec7e0feb330beeeda118"
   },
   "inputs": [
+    {
+      "url": "https://rubygems.org/api/v1/attestations/ast-2.4.3.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/ast-2.4.3.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/concurrent-ruby-1.3.8.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/concurrent-ruby-1.3.8.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/csv-3.3.7.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/csv-3.3.7.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/drb-2.2.3.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/drb-2.2.3.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/ffi-1.17.4-aarch64-linux-gnu.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/ffi-1.17.4-aarch64-linux-gnu.gem.json",
+      "platforms": [
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/ffi-1.17.4-x86_64-linux-gnu.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/ffi-1.17.4-x86_64-linux-gnu.gem.json",
+      "platforms": [
+        "linux-x64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/ffi-1.17.4.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/ffi-1.17.4.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/json-3.1.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/json-3.1.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/lint_roller-1.1.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/lint_roller-1.1.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/listen-3.10.1.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/listen-3.10.1.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/minitest-6.1.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/minitest-6.1.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/parallel-2.3.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/parallel-2.3.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/parser-3.3.14.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/parser-3.3.14.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/racc-1.8.1.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/racc-1.8.1.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rainbow-3.1.1.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rainbow-3.1.1.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rb-fsevent-0.11.2.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rb-fsevent-0.11.2.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rb-inotify-0.11.1.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rb-inotify-0.11.1.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rbs-4.2.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rbs-4.2.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/regexp_parser-2.13.4.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/regexp_parser-2.13.4.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rubocop-1.92.3.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rubocop-1.92.3.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/rubocop-ast-1.53.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/rubocop-ast-1.53.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/ruby-progressbar-1.13.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/ruby-progressbar-1.13.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/steep-2.1.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/steep-2.1.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/strscan-3.1.8.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/strscan-3.1.8.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/terminal-table-4.0.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/terminal-table-4.0.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/tsort-0.2.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/tsort-0.2.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/unicode-display_width-3.3.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/unicode-display_width-3.3.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
+    {
+      "url": "https://rubygems.org/api/v1/attestations/unicode-emoji-4.3.0.json",
+      "hash": "sha256-T1PNoYwrqgwDVLtfmj7L5e0Sq02OEbqHPC8RFhICuUU=",
+      "destination": "gem-proofs/unicode-emoji-4.3.0.gem.json",
+      "platforms": [
+        "linux-x64",
+        "linux-arm64"
+      ]
+    },
     {
       "url": "https://rubygems.org/downloads/ast-2.4.3.gem",
       "hash": "sha256-lUYVFXwdajgrwn1pDZcxleedt/Vel2WsfEgcYL2004M=",
