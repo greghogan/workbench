@@ -1,6 +1,7 @@
 import type { CheckInputGroup } from "../../projects/project-model.js";
 import { projectPaths } from "../../projects/project-paths.js";
 import { InvalidInput } from "../../runtime/input-errors.js";
+import { required } from "../../runtime/invariants.js";
 import type { ConfiguredCheck } from "./check-configuration.js";
 import { hostOperatingSystem } from "./check-plan.js";
 
@@ -111,16 +112,48 @@ export function checkScopes(
 
 export function inputScopeMatcher(inputs: readonly string[]): (path: string) => boolean {
   if (inputs.includes(".")) return () => true;
-  const normalize =
-    process.platform === "linux" ? (value: string) => value : (value: string) => value.normalize("NFD").toLowerCase();
-  const selected = new Set(inputs.map(normalize));
+  const selected = new Set(inputs.map(checkInputPathKey));
   return (path) => {
-    let name = normalize(path);
+    let name = checkInputPathKey(path);
     for (;;) {
       if (selected.has(name)) return true;
       const separator = name.lastIndexOf("/");
       if (separator < 0) return false;
       name = name.slice(0, separator);
+    }
+  };
+}
+
+export function checkInputPathKey(path: string): string {
+  return process.platform === "linux" ? path : path.normalize("NFD").toLowerCase();
+}
+
+/** Select resolved file names by exact name and directory prefix from one inventory. */
+export function checkInputPaths(names: Iterable<string>): (paths?: readonly string[]) => Iterable<string> {
+  const ordered = [...names].map((name) => ({ name, key: checkInputPathKey(name) }));
+  ordered.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  function lowerBound(key: string): number {
+    let first = 0;
+    let end = ordered.length;
+    while (first < end) {
+      const middle = Math.floor((first + end) / 2);
+      if (required(ordered[middle], "Missing check input path").key < key) first = middle + 1;
+      else end = middle;
+    }
+    return first;
+  }
+  return function* (paths) {
+    if (!paths || paths.includes(".")) {
+      for (const { name } of ordered) yield name;
+      return;
+    }
+    for (const path of paths) {
+      const key = checkInputPathKey(path);
+      for (let index = lowerBound(key); ordered[index]?.key === key; index++)
+        yield required(ordered[index], "Missing check input path").name;
+      const prefix = key + "/";
+      for (let index = lowerBound(prefix); ordered[index]?.key.startsWith(prefix); index++)
+        yield required(ordered[index], "Missing check input path").name;
     }
   };
 }

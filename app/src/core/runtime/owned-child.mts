@@ -3,7 +3,12 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished } from "node:stream/promises";
 import type { ProcessLock } from "../storage/process-lock.js";
-import { spawnWindowsProcess, WindowsSupervisorStartupLost, type WindowsProcess } from "./windows-process.mjs";
+import {
+  InheritedWindowsJob,
+  spawnWindowsProcess,
+  WindowsSupervisorStartupLost,
+  type WindowsProcess,
+} from "./windows-process.mjs";
 import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 
 type OwnedChild = ChildProcessByStdio<Writable | null, Readable | null, Readable | null>;
@@ -15,6 +20,12 @@ export interface ChildOutcome {
   error?: Error;
   descendantsActive?: boolean;
 }
+
+export class ChildDrainUnconfirmed extends Error {
+  constructor(command: string, cause?: Error) {
+    super(`Cannot confirm shutdown of ${command}; preserving owned files`, { cause });
+  }
+}
 export interface OwnedChildOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -25,6 +36,8 @@ export interface OwnedChildOptions {
   inheritOutput?: boolean;
   mergeToStderr?: boolean;
   shutdown?: "cancel" | "drain";
+  inheritWindowsJob?: InheritedWindowsJob;
+  shareWindowsJob?: true;
   stopDescendantsOnExit?: boolean;
   windowsVerbatimArguments?: boolean;
   windowsAdmission?: {
@@ -110,6 +123,7 @@ async function runWindowsOwnedChild(
         : { windowsVerbatimArguments: options.windowsVerbatimArguments }),
       ...(options.stopDescendantsOnExit === undefined ? {} : { stopDescendantsOnExit: options.stopDescendantsOnExit }),
       ...(options.windowsAdmission === undefined ? {} : { machineJobId: options.windowsAdmission.jobId }),
+      ...(options.shareWindowsJob ? { shareJob: true } : {}),
     });
   } catch (failure) {
     try {
@@ -210,7 +224,18 @@ export async function runOwnedChild(
   if (options.input !== undefined && options.inheritInput)
     throw new Error("Child input must be supplied or inherited, not both");
   if (options.inheritOutput && options.output) throw new Error("Child output must be captured or inherited, not both");
-  if (process.platform === "win32") {
+  if (
+    options.inheritWindowsJob &&
+    (!(options.inheritWindowsJob instanceof InheritedWindowsJob) ||
+      process.platform !== "win32" ||
+      options.owner ||
+      options.stopDescendantsOnExit ||
+      options.windowsAdmission ||
+      options.shareWindowsJob)
+  )
+    throw new Error("An inherited Windows job owns descendant processes and admission");
+  const inherited = options.inheritWindowsJob !== undefined;
+  if (process.platform === "win32" && !options.inheritWindowsJob) {
     const input = typeof options.input === "string" ? undefined : options.input;
     // The supervisor starts asynchronously. The caller may destroy the stream before it connects.
     const waitForConnection = () => undefined;
@@ -234,7 +259,7 @@ export async function runOwnedChild(
     const settings = {
       cwd: options.cwd,
       env: options.env,
-      detached: true,
+      detached: !inherited,
       // CREATE_NO_WINDOW would detach compiler workers from their private UTF-8 console.
       windowsHide: options.env.WORKBENCH_NATIVE_UTF8_CONSOLE !== "1",
       windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
@@ -253,7 +278,7 @@ export async function runOwnedChild(
   const stop = (signal: NodeJS.Signals) => {
     if (child.pid === undefined) return;
     try {
-      process.kill(-child.pid, signal);
+      process.kill(inherited ? child.pid : -child.pid, signal);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH")
         failure ??= error instanceof Error ? error : new Error("Child termination failed", { cause: error });
@@ -327,7 +352,7 @@ export async function runOwnedChild(
     await releaseInput?.();
     releaseInput = undefined;
     if (cancelling && options.signal.aborted) stop("SIGKILL");
-    if (child.pid !== undefined) {
+    if (child.pid !== undefined && !inherited) {
       const deadline = Date.now() + 5000;
       for (;;) {
         try {
@@ -373,26 +398,38 @@ export async function captureOwnedChild(
   args: string[],
   options: Omit<OwnedChildOptions, "output" | "inheritOutput">,
   limit = 1024 * 1024,
+  forwardStderr?: Writable,
 ) {
   const stdout: Buffer[] = [],
     stderr: Buffer[] = [];
   let bytes = 0;
+  let overflow: Error | undefined;
+  const cancellation = new AbortController();
   const outcome = await runOwnedChild(command, args, {
     ...options,
+    signal: AbortSignal.any([options.signal, cancellation.signal]),
     output: (out, err) => {
+      if (forwardStderr) err.pipe(forwardStderr, { end: false });
       for (const [stream, chunks] of [
         [out, stdout],
         [err, stderr],
       ] as const)
         stream.on("data", (chunk: Buffer) => {
+          if (overflow || (forwardStderr && stream === err)) return;
           bytes += chunk.length;
           if (bytes <= limit) chunks.push(chunk);
+          else {
+            overflow = new Error(`${command}: captured output exceeds ${String(limit)} bytes`);
+            cancellation.abort(overflow);
+          }
         });
     },
   });
   return {
     ...outcome,
-    ...(bytes > limit ? { error: new Error(`Captured command output exceeds ${String(limit)} bytes`) } : {}),
+    ...(overflow
+      ? { error: outcome.error ? combineFailures(overflow, outcome.error, overflow.message) : overflow }
+      : {}),
     stdout: Buffer.concat(stdout).toString("utf8"),
     stderr: Buffer.concat(stderr).toString("utf8"),
   };

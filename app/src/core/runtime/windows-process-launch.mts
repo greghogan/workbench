@@ -97,11 +97,15 @@ public static class WorkbenchProcessJob {
     }
     return true;
   }
-  static IntPtr CreateOwnedJob(string id) {
+  static IntPtr CreateOwnedJob(string id, string localJob) {
     if (String.IsNullOrEmpty(id)) {
-      IntPtr anonymous = CreateJobObjectW(IntPtr.Zero, null);
-      Require(anonymous != IntPtr.Zero, "Cannot create owned Windows job");
-      return anonymous;
+      IntPtr owned = CreateJobObjectW(IntPtr.Zero, String.IsNullOrEmpty(localJob) ? null : localJob);
+      Require(owned != IntPtr.Zero, "Cannot create owned Windows job");
+      if (!String.IsNullOrEmpty(localJob) && Marshal.GetLastWin32Error() == 183) {
+        CloseHandle(owned);
+        throw new IOException("The private Windows job identifier already exists");
+      }
+      return owned;
     }
     if (id.Length != 32 || !System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-f0-9]{32}\z"))
       throw new ArgumentException("Invalid machine job identifier");
@@ -125,7 +129,7 @@ public static class WorkbenchProcessJob {
       LocalFree(descriptor);
     }
   }
-  public static WorkbenchProcessResult Run(string executable, string command, string cwd, string environment, string pipeName, string token, string machineJobId, bool stopOnExit, bool hide) {
+  public static WorkbenchProcessResult Run(string executable, string command, string cwd, string environment, string pipeName, string token, string machineJobId, string localJob, bool stopOnExit, bool hide) {
     var result = new WorkbenchProcessResult();
     IntPtr job = IntPtr.Zero, attributes = IntPtr.Zero, jobs = IntPtr.Zero, handles = IntPtr.Zero, env = IntPtr.Zero;
     IntPtr[] inherited = new IntPtr[3];
@@ -133,7 +137,7 @@ public static class WorkbenchProcessJob {
     bool initialized = false, created = false;
     NamedPipeClientStream control = null;
     try {
-      job = CreateOwnedJob(machineJobId);
+      job = CreateOwnedJob(machineJobId, localJob);
       var limits = new ExtendedLimits();
       limits.basic.flags = 0x2000; // KILL_ON_JOB_CLOSE; neither breakaway flag is enabled.
       Require(SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimits))), "Cannot protect owned Windows job");
@@ -255,7 +259,7 @@ $request = [System.IO.File]::ReadAllText($requestPath) | ConvertFrom-Json
 Remove-Item Env:WORKBENCH_PROCESS_REQUEST
 ${cached ? "$assembly = [Convert]::FromBase64String($request.assembly)" : compileSupervisor}
 [void][System.Reflection.Assembly]::Load($assembly)
-$result = [WorkbenchProcessJob]::Run($request.executable, $request.commandLine, $request.cwd, [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($request.environment)), $request.pipe, $request.token, [string]$request.machineJobId, $request.stopOnExit, $request.hide)
+$result = [WorkbenchProcessJob]::Run($request.executable, $request.commandLine, $request.cwd, [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($request.environment)), $request.pipe, $request.token, [string]$request.machineJobId, [string]$request.localJob, $request.stopOnExit, $request.hide)
 $proof = @{
   version = [int]$result.version
   token = [string]$request.token

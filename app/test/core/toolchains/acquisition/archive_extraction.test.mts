@@ -166,30 +166,34 @@ test("PECL .tgz sources receive bounded gzip decoding", async () => {
   await expect(boundTarArchive(archive, { ...artifactLimits, decompressed: 512 })).rejects.toThrow(/byte limit/);
 });
 
-test.each([false, true])(
-  "ordinary tar extraction supports Unicode destinations with relative paths=%s",
-  async (useRelative) => {
-    const { extractArchive } = await import("../../../../src/core/toolchains/tool-downloads.ts");
-    const bytes = await tarBytes();
-    const { root, archive } = fixture(bytes, ".tar");
-    const destination = join(root, "runtime with spaces 雪");
-    mkdirSync(destination);
-    await extractArchive(
-      useRelative ? relative(process.cwd(), archive) : archive,
-      useRelative ? relative(process.cwd(), destination) : destination,
-      {
-        url: "https://tools.example/tool.tar",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        format: "tar",
-        strip: 0,
-        bin: "bin",
-      },
-      (name) => name === "bin/tool",
-    );
-    expect(readFileSync(join(destination, "bin/tool"), "utf8")).toBe("hello");
-    expect(readdirSync(destination)).toEqual(["bin"]);
-  },
-);
+test.each([
+  { useRelative: false, long: false },
+  { useRelative: true, long: false },
+  { useRelative: false, long: true },
+])("ordinary tar extraction supports Unicode archive and destination paths (%j)", async ({ useRelative, long }) => {
+  const { extractArchive } = await import("../../../../src/core/toolchains/tool-downloads.ts");
+  const bytes = await tarBytes();
+  const { root } = fixture(bytes, ".tar");
+  const archive = join(root, "archive with spaces 雪.tar");
+  writeFileSync(archive, bytes);
+  const directory = "runtime with spaces 雪";
+  const destination = long ? join(root, ...Array<string>(12).fill(directory)) : join(root, directory);
+  mkdirSync(destination, { recursive: true });
+  await extractArchive(
+    useRelative ? relative(process.cwd(), archive) : archive,
+    useRelative ? relative(process.cwd(), destination) : destination,
+    {
+      url: "https://tools.example/tool.tar",
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      format: "tar",
+      strip: 0,
+      bin: "bin",
+    },
+    (name) => name === "bin/tool",
+  );
+  expect(readFileSync(join(destination, "bin/tool"), "utf8")).toBe("hello");
+  expect(readdirSync(destination)).toEqual(["bin"]);
+});
 
 test.skipIf(process.platform === "win32")(
   "ZIP accepts only reviewed in-root links and resolves them after regular files",

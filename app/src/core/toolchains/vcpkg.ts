@@ -214,7 +214,17 @@ export function prepareVcpkg(
             "unset(_workbench_keep_env)",
           ]
         : []),
+      ...(process.platform === "win32"
+        ? [
+            "if(DEFINED ENV{WORKBENCH_VCPKG_SCRATCH})",
+            '  file(TO_CMAKE_PATH "$ENV{WORKBENCH_VCPKG_SCRATCH}" _workbench_vcpkg_scratch)',
+            '  set(VCPKG_INSTALL_OPTIONS "--x-buildtrees-root=${_workbench_vcpkg_scratch}/bt" "--x-packages-root=${_workbench_vcpkg_scratch}/pkg")',
+            "  unset(_workbench_vcpkg_scratch)",
+            "else()",
+          ]
+        : []),
       `set(VCPKG_INSTALL_OPTIONS ${cmake(`--x-buildtrees-root=${join(build, "bt")}`)} ${cmake(`--x-packages-root=${join(build, "vcpkg_packages")}`)})`,
+      ...(process.platform === "win32" ? ["endif()"] : []),
       `include(${cmake(join(installation, "scripts/buildsystems/vcpkg.cmake"))})`,
       "",
     ].join("\n"),

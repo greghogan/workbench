@@ -66,7 +66,9 @@ Small managed-section delimiters preserve handwritten content before and after t
 
 An empty project may select a language starter or press Enter to decide later; noninteractive initialization without a
 language creates records only. Enable Git hooks with `workbench init --hooks`. Run it in each fresh clone that should
-enforce the gates. Git tracks the hook files, while `core.hooksPath` is local to the clone.
+enforce the gates. Git tracks the hook files, while `core.hooksPath` is local to the clone. Rerunning initialization
+preserves an existing records-only setup. To connect application checks later, use `init --adopt` with the desired
+language and check commands.
 
 A project pin update refreshes previously supplied hook files whose contents match the old release. Locally edited
 hooks stay in place; the update prints their differences from the new release for manual integration. The proposed

@@ -35,43 +35,26 @@ export interface CheckCommandRequest {
   toolProbesOnly?: boolean;
 }
 
-export function prepareCheckCommand({
+/** Keep host build identities separate from paths visible to a container.
+ * A managed profile may belong to the original checkout even when its
+ * writable outputs are attached to a temporary source snapshot. */
+function checkWorkspace({
   directory,
-  name,
-  command,
-  selected = "native",
   repositoryRoot,
-  dockerImage,
-  inspectTools = true,
-  lockBuild = false,
-  compilerSelection = {},
-  toolProbesOnly = false,
-}: CheckCommandRequest) {
-  compilerSelection = { ...compilerSelection, environment: selected };
-  const compilerEnv = inspectTools ? compilerEnvironment(directory, compilerSelection) : {};
-  const resolved = resolveCheckCommand(
-    directory,
-    command,
-    repositoryRoot ? distributionRoot(repositoryRoot) : undefined,
-  );
-  const outsideContainer = selected === "devcontainer" && currentExecutionEnvironment().WORKBENCH_DEVCONTAINER !== "1";
-  const checked =
-    inspectTools && !outsideContainer
-      ? guardToolchains(
-          directory,
-          resolved,
-          selected !== "native" && selected !== "devcontainer",
-          compilerSelection,
-          !(compilerSelection.verbose ?? currentExecutionEnvironment().WORKBENCH_VERBOSE === "1"),
-        )
-      : resolved;
+  selected,
+  inspectTools,
+  compilerSelection,
+  outsideContainer,
+  execution,
+}: Pick<CheckCommandRequest, "directory" | "repositoryRoot"> &
+  Required<Pick<CheckCommandRequest, "selected" | "inspectTools" | "compilerSelection">> & {
+    outsideContainer: boolean;
+    execution: NodeJS.ProcessEnv;
+  }) {
   const builds =
     repositoryRoot && inspectTools ? buildPaths(repositoryRoot, directory, selected, compilerSelection) : undefined;
-  const localBuilds =
-    builds && !(selected === "devcontainer" && currentExecutionEnvironment().WORKBENCH_DEVCONTAINER !== "1")
-      ? builds
-      : undefined;
-  const execution = currentExecutionEnvironment();
+  const localBuilds = builds && !outsideContainer ? builds : undefined;
+
   let profileBuilds =
     localBuilds &&
     (selected === "nix" || selected === "guix") &&
@@ -101,6 +84,67 @@ export function prepareCheckCommand({
             : join("/work", relative(repositoryRoot ?? directory, directory), "build"),
         }
       : localBuilds;
+  return { builds, localBuilds, profileBuilds, profile, outputPaths };
+}
+
+function offlineCheckTools(execution: NodeJS.ProcessEnv, native: NodeJS.ProcessEnv | undefined) {
+  return execution.WORKBENCH_OFFLINE === "1"
+    ? {
+        WORKBENCH_OFFLINE: "1",
+        UV_OFFLINE: "1",
+        npm_config_offline: "true",
+        PNPM_CONFIG_OFFLINE: "true",
+        CARGO_NET_OFFLINE: "true",
+        GOPROXY: "off",
+        GOSUMDB: "off",
+        COMPOSER_DISABLE_NETWORK: "1",
+        MAVEN_ARGS: `${(native ?? execution).MAVEN_ARGS ?? ""} --offline`.trim(),
+      }
+    : {};
+}
+
+export function prepareCheckCommand({
+  directory,
+  name,
+  command,
+  selected = "native",
+  repositoryRoot,
+  dockerImage,
+  inspectTools = true,
+  lockBuild = false,
+  compilerSelection = {},
+  toolProbesOnly = false,
+}: CheckCommandRequest) {
+  const execution = currentExecutionEnvironment();
+  const outsideContainer = selected === "devcontainer" && execution.WORKBENCH_DEVCONTAINER !== "1";
+  compilerSelection = { ...compilerSelection, environment: selected };
+  const compilerEnv = inspectTools ? compilerEnvironment(directory, compilerSelection) : {};
+  const resolved = resolveCheckCommand(
+    directory,
+    command,
+    repositoryRoot ? distributionRoot(repositoryRoot) : undefined,
+    selected === "nix-docker",
+  );
+
+  const checked =
+    inspectTools && !outsideContainer
+      ? guardToolchains(
+          directory,
+          resolved,
+          selected !== "native" && selected !== "devcontainer",
+          compilerSelection,
+          !(compilerSelection.verbose ?? execution.WORKBENCH_VERBOSE === "1"),
+        )
+      : resolved;
+  const { builds, localBuilds, profile, profileBuilds, outputPaths } = checkWorkspace({
+    directory,
+    repositoryRoot,
+    selected,
+    inspectTools,
+    compilerSelection,
+    outsideContainer,
+    execution,
+  });
   const budget = {
     ...checkExecutionEnvironment(repositoryRoot ?? directory),
     ...(repositoryRoot && selected !== "native" ? policyExecutionEnvironment(repositoryRoot) : {}),
@@ -115,20 +159,7 @@ export function prepareCheckCommand({
           localBuilds,
         )
       : undefined;
-  const offlineTools =
-    currentExecutionEnvironment().WORKBENCH_OFFLINE === "1"
-      ? {
-          WORKBENCH_OFFLINE: "1",
-          UV_OFFLINE: "1",
-          npm_config_offline: "true",
-          PNPM_CONFIG_OFFLINE: "true",
-          CARGO_NET_OFFLINE: "true",
-          GOPROXY: "off",
-          GOSUMDB: "off",
-          COMPOSER_DISABLE_NETWORK: "1",
-          MAVEN_ARGS: `${(native ?? currentExecutionEnvironment()).MAVEN_ARGS ?? ""} --offline`.trim(),
-        }
-      : {};
+  const offlineTools = offlineCheckTools(execution, native);
   const managedCommand =
     repositoryRoot &&
     inspectTools &&
@@ -145,7 +176,7 @@ export function prepareCheckCommand({
     ...compilerEnv,
     ...Object.fromEntries(
       ["WORKBENCH_CI_TARGET", "WORKBENCH_CONTAINER_CHECKOUT", "WORKBENCH_LOCAL_CI_IMAGE"].flatMap((name) =>
-        currentExecutionEnvironment()[name] === undefined ? [] : [[name, currentExecutionEnvironment()[name]]],
+        execution[name] === undefined ? [] : [[name, execution[name]]],
       ),
     ),
   };
@@ -169,7 +200,7 @@ export function prepareCheckCommand({
   const env: NodeJS.ProcessEnv = native
     ? { ...native, ...offlineTools }
     : {
-        ...currentExecutionEnvironment(),
+        ...execution,
         ...(repositoryRoot ? { WORKBENCH_PROJECT_ROOT: repositoryRoot } : {}),
         ...(selected === "native" ? commandEnvironment : budget),
       };

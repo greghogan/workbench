@@ -119,9 +119,9 @@ export function mavenCheckInputs(root: string) {
 }
 
 export function rubyLockChecksums(root: string) {
-  const lock = text(root, "Gemfile.lock");
+  const lock = text(root, "Gemfile.lock").replaceAll("\r\n", "\n");
   const section = /(?:^|\n)CHECKSUMS\n([\s\S]*?)(?=\n[A-Z]|$)/.exec(lock)?.[1];
-  if (!section) throw new Error("Prepared gems require the lock's CHECKSUMS section");
+  if (section === undefined) throw new Error("Prepared gems require the lock's CHECKSUMS section");
   return [...section.matchAll(/^ {2}([A-Za-z0-9._-]+) \(([A-Za-z0-9._-]+)\) sha256=([a-f0-9]{64})$/gm)].map((match) => {
     const version = required(match[2], "Missing gem version");
     return {
@@ -132,18 +132,93 @@ export function rubyLockChecksums(root: string) {
   });
 }
 
+export function lockedBundlerVersion(root: string): string | undefined {
+  return /(?:^|\r?\n)BUNDLED WITH\r?\n +([0-9]+(?:\.[0-9]+){2})\s*$/.exec(text(root, "Gemfile.lock"))?.[1];
+}
+
+export function verifyBundlerChecksum(root: string, version: string, sha256: string): void {
+  if (!/^CHECKSUMS\r?$/m.test(text(root, "Gemfile.lock"))) return;
+  const selected = rubyLockChecksums(root).find(({ archive }) => archive === `bundler-${version}.gem`);
+  if (selected && selected.checksum !== sha256)
+    throw new Error(`Gemfile.lock: Bundler ${version} checksum differs from the trusted bootstrap`);
+}
+
+export const gemPublisherFile = "workbench/gem-publishers.json";
+export const gemAttestationUrl = (archive: string) =>
+  `https://rubygems.org/api/v1/attestations/${archive.slice(0, -4)}.json`;
+
+export function gemPublishers(root: string): Map<string, { publisher: string; proof_sha256: string; bundle?: string }> {
+  if (!existsSync(join(root, gemPublisherFile))) return new Map();
+  return new Map(
+    Object.entries(record(JSON.parse(text(root, gemPublisherFile)), "Invalid gem publishers")).map(([name, value]) => {
+      const entry = record(value, "Invalid gem publisher entry");
+      const publisher = string(entry.publisher, "Missing gem publisher");
+      const proof = string(entry.proof_sha256, "Missing RubyGems proof digest");
+      if (!/^https:\/\/github\.com\/[^\s]+$/.test(publisher) || !/^[a-f0-9]{64}$/.test(proof))
+        throw new Error(`Invalid publisher or proof digest for ${name}`);
+      const bundle =
+        entry.bundle === undefined
+          ? undefined
+          : JSON.stringify(record(entry.bundle, "Invalid RubyGems attestation bundle"));
+      if (bundle !== undefined && sha256(bundle) !== proof)
+        throw new Error(`Retained RubyGems attestation does not match its digest for ${name}`);
+      return [name, { publisher, proof_sha256: proof, ...(bundle === undefined ? {} : { bundle }) }];
+    }),
+  );
+}
+
+/** Registry queries must never send private, Git or path dependency names to RubyGems. */
+export function publicGemArchives(root: string): Set<string> {
+  const found = new Set<string>();
+  for (const section of text(root, "Gemfile.lock")
+    .replaceAll("\r\n", "\n")
+    .split(/^(?=[A-Z])/m)) {
+    if (!section.startsWith("GEM\n")) continue;
+    const remotes = [...section.matchAll(/^ {2}remote: (.+)$/gm)];
+    if (remotes.length > 1 && remotes.some((m) => /^https:\/\/rubygems\.org\/?$/.test(m[1] ?? "")))
+      throw new Error("The lock must distinguish RubyGems from other registries before verifying its publishers");
+    if (remotes.length !== 1 || !/^https:\/\/rubygems\.org\/?$/.test(remotes[0]?.[1] ?? "")) continue;
+    for (const match of section.matchAll(/^ {4}([A-Za-z0-9._-]+) \(([A-Za-z0-9._-]+)\)$/gm))
+      found.add(`${String(match[1])}-${String(match[2])}.gem`);
+  }
+  return found;
+}
+
+export function rubyManagedPlatforms(version: string) {
+  const platform = version.replace(/^[0-9]+(?:\.[0-9]+)*(?:\.pre\.[0-9]+)?/, "");
+  return !platform
+    ? ["linux-x64", "linux-arm64"]
+    : platform === "-x86_64-linux-gnu"
+      ? ["linux-x64"]
+      : platform === "-aarch64-linux-gnu"
+        ? ["linux-arm64"]
+        : [];
+}
+
 export function rubyCheckInputs(root: string) {
+  const publishers = gemPublishers(root);
+  const publicArchives = publicGemArchives(root);
+  // Bundler is in CHECKSUMS and BUNDLED WITH even when it is absent from the project's GEM specs.
+  const bootstrap = lockedBundlerVersion(root);
+  if (bootstrap) publicArchives.add(`bundler-${bootstrap}.gem`);
   return rubyLockChecksums(root).flatMap(({ archive, version, checksum }) => {
-    const platform = version.replace(/^[0-9]+(?:\.[0-9]+)*(?:\.pre\.[0-9]+)?/, "");
-    const selected = !platform
-      ? ["linux-x64", "linux-arm64"]
-      : platform === "-x86_64-linux-gnu"
-        ? ["linux-x64"]
-        : platform === "-aarch64-linux-gnu"
-          ? ["linux-arm64"]
-          : [];
+    const selected = rubyManagedPlatforms(version);
     if (!selected.length) return [];
-    return [artifact(`https://rubygems.org/downloads/${archive}`, sri(checksum), `gems/${archive}`, selected)];
+    if (!publicArchives.has(archive)) return [];
+    const pin = publishers.get(archive);
+    return [
+      artifact(`https://rubygems.org/downloads/${archive}`, sri(checksum), `gems/${archive}`, selected),
+      ...(pin?.bundle === undefined
+        ? [
+            artifact(
+              gemAttestationUrl(archive),
+              sri(pin?.proof_sha256 ?? sha256("[]")),
+              `gem-proofs/${archive}.json`,
+              selected,
+            ),
+          ]
+        : []),
+    ];
   });
 }
 
@@ -236,7 +311,7 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
     ],
     ["Cargo.lock", cargoCheckInputs, ["Cargo.toml", "Cargo.lock"]],
     ["uv.lock", pythonCheckInputs, ["pyproject.toml", "uv.lock"]],
-    ["Gemfile.lock", rubyCheckInputs, ["Gemfile", "Gemfile.lock"]],
+    ["Gemfile.lock", rubyCheckInputs, ["Gemfile", "Gemfile.lock", gemPublisherFile]],
     [".mvn/checksums/checksums.sha256", mavenCheckInputs, ["pom.xml", ".mvn/checksums/checksums.sha256"]],
     [
       "composer.lock",
