@@ -264,7 +264,8 @@ release, and its data remain available. Use systemd drop-ins for local overrides
 definition.
 
 Native qualification uses the candidate's `workbench-artifacts` directory and temporary OS accounts. The system check
-uses two accounts to verify isolation. Run it on a disposable Linux runner with systemd and administrative access.
+uses two accounts to verify isolation and shared admission. Run it on a disposable Linux runner with systemd,
+administrative access, and Bubblewrap with working user and network namespaces.
 
     bash scripts/check-linux-service.sh user /path/to/workbench-artifacts
     bash scripts/check-linux-service.sh system /path/to/workbench-artifacts
