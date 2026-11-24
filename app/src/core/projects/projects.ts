@@ -2,19 +2,19 @@ import { writeDiagnosticText } from "../diagnostics/diagnostics.mjs";
 import { workspaceSchemaVersion } from "./project-model.js";
 import { projectPaths } from "./project-paths.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parse } from "smol-toml";
 import { citationLibrarySetting } from "../citations/citations.js";
 import { projectNameField, type CommitStyle } from "../configuration/config-schema.js";
 import { editToml } from "../configuration/toml-edit.js";
-import { executingToolPin } from "../distribution/launcher-identity.js";
+import { initialToolPin } from "../distribution/project-tool-pin.js";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
 import { readText } from "../runtime/files.js";
 import { required } from "../runtime/invariants.js";
 import { ownedPath } from "../runtime/paths.js";
-import { detected } from "../toolchains/languages.js";
-import { readConfig, readProjects } from "./project-configuration.js";
+
+import { hasApplicationChecks, readConfig, readProjects } from "./project-configuration.js";
 import { distributionRoot } from "./project-context.js";
 import { ProjectEdits } from "./project-edits.js";
 import { projectIdPattern as validId } from "./project-identity.js";
@@ -22,7 +22,7 @@ import { projectIdPattern as validId } from "./project-identity.js";
 export function planProject(
   edits: ProjectEdits,
   id: string,
-  options: { name?: string; commitStyle?: CommitStyle; detect?: boolean; recordsOnly?: boolean } = {},
+  options: { name?: string; commitStyle?: CommitStyle; languages?: readonly string[]; recordsOnly?: boolean } = {},
 ): void {
   const root = edits.root;
   if (!validId.test(id)) throw new Error(`invalid root project ID: ${id}`);
@@ -39,7 +39,7 @@ export function planProject(
       edits.write(projectsPath, editToml(registry, value));
     }
   } else {
-    const languages = options.detect ? detected(root, ".").map(([language]) => language) : [];
+    const languages = options.languages ?? [];
     edits.create(
       projectsPath,
       `[[project]]\nid = ${JSON.stringify(id)}\n${options.name === undefined ? "" : `name = ${JSON.stringify(options.name)}\n`}path = "."\n` +
@@ -49,24 +49,20 @@ export function planProject(
   const configPath = projectPaths.config;
   const configText = edits.read(configPath);
   if (configText === undefined) {
-    const tool = executingToolPin(distributionRoot(root));
+    const tool = initialToolPin(distributionRoot(root));
     edits.create(
       configPath,
-      `schema_version = ${String(workspaceSchemaVersion)}\n\n[markdown]\nwrap_width = 120\n\n[checks]\nenvironment = "native"\n` +
+      `schema_version = ${String(workspaceSchemaVersion)}\n\n[tool]\nrepository = ${JSON.stringify(tool.repository)}\nrevision = ${JSON.stringify(tool.revision)}\n` +
+        '\n[markdown]\nwrap_width = 120\n\n[checks]\nenvironment = "native"\n' +
         (options.recordsOnly ? "allow_empty = true\n" : "") +
-        'nix_docker_image = "nixos/nix@sha256:0d9c872db1ca2f3eaa4a095baa57ed9b72c09d53a0905a4428813f61f0ea98db"\n' +
         '\n[compatibility]\nrequired = false\ndata = "ask"\n\n[commit]\n' +
-        `style = "${options.commitStyle ?? "unrestricted"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n` +
-        (tool
-          ? `\n[tool]\nrepository = ${JSON.stringify(tool.repository)}\nrevision = ${JSON.stringify(tool.revision)}\n`
-          : ""),
+        `style = "${options.commitStyle ?? "unrestricted"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n`,
     );
   } else {
     const config = readConfig(root);
     const value = parse(configText);
     if (options.recordsOnly) {
-      if ((config.check?.length ?? 0) + (config.check_suite?.length ?? 0))
-        throw new Error("--records-only cannot replace configured application checks");
+      if (hasApplicationChecks(config)) throw new Error("--records-only cannot replace configured application checks");
       const checks = (value.checks ?? {}) as Record<string, boolean | string>;
       checks.allow_empty = true;
       value.checks = checks;
@@ -94,7 +90,7 @@ function git(root: string, args: string[]): string {
 
 export const gitHookNames = ["pre-commit", "pre-push", "commit-msg", "post-commit"] as const;
 const pushDestinationHelper = ".githooks/push-destination.mjs";
-export const gitHookFiles = [...gitHookNames, "push-destination.mjs"] as const;
+export const gitHookFiles = [...gitHookNames, "verify-staged.mjs", "push-destination.mjs"] as const;
 
 function regularHook(root: string, path: string): string | undefined {
   if (!lstatSync(join(root, ".githooks"), { throwIfNoEntry: false })?.isDirectory()) return;
@@ -138,7 +134,7 @@ function hookDifference(local: string, replacement: string): string {
 }
 
 export function refreshReleasedHooks(root: string, previous: string | undefined, next: string): void {
-  for (const name of gitHookNames) {
+  for (const name of gitHookFiles) {
     const path = `.githooks/${name}`;
     const local = regularHook(root, path);
     if (local === undefined || matchesReleasedHook(root, next, path)) continue;
@@ -152,15 +148,15 @@ export function refreshReleasedHooks(root: string, previous: string | undefined,
   }
 }
 
-export function preflightGitHooks(root: string, distribution: string): void {
-  const top = spawnSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
-  if (top.status !== 0)
-    throw new Error("initialize a Git repository first with 'git init', or use 'workbench init' to create one");
-  if (realpathSync.native(top.stdout.trim()) !== realpathSync.native(root))
-    throw new Error("setup must run for the project repository root");
+function configuredHooks(root: string) {
   const configured = spawnSync("git", ["-C", root, "config", "--get", "core.hooksPath"], { encoding: "utf8" });
   if (configured.status !== 0 && configured.status !== 1) throw new Error(configured.stderr.trim());
   const current = configured.stdout.trim();
+  return current;
+}
+
+function selectedHooks(root: string, distribution: string) {
+  const current = configuredHooks(root);
   if (current && current !== ".githooks" && current !== join(distribution, ".githooks"))
     throw new Error(
       `core.hooksPath already points to '${current}'. Use 'workbench init' without --hooks to retain it. See docs/adoption.md for composing the Workbench hooks with an existing hook chain.`,
@@ -175,15 +171,53 @@ export function preflightGitHooks(root: string, distribution: string): void {
         );
     }
   }
-  for (const name of gitHookNames) {
-    const source = ownedPath(distribution, `.githooks/${name}`);
-    if (!existsSync(source)) throw new Error(`missing Workbench ${name} hook`);
-    const target = ownedPath(root, `.githooks/${name}`);
-    if (existsSync(target) && readText(target) !== readText(source))
+  return current;
+}
+
+export function hookStatus(root: string) {
+  const path = configuredHooks(root);
+  const missing = gitHookFiles.filter((name) => !regularHook(root, ".githooks/" + name));
+  const executable =
+    process.platform === "win32" ||
+    gitHookNames.every(
+      (name) => !!((lstatSync(join(root, ".githooks", name), { throwIfNoEntry: false })?.mode ?? 0) & 0o111),
+    );
+  return { path, complete: !missing.length, enabled: path === ".githooks" && !missing.length && executable };
+}
+
+/** Preview exactly which files this checkout needs. Revalidate the selection before activating Git hooks. */
+export function planGitHooks(edits: ProjectEdits, distribution: string, hasGit: boolean) {
+  const root = edits.root;
+  const current = hasGit ? selectedHooks(root, distribution) : undefined;
+  const files = gitHookFiles.map((name) => {
+    const path = ".githooks/" + name;
+    const supplied = regularHook(distribution, path);
+    if (!supplied) throw new Error("missing Workbench " + name + " hook");
+    const contents = readText(supplied);
+    const local = edits.read(path);
+    const executable = !name.endsWith(".mjs");
+    if (local === undefined) edits.create(path, contents, executable ? 0o755 : 0o644);
+    else if (local !== contents)
       throw new Error(
-        `${target}: preserve the existing hook and integrate explicitly; use initialization without --hooks\n${hookDifference(target, source)}`,
+        `${path}: preserve the existing hook and integrate explicitly; use initialization without --hooks\n${hookDifference(join(root, path), supplied)}`,
       );
-  }
+    return { path, contents, executable };
+  });
+  return () => {
+    const now = selectedHooks(root, distribution);
+    if (hasGit && now !== current) throw new Error("Git hook selection changed during initialization");
+    for (const { path, contents, executable } of files) {
+      const local = regularHook(root, path);
+      if (!local || readText(local) !== contents) throw new Error(path + ": hook changed during initialization");
+      if (executable && process.platform !== "win32") {
+        const mode = lstatSync(local).mode & 0o777;
+        if (!(mode & 0o100)) chmodSync(local, mode | 0o100);
+      }
+    }
+    if (now !== ".githooks") git(root, ["config", "--local", "core.hooksPath", ".githooks"]);
+    if (!hookStatus(root).enabled) throw new Error("Git did not activate the Workbench hooks");
+    syncCitationStorage(root);
+  };
 }
 
 export function configureGitHooks(
@@ -191,30 +225,12 @@ export function configureGitHooks(
   distribution: string,
   report: (message: string) => void = console.log,
 ): void {
-  preflightGitHooks(root, distribution);
   const repository = realpathSync.native(git(root, ["rev-parse", "--show-toplevel"]));
   if (repository !== realpathSync.native(root)) throw new Error("setup must run for the project repository root");
-  const expected = ".githooks";
-  const configured = spawnSync("git", ["-C", root, "config", "--get", "core.hooksPath"], { encoding: "utf8" });
-  if (configured.status !== 0 && configured.status !== 1) throw new Error(configured.stderr.trim());
-  const current = configured.stdout.trim();
-  if (current && current !== expected && current !== join(distribution, ".githooks")) {
-    throw new Error(`core.hooksPath already points to '${current}'; integrate the Workbench hook without replacing it`);
-  }
-  for (const name of gitHookFiles) {
-    if (!existsSync(join(distribution, ".githooks", name))) throw new Error(`missing Workbench ${name} hook`);
-  }
-  if (distribution !== root) {
-    for (const name of gitHookFiles) {
-      const output = join(root, ".githooks", name);
-      const contents = readText(join(distribution, ".githooks", name));
-      if (existsSync(output) && readText(output) !== contents)
-        throw new Error(`${output}: preserve existing hook and integrate explicitly`);
-      if (!existsSync(output)) writeNew(output, contents, name.endsWith(".mjs") ? 0o644 : 0o755);
-    }
-  }
-  if (!current) git(root, ["config", "--local", "core.hooksPath", expected]);
-  syncCitationStorage(root);
+  const edits = new ProjectEdits(root);
+  const activate = planGitHooks(edits, distribution, true);
+  edits.apply();
+  activate();
   report("Enabled Workbench Git change gates");
 }
 

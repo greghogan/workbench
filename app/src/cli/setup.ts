@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { initialCollectionSource } from "../core/collections/initial-collection.js";
 import { commitStyles } from "../core/configuration/config-schema.js";
 import { configureDirenv } from "../core/execution/environments/direnv.js";
-import { readConfig, readProjects } from "../core/projects/project-configuration.js";
+import { hasApplicationChecks, readConfig, readProjects } from "../core/projects/project-configuration.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { ProjectHierarchy } from "../core/projects/project-hierarchy.js";
 import { catalog, detected } from "../core/toolchains/languages.js";
@@ -40,13 +40,24 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
     .option("--check <command>", "Existing shell check to run; repeat for multiple checks", collect, [])
     .option("--plan", "Preview files, hooks and commit rules without changing the project")
     .action(async (path: string, options: InitOptions & { direnv?: boolean }) => {
+      const target = resolve(path);
+      const initialized = existsSync(join(target, projectPaths.projects));
       if (!options.adopt && !options.recordsOnly) {
-        const existing = detected(resolve(path), options.root ?? ".");
-        if (
-          (existsSync(join(resolve(path), projectPaths.projects)) && existsSync(resolve(path, options.root ?? "."))) ||
-          existing.some(([language]) => !options.language || options.language === language)
-        )
-          options.adopt = true;
+        const config =
+          initialized && !options.language && !options.check?.length && existsSync(join(target, projectPaths.config))
+            ? readConfig(target)
+            : undefined;
+        if (config?.checks?.allow_empty && !hasApplicationChecks(config)) {
+          options.recordsOnly = true;
+        } else {
+          const existing = detected(target, options.root ?? ".");
+          options.detectedLanguages = existing.map(([language]) => language);
+          if (
+            (initialized && existsSync(resolve(target, options.root ?? "."))) ||
+            existing.some(([language]) => !options.language || options.language === language)
+          )
+            options.adopt = true;
+        }
       }
       if (!options.language && !options.adopt && !options.recordsOnly && !options.yes && process.stdin.isTTY) {
         console.log("Choose a language to create a starter application:");
@@ -58,7 +69,6 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
         else options.language = selected;
       }
       if (!options.language && !options.adopt && !options.recordsOnly) options.recordsOnly = true;
-      const target = resolve(path);
       if (
         !options.plan &&
         !options.yes &&
@@ -69,8 +79,8 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
         const initial = initialCollectionSource(distributionRoot(target));
         options.yes = await confirmCollectionAcceptance(`Workbench at ${initial.commit}`);
       }
-      await initializeProject(resolve(path), options);
-      if (options.direnv && !options.plan) configureDirenv(resolve(path));
+      await initializeProject(target, options);
+      if (options.direnv && !options.plan) configureDirenv(target);
     });
   const project = registerCommand(program, "subproject")
     .description("List registered project scopes")

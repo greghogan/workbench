@@ -82,6 +82,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
   "Nix Docker receives artifact paths in its selected writable storage (external: %s)",
   (external) => {
     const { root, web, bin, ok } = fixture('check, "project"-');
+    ok("config", "set", "--scope", "project", "checks.nix_docker_image", `nixos/nix@sha256:${"a".repeat(64)}`);
     const output = join(root, "runtime-exports.json");
     const docker = join(bin, "docker");
     writeFileSync(

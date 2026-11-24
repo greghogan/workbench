@@ -127,7 +127,12 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         `-DCMAKE_${language === "c" ? "C" : "CXX"}_COMPILER=${executable ?? compilerCatalog[compiler].executables[language]}`,
       ];
     }
-    async function configure(directory: string, options: string[] = [], compiler: CompilerFamily = selectedCompiler) {
+    async function configure(
+      directory: string,
+      options: string[] = [],
+      compiler: CompilerFamily = selectedCompiler,
+      source = root,
+    ) {
       requestCMakeTargets(directory);
       if (useVcpkg) {
         await run(process.execPath, [
@@ -147,30 +152,35 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       try {
         await run("cmake", [
           "-S",
-          root,
+          source,
           "-B",
           directory,
           "-G",
           "Ninja",
           "-DCMAKE_BUILD_TYPE=Debug",
-          "-DWORKBENCH_LTO=off",
-          "-DWORKBENCH_COVERAGE=OFF",
-          "-DWORKBENCH_SANITIZERS=OFF",
-          "-DWORKBENCH_PORTABLE_ONLY=OFF",
-          "-DWORKBENCH_PGO=off",
-          "-DWORKBENCH_STATIC_ANALYSIS=OFF",
-          "-DWORKBENCH_HARDENING=OFF",
+          ...(source === root
+            ? [
+                "-DWORKBENCH_LTO=off",
+                "-DWORKBENCH_COVERAGE=OFF",
+                "-DWORKBENCH_SANITIZERS=OFF",
+                "-DWORKBENCH_PORTABLE_ONLY=OFF",
+                "-DWORKBENCH_PGO=off",
+                "-DWORKBENCH_STATIC_ANALYSIS=OFF",
+                "-DWORKBENCH_HARDENING=OFF",
+                `-DWORKBENCH_COMPILER_FAMILY=${compiler}`,
+                `-DWORKBENCH_COMPILER_MINIMUM=${compiler === selectedCompiler ? (process.env.WORKBENCH_COMPILER_MINIMUM ?? "") : ""}`,
+              ]
+            : []),
           ...(useVcpkg
             ? [`-DCMAKE_TOOLCHAIN_FILE=${join(directory, "workbench-vcpkg.cmake")}`]
             : compilerArguments(compiler)),
-          ...((process.env[language === "c" ? "WORKBENCH_C_STANDARD" : "WORKBENCH_CXX_STANDARD"] ??
-          process.env.WORKBENCH_LANGUAGE_STANDARD)
+          ...(source === root &&
+          (process.env[language === "c" ? "WORKBENCH_C_STANDARD" : "WORKBENCH_CXX_STANDARD"] ??
+            process.env.WORKBENCH_LANGUAGE_STANDARD)
             ? [
                 `-DWORKBENCH_LANGUAGE_STANDARD=${process.env[language === "c" ? "WORKBENCH_C_STANDARD" : "WORKBENCH_CXX_STANDARD"] ?? process.env.WORKBENCH_LANGUAGE_STANDARD ?? ""}`,
               ]
             : []),
-          `-DWORKBENCH_COMPILER_FAMILY=${compiler}`,
-          `-DWORKBENCH_COMPILER_MINIMUM=${compiler === selectedCompiler ? (process.env.WORKBENCH_COMPILER_MINIMUM ?? "") : ""}`,
           ...(process.platform === "win32" && options.includes("-DWORKBENCH_SANITIZERS=ON")
             ? ["-DCMAKE_BUILD_TYPE=RelWithDebInfo"]
             : []),
@@ -257,15 +267,17 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
     }
 
     if (role === "release-verify") {
-      await verifyBinaryDirectory(
-        resolve(
-          process.env.WORKBENCH_RELEASE_ARTIFACT ??
-            process.env.WORKBENCH_RELEASE_OUTPUT ??
-            process.env.WORKBENCH_DIST_DIR ??
-            "dist",
-        ),
+      await verifyBinaryDirectory(resolve(process.env.WORKBENCH_DIST_DIR ?? "dist"));
+    } else if (role === "acquire-manifest" && useVcpkg) {
+      const directory = join(builds, "dependency-manifest");
+      const source = join(directory, "source");
+      mkdirSync(source, { recursive: true });
+      writeFileSync(
+        join(source, "CMakeLists.txt"),
+        `cmake_minimum_required(VERSION 3.22)\nproject(workbench_dependencies LANGUAGES ${language === "c" ? "C" : "CXX"})\n`,
       );
-    } else if (role === "acquire") {
+      await configure(directory, [`-DVCPKG_MANIFEST_DIR=${root}`], selectedCompiler, source);
+    } else if (role === "acquire" || role === "acquire-manifest") {
       await configure(join(builds, "dependency-preparation"));
     } else if (role === "format" || role === "format-write") {
       await run("clang-format", [...(role === "format" ? ["--dry-run", "--Werror"] : ["-i"]), ...sources]);

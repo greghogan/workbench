@@ -1,5 +1,5 @@
 import { required } from "../../../src/core/runtime/invariants.ts";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -61,18 +61,14 @@ test("Ruby coverage validates fresh suites, source containment and counters", ()
   const report = {
     suite: { coverage: { [file]: { lines: [null, 1, 0], branches: { condition: { yes: 1, no: 0 } } } } },
   };
-  expect(required(rubyCoverageSummary(report, root).total, "Expected fixture value").lines).toEqual({
-    total: 2,
-    covered: 1,
-    skipped: 0,
-    pct: 50,
+  expect(rubyCoverageSummary(report, root)).toEqual({
+    "lib/count.rb": { lines: { total: 2, covered: 1 }, branches: { total: 2, covered: 1 } },
   });
-  expect(
-    required(
-      required(rubyCoverageSummary(report, root).total, "Expected fixture value").branches,
-      "Expected fixture value",
-    ).pct,
-  ).toBe(50);
+  mkdirSync(join(root, "lib"));
+  writeFileSync(file, "# coverage fixture\n");
+  const alias = join(fixture(), "checkout");
+  symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+  expect(rubyCoverageSummary(report, alias)).toEqual(rubyCoverageSummary(report, root));
   expect(() => rubyCoverageSummary({}, root)).toThrow(/fresh/);
   expect(() => rubyCoverageSummary({ a: report.suite, b: report.suite }, root)).toThrow(/fresh/);
   required(report.suite.coverage[file], "Expected fixture value: report.suite.coverage[file]").lines = [-1];
