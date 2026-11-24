@@ -73,14 +73,14 @@ test("read-only tool inspection exposes SDK tools such as javap without executin
   expect(before.executables).toEqual([]);
   expect("directory" in before).toBe(true);
   if (!("directory" in before)) throw new Error("Expected artifact-backed SDK");
-  const bin = join(before.directory, "bin");
+  const tool = { name: "java", version: before.version, source: "fixture" };
+  const pinned = required(assetFor(distribution, tool), "Java SDK metadata");
+  const bin = join(before.directory, pinned.bin);
   mkdirSync(bin, { recursive: true });
   const name = process.platform === "win32" ? "javap.exe" : "javap";
   writeFileSync(join(bin, name), "This deliberately cannot execute", { mode: 0o755 });
   expect(describe().state).toBe("incomplete installation");
   expect(describe().executables).toEqual([]);
-  const tool = { name: "java", version: before.version, source: "fixture" };
-  const pinned = required(assetFor(distribution, tool), "Java SDK metadata");
   writeFileSync(join(before.directory, ".workbench-artifact"), "unverified receipt");
   expect(describe().state).toBe("receipt mismatch");
   expect(describe().executables).toEqual([]);
@@ -98,6 +98,12 @@ test("read-only tool inspection exposes SDK tools such as javap without executin
   expect(after.state).toBe("installed");
   expect(after.binPaths).toEqual([bin]);
   expect(after.executables).toContainEqual({ name, path: realpathSync(join(bin, name)) });
+  if (process.platform !== "win32")
+    expect(after.executables).toContainEqual({
+      name: "java-alias",
+      path: realpathSync(join(bin, name)),
+      invocationPath: join(bin, "java-alias"),
+    });
   expect(after.executables.map((entry) => entry.name)).toEqual(
     process.platform === "win32" ? [name] : ["java-alias", name],
   );

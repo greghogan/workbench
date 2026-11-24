@@ -1,4 +1,4 @@
-import { recordNativeArtifact } from "./native-artifact-records.js";
+import { nativeArtifactRecordPath, recordNativeArtifact } from "./native-artifact-records.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 import { currentExecutionEnvironment } from "../../execution/environments/execution-context.js";
 import { toolAdapter } from "../tool-adapters.js";
@@ -237,7 +237,7 @@ export type NativeArtifactState = (typeof NativeArtifactState)[keyof typeof Nati
 export interface NativeArtifactInspection {
   state: NativeArtifactState;
   binPaths: string[];
-  executables: { name: string; path: string }[];
+  executables: { name: string; path: string; invocationPath?: string }[];
   verification: string;
 }
 
@@ -251,7 +251,14 @@ export function nativeToolInspection(root: string, selected?: string, selection:
         environment: "native" as const,
         ...(installation.asset
           ? describeArtifact(required(installation.destination, "artifact destination"), installation.asset)
-          : { state: "manager-owned" as const, binPaths: [], executables: [] }),
+          : installation.provider === "unavailable"
+            ? {
+                state: "unavailable" as const,
+                metadataPath: nativeArtifactRecordPath(installation.tool),
+                binPaths: [],
+                executables: [],
+              }
+            : { state: "manager-owned" as const, binPaths: [], executables: [] }),
       })),
     ),
   );
@@ -268,19 +275,20 @@ function describeArtifact(directory: string, asset: ToolAsset): NativeArtifactIn
       ? NativeArtifactState.Incomplete
       : NativeArtifactState.Missing;
   const bin = join(directory, asset.bin);
-  const executables: { name: string; path: string }[] = [];
+  const executables: NativeArtifactInspection["executables"] = [];
   if (state === NativeArtifactState.Installed && existsSync(bin)) {
     const canonical = realpathSync(directory);
     for (const name of readdirSync(bin).sort()) {
       try {
-        const path = realpathSync(join(bin, name));
+        const invocationPath = join(bin, name);
+        const path = realpathSync(invocationPath);
         safeRelative(canonical, path);
         const stat = statSync(path);
         if (
           stat.isFile() &&
           (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(name) : (stat.mode & 0o111) !== 0)
         )
-          executables.push({ name, path });
+          executables.push({ name, path, ...(invocationPath === path ? {} : { invocationPath }) });
       } catch {
         // Broken links and entries outside the selected installation are not usable SDK executables.
       }

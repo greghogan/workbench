@@ -1,11 +1,20 @@
 import { readBoundedFile } from "../../runtime/file-reads.js";
-import { CheckState, writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
+import {
+  CheckState,
+  diagnostic,
+  DiagnosticOperation,
+  DiagnosticOutcome,
+  LogLevel,
+  writeDiagnosticText,
+} from "../../diagnostics/diagnostics.mjs";
 import { createHash } from "node:crypto";
-import type { CheckRunResult } from "./check-report.js";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { measureCheckPhase, type CheckPhaseObserver, type CheckRunResult } from "./check-report.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { basename, join, relative, sep } from "node:path";
 import {
   buildCheckout,
+  latestCheckResult,
   buildStorageRoots,
   buildStorageSettings,
   readBuildGeneration,
@@ -14,9 +23,13 @@ import {
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { safeConfigurationDigests, safeEnvironmentDigests, type CheckFingerprint } from "./check-inputs.js";
 import { ownedPath } from "../../runtime/paths.js";
-import { withCacheLockSync } from "../../storage/cache-lock.js";
+import { withCacheLocksSync, withCacheLockSync } from "../../storage/cache-lock.js";
 import type { CheckSelection, planChecks } from "./check-plan.js";
-import { recordResultTools, selectedToolRequirements } from "../../toolchains/tool-references.js";
+import {
+  recordResultToolBatch,
+  selectedToolRequirements,
+  type ResultToolReference,
+} from "../../toolchains/tool-references.js";
 import { withToolCacheAdmission } from "../../toolchains/tool-cache-lock.js";
 
 type Plan = ReturnType<typeof planChecks>;
@@ -41,49 +54,42 @@ export function previousInputs(
   identity: BuildIdentity,
 ): CheckFingerprint | undefined {
   const parent = join(directory, "..");
-  if (!existsSync(parent)) return undefined;
-  let latest: { completed: string; inputs: CheckFingerprint } | undefined;
-  for (const name of readdirSync(parent)) {
-    if (!/^native-[0-9a-f]{24}$/.test(name) || join(parent, name) === directory) continue;
+  try {
+    const name = readBoundedFile(ownedPath(parent, latestCheckResult), 64, "latest check result").toString("utf8");
+    if (!/^native-[0-9a-f]{24}$/.test(name) || join(parent, name) === directory) return;
     const candidate = ownedPath(parent, name);
-    try {
-      readBuildGeneration(storageRoot, candidate, "checks", { ...identity, fingerprint: name.slice(7) });
-      const path = ownedPath(candidate, "result.json");
-      const saved = JSON.parse(
-        readBoundedFile(path, maximumResultBytes, "check result").toString("utf8"),
-      ) as Partial<Success>;
-      if (
-        saved.version !== 2 ||
-        typeof saved.key !== "string" ||
-        !/^[0-9a-f]{64}$/.test(saved.key) ||
-        typeof saved.completed !== "string" ||
-        !saved.components ||
-        Object.entries(saved.components).some(
-          ([key, value]) =>
-            !["source", "checks", "environment", "host", "distribution", "tools", "allocation", "preferences"].includes(
-              key,
-            ) ||
-            typeof value !== "string" ||
-            !/^[0-9a-f]{64}$/.test(value),
-        ) ||
-        !Number.isFinite(Date.parse(saved.completed))
-      )
-        continue;
-      if (!latest || latest.completed < saved.completed)
-        latest = {
-          completed: saved.completed,
-          inputs: {
-            key: saved.key,
-            components: saved.components,
-            environmentVariables: safeEnvironmentDigests(saved.environmentVariables),
-            configurationFiles: safeConfigurationDigests(saved.configurationFiles),
-          },
-        };
-    } catch {
-      /* Unknown or damaged results provide no diagnostic baseline. */
-    }
+    readBuildGeneration(storageRoot, candidate, "checks", { ...identity, fingerprint: name.slice(7) });
+    const path = ownedPath(candidate, "result.json");
+    const saved = JSON.parse(
+      readBoundedFile(path, maximumResultBytes, "check result").toString("utf8"),
+    ) as Partial<Success>;
+    if (
+      saved.version !== 2 ||
+      typeof saved.key !== "string" ||
+      !/^[0-9a-f]{64}$/.test(saved.key) ||
+      typeof saved.completed !== "string" ||
+      !saved.components ||
+      Object.entries(saved.components).some(
+        ([key, value]) =>
+          !["source", "checks", "environment", "host", "distribution", "tools", "allocation", "preferences"].includes(
+            key,
+          ) ||
+          typeof value !== "string" ||
+          !/^[0-9a-f]{64}$/.test(value),
+      ) ||
+      !Number.isFinite(Date.parse(saved.completed))
+    )
+      return undefined;
+    return {
+      key: saved.key,
+      components: saved.components,
+      environmentVariables: safeEnvironmentDigests(saved.environmentVariables),
+      configurationFiles: safeConfigurationDigests(saved.configurationFiles),
+    };
+  } catch {
+    // An unavailable diagnostic baseline never affects check reuse.
+    return undefined;
   }
-  return latest?.inputs;
 }
 
 export function openCheckReceipt(
@@ -167,35 +173,97 @@ export function openCheckReceipt(
         rmSync(ownedPath(directory, "result.json"), { force: true });
       });
   };
-  const save = (report: CheckRunResult) => {
+  const prepare = (report: CheckRunResult): PreparedCheckReceipt | undefined => {
     if (!validDirectory) return;
-    const selectedPaths = new Set(
-      plan.sessions.map((session) => relative(root, session.directory).split(sep).join("/") || "."),
-    );
-    const tools = selectedToolRequirements(root, [...selectedPaths], options);
     const detailed = JSON.stringify(report);
     if (Buffer.byteLength(detailed) > maximumReportBytes) throw new Error("check report exceeds cache size limit");
-    withToolCacheAdmission(() => {
-      withCacheLockSync(directory, () => {
+    const paths = [
+      ...new Set(plan.sessions.map((session) => relative(root, session.directory).split(sep).join("/") || ".")),
+    ];
+    return {
+      reference: {
+        directory,
+        storageRoot,
+        identity,
+        kind: "checks",
+        tools: selectedToolRequirements(root, paths, options),
+      },
+      latest: ownedPath(join(directory, ".."), latestCheckResult),
+      detailed,
+      result: {
+        version: 2,
+        key,
+        checks: count,
+        completed: new Date().toISOString(),
+        components: inputs.components,
+        environmentVariables: inputs.environmentVariables,
+        configurationFiles: inputs.configurationFiles,
+        reportSHA256: reportDigest(detailed),
+      },
+    };
+  };
+  return { storageRoot, directory, identity, receipt, hit, invalidate, prepare };
+}
+
+export interface PreparedCheckReceipt {
+  reference: ResultToolReference;
+  latest: string;
+  detailed: string;
+  result: Success;
+}
+
+/** Reuse relies on current inputs, while a wholly fresh result can pass without a receipt. */
+export async function revalidateCheckResults<T>(
+  acquire: () => Promise<T>,
+  options: { reused: boolean; signal: AbortSignal | undefined; observe: CheckPhaseObserver | undefined },
+): Promise<T | undefined> {
+  try {
+    const result = await measureCheckPhase("Check result revalidation", acquire, options.observe);
+    await nextTurn();
+    options.signal?.throwIfAborted();
+    return result;
+  } catch (error) {
+    if (options.reused || options.signal?.aborted) throw error;
+    diagnostic(
+      LogLevel.Warn,
+      DiagnosticOperation.CheckCache,
+      DiagnosticOutcome.Unavailable,
+      {},
+      error,
+      "checks passed; successful evidence could not be cached",
+    );
+    return undefined;
+  }
+}
+
+/** Install tool protection once, before making any finished receipt visible. */
+export function saveCheckReceipts(receipts: readonly PreparedCheckReceipt[]): void {
+  if (!receipts.length) return;
+  const locks = [...new Set(receipts.flatMap(({ reference, latest }) => [reference.directory, latest]))].sort();
+  withToolCacheAdmission(() => {
+    withCacheLocksSync(locks, () => {
+      for (const {
+        reference: { directory, storageRoot, identity },
+      } of receipts) {
         ownedPath(storageRoot, relative(storageRoot, directory).split(sep).join("/"));
         if (existsSync(directory)) readBuildGeneration(storageRoot, directory, "checks", identity);
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         writeAtomic(ownedPath(directory, ".workbench-check-result.json"), JSON.stringify(identity), 0o600);
-        recordResultTools({ directory, storageRoot, identity, kind: "checks", tools }, true);
+      }
+      recordResultToolBatch(
+        receipts.map(({ reference }) => reference),
+        true,
+      );
+      for (const {
+        reference: { directory },
+        latest,
+        detailed,
+        result,
+      } of receipts) {
         writeAtomic(ownedPath(directory, "run.json"), detailed, 0o600);
-        const saved: Success = {
-          version: 2,
-          key,
-          checks: count,
-          completed: new Date().toISOString(),
-          components: inputs.components,
-          environmentVariables: inputs.environmentVariables,
-          configurationFiles: inputs.configurationFiles,
-          reportSHA256: reportDigest(detailed),
-        };
-        writeAtomic(ownedPath(directory, "result.json"), JSON.stringify(saved), 0o600);
-      });
+        writeAtomic(ownedPath(directory, "result.json"), JSON.stringify(result), 0o600);
+        writeAtomic(latest, basename(directory), 0o600);
+      }
     });
-  };
-  return { storageRoot, directory, identity, receipt, hit, invalidate, save };
+  });
 }

@@ -101,6 +101,7 @@ export interface BuildIdentity {
 }
 
 export type BuildCacheKind = "builds" | "dependencies" | "checks" | "logs";
+export const latestCheckResult = "latest-result";
 const markers: Record<BuildCacheKind, string> = {
   builds: marker,
   dependencies: ".workbench-dependencies.json",
@@ -137,8 +138,6 @@ function canonical(path: string): string {
   if (parent === path) throw new Error(`cannot resolve build root: ${path}`);
   return join(canonical(parent), relative(parent, path));
 }
-
-export const latestCheckResult = "latest-result";
 
 export function buildStorageSettings(root?: string): { external: boolean; root: string } {
   const settings = storageSettings(root ? localConfiguration(root).storage : undefined);
@@ -472,7 +471,7 @@ export function prepareBuild(paths: BuildPaths): void {
 }
 
 /** Managed GC roots are dependencies even when project outputs stay in the checkout. */
-export function prepareBuildDependencies(paths: BuildPaths): void {
+export function prepareBuildDependencies(paths: Pick<BuildPaths, "storageRoot" | "dependencies" | "identity">): void {
   prepareOwnedDirectory(paths.storageRoot, paths.dependencies, ".workbench-dependencies.json", paths.identity);
 }
 
@@ -596,7 +595,7 @@ export function assertBuildUnused(identity: BuildIdentity): void {
   if (blocker) throw new CacheBusy(`${blocker}: a development session or unresolved build user is active`);
 }
 
-/** Register before launch under the cleanup lock. The caller records and drains children before releasing use. */
+/** Register ongoing use under the cleanup lock. */
 export function acquireBuildUse(paths: Pick<BuildPaths, "identity">): ProcessLock {
   return withBuildLock(paths, () => {
     const directory = buildUsers(paths.identity);
@@ -612,6 +611,7 @@ export function acquireBuildUse(paths: Pick<BuildPaths, "identity">): ProcessLoc
   });
 }
 
+/** Register before launch. The caller records and drains children before releasing use. */
 export async function withBuildUse<T>(
   paths: Pick<BuildPaths, "identity">,
   action: (owner: ProcessLock) => Promise<T>,

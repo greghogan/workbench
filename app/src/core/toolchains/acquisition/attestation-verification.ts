@@ -1,5 +1,6 @@
 import { bundleFromJSON } from "@sigstore/bundle";
-import { TrustedRoot } from "@sigstore/protobuf-specs";
+import { createHash } from "node:crypto";
+import { HashAlgorithm, TrustedRoot } from "@sigstore/protobuf-specs";
 import { Verifier, toSignedEntity, toTrustMaterial } from "@sigstore/verify";
 import type { ArtifactAttestation } from "./artifact-attestations.js";
 
@@ -7,14 +8,19 @@ import type { ArtifactAttestation } from "./artifact-attestations.js";
 export function verifyAttestation(
   text: string,
   digest: string,
-  metadata: Pick<ArtifactAttestation, "signer" | "subject" | "roots" | "release">,
+  metadata: Pick<ArtifactAttestation, "signer" | "subject" | "roots" | "release" | "format">,
   algorithm: "sha256" | "sha512" = "sha256",
+  artifact?: Buffer,
 ): void {
   if (text.length > 2 * 1024 ** 2) throw new Error("artifact attestation exceeds its size limit");
   let records: unknown[];
   try {
     const document = JSON.parse(text) as { attestations?: { bundle: unknown }[] };
-    records = Array.isArray(document.attestations) ? document.attestations.map((entry) => entry.bundle) : [document];
+    records = Array.isArray(document)
+      ? (document as unknown[])
+      : Array.isArray(document.attestations)
+        ? document.attestations.map((entry) => entry.bundle)
+        : [document];
   } catch {
     records = text
       .trim()
@@ -29,7 +35,8 @@ export function verifyAttestation(
   let lastError: unknown;
   for (const record of records) {
     const bundle = bundleFromJSON(record);
-    if (bundle.content.$case !== "dsseEnvelope") continue;
+    const message = metadata.format === "message-signature";
+    if (bundle.content.$case !== (message ? "messageSignature" : "dsseEnvelope")) continue;
     for (const root of roots) {
       try {
         if (!root.tlogs.length && !root.timestampAuthorities.length)
@@ -39,6 +46,23 @@ export function verifyAttestation(
           tlogThreshold: root.tlogs.length ? 1 : 0,
           timestampThreshold: root.tlogs.length ? 0 : 1,
         });
+        if (bundle.content.$case === "messageSignature") {
+          const claim = bundle.content.messageSignature.messageDigest;
+          if (
+            metadata.release ||
+            algorithm !== "sha256" ||
+            !artifact ||
+            claim.algorithm !== HashAlgorithm.SHA2_256 ||
+            claim.digest.toString("hex") !== digest ||
+            createHash("sha256").update(artifact).digest("hex") !== digest
+          )
+            throw new Error("Sigstore signature does not match the locked artifact digest");
+          verifier.verify(toSignedEntity(bundle, artifact), {
+            subjectAlternativeName: identity,
+            extensions: { issuer: "https://token.actions.githubusercontent.com" },
+          });
+          return;
+        }
         verifier.verify(toSignedEntity(bundle), {
           subjectAlternativeName: identity,
           ...(metadata.release ? {} : { extensions: { issuer: "https://token.actions.githubusercontent.com" } }),

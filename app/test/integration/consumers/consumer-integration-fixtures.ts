@@ -1,3 +1,4 @@
+import { gemPublisherFile } from "../../../src/core/execution/environments/managed/managed-check-inputs.mjs";
 import { isCompilerFamily } from "../../../src/core/toolchains/compiler-catalog.mjs";
 import { parse, type TomlTable } from "smol-toml";
 import { editToml } from "../../../src/core/configuration/toml-edit.js";
@@ -100,9 +101,11 @@ export function enableAdoptedApplicationChecks(project: string, distribution: st
   const metadata = parse(readFileSync(join(distribution, `languages/${language}/config.toml`), "utf8")) as {
     reference: string;
   };
-  const quality = join(distribution, metadata.reference, "workbench/quality.json");
   mkdirSync(join(project, "workbench"), { recursive: true });
-  if (existsSync(quality)) cpSync(quality, join(project, "workbench/quality.json"));
+  for (const path of ["workbench/quality.json", ...(language === "ruby" ? [gemPublisherFile] : [])]) {
+    const policy = join(distribution, metadata.reference, path);
+    if (existsSync(policy)) cpSync(policy, join(project, path));
+  }
   const path = join(project, "workbench/automation.toml"),
     contents = readFileSync(path, "utf8"),
     automation = parse(contents);
