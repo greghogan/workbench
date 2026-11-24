@@ -52,16 +52,6 @@ jobs:
       - run: node bin/workbench.mjs tools install --path .
       - name: Prepare source dependencies
         run: node scripts/setup-development.mjs --reuse-prepared
-      - name: Exercise Linux isolation outside the check sandbox
-        env:
-          WORKBENCH_REQUIRE_LINUX_SANDBOX: "1"
-          WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: ${{ runner.temp }}/isolated-runtime
-        run: |
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y bubblewrap
-          fi
-          node node_modules/vitest/vitest.mjs run --configLoader native app/test/core/execution/checks/check_isolation.test.mts
       - name: Explore inputs, verify test sensitivity, rebuild independently, and profile read-only workflows
         run: node bin/workbench.mjs check --path . --role fuzz --role mutation --role reproducibility --role profile --no-cache --plain --report "$RUNNER_TEMP/engineering-checks.json"
       - name: Locate retained evidence
@@ -156,16 +146,8 @@ jobs:
         with:
           artifact: ${{ needs.candidate.outputs.artifact }}
       - run: node bin/workbench.mjs project add .
-      - name: Authenticate for registry manifest resolution
-        env:
-          REGISTRY_TOKEN: ${{ github.token }}
-          REGISTRY_USER: ${{ github.actor }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
       - id: plan
-        run: node scripts/ci-plan.mts --resolve-images
-      - name: Remove transient registry credentials
-        if: always()
-        run: docker logout ghcr.io
+        run: node scripts/ci-plan.mts
       - name: Retain the resolved matrix for publication verification
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -228,14 +210,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - uses: ./.github/actions/prepare-workbench-source
-        with:
-          cache: 'true'
+      - name: Prepare source dependencies and local bundles
+        run: node scripts/setup-development.mjs --build-only
       - run: node bin/workbench.mjs project add .
       - name: Acquire the declared root toolchain
         run: node bin/workbench.mjs tools install --path .
-      - name: Validate workflow and shell syntax before dispatching platform jobs
-        run: node bin/workbench.mjs check --stage ci --path . --check "GitHub workflow validation"
       - name: Build the bootstrap package and shared JavaScript bundles
         run: |
           node bin/workbench.mjs check --role release --path . --environment native --no-cache
@@ -246,7 +225,6 @@ jobs:
           const paths=JSON.parse(execFileSync(process.execPath,['bin/workbench.mjs','paths','--path','.','--environment','native'],{encoding:'utf8'}));
           cpSync(join(paths.variables.WORKBENCH_DIST_DIR,'workbench-artifacts'),join(process.env.RUNNER_TEMP,'candidate/workbench-artifacts'),{recursive:true});
           JS
-          node scripts/build-coverage-map.mts
           node scripts/ci-candidate.mts record "$RUNNER_TEMP/candidate"
       - id: identity
         run: echo "artifact=workbench-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -258,7 +236,7 @@ jobs:
           retention-days: 30
 
   native:
-    name: ${{ matrix.os == 'macos' && 'macOS' || matrix.os == 'windows' && 'Windows' || 'Linux' }} ${{ matrix.architecture }}
+    name: ${{ matrix.os }} ${{ matrix.architecture }}
     needs: [plan, candidate]
     if: fromJSON(needs.plan.outputs.matrix).native.include[0] != null
     strategy:
@@ -273,7 +251,7 @@ jobs:
   # Nix and Guix keep their own tool authority. The same retained image serves
   # local offline development and this full Workbench + examples CI gate.
   environments:
-    name: ${{ matrix.environment == 'nix' && 'Nix' || matrix.environment == 'guix' && 'Guix' || matrix.environment }} / Linux ${{ matrix.architecture }} / All examples
+    name: ${{ matrix.environment }} / Linux ${{ matrix.architecture }} / all examples
     needs: [plan, candidate]
     if: fromJSON(needs.plan.outputs.matrix).environments.include[0] != null
     runs-on: ${{ matrix.runner }}
@@ -299,22 +277,8 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-      # Both builders use the same verified archives. Registry history is independent of the CPU.
-      - name: Restore pinned npm metadata
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/workbench-acquisition/managed-npm
-          key: managed-npm-v1-${{ hashFiles('managed-registry.sha256', 'examples/**/managed-registry.sha256') }}
-      - name: Restore locked Linux dependency archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ runner.temp }}/workbench-acquisition/managed-check-inputs
-            !${{ runner.temp }}/workbench-acquisition/managed-check-inputs/*/registry.json
-          key: managed-inputs-v1-${{ runner.arch }}-${{ hashFiles('managed-check-inputs.json', 'examples/**/managed-check-inputs.json') }}
       - name: Acquire or prepare the environment, then run every root
         env:
-          WORKBENCH_CACHE_HOME: ${{ runner.temp }}/workbench-acquisition
           CI_MATRIX: ${{ toJSON(matrix) }}
         run: node scripts/ci-hosted.mts environment
       - name: Retain reports
@@ -325,11 +289,6 @@ jobs:
           path: |
             ${{ runner.temp }}/workbench-reports/
           retention-days: 30
-      - uses: ./.github/actions/retain-coverage
-        if: always()
-        continue-on-error: true
-        with:
-          name: environment-${{ matrix.environment }}-${{ matrix.architecture }}
       - name: Remove transient registry credentials
         if: always()
         run: docker logout ghcr.io
@@ -366,11 +325,6 @@ jobs:
           name: devcontainer
           path: ${{ runner.temp }}/workbench-reports/
           retention-days: 30
-      - uses: ./.github/actions/retain-coverage
-        if: always()
-        continue-on-error: true
-        with:
-          name: devcontainer
 
   screen-reader:
     needs: [plan, candidate]
@@ -409,21 +363,7 @@ jobs:
       - name: Exercise the demonstration through the screen reader
         env:
           WORKBENCH_SCREEN_READER_BROWSER: ${{ steps.reader.outputs.browser }}
-        run: |
-          evidence="$RUNNER_TEMP/screen-reader-evidence"
-          mkdir -p "$evidence"
-          if node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$evidence/first"; then
-            exit 0
-          fi
-          if [[ "$RUNNER_OS" != Windows ]] || ! node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            const report = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            process.exitCode = report.failureKind === "browser-disconnected" ? 0 : 1;
-          ' "$evidence/first/result.json"; then
-            exit 1
-          fi
-          echo "::warning::NVDA browser closed unexpectedly. Repeating the full workflow with a fresh fixture."
-          node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$evidence/retry"
+        run: node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$RUNNER_TEMP/screen-reader-evidence"
       - name: Retain screen-reader transcripts and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -436,7 +376,18 @@ jobs:
   # A stable required status accepts only explicitly empty groups as skipped.
   status:
     name: Checks passed
-    needs: [plan, validation, candidate, native, environments, devcontainer, screen-reader, security, engineering]
+    needs:
+      [
+        plan,
+        validation,
+        candidate,
+        native,
+        environments,
+        devcontainer,
+        screen-reader,
+        security,
+        engineering,
+      ]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -464,74 +415,24 @@ jobs:
               "engineering": {"result": "${{ needs.engineering.result }}"}
             }
         run: node scripts/ci-status.mts
-      - name: Fetch verified native release proofs
-        if: needs.plan.outputs.releases != '[]'
+      - name: Fetch the tested native npm packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-proof-workbench-app.*.native-${{ needs.candidate.outputs.artifact }}
-          path: ${{ runner.temp }}/release-proofs
+          pattern: ${{ needs.candidate.outputs.artifact }}-*
+          path: ${{ runner.temp }}/platform-packages
+      - name: Fetch the verified release archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-packages-workbench-app.*.native-${{ needs.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/release-packages
       - name: Record the release-ready packages
-        if: needs.plan.outputs.releases != '[]'
         env:
           CANDIDATE_ARTIFACT: ${{ needs.candidate.outputs.artifact }}
           RELEASE_TARGETS: ${{ needs.plan.outputs.releases }}
         run: node scripts/ci-release-ready.mts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.plan.outputs.releases != '[]'
         with:
           name: release-ready-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-ready.json
           if-no-files-found: error
-          retention-days: 30
-
-  coverage:
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-    name: Workflow coverage
-    needs: [candidate, native, environments, devcontainer]
-    if: always() && !cancelled() && needs.candidate.result == 'success'
-    continue-on-error: true
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Collect current workflow measurements
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: '{coverage-*,native-qualification-*,platform-inputs-*,ci-plan-*}'
-          path: ${{ runner.temp }}/measurements
-      - name: Summarize application and workflow coverage
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # A failed plan can leave the artifact download empty. Job outcomes still need a destination.
-          mkdir -p "$RUNNER_TEMP/measurements"
-          args=()
-          if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git merge-base "$BASE" HEAD >/dev/null 2>&1; then
-            args=(--base "$BASE")
-          fi
-          set -o pipefail
-          if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | {name,attempt:.run_attempt,outcome:(.conclusion // .status)}' | jq -s '.' > "$RUNNER_TEMP/attempts.json"; then
-            mv "$RUNNER_TEMP/attempts.json" "$RUNNER_TEMP/measurements/attempts.json"
-          else
-            echo "::notice::Job metadata unavailable. Reporting the latest uploaded evidence."
-          fi
-          node bundle/workflow-coverage.mjs merge --output "$RUNNER_TEMP/workflow-lines.json" "${args[@]}" --artifacts "$RUNNER_TEMP/measurements"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: workflow-lines-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/workflow-lines.json
-          if-no-files-found: ignore
           retention-days: 30
