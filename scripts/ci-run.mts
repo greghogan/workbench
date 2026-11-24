@@ -43,7 +43,11 @@ for (const [index, root] of roots.entries()) {
   try {
     if (["native", "native-install", "native-check"].includes(mode)) {
       // Miri is an explicitly selected manual check, not part of the ordinary CI stage.
-      if (mode !== "native-check") cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
+      if (mode !== "native-check") {
+        cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
+        if (process.env.WORKBENCH_PREPARED !== "1" && process.env.WORKBENCH_OFFLINE !== "1")
+          cli("prepare", "--path", root, "--environment", "native", ...toolchain);
+      }
       if (mode !== "native-install")
         cli("ci-checks", root, "--network", process.env.WORKBENCH_CI_CHECK_NETWORK ?? "all", ...toolchain);
     } else if (mode === "integration") {
@@ -73,7 +77,7 @@ for (const [index, root] of roots.entries()) {
       }
       if (failure !== undefined) throw failure;
     } else if (mode === "release") {
-      // The root portable package was built once by the candidate producer. Example releases remain distinct.
+      // The platform’s native candidate is also the input to its release verification.
       const candidate = root === "." ? process.env.WORKBENCH_CI_CANDIDATE : undefined;
       if (!candidate) cli("check", "--role", "release", "--path", root, "--environment", "native", ...toolchain);
       const artifacts = join(required(process.env.RUNNER_TEMP, "RUNNER_TEMP is required"), "release-artifacts");
