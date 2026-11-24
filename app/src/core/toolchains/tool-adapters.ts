@@ -1,5 +1,6 @@
 import { compilerBaseline } from "./compiler-catalog.mjs";
 import type { ToolProbe } from "./tool-probes.js";
+import { mavenVersionInvocation } from "./maven/maven-environment.js";
 export interface ProbeTool {
   name: string;
   version: string;
@@ -79,7 +80,15 @@ const adapters: Record<string, ToolAdapter> = {
     dependencies: [],
     probes: ({ version }) => {
       const probe = probeFor(version);
-      return [{ ...probe("mvn", "Maven"), expected: `Apache Maven ${version}`, match: "prefix", windowsSuffix: "" }];
+      return [
+        {
+          ...probe("mvn", "Maven"),
+          expected: `Apache Maven ${version}`,
+          match: "prefix",
+          windowsSuffix: "",
+          invocation: mavenVersionInvocation,
+        },
+      ];
     },
   },
   node: {
