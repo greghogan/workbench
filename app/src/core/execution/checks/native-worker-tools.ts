@@ -52,10 +52,14 @@ export function nativeWorkerLimit(tool: WorkerTool | undefined, env: NodeJS.Proc
 }
 
 export function workerEnvironment(tool: WorkerTool | undefined, pipe: string | undefined, env: NodeJS.ProcessEnv) {
-  if (!tool || !pipe) return env;
-  if (tool === "cmake-ninja") return { ...env, WORKBENCH_JOBSERVER_FIFO: pipe };
+  const result = { ...env };
+  delete result.WORKBENCH_JOBSERVER_FIFO;
+  delete result.WORKBENCH_SYSTEM_RUNTIME_DIRECTORY;
+  if (!tool || !pipe) return result;
+  result.WORKBENCH_JOBSERVER_FIFO = pipe;
+  if (tool === "cmake-ninja") return result;
   const flags = `${env.MAKEFLAGS ?? ""} -j --jobserver-auth=fifo:${pipe}`.trim();
-  const result: NodeJS.ProcessEnv = { ...env, MAKEFLAGS: flags };
+  result.MAKEFLAGS = flags;
   if (tool === "cargo") {
     delete result.CARGO_BUILD_JOBS;
     result.CARGO_MAKEFLAGS = flags;
