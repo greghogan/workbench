@@ -2,17 +2,20 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
 import { parse, stringify } from "smol-toml";
 import { synchronize } from "../../../../src/core/records/sync.ts";
-import { fileDigest } from "../../../../src/core/execution/checks/check-inputs.ts";
+import { fileDigest, type CheckSourceEntry } from "../../../../src/core/execution/checks/check-inputs.ts";
 import {
   checkBackendName,
   linuxCheckBackend,
   linuxCheckInvocation,
   nativeCheckBackend,
 } from "../../../../src/core/execution/checks/check-isolation.ts";
-import { materializeCheckSource } from "../../../../src/core/execution/checks/check-source-view.ts";
+import { materializeCheckSource, stagedCheckMounts } from "../../../../src/core/execution/checks/check-source-view.ts";
+import { materializeAcquisitionSource } from "../../../../src/core/execution/checks/check-acquisition.ts";
+import { readLog } from "../../../../src/core/storage/logs/log-reader.ts";
 import type { CheckRunResult } from "../../../../src/core/execution/checks/check-report.ts";
 import { consumer, distribution, git } from "../../../fixtures/adoption.mjs";
 
@@ -34,14 +37,70 @@ function workspace() {
   return { directory, project, source, input };
 }
 
-test("the source view rejects bytes that differ from the captured fingerprint", () => {
+test("the source view rejects bytes that differ from the captured fingerprint", async () => {
   const { project, source, input } = workspace();
   const digest = fileDigest(input);
   writeFileSync(input, "edited after capture");
-  expect(() => {
-    materializeCheckSource(project, source, [["input.txt", "file", digest]]);
-  }).toThrow(/Scoped input changed during capture: input\.txt/);
+  await expect(materializeCheckSource(project, source, [["input.txt", "file", digest]])).rejects.toThrow(
+    /Scoped input changed during capture: input\.txt/,
+  );
 });
+
+test("overlapping read-only check views share the captured bytes after a checkout edit", async () => {
+  const { directory, project, source, input } = workspace();
+  const second = join(directory, "second");
+  mkdirSync(second);
+  const entries: CheckSourceEntry[] = [["input.txt", "file", fileDigest(input)]];
+  const captured = new Map<string, string>();
+  await materializeCheckSource(project, source, entries, captured);
+  writeFileSync(input, "edited after first materialization");
+  await materializeCheckSource(project, second, entries, captured);
+  expect(readFileSync(join(second, "input.txt"), "utf8")).toBe("declared");
+  expect(readFileSync(input, "utf8")).toBe("edited after first materialization");
+});
+
+test.skipIf(process.platform === "win32")(
+  "acquisition uses the selected tree's input scopes and copies complete source for undeclared inputs",
+  () => {
+    const { directory, project, source } = workspace();
+    vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
+    mkdirSync(join(project, "workbench"));
+    writeFileSync(join(project, "workbench/projects.toml"), '[[project]]\nid="fixture"\npath="."\n');
+    writeFileSync(join(project, "workbench/CHARTER.md"), "# Charter\n\nExact policy.\n");
+    const config = join(project, "workbench/config.toml");
+    const policy = {
+      schema_version: 1,
+      markdown: { wrap_width: 120 },
+      compatibility: { required: false },
+      input_groups: { dependencies: { paths: ["input.txt"] } },
+      check: [{ name: "Prepare", role: "acquire", stages: [], command: ["node", "--version"] }],
+    };
+    git(project, "init", "-q");
+    writeFileSync(
+      config,
+      stringify({
+        ...policy,
+        check: policy.check.map((entry) => ({ ...entry, input_groups: ["dependencies"] })),
+      }),
+    );
+    git(project, "add", ".");
+    git(project, "commit", "-qm", "Scoped acquisition");
+    const tree = git(project, "rev-parse", "HEAD^{tree}");
+    writeFileSync(config, stringify(policy));
+    materializeAcquisitionSource(project, tree, source, { environment: "native" });
+    expect(readFileSync(join(source, "input.txt"), "utf8")).toBe("declared");
+    expect(readFileSync(join(source, "workbench/CHARTER.md"), "utf8")).toContain("Exact policy");
+    expect(existsSync(join(source, "omitted.txt"))).toBe(false);
+    git(project, "add", ".");
+    git(project, "commit", "-qm", "Undeclared acquisition");
+    const complete = join(directory, "complete");
+    mkdirSync(complete);
+    materializeAcquisitionSource(project, git(project, "rev-parse", "HEAD^{tree}"), complete, {
+      environment: "native",
+    });
+    expect(readFileSync(join(complete, "omitted.txt"), "utf8")).toBe("undeclared");
+  },
+);
 
 const backend = linuxCheckBackend();
 test.skipIf(!backend)("a scoped check can use its worker FIFO without seeing adjacent files", () => {
@@ -69,6 +128,55 @@ test.skipIf(!backend)("a scoped check can use its worker FIFO without seeing adj
     timeout: 10000,
   });
   expect(result.status, result.stderr).toBe(0);
+});
+
+test.skipIf(!backend)("the staged view mounts the exact inputs and leaves outputs writable", async () => {
+  const { directory, project, source, input } = workspace();
+  mkdirSync(join(project, "selected"));
+  const nested = join(project, "selected", "only");
+  writeFileSync(nested, "nested");
+  const output = join(directory, "output");
+  mkdirSync(output);
+  const logical = join(directory, "logical");
+  const outputPath = join(logical, "selected", "logs");
+  mkdirSync(logical);
+  const generated = join(logical, "generated");
+  writeFileSync(generated, "from preparation");
+  const mounts = await stagedCheckMounts(
+    project,
+    logical,
+    source,
+    [
+      ["input.txt", "file", fileDigest(input)],
+      ["generated", "file", fileDigest(generated)],
+      ["selected/only", "file", fileDigest(nested)],
+    ],
+    [outputPath],
+  );
+  const sourceMounts = join(directory, "mounts");
+  writeFileSync(sourceMounts, mounts.join("\0") + "\0");
+  const [launcher, ...args] = linuxCheckInvocation(
+    backend?.executable ?? "bwrap",
+    {
+      project: logical,
+      directory: logical,
+      source,
+      sourceMounts,
+      runtime: [],
+      outputs: [{ source: output, destination: outputPath }],
+    },
+    [
+      "/bin/sh",
+      "-ec",
+      'test "$(cat input.txt selected/only)" = declarednested; test "$(cat generated)" = "from preparation"; test ! -e omitted.txt; ! touch unexpected; echo private > selected/logs/status',
+    ],
+  );
+  if (!launcher) throw new Error("Staged sandbox launcher missing");
+  const result = spawnSync(launcher, args, { cwd: project, encoding: "utf8", timeout: 10000 });
+  expect(result.status, result.stderr).toBe(0);
+  expect(readFileSync(join(output, "status"), "utf8")).toBe("private\n");
+  expect(existsSync(join(source, "input.txt"))).toBe(false);
+  expect(readFileSync(join(source, "generated"), "utf8")).toBe("from preparation");
 });
 
 test.skipIf(!backend)("cache changes in a scoped overlay stay private", (context) => {
@@ -145,9 +253,9 @@ test.skipIf(process.platform !== "linux")("a staged check rejects a runtime moun
   ).toThrow(/runtime overlaps the scoped project/);
 });
 
-test.skipIf(!backend)("native scope hides undeclared project files and keeps outputs private", () => {
+test.skipIf(!backend)("native scope hides undeclared project files and keeps outputs private", async () => {
   const { directory, project, source, input } = workspace();
-  materializeCheckSource(project, source, [["input.txt", "file", fileDigest(input)]]);
+  await materializeCheckSource(project, source, [["input.txt", "file", fileDigest(input)]]);
   expect(existsSync(join(source, "omitted.txt"))).toBe(false);
   const output = join(directory, "output");
   mkdirSync(output);
@@ -181,6 +289,12 @@ test.skipIf(!backend)("native scope hides undeclared project files and keeps out
 });
 
 const native = nativeCheckBackend();
+test.runIf(process.platform === "darwin" && process.env.GITHUB_ACTIONS === "true")(
+  "the hosted macOS runner provides a working App Sandbox",
+  () => {
+    expect(native?.kind).toBe("macos");
+  },
+);
 test.runIf(backend !== undefined || process.platform !== "linux")(
   "offline check gates enforce their platform contract",
   async () => {
@@ -278,8 +392,7 @@ test.skipIf(!native)("the CLI stores scoped results only after enforcing the sou
   const omitted = join(root, "omitted.txt");
   writeFileSync(omitted, "outside the declared scope");
   writeFileSync(join(root, "input.txt"), "declared");
-  const coverage = (covered: number) =>
-    JSON.stringify({ total: { lines: { total: 4, covered, skipped: 0, pct: covered * 25 } } });
+  const coverage = (covered: number) => JSON.stringify({ "coverage.cjs": { lines: { total: 4, covered } } });
   const summary = join(root, "coverage/coverage-summary.json");
   mkdirSync(join(root, "coverage"));
   writeFileSync(summary, coverage(2));
@@ -326,7 +439,7 @@ test.skipIf(!native)("the CLI stores scoped results only after enforcing the sou
   synchronize(root);
   git(root, "add", ".");
   git(root, "commit", "-m", "Scoped check fixture");
-  const run = (name: string, args: string[] = ["--stage", "commit"], success = true) => {
+  const run = async (name: string, args: string[] = ["--stage", "commit"], success = true) => {
     const report = join(root, ".reports", name + ".json");
     const result = spawnSync(
       process.execPath,
@@ -337,18 +450,50 @@ test.skipIf(!native)("the CLI stores scoped results only after enforcing the sou
         env: { ...process.env, CI: undefined, GITHUB_ACTIONS: undefined, GITLAB_CI: undefined },
       },
     );
-    expect(result.status === 0, result.stdout + result.stderr).toBe(success);
-    return (JSON.parse(readFileSync(report, "utf8")) as { runs: CheckRunResult[] }).runs;
+    const runs = existsSync(report)
+      ? (JSON.parse(readFileSync(report, "utf8")) as { runs: CheckRunResult[] }).runs
+      : [];
+    let diagnostics = result.stdout + result.stderr;
+    if ((result.status === 0) !== success) {
+      for (const check of runs.flatMap((item) => item.checks))
+        for (const detail of check.details)
+          if (detail.kind === "coverage-unavailable") diagnostics += `\n${detail.reason}`;
+      const files = new Set(
+        runs.flatMap((item) => [
+          ...item.checks.filter((check) => check.status === "failed").map((check) => check.log),
+          ...item.groups.flatMap(({ stdout, stderr }) => [stdout, stderr]),
+        ]),
+      );
+      const group = /failed; read full output: workbench logs read '([^']+\.log)'/.exec(diagnostics)?.[1];
+      if (group) files.add(group.replace(/\.log$/, ".stderr.log"));
+      for (const failure of files) {
+        if (!failure || ![failure, failure + ".gz", failure + ".zst"].some(existsSync)) continue;
+        await readLog(
+          failure,
+          new Writable({
+            write(chunk: Buffer, _encoding, done) {
+              diagnostics += chunk.toString("utf8");
+              done();
+            },
+          }),
+        );
+      }
+    }
+    expect(result.status === 0, `${name}\n${diagnostics}`).toBe(success);
+    return runs;
   };
   if (!native) throw new Error("Native check isolation is unavailable");
   const scope = { backend: checkBackendName(native), inputScope: { mode: "scoped" } };
-  expect(run("fresh")[0]?.cache?.groups).toMatchObject([scope]);
+  expect((await run("fresh"))[0]?.cache?.groups).toMatchObject([scope]);
   expect(existsSync(join(root, "generated"))).toBe(false);
   writeFileSync(omitted, "changed and still outside the scope");
-  expect(run("reuse")[0]?.reused).toBeDefined();
-  expect(run("forced", ["--stage", "commit", "--no-cache"])[0]?.cache?.groups).toMatchObject([scope]);
+  expect((await run("reuse"))[0]?.reused).toBeDefined();
+  expect(
+    (await run("forced", ["--stage", "commit", "--role", "test", "--check", "Test visible source", "--no-cache"]))[0]
+      ?.cache?.groups,
+  ).toMatchObject([scope]);
   writeFileSync(summary, coverage(1));
-  const [measured] = run("coverage", ["--stage", "ci"]);
+  const [measured] = await run("coverage", ["--stage", "ci"]);
   expect(measured?.cache?.groups).toMatchObject([scope]);
   expect(measured?.checks[0]?.details).toContainEqual(
     expect.objectContaining({
@@ -360,7 +505,7 @@ test.skipIf(!native)("the CLI stores scoped results only after enforcing the sou
   expect(readFileSync(summary, "utf8")).toBe(coverage(1));
   writeFileSync(join(root, "verify.cjs"), 'require("node:fs").readFileSync("omitted.txt");\n');
   for (const name of ["denied", "denied-again"]) {
-    const [report] = run(name, [], false);
+    const [report] = await run(name, [], false);
     expect(report?.status).toBe("failed");
     expect(report?.reused).toBeUndefined();
   }

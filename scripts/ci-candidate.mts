@@ -115,7 +115,7 @@ export function activateCandidate(directory: string, environment = process.env, 
     required(environment.GITHUB_REPOSITORY, "Missing repository"),
     required(environment.GITHUB_SHA, "Missing revision"),
   );
-  if (!candidate.bundleBuildSha256 || !reuseBundles(directory, root, "bundle-build.json"))
+  if (!candidate.bundleBuildSha256 || !reuseBundles(directory, root, { receiptFile: "bundle-build.json" }))
     throw new Error("CI candidate bundles do not match this checkout or are incomplete");
 }
 

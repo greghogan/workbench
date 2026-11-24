@@ -11,7 +11,7 @@ import { inspectChecks } from "../../../../src/core/execution/checks/checks.ts";
 import {
   CheckReport,
   writeCheckReport,
-  checkReportDestination,
+  withCheckReport,
   type CheckRunResult,
 } from "../../../../src/core/execution/checks/check-report.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
@@ -287,15 +287,17 @@ test("execution records retain partial failure, cancellation, bounded details an
   });
 });
 
-test("report publication is atomic and preserves an existing destination", () => {
+test("report publication reserves its destination and preserves the completed report", async () => {
   const { root } = fixture();
   const path = join(root, "report.json");
-  checkReportDestination(path);
-  writeCheckReport(path, { version: 1 });
+  await withCheckReport(path, async (destination) => {
+    await expect(withCheckReport(path, () => Promise.reject(new Error("unexpected admission")))).rejects.toThrow(
+      "reserved by another run",
+    );
+    writeCheckReport(destination, { version: 1 });
+  });
   expect(readFileSync(path, "utf8")).toBe('{\n  "version": 1\n}\n');
-  expect(() => {
-    checkReportDestination(path);
-  }).toThrow("already exists");
+  await expect(withCheckReport(path, () => Promise.resolve())).rejects.toThrow("already exists");
   expect(() => {
     writeCheckReport(path, {});
   }).toThrow();

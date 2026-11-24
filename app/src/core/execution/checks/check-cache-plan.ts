@@ -9,6 +9,8 @@ import { checkScopes, reusableChecks } from "./check-input-scope.js";
 import { existsSync } from "node:fs";
 import { usesPreparedCheckModules, type CheckIsolationBackend } from "./check-isolation.js";
 import { buildStorageSettings } from "../../artifacts/builds.js";
+import { distributionRoot } from "../../projects/project-context.js";
+import { usesRubyCheckInstallation } from "../../toolchains/ruby-manager.js";
 
 type Session = CheckPlan["sessions"][number];
 type Phase = CheckDependency["phase"];
@@ -72,6 +74,7 @@ export function scopedCheckGroups(root: string, plan: CheckPlan, requireIsolatio
     return undefined;
   const { dependencies } = checkExecution(root, plan);
   const additional = readConfig(root).checks?.inputs;
+  const rubySetups = new Map<string, boolean>();
   return plan.sessions.flatMap((session, index) => {
     const needed = prerequisites(dependencies, index);
     const setup = forPhase(session, "setup");
@@ -98,6 +101,13 @@ export function scopedCheckGroups(root: string, plan: CheckPlan, requireIsolatio
           .filter((check) => check.role === "setup")
           .map(({ command }) => ({ directory: candidate.directory, command })),
       );
+      let preparedSetup: "ruby-gems" | undefined;
+      if (requiredSetup.some(({ directory }) => directory === session.directory)) {
+        const key = JSON.stringify([session.directory, requiredSetup]);
+        if (!rubySetups.has(key))
+          rubySetups.set(key, usesRubyCheckInstallation(session.directory, distributionRoot(root), requiredSetup));
+        if (rubySetups.get(key)) preparedSetup = "ruby-gems";
+      }
       const needsPreparedCache = requiredSetup.some(
         (setup) =>
           !usesPreparedCheckModules(root, [setup]) &&
@@ -121,6 +131,7 @@ export function scopedCheckGroups(root: string, plan: CheckPlan, requireIsolatio
         prerequisites: needed,
         scope,
         setup: requiredSetup,
+        preparedSetup,
         builds,
         build: checks.find((check) => requiredBySession.has(check.name)),
         reusable,
