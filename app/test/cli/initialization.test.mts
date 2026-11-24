@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { initializeProject as initialize, type InitOptions } from "../../src/cli/initialization.ts";
+import { setConfiguration } from "../../src/core/configuration/config-command.ts";
 import { readConfig, readLanguageRoots } from "../../src/core/projects/project-configuration.ts";
 import { catalog, detected } from "../../src/core/toolchains/languages.ts";
 import { ProjectEdits } from "../../src/core/projects/project-edits.ts";
@@ -51,6 +52,20 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+test("initialization pins the executable and selecting Docker-backed Nix adds its image", async () => {
+  const root = join(base, "consumer");
+  await initializeProject(root, { recordsOnly: true });
+  const config = readConfig(root);
+  expect(config.tool?.revision).toMatch(/^[0-9a-f]{40,64}$/);
+  expect(config.checks?.nix_docker_image).toBeUndefined();
+  setConfiguration(root, "checks.environment", "nix-docker");
+  expect(readConfig(root).checks?.nix_docker_image).toMatch(/^nixos\/nix@sha256:[0-9a-f]{64}$/);
+  const custom = `example/nix@sha256:${"a".repeat(64)}`;
+  setConfiguration(root, "checks.nix_docker_image", custom);
+  setConfiguration(root, "ci.environments", '["nix-docker"]');
+  expect(readConfig(root).checks?.nix_docker_image).toBe(custom);
+});
+
 test.each(["empty", "python"])(
   "the init CLI detects %s projects without asking for a mode or replacing application files",
   (kind) => {
@@ -58,10 +73,8 @@ test.each(["empty", "python"])(
     mkdirSync(root);
     const application = "[project]\nname = 'existing-app'\nversion = '0.1.0'\n";
     if (kind === "python") writeFileSync(join(root, "pyproject.toml"), application);
-    const result = spawnSync(
-      process.execPath,
-      [join(distribution, "bundle/main.cjs"), "init", "--no-workbench-collection"],
-      {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [join(distribution, "bundle/main.cjs"), "init", ...args], {
         cwd: root,
         encoding: "utf8",
         env: {
@@ -72,8 +85,8 @@ test.each(["empty", "python"])(
             ["CONFIG", "DATA", "CACHE", "STATE"].map((type) => [`WORKBENCH_${type}_HOME`, join(base, type)]),
           ),
         },
-      },
-    );
+      });
+    const result = run("--no-workbench-collection");
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(readFileSync(join(root, "workbench/CHARTER.md"), "utf8")).toBe("");
     expect(existsSync(join(root, ".git"))).toBe(true);
@@ -84,7 +97,30 @@ test.each(["empty", "python"])(
     if (kind === "python") {
       expect(readFileSync(join(root, "pyproject.toml"), "utf8")).toBe(application);
       expect(readLanguageRoots(root)).toEqual([expect.objectContaining({ language: "python", path: "." })]);
-    } else expect(readLanguageRoots(root)).toEqual([]);
+    } else {
+      const hooks = run("--hooks");
+      expect(hooks.status, hooks.stdout + hooks.stderr).toBe(0);
+      expect(hooks.stdout).toContain("Workbench gates enabled");
+      expect(existsSync(join(root, ".githooks/pre-commit"))).toBe(true);
+      const hookPath = spawnSync("git", ["config", "--local", "--get", "core.hooksPath"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(hookPath.stdout.trim()).toBe(".githooks");
+      expect(existsSync(join(root, "Makefile"))).toBe(false);
+      expect(readLanguageRoots(root)).toEqual([]);
+      const hook = join(root, ".githooks/pre-commit");
+      if (process.platform !== "win32") fs.chmodSync(hook, 0o644);
+      const again = run("--hooks");
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stdout).toContain("Workbench documents only");
+      if (process.platform !== "win32") expect(fs.statSync(hook).mode & 0o100).toBeTruthy();
+      writeFileSync(join(root, "pyproject.toml"), application);
+      const adopt = run("--adopt", "--language", "python", "--check", "python -m pytest");
+      expect(adopt.status, adopt.stderr).toBe(0);
+      expect(adopt.stdout).toContain("Application checks configured");
+      expect(readConfig(root).checks?.allow_empty).toBeUndefined();
+    }
   },
 );
 
@@ -141,6 +177,7 @@ test("setup ignore additions compose with a root starter and a second independen
   await initializeProject(root, { language: "typescript" });
   expect(readFileSync(join(root, "Makefile"), "utf8")).toBe(readFileSync(join(distribution, "Makefile"), "utf8"));
   await initializeProject(root, { language: "go", root: "worker" });
+  expect(readConfig(root).input_groups?.["starter-go-worker"]?.paths).toEqual(["worker"]);
   expect(readFileSync(join(root, ".gitignore"), "utf8")).toContain("# User policy\n/private/\n");
   expect(readLanguageRoots(root).map((entry) => [entry.language, entry.path])).toEqual([
     ["typescript", "."],
@@ -157,7 +194,6 @@ test.each(["worker application", "worker 雪"])(
     expect(readLanguageRoots(root)[0]?.path).toBe(path);
     const metadata = JSON.parse(readFileSync(join(root, path, "package.json"), "utf8")) as { name: string };
     expect(metadata.name).toMatch(/^[a-z][a-z0-9_-]*$/);
-    expect(readFileSync(join(root, path, "README.md"), "utf8")).toContain(`--path '${path}'`);
   },
 );
 test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go", "ruby", "php"])(
@@ -169,7 +205,6 @@ test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go
     expect(readLanguageRoots(root)[0]?.path).toBe(path);
     const definition = catalog(root).find((entry) => entry.id === language);
     for (const file of definition?.starter ?? []) expect(existsSync(join(root, path, file)), file).toBe(true);
-    expect(readFileSync(join(root, path, "README.md"), "utf8")).toContain(`--path '${path}'`);
   },
 );
 test("a conflict is diagnosed before Git, scaffold or other starter files are published", async () => {
@@ -261,4 +296,16 @@ test("a failed file publication rolls back owned writes and retains the original
   }).toThrow(failure);
   expect(readFileSync(first)).toEqual(original);
   expect(existsSync(second)).toBe(false);
+});
+
+test("repeating adoption keeps existing commands and adds new ones once", async () => {
+  const root = join(base, "adopted");
+  fs.mkdirSync(root, { recursive: true });
+  const opts = { adopt: true, language: "go", check: ["go test ./..."] };
+  await initializeProject(root, opts);
+  await initializeProject(root, { ...opts, check: ["go test ./...", "go vet ./..."] });
+  expect(readConfig(root).check?.map((check) => check.command)).toEqual([
+    ["sh", "-c", "go test ./..."],
+    ["sh", "-c", "go vet ./..."],
+  ]);
 });

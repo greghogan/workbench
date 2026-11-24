@@ -32,13 +32,13 @@ vi.mock("node:child_process", async (original) => {
 
 const fixture = checkCacheFixtures();
 
-test("a container inventories its mounted checkout using a host path only as a cache name", () => {
+test("a container inventories its mounted checkout using a host path only as a cache name", async () => {
   const f = fixture();
-  const before = checkFingerprintBatch(f.root, {}).freshSource();
+  const before = await checkFingerprintBatch(f.root, {}).freshSource();
   vi.stubEnv("WORKBENCH_CONTAINER_CHECKOUT", join(f.base, "unmounted-host-checkout"));
-  expect(checkFingerprintBatch(f.root, {}).freshSource()).toBe(before);
+  expect(await checkFingerprintBatch(f.root, {}).freshSource()).toBe(before);
   writeFileSync(join(f.root, "source.txt"), "changed in the container");
-  expect(checkFingerprintBatch(f.root, {}).freshSource()).not.toBe(before);
+  expect(await checkFingerprintBatch(f.root, {}).freshSource()).not.toBe(before);
 });
 
 test("whole-project groups refresh independently and cannot validate a changed reused input", async () => {
@@ -59,12 +59,14 @@ test("whole-project groups refresh independently and cannot validate a changed r
   await f.run();
   writeFileSync(join(f.root, "source.txt"), "a change only for the broad group");
   const reports: CheckRunResult[] = [];
+  const scoped = process.platform !== "win32";
+  const expectedDirectories = scoped ? [broad.directory] : [broad.directory, scope];
   await expect(
     f.run(
       {},
       (selected) =>
         promised(() => {
-          expect(selected.sessions.map((session) => session.directory)).toEqual([broad.directory]);
+          expect(selected.sessions.map((session) => session.directory)).toEqual(expectedDirectories);
           writeFileSync(input, "changed while refreshing");
         }),
       (report) => {
@@ -72,8 +74,11 @@ test("whole-project groups refresh independently and cannot validate a changed r
       },
     ),
   ).rejects.toThrow("check inputs changed during execution");
-  expect(reports.find((report) => report.reused)?.checks.map((check) => check.name)).toEqual(["Independent check"]);
-  expect(inspectBuildCache(f.root).entries.filter((entry) => entry.kind === "checks")).toHaveLength(2);
+  const reused = reports
+    .filter((report) => report.reused)
+    .flatMap((report) => report.checks.map((check) => check.name));
+  expect(reused).toEqual(scoped ? ["Independent check"] : []);
+  if (scoped) expect(inspectBuildCache(f.root).entries.filter((entry) => entry.kind === "checks")).toHaveLength(2);
 });
 
 test("security refresh recomputes only selected ordering and leaves the full evidence plan unchanged", async () => {

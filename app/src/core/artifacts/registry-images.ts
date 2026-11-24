@@ -38,6 +38,8 @@ export async function registryImageStatus(
     const manifest = JSON.parse(
       await acquireCommand("Inspect registry image", "docker", ["manifest", "inspect", reference], {
         capture: true,
+        timeoutMs: 60_000,
+        attemptTimeoutMs: 15_000,
         ...(signal ? { signal } : {}),
         ...(owner ? { owner } : {}),
       }),
@@ -63,7 +65,13 @@ export async function registryImageDigest(reference: string, signal?: AbortSigna
       "Resolve registry image digest",
       "docker",
       ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}", reference],
-      { capture: true, ...(signal ? { signal } : {}), ...(owner ? { owner } : {}) },
+      {
+        capture: true,
+        timeoutMs: 60_000,
+        attemptTimeoutMs: 15_000,
+        ...(signal ? { signal } : {}),
+        ...(owner ? { owner } : {}),
+      },
     );
   } catch (error) {
     if (acquisitionReason(error) === AcquisitionReason.Missing) return undefined;

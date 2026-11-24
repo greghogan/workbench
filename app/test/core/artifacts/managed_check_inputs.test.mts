@@ -12,6 +12,7 @@ import {
   npmCheckInputs,
   pythonCheckInputs,
   rubyCheckInputs,
+  verifyBundlerChecksum,
 } from "../../../src/core/execution/environments/managed/managed-check-inputs.mjs";
 import { managedInputRepository, managedInputSource } from "../../../src/core/execution/environments/managed-inputs.ts";
 import { verifyAttestation } from "../../../src/core/toolchains/acquisition/attestation-verification.ts";
@@ -32,6 +33,17 @@ function file(root: string, name: string, contents: unknown) {
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test("the selected Bundler bootstrap must agree with an explicit lock checksum", () => {
+  const root = fixture();
+  file(root, "Gemfile.lock", `CHECKSUMS\r\n  bundler (4.0.23) sha256=${digest}\r\n\r\nBUNDLED WITH\r\n  4.0.23\r\n`);
+  expect(() => {
+    verifyBundlerChecksum(root, "4.0.23", digest);
+  }).not.toThrow();
+  expect(() => {
+    verifyBundlerChecksum(root, "4.0.23", "b".repeat(64));
+  }).toThrow(/differs from the trusted bootstrap/);
 });
 
 test("npm inputs combine lock documents and select Linux glibc targets without resolving versions", () => {
@@ -70,13 +82,30 @@ test("Ruby inputs include every checksummed gem and exclude foreign platform pac
   file(
     root,
     "Gemfile.lock",
-    `CHECKSUMS\n  a (1.0.0) sha256=${digest}\n  b (2.0.0) sha256=${digest}\n  ffi (1.0.0-x86_64-linux-gnu) sha256=${digest}\n  ffi (1.0.0-arm64-darwin) sha256=${digest}\n\nBUNDLED WITH\n  4.0.22\n`,
+    `GEM\n  remote: https://rubygems.org/\n  specs:\n    a (1.0.0)\n    b (2.0.0)\n    ffi (1.0.0-x86_64-linux-gnu)\n    ffi (1.0.0-arm64-darwin)\n\nCHECKSUMS\n  a (1.0.0) sha256=${digest}\n  b (2.0.0) sha256=${digest}\n  ffi (1.0.0-x86_64-linux-gnu) sha256=${digest}\n  ffi (1.0.0-arm64-darwin) sha256=${digest}\n\nBUNDLED WITH\n  4.0.22\n`,
   );
   expect(rubyCheckInputs(root).map((input) => [input.destination, input.platforms])).toEqual([
     ["gems/a-1.0.0.gem", ["linux-x64", "linux-arm64"]],
+    ["gem-proofs/a-1.0.0.gem.json", ["linux-x64", "linux-arm64"]],
     ["gems/b-2.0.0.gem", ["linux-x64", "linux-arm64"]],
+    ["gem-proofs/b-2.0.0.gem.json", ["linux-x64", "linux-arm64"]],
     ["gems/ffi-1.0.0-x86_64-linux-gnu.gem", ["linux-x64"]],
+    ["gem-proofs/ffi-1.0.0-x86_64-linux-gnu.gem.json", ["linux-x64"]],
   ]);
+  const bundle = { messageSignature: {} };
+  file(
+    root,
+    "workbench/gem-publishers.json",
+    JSON.stringify({
+      "a-1.0.0.gem": {
+        publisher: "https://github.com/example/ruby/.github/workflows/release.yml",
+        proof_sha256: createHash("sha256").update(JSON.stringify(bundle)).digest("hex"),
+        bundle,
+      },
+    }),
+  );
+  expect(rubyCheckInputs(root).map((input) => input.destination)).toContain("gems/a-1.0.0.gem");
+  expect(rubyCheckInputs(root).map((input) => input.destination)).not.toContain("gem-proofs/a-1.0.0.gem.json");
   file(root, "Gemfile.lock", "GEM\n");
   expect(() => rubyCheckInputs(root)).toThrow(/CHECKSUMS/);
 });

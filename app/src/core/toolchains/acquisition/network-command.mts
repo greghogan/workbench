@@ -1,5 +1,5 @@
 import { retryNetwork, NetworkUnavailable, AcquisitionRejected, AcquisitionReason } from "./network-retry.mts";
-import { runOwnedChild, processCancellation } from "../../runtime/owned-child.mjs";
+import { ChildDrainUnconfirmed, runOwnedChild, processCancellation } from "../../runtime/owned-child.mjs";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { DiagnosticCapture, redact, retainDiagnosticStream } from "../../diagnostics/diagnostic-text.mjs";
 import { UserFacingError } from "../../diagnostics/diagnostic-errors.mjs";
@@ -40,7 +40,10 @@ export interface AcquisitionCommandOptions {
   owner?: ProcessLock;
   quiet?: boolean;
   capture?: boolean;
+  /** Total time across retries and backoff. */
   timeoutMs?: number;
+  /** Limit for one invocation of a command that is safe to retry. */
+  attemptTimeoutMs?: number;
 }
 
 /** One owned attempt, for callers that retry a complete private acquisition transaction. */
@@ -50,6 +53,13 @@ export async function acquisitionAttempt(
   args: string[],
   options: AcquisitionCommandOptions & { signal: AbortSignal },
 ): Promise<string> {
+  if (
+    options.attemptTimeoutMs !== undefined &&
+    (!Number.isSafeInteger(options.attemptTimeoutMs) || options.attemptTimeoutMs < 1)
+  )
+    throw new Error("Invalid acquisition attempt deadline");
+  const deadline = options.attemptTimeoutMs === undefined ? undefined : AbortSignal.timeout(options.attemptTimeoutMs);
+  const signal = deadline ? AbortSignal.any([options.signal, deadline]) : options.signal;
   const capture = new DiagnosticCapture(65536);
   const stdout: Buffer[] = [],
     forwarding: Promise<void>[] = [],
@@ -59,7 +69,7 @@ export async function acquisitionAttempt(
   const result = await runOwnedChild(command, args, {
     cwd: options.cwd ?? process.cwd(),
     env: options.env ?? process.env,
-    signal: options.signal,
+    signal,
     ...(options.owner ? { owner: options.owner } : {}),
     output(out, err) {
       for (const [stream, destination] of [
@@ -84,6 +94,7 @@ export async function acquisitionAttempt(
   });
   await Promise.all(forwarding);
   const failure = processFailure(operation, result, { stderr: capture.text(), limit: 8192 });
+  if (result.descendantsActive) throw new ChildDrainUnconfirmed(operation, failure);
   if (outputErrors.length)
     throw new AcquisitionRejected("Acquisition output could not be retained", {
       cause: new AggregateError([...(failure ? [failure] : []), ...outputErrors]),
@@ -93,16 +104,27 @@ export async function acquisitionAttempt(
       "Captured acquisition output exceeds its byte limit",
       failure ? { cause: failure } : undefined,
     );
+  if (!failure) options.signal.throwIfAborted();
+  const reason = failure ? classifyAcquisitionOutput(capture.text()) : AcquisitionReason.Rejected;
+  if (
+    deadline?.aborted &&
+    !options.signal.aborted &&
+    !result.error &&
+    (reason === AcquisitionReason.Rejected || reason === AcquisitionReason.Unavailable)
+  )
+    throw new NetworkUnavailable(
+      `${redact(operation)} exceeded its attempt deadline (${String(options.attemptTimeoutMs)} ms).`,
+      { cause: failure ?? deadline.reason },
+    );
   if (failure) {
-    const reason = classifyAcquisitionOutput(capture.text());
-    if (!result.signal && !result.descendantsActive && reason === AcquisitionReason.Unavailable)
+    if (!result.signal && reason === AcquisitionReason.Unavailable)
       throw new NetworkUnavailable(`${redact(operation)}: temporary network or upstream-service failure`, {
         cause: failure,
       });
     throw new AcquisitionRejected(
       `${redact(operation)} failed; see the retained command output.`,
       { cause: failure },
-      result.signal || result.descendantsActive ? AcquisitionReason.Rejected : reason,
+      result.signal ? AcquisitionReason.Rejected : reason,
     );
   }
   return options.capture ? Buffer.concat(stdout).toString("utf8").trim() : "";
@@ -115,6 +137,19 @@ export async function acquireCommand(
   args: string[],
   options: AcquisitionCommandOptions = {},
 ): Promise<string> {
+  return acquireNetworkOperation(
+    operation,
+    (signal) => acquisitionAttempt(operation, command, args, { ...options, signal }),
+    options,
+  );
+}
+
+/** Keep a multi-step acquisition under the same cancellation, retry and deadline policy as one command. */
+export async function acquireNetworkOperation<T>(
+  operation: string,
+  attempt: (signal: AbortSignal) => Promise<T>,
+  options: { signal?: AbortSignal; timeoutMs?: number; attempts?: number } = {},
+): Promise<T> {
   if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1))
     throw new Error("Invalid acquisition deadline");
   const cancellation = options.signal ? undefined : processCancellation();
@@ -124,11 +159,12 @@ export async function acquireCommand(
   );
   const signal = AbortSignal.any(signals);
   try {
-    return await retryNetwork(operation, () => acquisitionAttempt(operation, command, args, { ...options, signal }), {
+    return await retryNetwork(operation, () => attempt(signal), {
       signal,
+      ...(options.attempts === undefined ? {} : { attempts: options.attempts }),
     });
   } catch (cause) {
-    if (deadline?.aborted)
+    if (deadline?.aborted && !(cause instanceof ChildDrainUnconfirmed))
       throw new UserFacingError(
         `${redact(operation)} exceeded its caller-selected deadline (${String(options.timeoutMs)} ms).`,
         { cause },

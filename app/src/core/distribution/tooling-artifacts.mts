@@ -46,6 +46,7 @@ export const bundledOnlySources: ReadonlySet<string> = new Set([
 ]);
 /** These probes deliberately execute on interpreters too old to load TypeScript. */
 export const bootstrapProbeSources: ReadonlySet<string> = new Set([
+  "scripts/bootstrap-environment.mts",
   "scripts/check-bootstrap.mts",
   "scripts/check-node-runtime.mts",
 ]);
@@ -66,6 +67,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/builder-store-gc.mts",
   "app/src/core/storage/cache-generation.mts",
   "scripts/cache-ownership.mts",
+  "scripts/bootstrap-environment.mts",
   "scripts/check-bootstrap.mts",
   "scripts/check-coverage-summary.mts",
   "app/src/core/execution/checks/check-detail-data.mts",
@@ -97,6 +99,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/toolchains/dependency-identity.mts",
   "app/src/core/diagnostics/diagnostic-contract.mts",
   "app/src/core/runtime/directory-publication.mts",
+  "app/src/core/diagnostics/check-entry.mts",
   "app/src/core/diagnostics/diagnostic-errors.mts",
   "app/src/core/diagnostics/diagnostic-text.mts",
   "app/src/core/diagnostics/diagnostic-writer.mts",
@@ -269,6 +272,7 @@ const bundledSources = new Set<string>([
   "scripts/prepare-screen-reader.mts",
   "scripts/check-screen-reader.mts",
   "scripts/check-rust-cache.mts",
+  "scripts/vitest-build-cache.mts",
   ...toolingAdditionalSources.filter((path) => path.startsWith("app/test/fixtures/")),
 ]);
 

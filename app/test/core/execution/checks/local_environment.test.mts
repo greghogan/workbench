@@ -82,6 +82,16 @@ test.skipIf(process.platform === "win32").each([false, true])(
   "Nix Docker receives artifact paths in its selected writable storage (external: %s)",
   (external) => {
     const { root, web, bin, ok } = fixture('check, "project"-');
+    ok("config", "set", "--scope", "project", "checks.nix_docker_image", `nixos/nix@sha256:${"a".repeat(64)}`);
+    const config = join(root, "workbench/config.toml");
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        'command=["node", "check.cjs"]',
+        'command=["node", "check.cjs", "{workbench}/bin/workbench.mjs"]',
+      ),
+    );
+    writeFileSync(join(web, "check.cjs"), 'require("node:fs").writeFileSync("result", process.argv[2]);\n');
     const output = join(root, "runtime-exports.json");
     const docker = join(bin, "docker");
     writeFileSync(
@@ -105,7 +115,7 @@ process.exit(child.status ?? 1);\n`,
     vi.stubEnv("TEST_RUNTIME_EXPORTS", output);
     vi.stubEnv("WORKBENCH_STORAGE_EXTERNAL", String(external));
     ok("check", "--role", "test", "--environment", "nix-docker");
-    expect(existsSync(join(web, "result"))).toBe(true);
+    expect(readFileSync(join(web, "result"), "utf8")).toBe(join(distribution, "bin/workbench.mjs"));
     const received = JSON.parse(readFileSync(output, "utf8")) as Record<string, string>;
     const paths = JSON.parse(ok("paths", "--path", "web", "--environment", "nix-docker").stdout) as {
       directory: string;

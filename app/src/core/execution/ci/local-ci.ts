@@ -365,6 +365,7 @@ export async function runLocalCI(root: string, options: LocalCIOptions = {}): Pr
             const index = run.targets.findIndex((entry) => entry.id === target.id);
             const finished = outcomes.length === expected.length;
             const errors = outcomes.filter((entry) => !entry.success).map((entry) => entry.error ?? "Operation failed");
+            const partitions = outcomes.flatMap((entry) => entry.partitions ?? []);
             const started = outcomes.flatMap((entry) => (entry.started ? [entry.started] : [])).sort()[0];
             const ended =
               finished && outcomes.every((entry) => entry.finished)
@@ -377,6 +378,7 @@ export async function runLocalCI(root: string, options: LocalCIOptions = {}): Pr
               id: target.id,
               report: multiple ? targetReport : (outcomes[0]?.report ?? targetReport),
               success: finished && !errors.length,
+              ...(partitions.length ? { partitions } : {}),
               ...(!finished || errors.length
                 ? {
                     error:

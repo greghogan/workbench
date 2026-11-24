@@ -56,6 +56,7 @@ __pycache__/
 !/scripts/builder-store-gc.mjs
 !/app/src/core/storage/cache-generation.mjs
 !/scripts/cache-ownership.mjs
+!/scripts/bootstrap-environment.mjs
 !/scripts/check-bootstrap.mjs
 !/scripts/check-coverage-summary.mjs
 !/app/src/core/execution/checks/check-detail-data.mjs
@@ -87,6 +88,7 @@ __pycache__/
 !/app/src/core/toolchains/dependency-identity.mjs
 !/app/src/core/diagnostics/diagnostic-contract.mjs
 !/app/src/core/runtime/directory-publication.mjs
+!/app/src/core/diagnostics/check-entry.mjs
 !/app/src/core/diagnostics/diagnostic-errors.mjs
 !/app/src/core/diagnostics/diagnostic-text.mjs
 !/app/src/core/diagnostics/diagnostic-writer.mjs

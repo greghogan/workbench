@@ -3,10 +3,12 @@ import {
   committedReview,
   pendingCommitReviews,
 } from "../../../src/core/review/review-units.ts";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { delimiter, join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { git } from "../../fixtures/adoption.mjs";
+import { distribution, git } from "../../fixtures/adoption.mjs";
 import {
   approveReviewFiles,
   approveCapturedReviews,
@@ -24,8 +26,46 @@ import {
 } from "../../../src/core/git/commit-history.ts";
 import { checkCommitReview } from "../../../src/cli/commit-workflow.ts";
 import { provisionalFixtures } from "../../fixtures/provisional-commits.mjs";
+import { configureGitHooks } from "../../../src/core/projects/projects.ts";
 
 const { fixture, project } = provisionalFixtures();
+
+test.skipIf(process.platform !== "linux")(
+  "records-only commit hooks run with a machine jobserver socket present",
+  async () => {
+    const f = await fixture();
+    f.run("config", "set", "--scope", "project", "checks.allow_empty", "true");
+    f.run("sync");
+    configureGitHooks(f.root, distribution);
+    git(f.root, "add", ".");
+    git(f.root, "commit", "-qm", "Records-only baseline");
+
+    const runtime = join(f.state, "unused-system-runtime");
+    mkdirSync(runtime);
+    const server = createServer();
+    server.listen(join(runtime, "jobs.sock"));
+    await once(server, "listening");
+    const marker = join(f.state, "bwrap-called");
+    writeFileSync(join(f.state, "bwrap"), '#!/bin/sh\n: > "$WORKBENCH_TEST_BWRAP"\nexit 1\n', { mode: 0o755 });
+    try {
+      const result = f.invoke("env", [
+        `PATH=${f.state}${delimiter}${join(f.runtime, "bin")}${delimiter}${process.env.PATH ?? ""}`,
+        `WORKBENCH_TEST_BWRAP=${marker}`,
+        "git",
+        "hook",
+        "run",
+        "pre-commit",
+      ]);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout + result.stderr).toContain("structural checks only");
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      const closed = once(server, "close");
+      server.close();
+      await closed;
+    }
+  },
+);
 
 test("provisional commits retain review baselines and stay local until reviewed publication", async () => {
   const { f, base, path, stage } = await project();

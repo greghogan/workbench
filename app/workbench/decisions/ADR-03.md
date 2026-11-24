@@ -27,6 +27,11 @@ Acquire dependencies separately from builds and checks using the selected source
 checks use prepared inputs and isolate the network while retaining private loopback. Run live checks separately. macOS
 permits networking for tests that use loopback. Windows uses whole-project inputs and the regular network environment.
 
+On Windows, apply path shortening at the tool invocation where a path limit affects execution. Use an owned temporary
+junction when the tool accepts the shorter spelling and the resulting installation works after the junction is removed.
+Use a short physical workspace for tools that expand the path or retain it in build output. Qualify these choices with
+long paths in the affected Windows workflow.
+
 Concurrent gates for the same checkout wait for the active gate, then revalidate their selected inputs before reusing
 results or executing. Independent checkouts can progress separately. Cancellation stops starting additional checks,
 terminates the run's owned processes, and completes cleanup before releasing shared resources.

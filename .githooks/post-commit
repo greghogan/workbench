@@ -24,4 +24,5 @@ if [[ -f "$snapshot/.githooks/prepare-source" ]]; then
 fi
 export WORKBENCH_PROJECT_ROOT="$repository_root" WORKBENCH_LOCAL_CONFIG_ROOT="$repository_root"
 export WORKBENCH_DISTRIBUTION_ROOT="$snapshot"
+export WORKBENCH_EPHEMERAL_CHECKOUT=1 WORKBENCH_SELF_HOSTED_SOURCE="$repository_root"
 node "$snapshot/bin/workbench.mjs" review finish-commit

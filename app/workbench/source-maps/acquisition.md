@@ -41,6 +41,7 @@
   verification.
 - `src/core/toolchains/vcpkg.ts`: prepares pinned C/C++ dependencies with the selected compiler and ABI-aware caching.
 - `src/core/toolchains/ruby-manager.ts`: bootstraps the verified, lockfile-selected Bundler through RubyGems.
+- `src/core/toolchains/ruby-gem-proofs.ts`: authenticates locked registry gems against approved publishers before installation.
 - `src/core/artifacts/runtime-builds.ts`, `src/core/execution/environments/host-environment.ts`,
   `test/core/execution/checks/runtime_build_environment.test.mts`: builds verified language runtimes in private
   installation images.
