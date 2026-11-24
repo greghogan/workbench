@@ -2,16 +2,17 @@ import { createHash } from "node:crypto";
 import { isMainScript } from "./script-entry.mjs";
 import { emitCheckDetail } from "../app/src/core/execution/checks/check-detail-data.mjs";
 import { clipped } from "../app/src/core/diagnostics/diagnostic-text.mjs";
-import { required, record, records } from "../app/src/core/runtime/values.mjs";
+import { record, records } from "../app/src/core/runtime/values.mjs";
 import {
   type Summary,
   type FileSummary,
   coverageMetrics,
+  coverageTotals,
   reportSummaryChange,
   readCoverageSummary as parseSummary,
 } from "../app/src/core/execution/checks/coverage-summary.mjs";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readBoundedFile } from "../app/src/core/runtime/file-reads.js";
 import { writeNew } from "../app/src/core/runtime/file-publication.mjs";
 import { ownedPath } from "../app/src/core/runtime/paths.js";
@@ -22,19 +23,19 @@ export function retainCoverageReports(root: string, directory: string, step: str
     const path = ownedPath(root, `coverage/${name}`);
     if (!existsSync(path) || statSync(path).mtimeMs < freshSince) continue;
     const bytes = readBoundedFile(path, 64 * 1024 ** 2, "coverage report");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    writeNew(ownedPath(directory, `coverage-${step}.${name}`), bytes, 0o600);
-    if (name === "jacoco.xml") {
-      const tests = ownedPath(root, "coverage/java-coverage/.workbench-run.json");
-      if (!existsSync(tests) || statSync(tests).mtimeMs < freshSince) continue;
-      const contents = readBoundedFile(tests, 64 * 1024 ** 2, "Java coverage test evidence");
+    const tests = name === "jacoco.xml" ? ownedPath(root, "coverage/java-coverage/.workbench-run.json") : undefined;
+    let contents: Buffer | undefined;
+    if (tests && existsSync(tests) && statSync(tests).mtimeMs >= freshSince) {
+      contents = readBoundedFile(tests, 64 * 1024 ** 2, "Java coverage test evidence");
       if (
         record(JSON.parse(contents.toString("utf8")), "Java test evidence").jacocoSha256 !==
         createHash("sha256").update(bytes).digest("hex")
       )
         throw new Error("JaCoCo report and test evidence belong to different runs");
-      writeNew(ownedPath(directory, `coverage-${step}.tests.json`), contents, 0o600);
     }
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeNew(ownedPath(directory, `coverage-${step}.${name}`), bytes, 0o600);
+    if (contents) writeNew(ownedPath(directory, `coverage-${step}.tests.json`), contents, 0o600);
   }
 }
 
@@ -56,16 +57,22 @@ export function readCoverageSummary(root: string, repository = root, freshSince?
   const source = (path: string) => {
     if (path.startsWith("/work/")) path = join(repository, path.slice(6));
     const normalized = relative(root, canonical(resolve(root, path)));
-    if (normalized === ".." || normalized.startsWith(`..${sep}`))
+    if (isAbsolute(normalized) || normalized === ".." || normalized.startsWith(`..${sep}`))
       throw new Error(`coverage source outside root: ${path}`);
     return normalized.split(sep).join("/");
   };
-  const metric = (covered: number, total: number) => ({
-    total,
-    covered,
-    skipped: 0,
-    pct: total ? Math.floor((covered / total) * 10000) / 100 : 100,
-  });
+  const metric = (covered: unknown, total: unknown) => {
+    if (
+      typeof covered !== "number" ||
+      typeof total !== "number" ||
+      !Number.isSafeInteger(covered) ||
+      !Number.isSafeInteger(total) ||
+      covered < 0 ||
+      covered > total
+    )
+      throw new Error("Invalid coverage count");
+    return { total, covered };
+  };
   const summary: Summary = {};
   const raw = join(root, "coverage/report.json");
   const profile = join(root, "coverage/profile.out");
@@ -73,26 +80,18 @@ export function readCoverageSummary(root: string, repository = root, freshSince?
   if (available(raw)) {
     const data = record(JSON.parse(readFileSync(raw, "utf8")), "Invalid coverage report");
     const llvm = data.data === undefined ? undefined : records(data.data, "Invalid LLVM reports")[0];
-    const count = (value: unknown): number => {
-      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new Error("Invalid coverage count");
-      return value;
-    };
     if (llvm?.totals) {
       const values = (raw: unknown): FileSummary => {
         const value = record(raw, "Invalid LLVM counts");
         return Object.fromEntries(
           coverageMetrics
             .filter((name) => value[name])
-            .map((name) => [
-              name,
-              metric(
-                count(record(value[name], "Coverage metric").covered),
-                count(record(value[name], "Coverage metric").count),
-              ),
-            ]),
+            .map((name) => {
+              const counts = record(value[name], "Coverage metric");
+              return [name, metric(counts.covered, counts.count)];
+            }),
         );
       };
-      summary.total = values(llvm.totals);
       for (const file of records(llvm.files, "Invalid LLVM files")) {
         if (typeof file.filename !== "string") throw new Error("Invalid coverage path");
         summary[source(file.filename)] = values(file.summary);
@@ -101,58 +100,54 @@ export function readCoverageSummary(root: string, repository = root, freshSince?
       const values = (raw: unknown): FileSummary => {
         const value = record(raw, "Invalid Python counts");
         return {
-          lines: metric(count(value.covered_lines), count(value.num_statements)),
-          branches: metric(count(value.covered_branches), count(value.num_branches)),
+          lines: metric(value.covered_lines, value.num_statements),
+          ...("covered_branches" in value || "num_branches" in value
+            ? { branches: metric(value.covered_branches, value.num_branches) }
+            : {}),
         };
       };
-      summary.total = values(data.totals);
       for (const [path, file] of Object.entries(record(data.files, "Invalid Python files")))
         summary[source(path)] = values(record(file, "Invalid Python file").summary);
     } else throw new Error("unsupported coverage/report.json format");
   } else if (available(profile)) {
     const module = /^module\s+(\S+)/m.exec(readFileSync(join(root, "go.mod"), "utf8"))?.[1];
     if (!module) throw new Error("coverage needs the Go module path");
-    const blocks = new Map<string, { path: string; total: number; covered: boolean | undefined }>();
-    for (const line of readFileSync(profile, "utf8").trim().split("\n").slice(1)) {
+    // A file can appear in several packages' profiles. Merge each block once and
+    // resolve the source path once per file, even on a network checkout.
+    const files = new Map<string, Map<string, { total: number; covered: boolean }>>();
+    for (const line of readFileSync(profile, "utf8").trim().split(/\r?\n/).slice(1)) {
       const match = /^(.*):(\d+\.\d+,\d+\.\d+) (\d+) (\d+)$/.exec(line);
-      if (!match?.[1]?.startsWith(module + "/")) throw new Error(`invalid Go coverage block: ${line}`);
-      const key = `${match[1]}:${String(match[2])}`;
-      blocks.set(key, {
-        path: source(match[1].slice(module.length + 1)),
-        total: Number(match[3]),
-        covered: Number(match[4]) > 0 || blocks.get(key)?.covered,
-      });
+      const name = match?.[1],
+        span = match?.[2];
+      if (!match || !name?.startsWith(module + "/") || !span) throw new Error(`invalid Go coverage block: ${line}`);
+      let blocks = files.get(name);
+      if (!blocks) {
+        blocks = new Map();
+        files.set(name, blocks);
+      }
+      const previous = blocks.get(span);
+      const total = Number(match[3]);
+      if (previous && previous.total !== total) throw new Error(`conflicting Go coverage counts for ${name}:${span}`);
+      blocks.set(span, { total, covered: Number(match[4]) > 0 || !!previous?.covered });
     }
-    for (const block of blocks.values()) {
-      const value = summary[block.path]?.statements ?? metric(0, 0);
-      summary[block.path] = {
-        statements: metric(value.covered + (block.covered ? block.total : 0), value.total + block.total),
-      };
+    for (const [name, blocks] of files) {
+      let covered = 0,
+        total = 0;
+      for (const block of blocks.values()) {
+        if (block.covered) covered += block.total;
+        total += block.total;
+      }
+      summary[source(name.slice(module.length + 1))] = { statements: metric(covered, total) };
     }
-    const values = Object.values(summary).map((file) => required(file.statements, "Missing Go statement coverage"));
-    summary.total = {
-      statements: metric(
-        values.reduce((total, value) => total + value.covered, 0),
-        values.reduce((total, value) => total + value.total, 0),
-      ),
-    };
   } else if (available(vitest)) {
     const data = parseSummary(JSON.parse(readFileSync(vitest, "utf8")));
-    for (const [path, value] of Object.entries(data))
-      summary[path === "total" ? path : source(path)] = Object.fromEntries(
-        coverageMetrics.filter((name) => value[name]).map((name) => [name, value[name]]),
-      );
+    for (const [path, value] of Object.entries(data)) summary[source(path)] = value;
   } else return undefined;
-  if (!summary.total || !Object.values(summary.total).some((value) => value.total > 0))
+  if (!Object.values(coverageTotals(summary)).some((value) => value.total > 0))
     throw new Error("coverage summary has no measured code");
-  return {
-    total: summary.total,
-    ...Object.fromEntries(
-      Object.entries(summary)
-        .filter(([path]) => path !== "total")
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
-    ),
-  };
+  return Object.fromEntries(
+    Object.entries(summary).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+  );
 }
 
 if (isMainScript(import.meta.url)) {

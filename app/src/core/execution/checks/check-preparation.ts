@@ -53,6 +53,7 @@ export function prepareCheckCommand({
     directory,
     command,
     repositoryRoot ? distributionRoot(repositoryRoot) : undefined,
+    selected === "nix-docker",
   );
   const outsideContainer = selected === "devcontainer" && currentExecutionEnvironment().WORKBENCH_DEVCONTAINER !== "1";
   const checked =

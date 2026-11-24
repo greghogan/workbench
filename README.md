@@ -50,7 +50,7 @@ workbench record add task "First project task"
 workbench sync
 ```
 
-Initialization records the executable pin when the installed package identifies its revision. Review the generated
+Initialization pins the executable to the revision of the installed release or source checkout. Review the generated
 context and choose which collections to adopt. For a new application, use `workbench init --language LANGUAGE`.
 For an existing application, connect its own check command, for example
 `workbench init --adopt --language javascript --check "npm test"`. Preview with `--plan`, then inspect the result with

@@ -1,5 +1,5 @@
 import { isRecord } from "../app/src/core/runtime/values.mjs";
-import { runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
+import { captureOwnedChild, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 export interface ManagedRunOptions {
   capture?: boolean;
@@ -37,35 +37,18 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
       { capture = false, cleanup = false, missing = false, cwd, env, limit = 16 * 1024 * 1024 }: ManagedRunOptions = {},
     ) {
       if (!cleanup) controller.signal.throwIfAborted();
-      const captureController = new AbortController();
-      const signal = cleanup
-        ? captureController.signal
-        : AbortSignal.any([controller.signal, captureController.signal]);
-      const chunks: Buffer[] = [];
-      let size = 0,
-        failure: Error | undefined;
-      const outcome = await runOwnedChild(command, [...args], {
+      const signal = cleanup ? new AbortController().signal : controller.signal;
+      const options = {
         cwd: cwd ?? process.cwd(),
         env: env ?? process.env,
         signal,
-        inheritInput: !capture,
         stopDescendantsOnExit: true,
-        ...(capture
-          ? {
-              output: (stdout, stderr) => {
-                stderr.pipe(process.stderr, { end: false });
-                stdout.on("data", (chunk: Buffer) => {
-                  size += chunk.length;
-                  if (size <= limit) chunks.push(chunk);
-                  else {
-                    failure ??= new Error(`${command}: captured output exceeds ${String(limit)} bytes`);
-                    captureController.abort(failure);
-                  }
-                });
-              },
-            }
-          : { inheritOutput: true }),
-      }).catch((error: unknown) => {
+      } as const;
+      const outcome = await (
+        capture
+          ? captureOwnedChild(command, [...args], options, limit, process.stderr)
+          : runOwnedChild(command, [...args], { ...options, inheritInput: true, inheritOutput: true })
+      ).catch((error: unknown) => {
         if (missing && isRecord(error) && error.code === "ENOENT") return undefined;
         ownership.uncertain ||= !(isRecord(error) && error.code === "ENOENT");
         throw error;
@@ -73,16 +56,13 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
       if (outcome === undefined) return undefined;
       ownership.uncertain ||= outcome.descendantsActive === true;
       if (missing && isRecord(outcome.error) && outcome.error.code === "ENOENT") return undefined;
-      if (!cleanup && controller.signal.aborted) failure ??= new Error("Managed preparation cancelled");
-      const problem = processFailure(
-        command,
-        { ...outcome, ...(failure ? { error: failure } : {}) },
-        {
-          stdout: Buffer.concat(chunks),
-        },
-      );
+      const failure =
+        outcome.error ??
+        (!cleanup && controller.signal.aborted ? new Error("Managed preparation cancelled") : undefined);
+      const stdout = "stdout" in outcome && typeof outcome.stdout === "string" ? outcome.stdout : "";
+      const problem = processFailure(command, { ...outcome, ...(failure ? { error: failure } : {}) }, { stdout });
       if (problem) throw problem;
-      return Buffer.concat(chunks).toString("utf8").trim();
+      return stdout.trim();
     },
   };
   const failures: unknown[] = [];
