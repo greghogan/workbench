@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-A: Scoped acquisition, builds, and checks
@@ -35,7 +35,7 @@ reviews, policy compatibility, and fresh security checks still run independently
 - [x] Reuse independent native checks with declared inputs and retain evidence for fresh work.
 - [x] Enforce declared inputs on Linux and macOS and share offline preparation across CLI, hooks, and CI.
 - [x] Reuse verified build products as inputs to dependent scoped checks.
-- [ ] Integrate scoped checks and preparation across all Workbench runners and examples.
+- [x] Integrate scoped checks and preparation across all Workbench runners and examples.
 
 ## Implementing-agent detail
 
@@ -142,59 +142,64 @@ reviews, policy compatibility, and fresh security checks still run independently
 
 ## Implementation account
 
-Only coverage checks read the committed coverage baseline.
+### Resolve and reuse inputs
 
-Scoped macOS checks can borrow worker slots through their assigned jobserver FIFO. The service endpoint and other jobs'
-FIFOs stay outside the sandbox.
+Acquisition, builds, and checks resolve their declared inputs from one source snapshot. A staged run inventories the Git
+tree captured by the hook. Working checks include matching untracked files. Project configuration and explicit inputs
+join that scope, as do Workbench runtime files in a self-hosted checkout. Incomplete or uncertain discovery uses the
+whole project and retains declared inputs. Acquisition uses the configured dependency store from the start and verifies
+the prepared graph. Workbench refreshes generated helpers before capture, so setup can validate the graph without
+regenerating files while other checks run. Cold package-manager setup preserves machine-readable query output.
 
-The selected checks and required setup resolve to an input scope per reusable group. Project configuration and explicit
-additional inputs join that scope. The staged hook inventories the Git tree it captured, while working checks include
-matching untracked files. Uncertain scoped discovery falls back to the whole project and retains declared inputs.
-Workbench's own runtime files also contribute to the key when the checkout supplies the executable.
+A warm gate prepares dependencies only as needed. Related groups share observations of tools, configuration, and the
+committed coverage baseline within a verification phase. Only coverage checks read the baseline. File reads are bounded
+and concurrent. On qualified local filesystems, Workbench reuses the digest of a verified tool after rechecking its
+identity. A dependent check can read declared build products in the same execution root. If a saved product is missing
+or damaged, Workbench rebuilds it. Reports identify the product verified by each run.
 
-Check plans show the resolved scope. Run reports distinguish fresh execution, fallback, and reuse. A separate
-whole-project fingerprint checks source stability around fresh security scans without tying reusable results to
-unrelated edits between invocations. If the scanned source changes during the gate, Workbench rejects the result
-regardless of whether other checks reused evidence.
+Independent checks can overlap within a root and across roots. Commands keep their configured dependencies and serial
+boundaries, and active checks share the CPU budget. Run reports distinguish fresh execution, fallback, and reuse.
+Credential scanning runs fresh once per selected snapshot. Its separate whole-project fingerprint rejects changes during
+the scan without making unrelated changes invalidate other scoped results between invocations.
 
-A complete gate can reuse checks with distinct input scopes even within one execution root. Commands retain their
-configured order, and fresh checks recreate the setup they need. The staged-hook test verifies that narrower results
-remain reusable alongside fresh whole-project checks and that a fresh dependent still gets its setup output.
+### Isolated execution and reporting
 
-When the system service is running, Linux checks wait for admission before entering the offline sandbox. Compatible
-Linux checks can then borrow worker slots from the system jobserver inside the sandbox. The installed-service test
-covers admission for offline checks across user accounts.
+Linux uses one Bubblewrap launch to enforce both source and network isolation, and keeps network isolation for
+whole-project work. With the system service running, the gate obtains admission before entering the sandbox and retains
+the host identity needed for authentication. Compatible tools borrow worker slots inside the sandbox. Scoped macOS
+checks likewise join their assigned FIFO without exposing other jobs' FIFOs or the service endpoint. Windows runs
+whole-project checks with normal networking.
 
-The check tests cover transitive groups, suite overrides, literal paths, file mode changes, ignored inputs, and
-whole-project fallback. The Git hook test uses staged declarations and files while their working copies differ. A
-synthetic Go gate reused the launcher test after an independent edit and ran the credential scan.
+Linux commit checks mount verified staged source and matching tool bundles read-only. Generated inputs that differ are
+copied. Overlapping scoped views can share verified copies through read-only mounts. Ruby checks mount the gem
+installation for the selected lock and runtime while keeping Bundler's writable metadata private. Frozen installs verify
+published RubyGems signatures against the locked archives and declared publishers.
 
-Linux checks restrict child processes to the captured source and private writable outputs. Coverage uses the committed
-baseline. Inputs that cannot be captured safely use whole-project verification. The macOS App Sandbox probe exercised
-the file rules, pinned runtime, child processes, and loopback. Windows AppContainer honored an app-package read grant
-outside the captured scope, so Windows uses whole-project verification and the regular network environment.
+Checks write private outputs outside captured source. Dependency launchers can resolve prepared stores even when the
+original checkout is hidden. Coverage compares against the committed baseline and writes its report in the private
+workspace. Comparisons derive totals and percentages from retained counts. Checks that need the ordinary project
+registry or persistent build outputs use the whole project. The gate retains staged outputs through the last worker and
+publishes tool protection for successful results together.
 
-Application tests use their own Go implementation fixture. The Go gate also verifies that initialization copies the
-shipped starter. Editing the shipped implementation changes the Go and starter inputs while preserving the application
-coverage key.
+### Integration and verification
 
-The application and reference suites declare their source and setup inputs. Scoped checks use prepared dependencies in a
-private workspace, with shared package contents protected from writes. Check setup and reporting use writable locations
-outside the captured source. Checks requiring the ordinary project registry or persistent build output use whole-project
-verification. Documentation checks build the executables they run, including from an empty build directory. Checks keep
-matching application dependencies in place and retain staged outputs through the last worker.
+Workbench and its examples declare source and setup inputs and use prepared dependencies. Application tests own their Go
+implementation fixture. The Go gate verifies that initialization copies the bundled starter, so editing the starter
+changes its checks without invalidating application coverage. Documentation checks build the executables they need, even
+from an empty build directory.
 
-Source acquisition installs into the configured dependency store from the start. Workbench refreshes its generated
-helpers before capturing check inputs. The setup step verifies the prepared graph without regenerating files while other
-checks use them. Cold package-manager setup preserves machine-readable query output.
+Native CI verifies package-manager bootstraps and restores locked dependencies before offline checks. Development images
+carry those inputs with the toolchain. Verification uses fresh source and runs built programs with networking disabled.
+Nix and Guix prepare required system libraries before offline checks. Managed workers receive the selected sources, and
+the loopback registry serves npm metadata and verified archives. Separate native consumer integration exercises
+acquisition and the offline gate on the host. Local advisory checks run independently of pre-push image availability.
 
-Checks can name prerequisite builds. Workbench gives isolated consumers read-only access to the declared products in the
-same execution root. Reuse verifies the saved products and rebuilds when they are missing or damaged. Check results
-record the product identity verified in that run.
+Prepared image profiles identify which roots need package-manager dependencies. Containers with a different user
+identity use private source and report locations, preserving host ownership. Setup, commands, and coverage resolve
+Workbench paths in that workspace, and reports preserve each phase's checks and result under the target result.
 
-Native CI acquires verified package-manager bootstraps and locked dependencies before offline execution. A fresh
-checkout restores its locked dependency graph from the prepared store. Development images carry those inputs alongside
-the toolchain. Verification builds a fresh source snapshot and runs the built programs with networking disabled and
-dependencies supplied by the image. Managed check workers receive the selected local sources, and the managed loopback
-registry serves npm metadata and verified archives. CI fixtures use their own Git identity and check the selected
-runtime. Local online advisories run independently of the pre-push image availability check.
+Tests cover transitive groups, overrides, literal and ignored inputs, mode changes, and whole-project fallback. The
+staged-hook test exercises differing working and staged inputs, narrow reuse alongside fresh whole-project checks, and
+setup for a fresh dependent. A synthetic Go gate reused an independent launcher test while rerunning the credential
+scan. Native checks verify macOS source visibility and private coverage output, Windows dependency preparation and
+archive paths, and system-service admission for offline checks across user accounts.

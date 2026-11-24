@@ -15,7 +15,13 @@ export type CITarget = TargetSelection & {
   architecture: string;
   environment: string;
   phases: CIPhase[];
-  checks: { name: string; role: string; command: string[]; source: string | undefined }[];
+  checks: {
+    name: string;
+    role: string;
+    command: string[];
+    source: string | undefined;
+    ciNetwork?: "offline" | "online";
+  }[];
 };
 
 /** One configured target catalog serves hosted matrices and local selection. */
@@ -101,7 +107,13 @@ function configuredTargets(root: string): CITarget[] {
               operatingSystem: target.os,
               architecture: target.architecture,
             }).sessions.flatMap((session) =>
-              session.checks.map(({ name, role, command, source }) => ({ name, role, command, source })),
+              session.checks.map(({ name, role, command, source, online }) => ({
+                name,
+                role,
+                command,
+                source,
+                ...("stage" in selection ? { ciNetwork: online ? ("online" as const) : ("offline" as const) } : {}),
+              })),
             ),
           );
     return {

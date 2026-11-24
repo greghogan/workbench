@@ -44,8 +44,11 @@ export interface CheckSelection {
   architecture?: string;
   /** Internal worker selection from the coordinator's already validated plan. */
   checkNames?: string[];
-  isolationGroups?: CheckIsolationGroup[];
+  isolationGroups?: CheckIsolationGroup[] | undefined;
+  isolationDigest?: string;
+  preparedSource?: string;
   machineJobserver?: string;
+  parallelJobs?: number;
 }
 
 export type CheckPlan = ReturnType<typeof planChecks> & {
@@ -65,6 +68,12 @@ export function checkPolicy(entry: CheckDefinition) {
     throw new InvalidInput(`${entry.name}: ${entry.role} cannot be an extended check`);
   if (entry.online !== undefined && typeof entry.online !== "boolean")
     throw new InvalidInput(`${entry.name}: online must be Boolean`);
+  if (entry.parallel !== undefined && typeof entry.parallel !== "boolean")
+    throw new InvalidInput(`${entry.name}: parallel must be Boolean`);
+  if (entry.parallel && (entry.online || !["docs", "format", "license", "lint", "test", "type"].includes(entry.role)))
+    throw new InvalidInput(
+      `${entry.name}: parallel requires an offline docs, format, license, lint, test, or type check`,
+    );
   if (entry.requires_setup !== undefined && typeof entry.requires_setup !== "boolean")
     throw new InvalidInput(`${entry.name}: requires_setup must be Boolean`);
   const stages = selectedValues(
@@ -121,6 +130,7 @@ export function checkPolicy(entry: CheckDefinition) {
     coverage,
     ...(ciTargets === undefined ? {} : { ciTargets }),
     online: entry.online ?? false,
+    ...(entry.parallel ? { parallel: true } : {}),
     extended: entry.extended ?? false,
     requiresSetup: entry.requires_setup ?? true,
   };

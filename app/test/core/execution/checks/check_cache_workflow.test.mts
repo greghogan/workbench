@@ -1,3 +1,6 @@
+import { runChecks } from "../../../../src/core/execution/checks/checks.ts";
+import { withExecutionEnvironment } from "../../../../src/core/execution/environments/execution-context.ts";
+import { requires } from "../../../fixtures/prerequisite.mts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +14,10 @@ import { checkBuildProducts } from "../../../../src/core/execution/checks/check-
 import type { CheckRunResult } from "../../../../src/core/execution/checks/check-report.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { buildPaths } from "../../../../src/core/artifacts/builds.ts";
-import { consumer, distribution, git } from "../../../fixtures/adoption.mjs";
+import { checkDistribution } from "../../../fixtures/check-distribution.mts";
+import { consumer, git } from "../../../fixtures/adoption.mjs";
 
+const distribution = checkDistribution();
 const temporary: string[] = [];
 const scopedExecution = !!nativeCheckBackend();
 afterEach(() => {
@@ -164,32 +169,41 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   synchronize(root);
   git(root, "add", ".");
   git(root, "commit", "-m", "Synthetic check groups");
+  // A direct caller and the hook must fingerprint the same operation budget
+  // even when the process hosting this test has a different allocation.
+  vi.stubEnv("WORKBENCH_CPUS", "1");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: [dirname(process.execPath), join(distribution, "bin"), process.env.PATH].join(delimiter),
+    // CLI bootstrap normally exports these before runChecks. Match that
+    // environment even when Vitest was launched outside a Workbench gate.
+    WORKBENCH_LOG_LEVEL: "info",
+    WORKBENCH_LOG_FILE_LEVEL: "info",
+    WORKBENCH_LOG_FORMAT: "text",
     CI: undefined,
     GITHUB_ACTIONS: undefined,
     GITLAB_CI: undefined,
   };
-  const output = new Map<string, string>();
-  const run = (name: string) => {
-    const report = join(root, ".reports", `${name}.json`);
-    const result = spawnSync(
-      process.execPath,
-      [join(distribution, "bin/workbench.mjs"), "check", "--stage", "commit", "--report", report],
-      { cwd: root, encoding: "utf8", env },
+  // The group permutations exercise the runner. Use the real pre-commit hook below
+  // for the staged checkout, and the other CLI cases for persisted JSON and exit codes.
+  async function collect() {
+    const results: CheckRunResult[] = [];
+    await withExecutionEnvironment(env, () =>
+      runChecks(
+        root,
+        { stage: "commit", environment: "native", offline: process.platform === "linux" },
+        undefined,
+        (report) => results.push(report),
+      ),
     );
-    output.set(name, result.stdout + result.stderr);
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-    return (JSON.parse(readFileSync(report, "utf8")) as { runs: CheckRunResult[] }).runs;
-  };
-  expect(run("initial").flatMap((entry) => entry.checks.map((check) => check.name))).toHaveLength(5);
+    return results;
+  }
+  expect((await collect()).flatMap((entry) => entry.checks.map((check) => check.name))).toHaveLength(5);
   write("left/input.txt", "second\n");
-  const mixed = run("left");
-  expect(
-    mixed.filter((entry) => entry.reused).flatMap((entry) => entry.checks.map((check) => check.name)),
-    [...output.values()].join("\n"),
-  ).toEqual(scopedExecution ? ["Root tests", "right tests"] : []);
+  const mixed = await collect();
+  expect(mixed.filter((entry) => entry.reused).flatMap((entry) => entry.checks.map((check) => check.name))).toEqual(
+    scopedExecution ? ["Root tests", "right tests"] : [],
+  );
   expect(mixed.filter((entry) => !entry.reused).flatMap((entry) => entry.checks.map((check) => check.name))).toEqual([
     "Prepare shared input",
     ...(scopedExecution ? [] : ["Root tests"]),
@@ -203,7 +217,7 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   write("left/input.txt", "");
   const hook = spawnSync("bash", [join(distribution, ".githooks/pre-commit")], { cwd: root, encoding: "utf8", env });
   expect(hook.status, hook.stdout + hook.stderr).toBe(0);
-  if (scopedExecution) expect(hook.stderr).toContain("Reusing 2 successful checks; 3 run fresh");
+  if (scopedExecution) expect(hook.stderr).toMatch(/Reusing 2\b.*\b3\b/);
 });
 
 test("restore validates private copies and rolls back an incomplete set of outputs", () => {
@@ -236,8 +250,9 @@ test("restore validates private copies and rolls back an incomplete set of outpu
   for (const output of outputs) expect(readFileSync(join(output, "binary"), "utf8")).toBe("original");
 });
 
-test.runIf(scopedExecution)(
+test(
   "a fresh test receives verified read-only build products and rebuilds damaged products",
+  requires("Native input isolation", scopedExecution),
   async () => {
     vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
     vi.stubEnv("WORKBENCH_STORAGE_EXTERNAL", "true");

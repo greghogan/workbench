@@ -28,6 +28,7 @@ export interface ConfiguredCheck {
   stages: string[];
   extended: boolean;
   online: boolean;
+  parallel?: boolean;
   requiresSetup: boolean;
   requiresBuild?: string[];
   coverage: ReturnType<typeof checkPolicy>["coverage"];
@@ -58,6 +59,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   if (defaultEnvironment === "nix-docker" && !dockerImage)
     throw new Error("checks.nix_docker_image is required for 'nix-docker'");
   const seen = new Set<string>();
+  const directories = new Map<string, string>();
   const definitions: CheckDefinition[] = [...(config.check ?? [])];
   const sources = new Map<string, string>();
   const automation = ownedPath(root, projectPaths.automation);
@@ -98,6 +100,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
           "stages",
           "extended",
           "online",
+          "parallel",
           "requires_setup",
           "requires_build",
           "environment",
@@ -124,14 +127,17 @@ function configuredChecks(root: string): ConfiguredCheck[] {
     if (!project) throw new Error(`check '${entry.name}' names unknown project '${String(entry.project)}'`);
     if (entry.path !== undefined && entry.project !== undefined)
       throw new Error(`check '${entry.name}' has an unsafe or ambiguous path`);
-    if (entry.path !== undefined) registeredRootPath(entry.path, `check '${entry.name}' path`);
-    if (entry.path) ownedPath(root, entry.path);
-    if (entry.path && entry.path !== ".") {
-      let directory = root;
-      for (const component of entry.path.split("/")) {
-        directory = join(directory, component);
-        if (!existsSync(directory) || !lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink())
+    let directory: string;
+    if (entry.path === undefined) directory = rootOf(root, project);
+    else {
+      const selected = directories.get(entry.path);
+      if (selected !== undefined) directory = selected;
+      else {
+        registeredRootPath(entry.path, `check '${entry.name}' path`);
+        directory = ownedPath(root, entry.path);
+        if (entry.path !== "." && !lstatSync(directory, { throwIfNoEntry: false })?.isDirectory())
           throw new Error(`check '${entry.name}' path must be a real directory`);
+        directories.set(entry.path, directory);
       }
     }
     if (entry.warn_seconds !== undefined && (!Number.isFinite(entry.warn_seconds) || entry.warn_seconds <= 0))
@@ -159,7 +165,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
       role,
       command: entry.command,
       project,
-      directory: entry.path === undefined ? rootOf(root, project) : join(root, entry.path),
+      directory,
       location: entry.path ?? project.id,
       warnSeconds: entry.warn_seconds,
       environment: selectedEnvironment,

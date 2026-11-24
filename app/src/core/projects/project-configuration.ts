@@ -10,6 +10,10 @@ import { projectIdPattern as validName } from "./project-identity.js";
 import { isRecord } from "../runtime/values.mjs";
 import { workspaceSchemaVersion, type Config, type LanguageRoot, type Project } from "./project-model.js";
 
+export function hasApplicationChecks(config: Config): boolean {
+  return (config.check?.length ?? 0) + (config.check_suite?.length ?? 0) > 0;
+}
+
 export function readConfig(root: string): Config {
   return configurationValue(`project-config:${root}`, () => loadConfig(root));
 }

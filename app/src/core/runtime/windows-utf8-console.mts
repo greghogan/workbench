@@ -1,4 +1,9 @@
-import { createOwnedScratch } from "./owned-scratch.mjs";
+import {
+  createOwnedScratch,
+  shortWindowsScratchParent,
+  createWindowsDirectoryAlias,
+  windowsWorkingDirectoryBudget,
+} from "./owned-scratch.mjs";
 import { processCancellation, runOwnedChild } from "./owned-child.mjs";
 import { processFailure } from "./process-outcome.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -68,7 +73,8 @@ exit $result
 /** Stream a native build through a private UTF-8 Windows console, including hidden CI processes. */
 export async function runWindowsUtf8Console(args: string[], builds: string, cwd = process.cwd()): Promise<void> {
   if (process.platform !== "win32") throw new Error("A private Windows console requires Windows");
-  const scratch = createOwnedScratch(builds, "utf8"),
+  const alias = await createWindowsDirectoryAlias(cwd, windowsWorkingDirectoryBudget);
+  const scratch = alias ?? createOwnedScratch(shortWindowsScratchParent(builds), "utf8"),
     cancellation = processCancellation(),
     receipt = join(scratch.directory, "result.json"),
     stage = join(scratch.directory, "stage.txt");
@@ -84,7 +90,7 @@ export async function runWindowsUtf8Console(args: string[], builds: string, cwd 
         Buffer.from(launch, "utf16le").toString("base64"),
       ],
       {
-        cwd,
+        cwd: alias?.path ?? cwd,
         env: {
           ...process.env,
           TEMP: scratch.directory,
