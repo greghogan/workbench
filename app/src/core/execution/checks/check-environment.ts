@@ -43,6 +43,7 @@ const contextNames = [
   "WORKBENCH_EPHEMERAL_CHECKOUT",
   "WORKBENCH_COLLECTIONS_MATERIALIZED",
   "WORKBENCH_DISTRIBUTION_MATERIALIZED",
+  "WORKBENCH_EXECUTING_SPEC",
   "WORKBENCH_POLICY_REVIEW",
   "WORKBENCH_PROFILE_CONTEXT",
   "WORKBENCH_WORKSPACE_CONTEXT",
@@ -116,6 +117,7 @@ const languageBudgets: Record<string, string[]> = {
 // Nested integration workflows must find the same manager stores as their owning project.
 // Keep storage locations across roots without forwarding other languages' compiler or test options.
 const managerLocations: Record<string, string[]> = {
+  go: ["GOMODCACHE", "GOPATH"],
   rust: ["CARGO_HOME", "RUSTUP_HOME"],
   python: ["UV_PYTHON_INSTALL_DIR", "UV_PYTHON_CACHE_DIR"],
 };
