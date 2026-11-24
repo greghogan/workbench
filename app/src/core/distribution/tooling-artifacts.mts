@@ -249,6 +249,7 @@ const bundledSources = new Set<string>([
   "scripts/prepare-screen-reader.mts",
   "scripts/check-screen-reader.mts",
   "scripts/check-rust-cache.mts",
+  "scripts/vitest-build-cache.mts",
   ...toolingAdditionalSources.filter((path) => path.startsWith("app/test/fixtures/")),
 ]);
 

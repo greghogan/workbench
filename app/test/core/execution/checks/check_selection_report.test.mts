@@ -11,11 +11,12 @@ import { inspectChecks } from "../../../../src/core/execution/checks/checks.ts";
 import {
   CheckReport,
   writeCheckReport,
-  checkReportDestination,
+  withCheckReport,
   type CheckRunResult,
 } from "../../../../src/core/execution/checks/check-report.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { checkDetailPrefix, type CheckDetail } from "../../../../src/core/execution/checks/check-detail-data.mjs";
+import { checkProgressPrefix } from "../../../../src/core/execution/checks/check-progress-event.mjs";
 import { stageFixtures } from "../../../fixtures/check-stages.mjs";
 
 const fixture = stageFixtures();
@@ -174,6 +175,48 @@ test("prepare selects working or staged inputs and leaves both source versions u
   }
 }, 30_000);
 
+test("quiet integration checks show progress and retain detailed output", async () => {
+  const { root, config, save } = fixture();
+  config.check.push({
+    name: "Integration evidence",
+    role: "integration",
+    path: ".",
+    stages: [],
+    command: [
+      process.execPath,
+      "-e",
+      `console.log(${JSON.stringify(checkProgressPrefix + "Installing a fixture toolchain")}); console.log('retained command output')`,
+    ],
+  });
+  save();
+  const path = join(root, "integration.json");
+  const run = spawnSync(
+    process.execPath,
+    [join(distribution, "bin/workbench.mjs"), "check", "--role", "integration", "--report", path],
+    {
+      cwd: root,
+      env: { ...process.env, WORKBENCH_PROJECT_ROOT: root },
+      encoding: "utf8",
+    },
+  );
+  expect(run.status, run.stderr + run.stdout).toBe(0);
+  expect(run.stdout).toContain("Installing a fixture toolchain");
+  expect(run.stdout).not.toContain("retained command output");
+  const report = JSON.parse(readFileSync(path, "utf8")) as { runs: CheckRunResult[] };
+  const runReport = required(report.runs[0], "Integration report");
+  const chunks: Buffer[] = [];
+  await readLog(
+    required(runReport.groups[0]?.stdout, "Retained integration log"),
+    new Writable({
+      write(bytes: Buffer, _encoding, callback) {
+        chunks.push(bytes);
+        callback();
+      },
+    }),
+  );
+  expect(Buffer.concat(chunks).toString("utf8")).toContain("retained command output");
+}, 20_000);
+
 test("CI-only target filters select compatible variants without restricting manual execution", () => {
   const { root, config, save } = fixture();
   const build = required(
@@ -294,15 +337,17 @@ test("execution records retain partial failure, cancellation, bounded details an
   });
 });
 
-test("report publication is atomic and preserves an existing destination", () => {
+test("report publication reserves its destination and preserves the completed report", async () => {
   const { root } = fixture();
   const path = join(root, "report.json");
-  checkReportDestination(path);
-  writeCheckReport(path, { version: 1 });
+  await withCheckReport(path, async (destination) => {
+    await expect(withCheckReport(path, () => Promise.reject(new Error("unexpected admission")))).rejects.toThrow(
+      "reserved by another run",
+    );
+    writeCheckReport(destination, { version: 1 });
+  });
   expect(readFileSync(path, "utf8")).toBe('{\n  "version": 1\n}\n');
-  expect(() => {
-    checkReportDestination(path);
-  }).toThrow("already exists");
+  await expect(withCheckReport(path, () => Promise.resolve())).rejects.toThrow("already exists");
   expect(() => {
     writeCheckReport(path, {});
   }).toThrow();

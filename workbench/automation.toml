@@ -18,10 +18,75 @@ paths = [
   "scripts",
 ]
 
-[input_groups.workbench-setup]
+[input_groups.workbench-dependencies]
 paths = [
+  ".node-version",
   ".npmrc",
   ".pnpmfile.cjs",
+  ".tool-versions",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "scripts/setup-development.mts",
+]
+
+[input_groups.shell-checks]
+paths = [
+  ".devcontainer",
+  ".envrc",
+  ".githooks",
+  "bin/workbench",
+  "examples/frameworks",
+  "examples/languages",
+  "scripts/check-shell",
+  "scripts/check-linux-service.sh",
+  "scripts/check-macos-service.sh",
+  "scripts/check-macos-system-service.sh",
+  "scripts/managed-builder-daemon.sh",
+]
+
+[input_groups.workbench-format]
+paths = [
+  ".devcontainer",
+  ".gitignore",
+  ".prettierignore",
+  ".prettierrc.json",
+  "app/src",
+  "app/test",
+  "bin",
+  "eslint.config.mts",
+  "examples",
+  "scripts",
+  "tsconfig.json",
+  "vitest.config.mts",
+]
+depends_on = ["workbench-dependencies"]
+
+[input_groups.workbench-typescript-static]
+paths = [
+  ".githooks/verify-staged.d.mts",
+  ".githooks/verify-staged.mjs",
+  ".gitignore",
+  "app/src",
+  "app/test",
+  "bin",
+  "eslint.config.mjs",
+  "eslint.config.mts",
+  "examples",
+  "scripts",
+  "tsconfig.json",
+  "vitest.config.mts",
+]
+depends_on = ["workbench-dependencies"]
+
+[input_groups.workbench-workflows]
+paths = [".github", "app/src/core", "scripts"]
+depends_on = ["workbench-dependencies"]
+
+[input_groups.workbench-setup]
+paths = [
+  ".githooks/verify-staged.mjs",
+  ".prettierrc.json",
   "app/resources",
   "app/src",
   "app/test",
@@ -36,12 +101,9 @@ paths = [
   "examples/languages/ruby/scripts",
   "examples/languages/rust/scripts",
   "examples/languages/typescript/scripts",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
   "tsconfig.json",
 ]
-depends_on = ["example-shared"]
+depends_on = ["example-shared", "workbench-dependencies"]
 
 [input_groups.workbench-tests]
 paths = [
@@ -99,6 +161,7 @@ paths = [
   "vitest.config.mts",
   "workbench",
 ]
+outputs = ["bundle"]
 depends_on = ["workbench-setup"]
 
 [input_groups.example-typescript]
@@ -283,6 +346,14 @@ architectures = [ "x64" ]
 environments = [ "native" ]
 
 [[check]]
+name = "Recognized credentials"
+ci.toolchain = false
+role = "secret"
+requires_setup = false
+project = "workbench"
+command = [ "node", "bin/workbench.mjs", "secrets", "." ]
+
+[[check]]
 name = "Development dependencies and tooling"
 role = "setup"
 input_groups = ["workbench-setup"]
@@ -290,43 +361,9 @@ project = "workbench"
 command = [ "node", "scripts/setup-development.mts", "--reuse-prepared" ]
 
 [[check]]
-name = "TypeScript format"
-ci.toolchain = false
-role = "format"
-project = "workbench"
-command = [ "{packageManager}", "run", "format:check" ]
-
-[[check]]
-name = "TypeScript lint"
-ci.toolchain = false
-role = "lint"
-project = "workbench"
-command = [ "{packageManager}", "run", "lint" ]
-
-[[check]]
-name = "TypeScript types"
-ci.toolchain = false
-role = "type"
-project = "workbench"
-command = [ "{packageManager}", "run", "typecheck" ]
-
-[[check]]
-name = "Bundle parity and license policy"
-ci.toolchain = false
-role = "license"
-project = "workbench"
-command = [ "{packageManager}", "run", "bundle:check" ]
-
-[[check]]
-name = "Workbench validation"
-ci.toolchain = false
-role = "lint"
-project = "workbench"
-command = [ "node", "bin/workbench.mjs", "validate", "." ]
-
-[[check]]
 name = "TypeScript tests"
 role = "test"
+parallel = true
 warn_seconds = 120
 input_groups = ["workbench-tests"]
 project = "workbench"
@@ -343,9 +380,47 @@ architectures = [ "x64" ]
 toolchain = false
 
 [[check]]
+name = "TypeScript lint"
+ci.toolchain = false
+role = "lint"
+parallel = true
+input_groups = ["workbench-typescript-static"]
+project = "workbench"
+command = [ "node", "scripts/check-lint.mts" ]
+
+[[check]]
+name = "TypeScript format"
+ci.toolchain = false
+role = "format"
+parallel = true
+input_groups = ["workbench-format"]
+project = "workbench"
+command = [ "node", "--run", "format:check" ]
+
+[[check]]
+name = "Bundle parity and license policy"
+ci.toolchain = false
+role = "license"
+parallel = true
+project = "workbench"
+command = [ "node", "scripts/check-bundle.mts" ]
+
+[[check]]
+name = "TypeScript types"
+ci.toolchain = false
+role = "type"
+parallel = true
+input_groups = ["workbench-typescript-static"]
+project = "workbench"
+command = [ "node", "--run", "typecheck" ]
+
+[[check]]
 name = "Shell format"
 ci.toolchain = false
 role = "format"
+parallel = true
+input_groups = ["shell-checks"]
+requires_setup = false
 project = "workbench"
 command = [ "scripts/check-shell", "format" ]
 
@@ -353,6 +428,9 @@ command = [ "scripts/check-shell", "format" ]
 name = "Shell lint"
 ci.toolchain = false
 role = "lint"
+parallel = true
+input_groups = ["shell-checks"]
+requires_setup = false
 project = "workbench"
 command = [ "scripts/check-shell", "lint" ]
 
@@ -360,6 +438,8 @@ command = [ "scripts/check-shell", "lint" ]
 name = "GitHub workflow validation"
 ci.toolchain = false
 role = "lint"
+parallel = true
+input_groups = ["workbench-workflows"]
 project = "workbench"
 command = [ "node", "scripts/check-workflows.mts" ]
 
@@ -367,6 +447,7 @@ command = [ "node", "scripts/check-workflows.mts" ]
 name = "Workbench README examples"
 ci.toolchain = false
 role = "docs"
+parallel = true
 project = "workbench"
 command = [ "node", "bin/workbench.mjs", "docs", "README.md" ]
 
@@ -442,13 +523,6 @@ online = true
 project = "workbench"
 command = [ "node", "bin/workbench.mjs", "advisories", "typescript" ]
 stages = [ "ci" ]
-
-[[check]]
-name = "Recognized credentials"
-ci.toolchain = false
-role = "secret"
-project = "workbench"
-command = [ "node", "bin/workbench.mjs", "secrets", "." ]
 
 [[check_suite]]
 language = "typescript"
