@@ -109,6 +109,34 @@ test("HTTP acquisition honors Retry-After and releases rejected response bodies"
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+test("GitHub throttles authenticated acquisition without treating unrelated 403s as rate limits", async () => {
+  fakeClock();
+  const api = "https://api.github.com/repos/workbench/example/releases";
+  const denied = new Response("forbidden", { status: 403 });
+  const exhausted = () =>
+    new Response("exhausted", {
+      status: 403,
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String(Math.ceil((Date.now() + 120_000) / 1000)),
+      },
+    });
+  const busy = new Response("secondary limit", { status: 403, headers: { "retry-after": "7" } });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(denied)
+    .mockResolvedValueOnce(exhausted())
+    .mockResolvedValueOnce(exhausted())
+    .mockResolvedValueOnce(busy);
+  vi.stubGlobal("fetch", fetcher);
+  expect(await networkResponse(api)).toBe(denied);
+  await expect(networkResponse(api)).rejects.toThrow(/GitHub API rate limit.*Retry after.*GH_TOKEN/);
+  // This is a fixture value. It is never sent to GitHub.
+  const credential = { headers: { Authorization: "Bearer test-fixture" } };
+  await expect(networkResponse(api, credential)).rejects.toThrow(/GitHub API rate limit.*Retry after/);
+  await expect(networkResponse(api, credential)).rejects.toMatchObject({ retryAfterMs: 7000 });
+});
+
 test("authentication errors, TLS errors, and malformed responses are not availability failures", async () => {
   const denied = new Response("denied", { status: 403 });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(denied));
@@ -128,14 +156,15 @@ test("bounded cause traversal identifies transport failures without looping on c
   const cycle = new Error("cycle");
   cycle.cause = cycle;
   expect(transientNetworkFailure(cycle)).toBe(false);
-  expect(
-    transientNetworkFailure(
-      new AggregateError([
-        cycle,
-        new Error("connection", { cause: Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }) }),
-      ]),
-    ),
-  ).toBe(true);
+  for (const code of ["ETIMEDOUT", "UND_ERR_RES_CONTENT_LENGTH_MISMATCH"])
+    expect(
+      transientNetworkFailure(
+        new AggregateError([
+          cycle,
+          new Error("connection", { cause: Object.assign(new Error("incomplete transfer"), { code }) }),
+        ]),
+      ),
+    ).toBe(true);
   const now = Date.now();
   expect(retryAfterMilliseconds(new Date(now + 3000).toUTCString(), now)).toBeGreaterThan(0);
   expect(retryAfterMilliseconds("invalid", now)).toBe(0);
