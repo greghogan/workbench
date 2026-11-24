@@ -135,6 +135,15 @@ required = false
 [checks]
 pass_environment = ["PATH"]
 
+[input_groups.build]
+paths = ["Makefile"]
+
+[[check]]
+name = "Scoped GNU Make"
+role = "test"
+input_groups = ["build"]
+command = ["gmake", "scoped"]
+
 [[check]]
 name = "Unscoped GNU Make"
 role = "test"
@@ -145,7 +154,9 @@ TOML
         printf 'neighbor := %s\n' "$neighbor"
         cat <<'MAKE'
 open_neighbor = /usr/bin/perl -MFcntl=O_RDONLY,O_NONBLOCK -e 'exit(sysopen(FIFO, $$ARGV[0], O_RDONLY | O_NONBLOCK) ? 0 : 1)' '$(neighbor)'
-.PHONY: unscoped first second
+.PHONY: scoped unscoped first second
+scoped: first second
+	@if test "$${WORKBENCH_CHECK_SCOPED:-}" = 1; then ! $(open_neighbor); else $(open_neighbor); fi
 unscoped: first second
 	@$(open_neighbor)
 first second:
@@ -175,6 +186,18 @@ MAKE
         [[ ! -f "$report" ]] || /bin/cat "$report" >&2
         exit 1
     fi
+    "$node" --input-type=module - "$report" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const cache = report.runs[0]?.cache;
+assert.equal(cache?.outcome, "fresh");
+const scope = cache.groups.find(({ checks }) => checks.includes("Scoped GNU Make"))?.inputScope;
+if (scope?.mode === "whole-project")
+  assert.match(scope.reason, /Scoped execution is unavailable/);
+else
+  assert.equal(scope?.mode, "scoped");
+NODE
     sudo -n rm "$neighbor"
     exit 0
 fi

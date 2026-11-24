@@ -265,6 +265,8 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
             "dist",
         ),
       );
+    } else if (role === "acquire") {
+      await configure(join(builds, "dependency-preparation"));
     } else if (role === "format" || role === "format-write") {
       await run("clang-format", [...(role === "format" ? ["--dry-run", "--Werror"] : ["-i"]), ...sources]);
     } else if (role === "lint") {
@@ -342,7 +344,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       const binary = await verifyRelease(directory);
       const { inspectHardening } = await import("./executable-hardening.mjs");
       console.log(JSON.stringify(inspectHardening(readFileSync(binary))));
-    } else if (role === "build" || role === "release") {
+    } else if (role === "build" || role === "docs" || role === "release") {
       const directory = role === "release" ? join(builds, "release") : debug;
       await configure(
         directory,
@@ -356,7 +358,11 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         mkdirSync(output, { recursive: true });
         copyFileSync(binary, join(output, basename(binary)));
         copyFileSync("LICENSE", join(output, "LICENSE"));
-      } else await run("cmake", ["--build", directory, "--parallel", parallelism]);
+      } else {
+        await run("cmake", ["--build", directory, "--parallel", parallelism]);
+        if (role === "docs")
+          await run(process.execPath, [join(distribution, "bin/workbench.mjs"), "docs", "README.md"]);
+      }
     } else if (role === "lto") {
       for (const mode of selectedCompiler === "clang" ? ["off", "thin", "full"] : ["off", "full"]) {
         const directory = join(builds, `lto-${mode}`);

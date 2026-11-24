@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Worker } from "node:worker_threads";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { webServers } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
@@ -22,21 +22,33 @@ const fixtures = webServers();
 test("Git configuration observation skips the null device and tracks a real override", () => {
   const root = fixtures.project();
   const localConfig = join(root, ".git", "global-config");
-  writeFileSync(localConfig, "[core]\n\tquotepath = false\n");
+  writeFileSync(
+    localConfig,
+    "[core]\n\tattributesFile = global attributes\n\texcludesFile = ignored\n[include]\n\tpath = rules\n",
+  );
   const paths = new Set<string>();
   vi.stubEnv("GIT_CONFIG_SYSTEM", gitNullConfiguration);
   vi.stubEnv("GIT_CONFIG_GLOBAL", gitNullConfiguration);
+  vi.stubEnv("XDG_CONFIG_HOME", join(root, "xdg"));
   observeGitInputs(root, (path) => paths.add(path));
   expect(paths).not.toContain(gitNullConfiguration);
   expect(paths).not.toContain(localConfig);
+  expect(paths).toContain(join(root, "xdg/git/attributes"));
 
+  paths.clear();
   vi.stubEnv("GIT_CONFIG_GLOBAL", localConfig);
   observeGitInputs(root, (path) => paths.add(path));
   expect(paths).toContain(localConfig);
+  expect(paths).toContain(join(root, "global attributes"));
+  expect(paths).toContain(join(root, "ignored"));
+  expect(paths).toContain(join(root, ".git/rules"));
+  expect(paths).not.toContain(join(root, "xdg/git/attributes"));
 });
 
 test("reviews follow the checkout and report an unreadable commit alongside healthy reviews", async () => {
   const root = fixtures.project();
+  const gitConfigHome = `${root}-xdg`;
+  vi.stubEnv("XDG_CONFIG_HOME", gitConfigHome);
   const branch = git(root, "branch", "--show-current");
   const registry = join(root, "workbench/projects.toml");
   const original = readFileSync(registry, "utf8");
@@ -60,7 +72,22 @@ test("reviews follow the checkout and report an unreadable commit alongside heal
   expect(feature.commitReviewProblems?.map(({ revision }) => revision)).toEqual([unreadable]);
   expect(feature.commitReviewProblems?.[0]?.message).toContain("duplicate");
   expect(new WorkspaceIndex(feature).select({}).pendingReviews).toBe(2);
-  expect((await inventory.collect()).count).toBe(2);
+  const pending = await inventory.collect();
+  expect(pending.count).toBe(2);
+  expect(pending.inputs.has(join(gitConfigHome, "git", "ignore"))).toBe(true);
+  expect(pending.inputs.has(dirname(root))).toBe(false);
+  try {
+    mkdirSync(join(gitConfigHome, "git"), { recursive: true });
+    writeFileSync(join(gitConfigHome, "unrelated"), "outside the checkout");
+    expect(await inventory.collect()).toBe(pending);
+    writeFileSync(join(gitConfigHome, "git/ignore"), "*.scratch\n");
+    const ignored = await inventory.collect();
+    expect(ignored).not.toBe(pending);
+    writeFileSync(join(gitConfigHome, "git/attributes"), "*.md text eol=lf\n");
+    expect(await inventory.collect()).not.toBe(ignored);
+  } finally {
+    rmSync(gitConfigHome, { recursive: true, force: true });
+  }
   git(root, "checkout", "-q", branch);
   const integration = collector.collect();
   expect(integration.commitReviews).toEqual([]);

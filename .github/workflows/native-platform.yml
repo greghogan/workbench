@@ -56,6 +56,7 @@ jobs:
         env:
           GH_TOKEN: ""
         run: |
+          CHECK_ROOTS='["."]' node scripts/ci-native-prerequisites.mts
           bash scripts/check-linux-service.sh user "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
           bash scripts/check-linux-service.sh system "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
       - name: Qualify the installed macOS user service
@@ -70,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ""
         run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify macOS worker sharing
+      - name: Qualify scoped and unscoped macOS worker sharing
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
         timeout-minutes: 5
         env:

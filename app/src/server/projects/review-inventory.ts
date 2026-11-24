@@ -168,18 +168,18 @@ export class ReviewInventory {
     const directories = new Set<string>(),
       ignoreDirectories = new Set<string>();
     for (const path of [...inputs.keys()]) {
+      // External configuration files already have their own stamps. Their parents can contain unrelated work.
+      if (!path.startsWith(this.root + sep)) continue;
       for (let directory = dirname(path); !directories.has(directory); directory = dirname(directory)) {
         directories.add(directory);
         observe(directory);
         if (existsSync(directory) && lstatSync(directory).isDirectory()) break;
         if (dirname(directory) === directory) break;
       }
-      if (path.startsWith(this.root + sep)) {
-        for (let directory = dirname(path); !ignoreDirectories.has(directory); directory = dirname(directory)) {
-          ignoreDirectories.add(directory);
-          observe(join(directory, ".gitignore"));
-          if (directory === this.root || dirname(directory) === directory) break;
-        }
+      for (let directory = dirname(path); !ignoreDirectories.has(directory); directory = dirname(directory)) {
+        ignoreDirectories.add(directory);
+        observe(join(directory, ".gitignore"));
+        if (directory === this.root || dirname(directory) === directory) break;
       }
     }
     const history = checkoutReviewUnits(this.root, status.head);
