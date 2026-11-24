@@ -66,11 +66,24 @@ On Linux, the launcher acquires its permit before entering the offline sandbox. 
 slots through its own FIFO, while the service endpoint stays outside the scope. On macOS, scoped checks use
 command-level admission.
 
+Set `parallel = true` on independent offline `docs`, `format`, `license`, `lint`, `test`, or `type` checks that do not modify
+shared inputs or outputs. Adjacent opted-in checks within a native session may run together while other roots are
+active. Concurrent checks share the local job budget and respect CPU and memory limits. Each completion can admit the
+next opted-in check. Setup and other non-parallel checks wait for the active checks to finish. Verbose runs execute
+each session's commands in sequence.
+Tests and their coverage variants require a private scoped workspace to overlap with other checks. Concurrent commands
+each honor the configured or inherited worker limit.
+
 Setup installs Git's `pre-commit`, `pre-push`, `commit-msg`, and `post-commit` hooks. Commit checks use the staged tree;
 push checks use each distinct outgoing tip tree from Git's ref updates. Deletions require no online checks. Annotated
 tags are checked at their commit; tags pointing to non-commit objects have no project gate. Push checks leave the
 working tree and index untouched and never prompt for human record approval. The command `workbench pre-push` itself
 checks the selected project tree; it neither pushes commits nor installs hooks.
+
+Linux commit checks can mount declared inputs from the private staged checkout when Bubblewrap supports the required
+mounts. Setup writes to a disposable overlay, and scoped commands receive private output directories. Scoped checks
+verify and copy generated inputs that differ from the read-only checkout. Hosts without the required mounts use a
+verified private view. Edit notifications are not used to certify a reusable result.
 
 Declare network-dependent commands with `online = true` in project checks or language automation. They default to the CI
 stage. `workbench pre-push` selects those configured for CI independently of their role. If none are configured, the
@@ -297,7 +310,8 @@ stage. `--project ID` selects a registered scope and its descendant roots; it ca
 override the local selection. Without `--path`, an explicit environment applies to every configured check root.
 
 The Git adapter materializes the complete staged index as a temporary tree, including unchanged tracked files and
-excluding unstaged edits and untracked files. Every commit requires successful complete commit-stage evidence for this
+excluding unstaged edits and untracked files. Workbench verifies that preparation and checks preserve the tracked
+snapshot before retaining success evidence. Every commit requires successful complete commit-stage evidence for this
 tree using its staged launcher. Matching local gate evidence can be reused as described below. Filenames do not select
 which checks are required. Source, dependency, toolchain, and executable configuration changes invalidate code evidence.
 Record changes receive fresh validation without invalidating unrelated code evidence. Tools may also use their own
@@ -383,8 +397,9 @@ result location. CI and explicit role operations always run fresh.
 Every executed gate retains detailed results and logs. `--report PATH` exports machine-readable results without forcing
 fresh execution or preventing successful evidence from being cached. Reused results retain their original timings and
 include `reused.verified`; setup and security checks refreshed during the invocation appear as separate fresh runs.
-Cached success details are retained with their receipt, independently of log age-off. Use `--no-cache` when the report
-must describe fresh execution.
+Workbench reserves the output path in user state before execution. Choose an unused path for each concurrent export. Cached success
+details follow cache retention independently of check logs. Use `--no-cache` when the report must describe fresh
+execution.
 
 Concurrent gates for the same checkout sharing the Workbench user cache wait for the active gate, including working-tree
 checks and Git's staged snapshots. After waiting, each caller validates its selected tree and rereads the check plan and
@@ -449,9 +464,14 @@ their neighbors are reused. A fresh scoped check and its subprocesses see the de
 private build and temporary directories, and coverage commands can write a separate report. When native isolation or
 the declared inputs cannot be verified, Workbench uses whole-project inputs or runs fresh.
 
-Scoped setup uses the prepared package stores for its selected toolchain. Tools receive private writable installation
-directories. Package stores that require writable metadata get a private copy-on-write view or copy. Run
+Scoped setup uses the prepared package stores for its selected toolchain. Checks using the standard Ruby runner mount
+verified installed gems read-only and verify the bundle inside the scope. Other installation directories and writable
+package-manager metadata stay private. Package stores that need writes get a private copy-on-write view or copy. Run
 `workbench prepare` for the affected root when locked packages are missing.
+
+Native `workbench prepare` uses the selected Git snapshot's declarations. When every selected setup and acquisition
+command declares complete inputs, Workbench checks out those paths together with project policy and toolchain pins.
+Otherwise it uses the complete snapshot.
 
 When checking Workbench itself, its generated helpers and launcher are refreshed before the gate captures its inputs.
 The gate rebuilds those files using prepared dependencies and then verifies that the selected dependency graph remains
@@ -524,6 +544,9 @@ Workbench and its TypeScript, JavaScript, and React examples lint source, tests,
 ESLint/Vitest configuration. Strict typed presets are supplemented with correctness rules for comparisons, callbacks,
 throws, and dead assignments. Unused lint suppressions fail. Focused tests are rejected by lint and by Vitest, including
 local runs. Prettier owns layout; lint rule details remain in each project's standalone configuration.
+Workbench's typed lint uses up to four workers, bounded by the assigned CPUs and available memory.
+Workbench retains recent Vitest file timings in build storage to schedule longer tests earlier. A fresh test run
+still executes every selected test.
 
 Select a project and descendants with `make build/service` or `make build PROJECT=service`; the same patterns support
 check, pre-commit, pre-push, test, coverage, release, fmt, lint, clean, and distclean. Select exactly one language root
@@ -542,7 +565,7 @@ complete commit gates. `make check` and `workbench check` additionally attempt o
 
 Independent check roots run concurrently up to the user's `execution.max_jobs`, bounded by the available CPU count. CPU
 allowances do not reserve capacity for a group. Ancestor roots finish before descendants start unless an applicable
-`check_order` rule permits setup overlap. Environments for the same root and checks within each group run in order.
+`check_order` rule permits setup overlap. Environments for the same root run in order.
 Setup and dependent checks retain a shared shell and build lock. Use `workbench config set execution.max_jobs 1` for
 serial execution; add `--scope local` for this checkout alone. Ordinary checks leave tool parallelism at its default. An
 explicit `execution.cpus_per_job`, `WORKBENCH_CPUS`, or inherited CI budget caps supported tool workers, independently
@@ -605,8 +628,11 @@ writes one JSON document covering both phases of a combined gate. It requires a 
 cache reuse; add `--no-cache` to require fresh execution. An existing file is never replaced. `--json` continues to
 describe the plan without execution and cannot be combined with `--report`.
 
-The external document has `version: 1`, `kind: "workbench-check-report"`, `success`, a bounded `error` message on
-failure, and a `runs` array. Each run has `version: 1`, `kind: "workbench-check-run"`, an ID, start/finish timestamps, a
+The external document has `version: 1`, `kind: "workbench-check-report"`, start and finish timestamps, `success`, a
+bounded `error` message on failure, timed `phases`, and a `runs` array. Phases include structural validation,
+dependency preparation, input planning and revalidation, worker preparation, and cache maintenance when performed.
+Structural validation includes the timings reported for its individual steps. Worker phases identify their root and environment. Each run has `version: 1`,
+`kind: "workbench-check-run"`, an ID, start/finish timestamps, a
 status, its retained `logs` directory when allocated, a bounded `error` message on failure, `checks`, `groups`, and
 `logIssues`. Checks include their name, role, root, environment, status, start/finish timestamps, duration in
 milliseconds when started, a source-specific `log` when retained, a structured error when known, and `details`. Groups
@@ -655,18 +681,19 @@ TypeScript reference keep these settings in `pyproject.toml` and `vitest.config.
 `.config/nextest.toml`. Each value has one authoritative source.
 
 The root coverage runner retains test outcomes, failure diagnostics, and timings in ignored `coverage/tests.json`.
-Detailed merged unit and CLI coverage lives in ignored `coverage/coverage-final.json`; the test report omits its
-duplicate map. Ignored `coverage/timings.json` records elapsed time for workspace preparation, tests, subprocess
-coverage processing, reporting, and cleanup, including raw-report and converted-script counts. The subprocess total
-includes its source-map, report-processing, and conversion phases; do not add it to those phases. These observations
-help distinguish slow tests from expensive coverage processing and do not change acceptance thresholds. Raw report
-parsing and independent script conversion use owned worker threads within CPU and available-memory budgets. Scan workers
-accumulate ranges locally across dynamically assigned batches and return one compact result per worker. Every report is
-validated, exact source attribution is retained, and all measured ranges are merged; a one-CPU budget uses the same
-algorithms serially. Worker failure fails collection and drains the phase before cleanup. Per-phase times also appear in
-the retained coverage-check log, including phases completed before a failure. Each root's normalized
-`coverage/coverage-summary.json` is the only coverage report retained in Git. It uses relative source paths and stable
-formatting. `workbench/quality.json` remains committed check policy.
+The detailed unit and CLI coverage map lives in ignored `coverage/coverage-final.json`. As subprocesses write raw V8
+reports, the runner validates each completed report, merges its ranges in memory, and removes the raw file. The runner
+retries incomplete writes and fails coverage if Node reports a write error or a report is still invalid when the
+suite finishes. Report collection and independent script conversion use bounded worker pools within CPU and available
+memory budgets. Coverage builds retain one full source map per bundle in the runner. Node's reports carry a compact
+bundle reference, including when a test copies the executable. Coverage reports use original source locations. Stack
+traces from these CLI bundles use generated locations.
+
+Ignored `coverage/timings.json` records raw bytes, worker time spent reading and merging reports, and elapsed time
+draining reports after the suite. Use the total duration for the complete run because report processing overlaps test
+execution and workers run concurrently. Git retains each root's `coverage/coverage-summary.json` with measured counts
+by relative source path. Reporting calculates project totals and percentages from those counts. The root runner
+replaces its baseline atomically after the coverage floors pass.
 
 `make coverage` presents totals and per-file changes against the summary committed at `HEAD`, including covered/total
 counts and percentage-point differences. Native CI coverage checks use the pull request base revision, or the previous

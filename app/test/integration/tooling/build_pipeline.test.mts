@@ -307,7 +307,7 @@ test("a staging failure leaves active bundles untouched and removes already stag
     references: [],
     outputs: [
       { path: "bundle/main.cjs", contents: Buffer.from("replacement"), kind: "loader" },
-      { path: "blocked/payload", contents: Buffer.from("payload"), kind: "payload" },
+      { path: "blocked/payload", contents: Buffer.from("payload"), kind: "payload", compression: "brotli" },
     ],
   };
   expect(() => {

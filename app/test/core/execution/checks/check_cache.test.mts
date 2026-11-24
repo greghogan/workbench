@@ -32,13 +32,13 @@ vi.mock("node:child_process", async (original) => {
 
 const fixture = checkCacheFixtures();
 
-test("a container inventories its mounted checkout using a host path only as a cache name", () => {
+test("a container inventories its mounted checkout using a host path only as a cache name", async () => {
   const f = fixture();
-  const before = checkFingerprintBatch(f.root, {}).freshSource();
+  const before = await checkFingerprintBatch(f.root, {}).freshSource();
   vi.stubEnv("WORKBENCH_CONTAINER_CHECKOUT", join(f.base, "unmounted-host-checkout"));
-  expect(checkFingerprintBatch(f.root, {}).freshSource()).toBe(before);
+  expect(await checkFingerprintBatch(f.root, {}).freshSource()).toBe(before);
   writeFileSync(join(f.root, "source.txt"), "changed in the container");
-  expect(checkFingerprintBatch(f.root, {}).freshSource()).not.toBe(before);
+  expect(await checkFingerprintBatch(f.root, {}).freshSource()).not.toBe(before);
 });
 
 test("whole-project groups refresh independently and cannot validate a changed reused input", async () => {

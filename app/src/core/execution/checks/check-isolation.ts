@@ -4,7 +4,6 @@ import {
   constants,
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -15,8 +14,8 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { captureCheckSource, committedCheckCoverage, fileDigest, inputDigest } from "./check-inputs.js";
-import { materializeCheckSource } from "./check-source-view.js";
+import { fileDigest, inputDigest, type CheckSourceEntry } from "./check-inputs.js";
+import { materializeCheckSource, stagedCheckMounts, stagedCheckSource } from "./check-source-view.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
 import { quote, resolveCheckCommand } from "../../toolchains/toolchains.js";
@@ -27,13 +26,14 @@ import { isRecord } from "../../runtime/values.mjs";
 import { copyBuildOutputReceipt } from "../../artifacts/builds.js";
 import { packageManagerInstallationPlan } from "../../artifacts/package-manager.js";
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
-import { bundlerInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
+import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
 import { composerArchive } from "../../toolchains/php-manager.js";
 import { phpCoverageInstallation } from "../../toolchains/php-coverage.js";
 import { toolDownloadPath } from "../../toolchains/tool-downloads.js";
 import { artifactProofPath } from "../../toolchains/acquisition/artifact-proofs.js";
 import { required } from "../../runtime/invariants.js";
 import { checkBuildProducts } from "./check-build-products.js";
+import { checkTestTimings, copyCheckTestTimings } from "./check-test-timings.js";
 
 export interface CheckPathMount {
   source: string;
@@ -49,6 +49,7 @@ export interface CheckIsolation {
   runtime: readonly string[];
   outputs: readonly CheckPathMount[];
   temporary?: string;
+  sourceMounts?: string;
   tools?: readonly CheckPathMount[];
   environment?: Readonly<Record<string, string>>;
 }
@@ -61,12 +62,13 @@ export interface CheckIsolationBackend {
 
 export interface CheckIsolationGroup {
   checks: string[];
-  paths: string[];
   outputs: string[];
-  sourceDigest: string;
+  source: readonly CheckSourceEntry[];
   backend: CheckIsolationBackend;
-  coverage?: { path: string; digest: string | null };
+  coverage?: { contents: string | null };
+  instrumented?: boolean;
   setup: { directory: string; command: string[] }[];
+  preparedSetup?: "ruby-gems";
   build?: { name: string; outputs: string[]; key: string; reuse: boolean };
   requiresBuild?: string[];
 }
@@ -212,18 +214,19 @@ export function linuxCheckInvocation(
       throw new Error(`Check runtime overlaps the scoped project: ${path}`);
   }
   if (!within(project, directory)) throw new Error("Check working directory is outside the scoped project");
+  const projected = isolation.sourceMounts;
   const arguments_ = [
     "--unshare-user",
     "--unshare-pid",
     "--disable-userns",
     "--die-with-parent",
     ...linuxRuntime.flatMap((path) => ["--ro-bind-try", path, path]),
-    ...runtime.filter((path) => !linuxRuntime.includes(path)).flatMap((path) => ["--ro-bind", path, path]),
     "--proc",
     "/proc",
     "--dev",
     "/dev",
     ...(isolation.temporary ? ["--bind", isolation.temporary, "/tmp"] : ["--tmpfs", "/tmp"]),
+    ...runtime.filter((path) => !linuxRuntime.includes(path)).flatMap((path) => ["--ro-bind", path, path]),
     "--setenv",
     "HOME",
     "/tmp",
@@ -231,13 +234,12 @@ export function linuxCheckInvocation(
     "TMPDIR",
     "/tmp",
     ...Object.entries(isolation.environment ?? {}).flatMap(([name, value]) => ["--setenv", name, value]),
-    "--ro-bind",
-    source,
-    project,
+    ...(projected ? ["--tmpfs", project, "--args", "3", "--dir", directory] : ["--ro-bind", source, project]),
     ...outputs.flatMap(({ source, destination }) => ["--bind", source, destination]),
     ...(isolation.tools ?? []).flatMap(({ source, destination, overlay }) =>
       overlay ? ["--overlay-src", source, "--tmp-overlay", destination] : ["--ro-bind", source, destination],
     ),
+    ...(projected ? ["--remount-ro", project, "--unsetenv", "WORKBENCH_STAGED_SOURCE"] : []),
   ];
   const command = ["--chdir", directory, "--", ...invocation];
   if (workerPipe)
@@ -245,17 +247,24 @@ export function linuxCheckInvocation(
       "/bin/sh",
       "-ec",
       [
-        "launcher=$1; shift",
+        'if [ -n "$1" ]; then exec 3<"$1"; fi',
+        "launcher=$2; shift 2",
         "fifo=${WORKBENCH_JOBSERVER_FIFO:-}",
         'if [ -n "$fifo" ]; then set -- --ro-bind "$fifo" "$fifo" "$@"; fi',
         // Bind the FIFO after the other mounts so a private /tmp cannot hide it.
         `exec "$launcher" ${arguments_.map(quote).join(" ")} "$@"`,
       ].join("\n"),
       "workbench",
+      projected ?? "",
       bubblewrap,
       ...command,
     ];
-  return [bubblewrap, ...arguments_, ...command];
+  return [
+    ...(projected ? ["/bin/sh", "-ec", 'exec 3<"$1"; shift; exec "$@"', "workbench", projected] : []),
+    bubblewrap,
+    ...arguments_,
+    ...command,
+  ];
 }
 
 function macosCheckInvocation(scope: string, isolation: CheckIsolation, inherited: NodeJS.ProcessEnv) {
@@ -355,18 +364,6 @@ function preparedModules(project: string, source: string): CheckPathMount[] {
     { source: modules, destination: modules, link: true },
     ...(!within(checkoutModules, store) ? [{ source: store, destination: store }] : []),
   ];
-  const owner = registrationRoot(project);
-  const provider = join(owner, "node_modules");
-  const launchers = join(provider, ".bin");
-  // Staged shims delegate to the provider's launchers when both snapshots share one prepared store.
-  if (
-    owner !== project &&
-    lstatSync(launchers, { throwIfNoEntry: false })?.isDirectory() &&
-    existsSync(join(provider, ".modules.yaml")) &&
-    preparedVirtualStore(provider) === store
-  ) {
-    mounts.push({ source: realpathSync(launchers), destination: launchers });
-  }
   return mounts;
 }
 
@@ -400,7 +397,7 @@ export function usesPreparedCheckModules(project: string, setup: CheckIsolationG
   );
 }
 
-export function prepareIsolatedChecks(
+export async function prepareIsolatedChecks(
   project: string,
   directory: string,
   groups: readonly CheckIsolationGroup[],
@@ -447,9 +444,22 @@ export function prepareIsolatedChecks(
     const restoredBuilds = new Set<CheckIsolationGroup>();
     const productIdentities = new Map<string, string>();
     const retainBuildOutputs: (() => void)[] = [];
+    // All views are prepared before execution. The first copy verifies the captured bytes and mode.
+    const capturedFiles = new Map<string, string>();
+    const staged =
+      process.env.WORKBENCH_EPHEMERAL_CHECKOUT === "1"
+        ? stagedCheckSource(project, process.env.WORKBENCH_STAGED_SOURCE)
+        : undefined;
     const distributionBundle = join(project, "bundle");
-    const bundledTools = join(scratch.directory, "bundle");
-    if (toolRoot === project && existsSync(distributionBundle))
+    const stagedBundle = staged && toolRoot === project ? join(staged, "bundle") : undefined;
+    const receipt = ".workbench-build.json";
+    const sameBundles =
+      stagedBundle &&
+      existsSync(join(stagedBundle, receipt)) &&
+      existsSync(join(distributionBundle, receipt)) &&
+      readFileSync(join(stagedBundle, receipt)).equals(readFileSync(join(distributionBundle, receipt)));
+    const bundledTools = sameBundles ? stagedBundle : join(scratch.directory, "bundle");
+    if (!sameBundles && toolRoot === project && existsSync(distributionBundle))
       cpSync(distributionBundle, bundledTools, { recursive: true, mode: constants.COPYFILE_FICLONE });
     for (const [index, group] of groups.entries()) {
       const scope = join(scratch.directory, String(index));
@@ -457,9 +467,6 @@ export function prepareIsolatedChecks(
       const temporary = join(scope, "tmp");
       mkdirSync(source, { recursive: true });
       mkdirSync(temporary);
-      const actual = captureCheckSource(project, group.paths);
-      if (actual.digest !== group.sourceDigest) throw new Error("Scoped check inputs changed before launch");
-      materializeCheckSource(project, source, actual.entries);
       const environment: Record<string, string> = { WORKBENCH_CHECK_SCOPED: "1" };
       const home = env.HOME ?? homedir();
       const managerCache =
@@ -518,16 +525,22 @@ export function prepareIsolatedChecks(
         }
         environment.CARGO_HOME = privateCargo;
       }
-      if (existsSync(bundledTools) && !existsSync(join(source, "bundle"))) {
+      const privateBundle = toolRoot === project && group.outputs.includes("bundle");
+      if (
+        !privateBundle &&
+        existsSync(bundledTools) &&
+        !group.source.some(([path]) => path === "bundle" || path.startsWith("bundle/"))
+      ) {
         mkdirSync(join(source, "bundle"));
         tools.push({ source: bundledTools, destination: distributionBundle, link: true });
       }
-      if (usesPreparedCheckModules(project, group.setup)) tools.push(...preparedModules(project, source));
+      const preparedSource = usesPreparedCheckModules(project, group.setup);
+      if (preparedSource) tools.push(...preparedModules(project, source));
       const appendOutput = (destination: string, outputs: CheckPathMount[]) => {
         if (outputs.some((output) => within(output.destination, destination))) return;
         if (within(project, destination)) {
           const entry = relative(project, destination).split(sep).join("/");
-          if (actual.entries.some(([path]) => path === entry || path.startsWith(entry + "/")))
+          if (group.source.some(([path]) => path === entry || path.startsWith(entry + "/")))
             throw new Error(`Check output overlaps captured source: ${entry}`);
           mkdirSync(join(source, entry), { recursive: true });
         } else if (
@@ -574,7 +587,17 @@ export function prepareIsolatedChecks(
         const value = env[name];
         if (!value || !isAbsolute(value)) continue;
         const output = appendOutput(value, outputs);
-        if (name === "WORKBENCH_BUILD_DIR" && output) copyBuildOutputReceipt(value, output);
+        if (name === "WORKBENCH_BUILD_DIR" && output) {
+          copyBuildOutputReceipt(value, output);
+          if (preparedSource && group.coverage) {
+            const retained = () => checkTestTimings(value, group.instrumented === true);
+            const current = () => checkTestTimings(output, group.instrumented === true);
+            copyCheckTestTimings(retained, current);
+            retainBuildOutputs.push(() => {
+              copyCheckTestTimings(current, retained);
+            });
+          }
+        }
       }
       if (group.setup.some(({ command }) => command[0] === "{packageManager}" && command[1] === "install")) {
         appendOutput(join(directory, "node_modules"), outputs);
@@ -607,14 +630,24 @@ export function prepareIsolatedChecks(
         if (!env.UV_PROJECT_ENVIRONMENT) appendOutput(join(directory, ".venv"), outputs);
       }
       if (existsSync(join(directory, "Gemfile.lock"))) {
-        const { destination, downloads } = bundlerInstallation(directory, toolRoot, env);
+        const { destination, downloads, key } = bundlerInstallation(directory, toolRoot, env);
         if (!existsSync(destination) || !existsSync(downloads))
           throw new Error("Scoped Ruby dependencies are missing; run workbench prepare for this root");
         tools.push({ source: cacheSource(destination), destination });
-        stageBundlerArchives(directory, cacheSource(downloads), join(temporary, "gems"));
         const privateHome = group.backend.kind === "linux" ? "/tmp" : temporary;
-        environment.BUNDLE_CACHE_PATH = join(privateHome, "gems");
         environment.BUNDLE_USER_CACHE = join(privateHome, "bundler");
+        if (group.preparedSetup === "ruby-gems") {
+          // The required session setup populates this location before the first scoped command starts.
+          const { path } = rubyCheckInstallation(directory, key, env);
+          mkdirSync(path, { recursive: true, mode: 0o700 });
+          const source = cacheSource(path);
+          const mounted = group.backend.kind === "linux" ? "/run/workbench/ruby-gems" : source;
+          tools.push({ source, destination: mounted });
+          environment.WORKBENCH_CHECK_PREPARED_GEMS = mounted;
+        } else {
+          stageBundlerArchives(directory, cacheSource(downloads), join(temporary, "gems"));
+          environment.BUNDLE_CACHE_PATH = join(privateHome, "gems");
+        }
       }
       const composerCache = env.WORKBENCH_COMPOSER_CACHE;
       if (composerCache && existsSync(join(directory, ".composer-version"))) {
@@ -648,9 +681,7 @@ export function prepareIsolatedChecks(
       }
       if (group.coverage) {
         appendOutput(join(directory, "coverage"), outputs);
-        const contents = committedCheckCoverage(registrationRoot(project), group.coverage.path, env);
-        if ((contents === undefined ? null : inputDigest(contents)) !== group.coverage.digest)
-          throw new Error("Committed coverage baseline changed before launch");
+        const { contents } = group.coverage;
         const baseline = join(scope, "baseline.json");
         writeFileSync(baseline, contents ?? "", { mode: 0o600 });
         const destination = "/run/workbench/coverage-baseline.json";
@@ -664,8 +695,17 @@ export function prepareIsolatedChecks(
         const path = join(project, name);
         if (prerequisites.every(({ destination }) => !within(destination, path))) appendOutput(path, outputs);
       }
+      if (privateBundle) {
+        const bundle = required(
+          outputs.find(({ destination }) => destination === distributionBundle),
+          "Missing private bundle directory",
+        );
+        if (existsSync(bundledTools))
+          cpSync(bundledTools, bundle.source, { recursive: true, mode: constants.COPYFILE_FICLONE });
+        if (group.instrumented) environment.WORKBENCH_CHECK_PRIVATE_BUNDLE = "1";
+      }
       for (const output of prerequisites) {
-        if (actual.entries.some(([path]) => within(output.destination, join(project, path))))
+        if (group.source.some(([path]) => within(output.destination, join(project, path))))
           throw new Error(`Prerequisite build output overlaps captured source: ${output.destination}`);
         mkdirSync(join(source, relative(project, output.destination)), { recursive: true });
         tools.push({ ...output, link: true });
@@ -699,7 +739,39 @@ export function prepareIsolatedChecks(
             });
         }
       }
-      const isolation = { project, directory, source, temporary, runtime: [...runtime], outputs, tools, environment };
+      const mounts =
+        staged && group.backend.kind === "linux"
+          ? await stagedCheckMounts(
+              staged,
+              project,
+              source,
+              group.source,
+              [...outputs, ...tools].map(({ destination }) => destination),
+              capturedFiles,
+            )
+          : undefined;
+      let sourceMounts: string | undefined;
+      if (mounts) {
+        sourceMounts = join(scope, "source-mounts");
+        writeFileSync(sourceMounts, mounts.join("\0") + "\0", { mode: 0o600 });
+      } else
+        await materializeCheckSource(
+          project,
+          source,
+          group.source,
+          group.backend.kind === "linux" ? capturedFiles : undefined,
+        );
+      const isolation: CheckIsolation = {
+        project,
+        directory,
+        source,
+        temporary,
+        runtime: [...runtime],
+        outputs,
+        tools,
+        environment,
+        ...(sourceMounts ? { sourceMounts } : {}),
+      };
       const macos = group.backend.kind === "macos" ? macosCheckInvocation(scope, isolation, env) : undefined;
       if (macos) releaseLaunchers.push(macos.release);
       const execution = macos ?? {
@@ -723,7 +795,9 @@ export function prepareIsolatedChecks(
           initialized.add(group);
           const setup = group.setup.map(
             ({ directory, command }) =>
-              `(cd ${quote(translate(directory))} && ${translated(resolveCheckCommand(directory, command, toolRoot))
+              `(cd ${quote(translate(directory))} && ${translated(
+                resolveCheckCommand(directory, command, toolRoot, group.backend.kind === "macos"),
+              )
                 .map(quote)
                 .join(" ")})`,
           );

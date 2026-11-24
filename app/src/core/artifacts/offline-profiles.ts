@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { release, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, posix, relative } from "node:path";
 import { policyCompatibility } from "../collections/policy-compatibility.js";
@@ -203,6 +203,8 @@ export function offlineProfile(
   const roots = readLanguageRoots(root).map((entry) => entry.path);
   if (profile.offline.paths?.some((path) => !roots.includes(path)))
     throw new Error("offline.paths must name registered language roots");
+  if (profile.offline.managed_profiles?.some((path) => !(profile.offline?.paths ?? roots).includes(path)))
+    throw new Error("offline.managed_profiles must name language roots covered by the toolchain image");
   return {
     ...profile,
     offline: {
@@ -397,6 +399,68 @@ function executionEvidence(architecture: string) {
   };
 }
 
+interface NativeDependencyMount {
+  type: "bind" | "volume";
+  source: string;
+  guest: string;
+}
+
+async function verifyExecutionImage(
+  root: string,
+  profile: ReturnType<typeof offlineProfile>,
+  image: string,
+  architecture: string,
+  storeBootstrap = false,
+): Promise<void> {
+  await assertNativeDockerHost();
+  if (architecture !== process.arch && profileRequiresBinfmt(architecture))
+    throw new Error("Foreign image verification requires enabled binfmt_misc with a persistent F-flag emulator");
+  const platform = JSON.parse(
+    await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", image], { capture: true }),
+  ) as {
+    Os: string;
+    Architecture: string;
+    Config: { Volumes?: Record<string, unknown>; Labels?: Record<string, string> };
+  };
+  if (
+    platform.Os !== "linux" ||
+    platform.Architecture !== (architecture === "x64" ? "amd64" : "arm64") ||
+    Object.keys(platform.Config.Volumes ?? {}).length ||
+    (!storeBootstrap &&
+      (platform.Config.Labels?.["org.workbench.inputs"] !== offlineInputs(root, profile, architecture) ||
+        platform.Config.Labels["org.workbench.builder"] !== profile.builder))
+  )
+    throw new Error(
+      "Offline image must match the selected architecture, declared inputs and builder, without implicit volumes",
+    );
+}
+
+async function imageExecutionIdentity(image: string, user: string | undefined, architecture: string): Promise<string> {
+  const identity = (
+    await executeCI(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        ...(architecture === process.arch ? [] : ["--platform", `linux/${architecture === "x64" ? "amd64" : "arm64"}`]),
+        ...(user ? ["--user", user] : []),
+        "--entrypoint",
+        "/bin/sh",
+        image,
+        "-ec",
+        'printf "%s:%s\\n" "$(id -u)" "$(id -g)"',
+      ],
+      { capture: true },
+    )
+  ).trim();
+  if (!/^\d+:\d+$/.test(identity)) throw new Error("Could not identify the configured container user");
+  return identity;
+}
+
+const hostExecutionIdentity = () => `${String(process.getuid?.())}:${String(process.getgid?.())}`;
+
 async function runImage(
   root: string,
   profile: ReturnType<typeof offlineProfile>,
@@ -411,37 +475,29 @@ async function runImage(
     reports?: string;
     distributionMount?: string;
     managedInputs?: { root: string; directory: string }[];
-    nativeDependencyMounts?: { directory: string; guest: string }[];
+    nativeDependencyMounts?: NativeDependencyMount[];
+    executionIdentity?: string;
+    managedPreparation?: { image: string; builder: "nix" | "guix" };
     stderr?: boolean;
     storeArchive?: StoreVerification;
     session?: { user: string; gitDirectories: string[]; signal: AbortSignal };
   } = {},
 ): Promise<number> {
-  await assertNativeDockerHost();
   const architecture = options.architecture ?? process.arch;
-  if (architecture !== process.arch && profileRequiresBinfmt(architecture))
-    throw new Error("Foreign image verification requires enabled binfmt_misc with a persistent F-flag emulator");
-  const platform = JSON.parse(
-    await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", image], { capture: true }),
-  ) as {
-    Os: string;
-    Architecture: string;
-    Config: { Volumes?: Record<string, unknown>; Labels?: Record<string, string> };
-  };
   const store = options.storeArchive;
   const session = options.session;
-  if (
-    platform.Os !== "linux" ||
-    platform.Architecture !== (architecture === "x64" ? "amd64" : "arm64") ||
-    Object.keys(platform.Config.Volumes ?? {}).length ||
-    (!store &&
-      (platform.Config.Labels?.["org.workbench.inputs"] !== offlineInputs(root, profile, architecture) ||
-        platform.Config.Labels["org.workbench.builder"] !== profile.builder))
-  )
-    throw new Error(
-      "Offline image must match the selected architecture, declared inputs and builder, without implicit volumes",
-    );
+  const preparation = options.managedPreparation;
+  await verifyExecutionImage(root, profile, image, architecture, store !== undefined);
   const workspace = config.workspaceFolder ?? "/workbench";
+  const user = session?.user ?? config.remoteUser ?? config.containerUser;
+  const identity =
+    session || preparation
+      ? undefined
+      : (options.executionIdentity ?? (await imageExecutionIdentity(image, user, architecture)));
+  // A guest with a different UID/GID writes to disposable container storage.
+  const copyWorkspace = identity !== undefined && identity !== hostExecutionIdentity();
+  const sourceMount = copyWorkspace ? "/run/workbench-host-source" : workspace;
+  const reportsMount = copyWorkspace ? "/run/workbench-host-reports" : "/reports";
   if (source.includes(",")) throw new Error("Docker mount paths cannot contain commas");
   const container = `workbench-offline-${randomUUID()}`;
   const inside = relative(root, distributionRoot(root));
@@ -461,14 +517,9 @@ async function runImage(
       session ? { ...settings, capture: true } : options.stderr ? { ...settings, stderr: true } : settings,
     );
   let created = false;
-  const owner = statSync(source);
-  const reportOwner = options.reports ? statSync(options.reports) : undefined;
+  let reportsReady = false;
+  let failure: unknown;
   const nativeDependencies = options.nativeDependencyMounts ?? [];
-  const cacheOwners = nativeDependencies.map(({ directory, guest }) => {
-    const { uid, gid } = statSync(directory);
-    return { guest, uid, gid };
-  });
-  let ownershipChanged = false;
   const lifecycle = new CILifecycle();
   const dependencies = (options.managedInputs ?? []).map(({ root, directory }, index) => ({
     root,
@@ -487,12 +538,25 @@ async function runImage(
       ...(architecture === process.arch ? [] : ["--platform", `linux/${architecture === "x64" ? "amd64" : "arm64"}`]),
       "--name",
       container,
-      `--network=${store ? "none" : (options.network ?? "none")}`,
+      `--network=${preparation ? "bridge" : store ? "none" : (options.network ?? "none")}`,
+      ...(preparation?.builder === "guix"
+        ? [
+            "--cap-add=SYS_ADMIN",
+            "--cap-add=NET_ADMIN",
+            "--security-opt=seccomp=unconfined",
+            "--ulimit=nofile=65536:65536",
+          ]
+        : []),
       ...(config.runArgs ?? []),
       ...(config.containerUser ? ["--user", config.containerUser] : []),
       ...Object.entries(config.containerEnv ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
       "--mount",
-      mountFields("type=bind", `src=${source}`, `dst=${workspace}`),
+      mountFields(
+        "type=bind",
+        `src=${source}`,
+        `dst=${sourceMount}`,
+        ...(preparation || copyWorkspace ? ["readonly"] : []),
+      ),
       ...(session?.gitDirectories ?? []).flatMap((directory) => [
         "--mount",
         mountFields("type=bind", `src=${directory}`, `dst=${directory}`),
@@ -504,14 +568,24 @@ async function runImage(
             mountFields("type=bind", `src=${options.distributionMount}`, `dst=${guestDistribution}`, "readonly"),
           ]
         : []),
-      ...(options.reports ? ["--mount", mountFields("type=bind", `src=${options.reports}`, "dst=/reports")] : []),
+      ...(options.reports
+        ? [
+            "--mount",
+            mountFields(
+              "type=bind",
+              `src=${options.reports}`,
+              `dst=${reportsMount}`,
+              ...(copyWorkspace ? ["readonly"] : []),
+            ),
+          ]
+        : []),
       ...dependencies.flatMap(({ directory, guest }) => [
         "--mount",
         mountFields("type=bind", `src=${directory}`, `dst=${guest}`, "readonly"),
       ]),
-      ...nativeDependencies.flatMap(({ directory, guest }) => [
+      ...nativeDependencies.flatMap(({ type, source, guest }) => [
         "--mount",
-        mountFields("type=bind", `src=${directory}`, `dst=${guest}`),
+        mountFields(`type=${type}`, `src=${source}`, `dst=${guest}`, ...(type === "volume" ? ["volume-nocopy"] : [])),
       ]),
       ...(config.overrideCommand === false ? [] : ["--entrypoint", "/bin/sh"]),
       image,
@@ -527,6 +601,19 @@ async function runImage(
     const machines = architecture === "arm64" ? ["arm64", "aarch64"] : ["amd64", "x86_64"];
     if (!machines.includes(machine))
       throw new Error(`Container execution reports ${JSON.stringify(machine)}; expected linux-${architecture}`);
+    if (profile.builder !== "native") {
+      const socket =
+        profile.builder === "guix" ? "/var/guix/daemon-socket/socket" : "/nix/var/nix/daemon-socket/socket";
+      await docker([
+        "exec",
+        container,
+        "/bin/sh",
+        "-ec",
+        'attempt=0; until test -S "$1"; do attempt=$((attempt + 1)); if test "$attempt" -ge 60; then echo "Package manager did not create $1" >&2; exit 1; fi; sleep 1; done',
+        "workbench-store-ready",
+        socket,
+      ]);
+    }
     if (store)
       await docker([
         "exec",
@@ -539,31 +626,50 @@ async function runImage(
         JSON.stringify(store.expected),
         ...(session ? [session.user] : []),
       ]);
-    if (config.remoteUser) {
-      await docker([
-        "exec",
-        "--user",
-        "0",
-        container,
-        "chown",
-        "-R",
-        config.remoteUser,
-        workspace,
-        ...(options.reports ? ["/reports"] : []),
-        ...nativeDependencies.map(({ guest }) => guest),
-      ]);
-      ownershipChanged = true;
+    const privateVolumes = nativeDependencies.filter(({ type }) => type === "volume");
+    if (identity && (copyWorkspace || privateVolumes.length)) {
+      if (privateVolumes.length)
+        await docker([
+          "exec",
+          "--user",
+          "0",
+          container,
+          "chown",
+          identity,
+          ...privateVolumes.map(({ guest }) => guest),
+        ]);
+      if (copyWorkspace) {
+        const copy = (from: string, to: string) =>
+          docker([
+            "exec",
+            "--user",
+            "0",
+            container,
+            "/bin/sh",
+            "-ec",
+            'mkdir -p "$2"; cp -a "$1/." "$2"; chown -R "$3" "$2"',
+            "workbench-copy",
+            from,
+            to,
+            identity,
+          ]);
+        await copy(sourceMount, workspace);
+        if (options.reports) {
+          await copy(reportsMount, "/reports");
+          reportsReady = true;
+        }
+      }
     }
     const environment = {
       ...config.remoteEnv,
       ...executionEnvironment(root),
       WORKBENCH_DEVCONTAINER: "1",
       WORKBENCH_PREPARED: "1",
-      ...((options.network ?? "none") === "none" ? { WORKBENCH_OFFLINE: "1" } : {}),
+      ...(!preparation && (options.network ?? "none") === "none" ? { WORKBENCH_OFFLINE: "1" } : {}),
       WORKBENCH_PROJECT_ROOT: workspace,
       WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
       ...(process.env.CI ? { CI: process.env.CI } : {}),
-      ...(!store && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
+      ...(!store && !preparation && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
       ...(dependencies.length
         ? {
             WORKBENCH_CI_MANAGED_INPUTS: JSON.stringify(
@@ -574,7 +680,6 @@ async function runImage(
       ...options.env,
     };
     await lifecycle.checkpoint();
-    const user = session?.user ?? config.remoteUser;
     const execution = [
       ...(user ? ["--user", user] : []),
       "--workdir",
@@ -608,50 +713,30 @@ async function runImage(
     await docker(["exec", ...execution, ...command], {
       env: { ...process.env, ...(environment.GH_TOKEN === undefined ? {} : { GH_TOKEN: environment.GH_TOKEN }) },
     });
-    return 0;
-  } finally {
-    try {
-      if (ownershipChanged) {
-        await docker([
-          "exec",
-          "--user",
-          "0",
-          container,
-          "chown",
-          "-R",
-          `${String(owner.uid)}:${String(owner.gid)}`,
-          workspace,
-        ]);
-        if (reportOwner)
-          await docker([
-            "exec",
-            "--user",
-            "0",
-            container,
-            "chown",
-            "-R",
-            `${String(reportOwner.uid)}:${String(reportOwner.gid)}`,
-            "/reports",
-          ]);
-        for (const owner of cacheOwners)
-          await docker([
-            "exec",
-            "--user",
-            "0",
-            container,
-            "chown",
-            "-R",
-            `${String(owner.uid)}:${String(owner.gid)}`,
-            owner.guest,
-          ]);
-      }
-    } finally {
-      try {
-        if (created) await docker(["rm", "--force", container]);
-      } finally {
-        lifecycle.close();
-      }
+    if (preparation) {
+      await lifecycle.checkpoint();
+      await docker(["stop", container]);
+      await docker(["commit", container, preparation.image]);
     }
+    return 0;
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await settleCleanup(
+      [
+        async () => {
+          if (reportsReady && options.reports) await docker(["cp", `${container}:/reports/.`, options.reports]);
+        },
+        async () => {
+          if (created) await docker(["rm", "--force", container]);
+        },
+        () => {
+          lifecycle.close();
+        },
+      ],
+      failure,
+    );
   }
 }
 
@@ -1541,12 +1626,12 @@ export async function withPreparedProfile(
     groups.set(toolchain, paths);
   }
   const managedInputs: { root: string; directory: string }[] = [];
+  const selectedPaths = new Set([...groups.values()].flatMap((group) => [...group]));
   if (profile.offline.kind === "toolchain" && profile.builder !== "native") {
     const cancellation = processCancellation();
     try {
-      const paths = new Set([...groups.values()].flatMap((group) => [...group]));
       const { maxJobs } = builderExecutionResources(root);
-      for (const path of paths) {
+      for (const path of selectedPaths) {
         const directory = await acquireManagedArtifactInputs(
           ownedPath(root, path),
           `linux-${process.arch}`,
@@ -1564,31 +1649,101 @@ export async function withPreparedProfile(
       ? { distributionMount: distribution }
       : {}),
   };
-  const execute = (nativeDependencyMounts?: { directory: string; guest: string }[]) => {
+  const execute = (
+    nativeDependencyMounts?: NativeDependencyMount[],
+    acquired?: { image: string; environments: string },
+    executionIdentity?: string,
+  ) => {
     const run: PreparedRun = async (command, execution = {}) => {
-      await runImage(root, profile, config, image, root, {
+      await runImage(root, profile, config, acquired?.image ?? image, root, {
         ...common,
         ...execution,
+        ...(acquired ? { env: { ...execution.env, WORKBENCH_ENVIRONMENTS: acquired.environments } } : {}),
         command,
         network: execution.network ?? "host",
         ...(managedInputs.length ? { managedInputs } : {}),
         ...(nativeDependencyMounts ? { nativeDependencyMounts } : {}),
+        ...(executionIdentity === undefined ? {} : { executionIdentity }),
       });
     };
     return action(run);
   };
-  if (profile.offline.kind !== "toolchain" || profile.builder !== "native") {
+  if (profile.offline.kind !== "toolchain") {
     await execute();
     return;
   }
+  if (profile.builder !== "native") {
+    const roots = profile.offline.managed_profiles?.filter((path) => selectedPaths.has(path)) ?? [];
+    if (!roots.length) {
+      await execute();
+      return;
+    }
+    const temporary = mkdtempSync(join(tmpdir(), "workbench-ci-managed-"));
+    const source = join(temporary, "source");
+    const acquired = {
+      image: `workbench-offline:ci-dependencies-${randomUUID()}`,
+      environments: "/home/workbench/ci-environments",
+    };
+    let failure: unknown;
+    try {
+      await snapshotCIProject(root, source);
+      const { cores, maxJobs } = builderExecutionResources(root);
+      await runImage(root, profile, config, image, source, {
+        ...common,
+        managedPreparation: { image: acquired.image, builder: profile.builder },
+        command: [
+          "node",
+          "{workbench}/scripts/prepare-ci-managed-profiles.mts",
+          profile.builder,
+          acquired.environments,
+          String(cores),
+          String(maxJobs),
+          ...roots,
+        ],
+      });
+      await execute(undefined, acquired);
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      await settleCleanup(
+        [
+          async () => {
+            const images = await executeCI(
+              "docker",
+              ["image", "ls", "--quiet", "--filter", `reference=${acquired.image}`],
+              {
+                capture: true,
+              },
+            );
+            if (images.trim()) await executeCI("docker", ["image", "rm", acquired.image]);
+          },
+          () => {
+            removeOwnedTree(temporary);
+          },
+        ],
+        failure,
+      );
+    }
+    return;
+  }
   const inputs = mkdtempSync(join(tmpdir(), "workbench-ci-dependencies-"));
+  const volumes: string[] = [];
   let failure: unknown;
   try {
     const acquisition = join(inputs, "checkout");
+    await verifyExecutionImage(root, profile, image, process.arch);
+    const executionIdentity = await imageExecutionIdentity(
+      image,
+      config.remoteUser ?? config.containerUser,
+      process.arch,
+    );
+    const sharesHostIdentity = executionIdentity === hostExecutionIdentity();
     // Package managers can update lock metadata during acquisition. Check the original source snapshot separately.
     await snapshotCIProject(root, acquisition);
     // Mount only dependency caches. The toolchain layer and all fresh build outputs are kept separate.
-    const nativeDependencyMounts = [
+    const nativeDependencyMounts: NativeDependencyMount[] = [];
+    for (const path of [
       "authentication",
       "downloads",
       "package-managers",
@@ -1602,15 +1757,24 @@ export async function withPreparedProfile(
       "xdg",
       "ci/cargo/registry",
       "ci/cargo/git",
-    ].map((path) => {
-      const directory = join(inputs, path);
-      mkdirSync(directory, { recursive: true });
-      return { directory, guest: `/opt/workbench/cache/${path}` };
-    });
+    ]) {
+      const guest = `/opt/workbench/cache/${path}`;
+      if (sharesHostIdentity) {
+        const source = join(inputs, path);
+        mkdirSync(source, { recursive: true });
+        nativeDependencyMounts.push({ type: "bind", source, guest });
+      } else {
+        const source = `workbench-ci-dependencies-${randomUUID()}`;
+        await executeCI("docker", ["volume", "create", source], { capture: true });
+        volumes.push(source);
+        nativeDependencyMounts.push({ type: "volume", source, guest });
+      }
+    }
     for (const [toolchain, paths] of groups) {
       await runImage(root, profile, config, image, acquisition, {
         ...common,
         nativeDependencyMounts,
+        executionIdentity,
         network: "host",
         command: [
           "node",
@@ -1622,13 +1786,16 @@ export async function withPreparedProfile(
         ],
       });
     }
-    await execute(nativeDependencyMounts);
+    await execute(nativeDependencyMounts, undefined, executionIdentity);
   } catch (error) {
     failure = error;
     throw error;
   } finally {
     await settleCleanup(
       [
+        ...volumes.map((volume) => async () => {
+          await executeCI("docker", ["volume", "rm", volume]);
+        }),
         () => {
           removeOwnedTree(inputs);
         },
