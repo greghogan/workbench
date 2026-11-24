@@ -34,7 +34,9 @@ export interface CheckDefinition {
   stages?: string[];
   extended?: boolean;
   online?: boolean;
+  parallel?: boolean;
   requires_setup?: boolean;
+  requires_build?: string[];
   environment?: string;
   warn_seconds?: number;
   ci?: TargetDefinition;
