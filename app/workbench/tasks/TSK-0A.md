@@ -35,7 +35,7 @@ reviews, policy compatibility, and fresh security checks still run independently
 
 - [x] Add independent reuse to native check gates with declared inputs.
 - [ ] Enforce declared source visibility on Linux and macOS and qualify the whole-project runner on Windows.
-- [ ] Reuse verified build products as inputs to dependent scoped checks.
+- [x] Reuse verified build products as inputs to dependent scoped checks.
 - [ ] Integrate scoped acquisition, builds, and checks across Workbench and its examples, including independent starter
       verification and test-owned application fixtures.
 - [x] Apply shared preparation and Linux offline defaults to the CLI, hooks, CI, and development artifacts.
@@ -180,10 +180,17 @@ outside the captured source. Checks requiring the ordinary project registry or p
 verification. Documentation checks build the executables they run, including from an empty build directory. Checks keep
 matching application dependencies in place and retain staged outputs through the last worker.
 
-Workbench refreshes its generated helpers before capturing check inputs. The setup step verifies the prepared dependency
-graph without regenerating files while other checks use them.
+Source acquisition installs into the configured dependency store from the start. Workbench refreshes its generated
+helpers before capturing check inputs. The setup step verifies the prepared graph without regenerating files while other
+checks use them. Cold package-manager setup preserves machine-readable query output.
 
-Native CI acquires verified package-manager bootstraps and locked dependencies before offline execution. Development
-images carry those inputs alongside the toolchain. Verification builds a fresh source snapshot and runs the built
-programs with networking disabled and dependencies supplied by the image. Local online advisories run independently of
-the pre-push image availability check.
+Checks can name prerequisite builds. Workbench gives isolated consumers read-only access to the declared products in the
+same execution root. Reuse verifies the saved products and rebuilds when they are missing or damaged. Check results
+record the product identity verified in that run.
+
+Native CI acquires verified package-manager bootstraps and locked dependencies before offline execution. A fresh
+checkout restores its locked dependency graph from the prepared store. Development images carry those inputs alongside
+the toolchain. Verification builds a fresh source snapshot and runs the built programs with networking disabled and
+dependencies supplied by the image. Managed check workers receive the selected local sources, and the managed loopback
+registry serves npm metadata and verified archives. CI fixtures use their own Git identity and check the selected
+runtime. Local online advisories run independently of the pre-push image availability check.
