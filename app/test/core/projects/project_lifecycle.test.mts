@@ -322,14 +322,20 @@ test.each([false, true])("TypeScript starter preserves check ownership and indep
     assert.match(checks, /api: test/);
     const selected = parse(
       readFileSync(join(root, inline ? "workbench/config.toml" : "workbench/automation.toml"), "utf8"),
-    ) as Pick<import("../../../src/core/projects/project-model.ts").Config, "check_suite" | "check">;
+    ) as Pick<import("../../../src/core/projects/project-model.ts").Config, "check_suite" | "check" | "input_groups">;
     assert.deepEqual(
       required(selected.check_suite, "Expected fixture value: selected.check_suite").map((entry) => ({ ...entry })),
-      [
-        { language: "typescript", path: "web" },
-        { language: "typescript", path: "api" },
-      ],
+      ["web", "api"].map((path) => ({
+        language: "typescript",
+        path,
+        ...(inline ? {} : { input_groups: ["starter-typescript-" + path] }),
+      })),
     );
+    if (!inline)
+      assert.deepEqual(JSON.parse(JSON.stringify(selected.input_groups)), {
+        "starter-typescript-web": { paths: ["web"] },
+        "starter-typescript-api": { paths: ["api"] },
+      });
     assert.equal(selected.check?.length ?? 0, inline ? 1 : 0);
     writeFileSync(join(root, "web/tsconfig.json"), '{"compilerOptions":{"strict":false}}\n');
     assert.match(run(root, "check", "--list"), /web: type/);

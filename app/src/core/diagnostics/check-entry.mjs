@@ -1,0 +1,15 @@
+// Generated from check-entry.mts; edit the TypeScript source.
+import { describeError } from "./diagnostic-errors.mjs";
+import { writeDiagnosticText } from "./diagnostics.mjs";
+async function runCheckEntry(operation, run) {
+  try {
+    await run();
+  } catch (error) {
+    writeDiagnosticText(operation + " failed: " + describeError(error));
+    process.exitCode = 1;
+  }
+}
+export {
+  runCheckEntry
+};
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbImNoZWNrLWVudHJ5Lm10cyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQgeyBkZXNjcmliZUVycm9yIH0gZnJvbSBcIi4vZGlhZ25vc3RpYy1lcnJvcnMubWpzXCI7XG5pbXBvcnQgeyB3cml0ZURpYWdub3N0aWNUZXh0IH0gZnJvbSBcIi4vZGlhZ25vc3RpY3MubWpzXCI7XG5cbi8qKiBLZWVwIGZhaWx1cmVzIGF0IHRoZSBjb21tYW5kIGJvdW5kYXJ5IHNvIGJ1bmRsZWQgc291cmNlIGxpbmVzIG5ldmVyIHJlcGxhY2UgdGhlIGNhdXNlLiAqL1xuZXhwb3J0IGFzeW5jIGZ1bmN0aW9uIHJ1bkNoZWNrRW50cnkob3BlcmF0aW9uOiBzdHJpbmcsIHJ1bjogKCkgPT4gdm9pZCB8IFByb21pc2U8dm9pZD4pOiBQcm9taXNlPHZvaWQ+IHtcbiAgdHJ5IHtcbiAgICBhd2FpdCBydW4oKTtcbiAgfSBjYXRjaCAoZXJyb3IpIHtcbiAgICB3cml0ZURpYWdub3N0aWNUZXh0KG9wZXJhdGlvbiArIFwiIGZhaWxlZDogXCIgKyBkZXNjcmliZUVycm9yKGVycm9yKSk7XG4gICAgcHJvY2Vzcy5leGl0Q29kZSA9IDE7XG4gIH1cbn1cbiJdLCJtYXBwaW5ncyI6IjtBQUFBLFNBQVMscUJBQXFCO0FBQzlCLFNBQVMsMkJBQTJCO0FBR3BDLGVBQXNCLGNBQWMsV0FBbUIsS0FBZ0Q7QUFDckcsTUFBSTtBQUNGLFVBQU0sSUFBSTtBQUFBLEVBQ1osU0FBUyxPQUFPO0FBQ2Qsd0JBQW9CLFlBQVksY0FBYyxjQUFjLEtBQUssQ0FBQztBQUNsRSxZQUFRLFdBQVc7QUFBQSxFQUNyQjtBQUNGOyIsIm5hbWVzIjpbXSwiZmlsZSI6ImFwcC9zcmMvY29yZS9kaWFnbm9zdGljcy9jaGVjay1lbnRyeS5tanMifQ==

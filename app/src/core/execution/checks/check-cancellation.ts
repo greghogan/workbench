@@ -1,9 +1,11 @@
-import { CheckMessage, readCheckMessage } from "./check-protocol.js";
+import { CheckMessage, readCheckMessage, readCheckAdmission } from "./check-protocol.js";
+import type { CheckIsolationGroup } from "./check-isolation.js";
 import { spawn, spawnSync } from "node:child_process";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import type { ProcessLock } from "../../storage/process-lock.js";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { runOwnedChild } from "../../runtime/owned-child.mjs";
+import { DiagnosticCapture } from "../../diagnostics/diagnostic-text.mjs";
 
 export class ChecksCancelled extends Error {
   constructor(subject = "Checks") {
@@ -46,27 +48,43 @@ export class CheckCancellation {
     return !this.cancelled;
   }
   /** A worker cannot launch commands until the coordinator has recorded its ownership. */
-  async waitForStart(): Promise<void> {
-    if (!process.send) return;
+  async waitForStart(expected: string | undefined): Promise<CheckIsolationGroup[] | undefined> {
+    if (!process.send) {
+      if (expected) throw new Error("Check worker isolation requires coordinator admission");
+      return;
+    }
     if (!process.connected) this.cancel();
     this.checkpoint();
-    await new Promise<void>((resolve) => {
-      const finish = () => {
+    const groups = await new Promise<CheckIsolationGroup[] | undefined>((resolve, reject) => {
+      const cleanup = () => {
         process.removeListener("message", message);
-        this.signal.removeEventListener("abort", finish);
-        resolve();
+        this.signal.removeEventListener("abort", aborted);
+      };
+      const finish = (groups?: CheckIsolationGroup[]) => {
+        cleanup();
+        resolve(groups);
+      };
+      const aborted = () => {
+        finish();
       };
       const message = (value: unknown) => {
-        if (readCheckMessage(value)?.type === CheckMessage.Start) finish();
+        try {
+          const admission = readCheckAdmission(value, expected);
+          if (admission) finish(admission);
+        } catch (error) {
+          cleanup();
+          reject(error instanceof Error ? error : new Error("Check admission failed", { cause: error }));
+        }
       };
       process.on("message", message);
-      this.signal.addEventListener("abort", finish, { once: true });
+      this.signal.addEventListener("abort", aborted, { once: true });
       process.send?.({ type: CheckMessage.Ready }, (error) => {
         if (error) this.cancel();
       });
       if (this.cancelled) finish();
     });
     this.checkpoint();
+    return groups;
   }
   close(): void {
     process.removeListener("SIGINT", this.interrupt);
@@ -88,30 +106,36 @@ export class CheckCancellation {
     if (!command) throw new Error("Command requires an executable");
     const redirected = this.output !== process.stdout;
     if (process.platform === "win32") {
+      const stderrExcerpt = inheritInput ? undefined : new DiagnosticCapture();
       const outcome = await runOwnedChild(command, args, {
         cwd: directory,
         env,
         signal: this.signal,
         inheritInput,
         inheritOutput: inheritInput && !redirected,
-        ...(redirected
+        ...(redirected || stderrExcerpt
           ? {
               output: (stdout: NodeJS.ReadableStream, stderr: NodeJS.ReadableStream) => {
                 stdout.pipe(this.output, { end: false });
                 stderr.pipe(process.stderr, { end: false });
+                if (stderrExcerpt)
+                  stderr.on("data", (bytes: Buffer) => {
+                    stderrExcerpt.add(bytes);
+                  });
               },
             }
           : {}),
         stopDescendantsOnExit: true,
         ...(owner ? { owner } : {}),
       });
-      if (outcome.error) throw outcome.error;
+      const output = stderrExcerpt ? { stderr: stderrExcerpt.text() } : undefined;
+      if (outcome.error) throw processFailure(command, outcome, output, { cwd: directory, env }) ?? outcome.error;
       this.checkpoint();
       if (outcome.status !== null && outcome.signal === null && forwardExitStatus) {
         forwardExitStatus(outcome.status);
         return;
       }
-      const failure = processFailure(command, outcome);
+      const failure = processFailure(command, outcome, output, { cwd: directory, env });
       if (failure) throw failure;
       return;
     }

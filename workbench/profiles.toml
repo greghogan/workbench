@@ -521,6 +521,7 @@ inputs = [
   "examples/languages/ruby/.ruby-version",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
+  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/rust/.tool-versions",
   "examples/languages/rust/Cargo.lock",
   "examples/languages/rust/Cargo.toml",
@@ -632,6 +633,7 @@ inputs = [
   "examples/languages/python/uv.lock",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
+  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/ruby/check-inputs.nix",
   "examples/languages/ruby/flake.lock",
   "examples/languages/ruby/flake.nix",
@@ -753,6 +755,7 @@ inputs = [
   "examples/languages/python/uv.lock",
   "examples/languages/ruby/Gemfile",
   "examples/languages/ruby/Gemfile.lock",
+  "examples/languages/ruby/workbench/gem-publishers.json",
   "examples/languages/ruby/check-inputs.scm",
   "examples/languages/ruby/managed-check-inputs.json",
   "examples/languages/ruby/manifest.scm",
@@ -836,6 +839,7 @@ container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-nix"
+managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
 inputs = [
   ".devcontainer/nix/image.nix",
   "browser.nix",
@@ -875,6 +879,7 @@ container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-guix"
+managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",

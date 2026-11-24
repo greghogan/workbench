@@ -104,6 +104,12 @@ test
     "scripts/cmake-targets.mjs",
     "app/src/core/toolchains/compiler-catalog.mjs",
     "app/src/core/artifacts/engineering-run.mjs",
+    "app/src/core/diagnostics/diagnostic-contract.mjs",
+    "app/src/core/diagnostics/check-entry.mjs",
+    "app/src/core/diagnostics/diagnostic-errors.mjs",
+    "app/src/core/diagnostics/diagnostic-text.mjs",
+    "app/src/core/diagnostics/diagnostic-writer.mjs",
+    "app/src/core/diagnostics/diagnostics.mjs",
   ]) {
     mkdirSync(dirname(join(distribution, path)), { recursive: true });
     cpSync(join(repository, path), join(distribution, path));

@@ -1,5 +1,6 @@
+import { readBoundedFile } from "../../runtime/file-reads.js";
 import { CheckNetwork } from "./check-network.mjs";
-import { CheckMessage, type CheckWorkerMessage } from "./check-protocol.js";
+import { CheckMessage, CheckWorkerPhase, type CheckWorkerMessage } from "./check-protocol.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 import {
   writeDiagnosticText,
@@ -11,9 +12,9 @@ import {
   settleCleanup,
 } from "../../diagnostics/diagnostics.mjs";
 import { startLogRun, finishLogRun, logRetention, requireActiveLogRun } from "../../storage/logs/log-storage.js";
-import type { CheckRunResult } from "./check-report.js";
+import { measureCheckPhase, type CheckPhaseObserver, type CheckRunResult } from "./check-report.js";
 import { createHash, randomUUID } from "node:crypto";
-import { checkOutput, checkOutputPrelude } from "./check-output.js";
+import { checkOutput, checkOutputPrelude, parallelCheckOutput } from "./check-output.js";
 import {
   prepareCheckLogs,
   checkLogDirectory,
@@ -25,11 +26,13 @@ import {
 import { withCacheLock } from "../../storage/cache-lock.js";
 import { runCheckGroups } from "./check-runner.js";
 import { CheckCancellation } from "./check-cancellation.js";
-import { workerTool, type WorkerTool } from "./native-worker-tools.js";
+import { nativeWorkerLimit, workerTool, type WorkerTool } from "./native-worker-tools.js";
 import { jobserverWorkerPipe } from "./unix-jobserver-protocol.js";
 import { systemRuntimeDirectory } from "../../distribution/unix-system-authority.js";
 import { withCheckCoordination } from "./check-coordination.js";
 import type { ProcessLock } from "../../storage/process-lock.js";
+import { checkStagedSourceUnchanged } from "./check-source-view.js";
+import { checkSecrets } from "../../runtime/secrets.js";
 import { withCachedChecks } from "./check-cache.js";
 import { selectedToolRequirements, verifyBuildResults } from "../../toolchains/tool-references.js";
 import { registrationRoot } from "../../projects/project-registration.js";
@@ -56,7 +59,7 @@ import { readConfig } from "../../projects/project-configuration.js";
 import { quote, resolveCheckCommand } from "../../toolchains/toolchains.js";
 import { checkExecution } from "./check-resources.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
-import { validateCheckControl } from "./check-control.js";
+import { checkBatches, validateCheckControl } from "./check-control.js";
 import {
   checkEnvironment,
   executionPreference,
@@ -64,7 +67,7 @@ import {
   withDevelopmentSelection,
   type CheckEnvironment,
 } from "../environments/environments.js";
-import { planChecks, type CheckSelection } from "./check-plan.js";
+import { planChecks, type CheckPlan, type CheckSelection } from "./check-plan.js";
 import { terminalTable } from "../../diagnostics/terminal-table.js";
 import { readChecks, type ConfiguredCheck } from "./check-configuration.js";
 import { prepareCheckCommand } from "./check-preparation.js";
@@ -90,6 +93,19 @@ function shouldPrepareSource(options: CheckSelection): boolean {
     options.network !== CheckNetwork.Online && !options.role?.some((role) => role === "setup" || role === "acquire")
   );
 }
+
+function isBuiltinCredentialCheck({ role, command }: ConfiguredCheck): boolean {
+  return (
+    role === "secret" &&
+    command.length === 4 &&
+    command[0] === "node" &&
+    command[1] === "bin/workbench.mjs" &&
+    command[2] === "secrets" &&
+    command[3] === "."
+  );
+}
+
+class PrepareSourceForChecks extends Error {}
 
 /** Inspection and execution resolve the same stage, setup, environment, and coverage choices. */
 export function inspectChecks(root: string, options: CheckSelection = {}) {
@@ -248,6 +264,8 @@ export async function runChecks(
   options: CheckSelection = {},
   validate?: () => Promise<void>,
   recordReport?: (report: CheckRunResult) => void,
+  observe?: CheckPhaseObserver,
+  stagedCommit = false,
 ): Promise<void> {
   root = realpathSync(root);
   const cancellation = new CheckCancellation();
@@ -256,7 +274,7 @@ export async function runChecks(
   try {
     await withCheckCoordination(root, cancellation, (owner) =>
       withConfigurationSnapshot(async () => {
-        await validate?.();
+        if (validate) await measureCheckPhase("Structural validation", validate, observe);
         cancellation.checkpoint();
         await withDevelopmentSelection(
           root,
@@ -264,47 +282,116 @@ export async function runChecks(
           options.profile,
           async () => {
             const plan = configuredCheckPlan(root, options);
-            const run = async () => {
-              const setup = plan.sessions.find(
-                ({ directory, environment, checks }) =>
-                  directory === root &&
-                  environment === "native" &&
-                  usesPreparedCheckModules(
-                    root,
-                    checks.filter(({ role }) => role === "setup"),
-                  ),
+            const plannedCredentialScan =
+              distributionRoot(root) === root &&
+              plan.sessions.some(
+                ({ directory, checks }) => directory === root && checks.some(isBuiltinCredentialCheck),
               );
-              if (setup && shouldPrepareSource(options)) {
+            if (stagedCommit && !plannedCredentialScan) await checkSecrets(root);
+            let ranDevelopmentChecks = false;
+            const run = async () => {
+              const needsPreparation = (selected: CheckPlan) =>
+                selected.sessions.some(
+                  ({ directory, environment, checks }) =>
+                    directory === root &&
+                    environment === "native" &&
+                    usesPreparedCheckModules(
+                      root,
+                      checks.filter(({ role }) => role === "setup"),
+                    ),
+                );
+              let workerOptions = options;
+              const prepare = async () => {
                 const env = {
                   ...checkBaseEnvironment(root, root),
                   WORKBENCH_DISTRIBUTION_ROOT: distributionRoot(root),
                   WORKBENCH_OFFLINE: "1",
                 };
-                const command = [process.execPath, join(root, "scripts/setup-development.mjs"), "--reuse-prepared"];
-                // Generated helpers are inputs to other groups. Finish publishing them before any fingerprint or view.
-                await cancellation.execute(
-                  options.offline ? linuxOfflineCommand(command, env) : command,
-                  root,
-                  env,
-                  false,
-                  owner,
-                );
-              }
+                const scratch = mkdtempSync(join(tmpdir(), "workbench-check-preparation-"));
+                const proof = join(scratch, "dependencies");
+                try {
+                  const command = [
+                    process.execPath,
+                    join(root, "scripts/setup-development.mjs"),
+                    "--reuse-prepared",
+                    "--prepared-proof-output",
+                    proof,
+                  ];
+                  // Publish generated helpers before admitting any worker that reads them.
+                  await measureCheckPhase(
+                    "Prepared dependencies and tooling",
+                    () =>
+                      cancellation.execute(
+                        options.offline ? linuxOfflineCommand(command, env) : command,
+                        root,
+                        env,
+                        false,
+                        owner,
+                      ),
+                    observe,
+                  );
+                  const prepared = readBoundedFile(proof, 64, "prepared dependency proof").toString("utf8");
+                  if (!/^[a-f0-9]{64}$/.test(prepared)) throw new Error("Invalid prepared dependency proof");
+                  workerOptions = { ...options, preparedSource: prepared };
+                } finally {
+                  rmSync(scratch, { recursive: true, force: true });
+                }
+                checkStagedSourceUnchanged(root);
+              };
+              checkStagedSourceUnchanged(root);
               execution.started = true;
-              return withCachedChecks(
-                root,
-                options,
-                plan,
-                (selected, cache, products) =>
-                  runCheckGroups(root, options, selected, cancellation, owner, recordReport, cache, products),
-                cancellation.signal,
-                recordReport,
-                {
-                  backend: plan.sessions.some((session) => session.checks.some((check) => check.inputs))
-                    ? nativeCheckBackend(root)
-                    : undefined,
-                },
-              );
+              const canPrepare = needsPreparation(plan) && shouldPrepareSource(options);
+              const runSelected = (admit?: (selected: CheckPlan) => void) =>
+                withCachedChecks(
+                  root,
+                  options,
+                  plan,
+                  (selected, cache, products) => {
+                    ranDevelopmentChecks ||= selected.sessions.some(({ checks }) =>
+                      checks.some(({ role }) => role !== "secret" && role !== "setup"),
+                    );
+                    return runCheckGroups(
+                      root,
+                      workerOptions,
+                      selected,
+                      cancellation,
+                      owner,
+                      recordReport,
+                      cache,
+                      products,
+                      observe,
+                    );
+                  },
+                  cancellation.signal,
+                  recordReport,
+                  {
+                    backend: plan.sessions.some((session) => session.checks.some((check) => check.inputs))
+                      ? nativeCheckBackend(root)
+                      : undefined,
+                  },
+                  observe,
+                  admit,
+                );
+              if (!canPrepare) return runSelected();
+              if (
+                options.cache === false ||
+                options.stage === "ci" ||
+                options.role?.length ||
+                options.excludeRole?.length
+              ) {
+                await prepare();
+                return runSelected();
+              }
+              try {
+                await runSelected((selected) => {
+                  if (needsPreparation(selected)) throw new PrepareSourceForChecks();
+                });
+              } catch (error) {
+                if (!(error instanceof PrepareSourceForChecks)) throw error;
+                await prepare();
+                // Preparation can replace generated helpers; bindings are acquired from the prepared tree.
+                return runSelected();
+              }
             };
             if (!plan.cleanup && plan.sessions.some((session) => session.environment === "native"))
               await withToolCacheUseAsync(
@@ -330,17 +417,33 @@ export async function runChecks(
               plan.sessions.every((session) => session.environment === "native")
             ) {
               const original = registrationRoot(root);
-              await finalizeChecks(original, root, {
-                paths: plan.sessions.map((session) => relative(root, session.directory).replaceAll("\\", "/") || "."),
-                profile: typeof options.toolchain === "string" ? options.toolchain : "",
-                browser: plan.sessions.some((session) => session.checks.some((check) => check.role === "browser")),
-              });
+              await measureCheckPhase(
+                "Cache maintenance",
+                () =>
+                  finalizeChecks(
+                    original,
+                    root,
+                    {
+                      paths: plan.sessions.map(
+                        (session) => relative(root, session.directory).replaceAll("\\", "/") || ".",
+                      ),
+                      profile: typeof options.toolchain === "string" ? options.toolchain : "",
+                      browser: plan.sessions.some((session) =>
+                        session.checks.some((check) => check.role === "browser"),
+                      ),
+                      refreshArtifacts: ranDevelopmentChecks,
+                    },
+                    cancellation.signal,
+                  ),
+                observe,
+              );
             }
           },
           options.workspace,
         );
       }),
     );
+    cancellation.checkpoint();
     passed = true;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") cancellation.checkpoint();
@@ -366,11 +469,11 @@ export async function runCheckSession(
   validateCheckControl(control);
   const cancellation = new CheckCancellation();
   try {
-    await cancellation.waitForStart();
+    const isolationGroups = await cancellation.waitForStart(options.isolationDigest);
     await withConfigurationSnapshot(() =>
       runConfiguredChecks(
         root,
-        options,
+        { ...options, isolationGroups },
         realpathSync(resolve(root, directory)),
         checkEnvironment(environment, "worker environment"),
         cancellation,
@@ -437,7 +540,17 @@ async function runConfiguredChecks(
   retainedDirectory?: string,
 ): Promise<void> {
   root = realpathSync(root);
-  const plan = configuredCheckPlan(root, options, directory);
+  const observe: CheckPhaseObserver = (phase) => {
+    if (process.send && process.connected)
+      process.send({ type: CheckMessage.Phase, phase } satisfies CheckWorkerMessage, () => {
+        // A cancelled parent can close IPC before the advisory timing is delivered.
+      });
+  };
+  const plan = await measureCheckPhase(
+    CheckWorkerPhase.Plan,
+    () => configuredCheckPlan(root, options, directory),
+    observe,
+  );
   plan.sessions = plan.sessions.filter((session) => session.environment === environment);
   if (plan.sessions.length !== 1) throw new Error("check workers require exactly one root/environment group");
   const completeSelection = !options.checkNames || options.checkNames.length === plan.sessions[0]?.checks.length;
@@ -461,11 +574,26 @@ async function runConfiguredChecks(
         root,
         group.filter(({ role }) => role === "setup").map(({ command }) => ({ directory, command })),
       );
+    const distribution = distributionRoot(root);
+    const credentialOnly =
+      environment === "native" &&
+      directory === root &&
+      distribution === root &&
+      group.length === 1 &&
+      group.every(isBuiltinCredentialCheck);
     const node = environment === "native" ? process.execPath.replaceAll("\\", "/") : "node";
-    const macosScopedChecks = new Set(
-      options.isolationGroups?.flatMap(({ backend, checks }) => (backend.kind === "macos" ? checks : [])),
+    const scopedChecks = new Map(
+      options.isolationGroups?.flatMap(({ backend, checks }) => checks.map((name) => [name, backend.kind] as const)),
     );
-    const launcher = resolveCheckCommand(directory, [node, "{workbench}/bin/workbench.mjs"], distributionRoot(root));
+    // Nix Docker moves the checkout to /work and mounts the distribution at its original path.
+    const resolveCommand = (command: string[], name?: string) =>
+      resolveCheckCommand(
+        directory,
+        command,
+        distribution,
+        environment === "nix-docker" || (name !== undefined && scopedChecks.get(name) === "macos"),
+      );
+    const launcher = resolveCommand([node, "{workbench}/bin/workbench.mjs"]);
     const projectKey = options.machineJobserver
       ? createHash("sha256").update(registrationRoot(root)).digest("hex")
       : undefined;
@@ -483,7 +611,18 @@ async function runConfiguredChecks(
       environment === "native" &&
       projectKey !== undefined &&
       group.some(({ role, command }) => role === "setup" && command[0] === ".");
-    const admitted = (launcher: string[], command: string[], workers?: WorkerTool, claim?: string) =>
+    const workerTools = new Map(
+      (environment === "native" && projectKey && !admitSession ? group : []).flatMap((entry) => {
+        const tool = workerTool(entry);
+        return tool ? [[entry.name, tool] as const] : [];
+      }),
+    );
+    const workerLimits = new Map<WorkerTool, number>();
+    const admitted = (
+      launcher: string[],
+      command: string[],
+      worker?: { tool: WorkerTool; limit: number; claim?: string },
+    ) =>
       options.machineJobserver && projectKey
         ? [
             ...(jobserverRuntime ? ["env", `WORKBENCH_SYSTEM_RUNTIME_DIRECTORY=${jobserverRuntime}`] : []),
@@ -491,17 +630,17 @@ async function runConfiguredChecks(
             "admitted-check",
             options.machineJobserver,
             projectKey,
-            ...(workers ? ["--workers", workers] : []),
-            ...(claim ? ["--worker-claim", claim] : []),
+            ...(worker ? ["--workers", worker.tool, "--worker-limit", String(worker.limit)] : []),
+            ...(worker?.claim ? ["--worker-claim", worker.claim] : []),
             "--",
             ...command,
           ]
         : command;
     // Authenticate on the host, then run each admitted command with its requested network isolation.
-    const checkCommand = (command: string[], scoped: boolean, workers?: WorkerTool, claim?: string) => {
+    const checkCommand = (command: string[], scoped: boolean, worker?: Parameters<typeof admitted>[2]) => {
       const admit = environment === "native" && projectKey && !admitSession;
       const invocation = !scoped && (offlinePerCommand || admit) ? [...offline, ...command] : command;
-      return admit ? admitted(launcher, invocation, workers, claim) : invocation;
+      return admit ? admitted(launcher, invocation, worker) : invocation;
     };
     const script = (
       wrap: (name: string, command: string[], workerPipe?: true | string) => string[] = (_name, command) => command,
@@ -520,70 +659,81 @@ async function runConfiguredChecks(
                 .join(" "),
             ]
           : []),
-        group
-          .flatMap((entry) => {
-            const command = resolveCheckCommand(directory, entry.command, distributionRoot(root));
-            if (entry.role === "secret") {
-              const vars: string[] = [];
-              for (const key of ["WORKBENCH_REVIEW_TREE", "WORKBENCH_PUSH_TIP"]) {
-                const revision = currentExecutionEnvironment()[key];
-                if (revision) vars.push(`${key}=${revision}`);
+        checkBatches(
+          group,
+          options.parallelJobs,
+          new Set(options.isolationGroups?.flatMap(({ checks }) => (checks.length === 1 ? checks : []))),
+        )
+          .flatMap((batch) => {
+            const width = Math.min(batch.length, options.parallelJobs ?? 1);
+            const steps = batch.map((entry) => {
+              const command = resolveCommand(entry.command, entry.name);
+              if (entry.role === "secret") {
+                const vars: string[] = [];
+                for (const key of ["WORKBENCH_REVIEW_TREE", "WORKBENCH_PUSH_TIP"]) {
+                  const revision = currentExecutionEnvironment()[key];
+                  if (revision) vars.push(`${key}=${revision}`);
+                }
+                if (vars.length) command.unshift("env", ...vars);
               }
-              if (vars.length) command.unshift("env", ...vars);
-            }
-            const sourceSetup = entry.role === "setup" && usesPreparedCheckModules(root, [entry]);
-            const setup =
-              sourceSetup && directory === root && environment === "native" && shouldPrepareSource(options)
-                ? [...command, "--verify-prepared"]
-                : entry.role === "setup" &&
-                    !sourceSetup &&
-                    (existsSync(join(directory, "package.json")) || existsSync(join(directory, "pyproject.toml")))
-                  ? [...launcher, "dependency-setup", "--", ...command]
-                  : command;
-            const workers = projectKey && !admitSession && environment === "native" ? workerTool(entry) : undefined;
-            // The signed launcher is granted access to this job's FIFO only.
-            const claim = workers && macosScopedChecks.has(entry.name) ? randomUUID() : undefined;
-            const workerPipe = claim ? jobserverWorkerPipe(systemRuntimeDirectory(), claim) : workers && true;
-            const invocation = wrap(entry.name, setup, workerPipe);
-            const observed =
-              entry.warnSeconds === undefined
-                ? invocation
-                : [...launcher, "observe", String(entry.warnSeconds), "--", ...invocation];
-            const execution = checkCommand(observed, linuxScopes.has(entry.name), workers, claim).map(quote).join(" ");
-            const presentCoverage = entry.role === "coverage";
-            const collector = presentCoverage
-              ? checkCommand(
-                  wrap(
-                    entry.name,
-                    resolveCheckCommand(
-                      directory,
-                      [node, "{workbench}/scripts/check-coverage-summary.mjs"],
-                      distributionRoot(root),
+              const sourceSetup = entry.role === "setup" && usesPreparedCheckModules(root, [entry]);
+              const setup =
+                sourceSetup && directory === root && environment === "native" && shouldPrepareSource(options)
+                  ? [
+                      ...command,
+                      "--verify-prepared",
+                      ...(options.preparedSource ? ["--prepared-proof", options.preparedSource] : []),
+                    ]
+                  : entry.role === "setup" &&
+                      !sourceSetup &&
+                      (existsSync(join(directory, "package.json")) || existsSync(join(directory, "pyproject.toml")))
+                    ? [...launcher, "dependency-setup", "--", ...command]
+                    : command;
+              const scope = scopedChecks.get(entry.name);
+              const tool = workerTools.get(entry.name);
+              const limit = tool && workerLimits.get(tool);
+              // The signed macOS launcher declares the exact pipe that the admission client creates for this job.
+              const claim = limit && scope === "macos" ? randomUUID() : undefined;
+              const worker = tool && limit ? { tool, limit, ...(claim ? { claim } : {}) } : undefined;
+              const workerPipe = claim ? jobserverWorkerPipe(systemRuntimeDirectory(), claim) : worker && true;
+              const invocation = wrap(entry.name, setup, workerPipe);
+              const observed =
+                entry.warnSeconds === undefined
+                  ? invocation
+                  : [...launcher, "observe", String(entry.warnSeconds), "--", ...invocation];
+              const execution = checkCommand(observed, linuxScopes.has(entry.name), worker).map(quote).join(" ");
+              const presentCoverage = entry.role === "coverage";
+              const collector = presentCoverage
+                ? checkCommand(
+                    wrap(
+                      entry.name,
+                      resolveCommand([node, "{workbench}/scripts/check-coverage-summary.mjs"], entry.name),
                     ),
-                  ),
-                  linuxScopes.has(entry.name),
-                )
-                  .map(quote)
-                  .join(" ")
-              : "";
-            const step = ++completed;
-            const releaseInput =
-              environment === "native" && entry.role === "release-verify"
-                ? 'WORKBENCH_DIST_DIR="${WORKBENCH_RELEASE_ARTIFACT:-$WORKBENCH_DIST_DIR}" '
+                    linuxScopes.has(entry.name),
+                  )
+                    .map(quote)
+                    .join(" ")
                 : "";
-            const body = presentCoverage
-              ? ["coverage_status=0", `${execution} || coverage_status=$?`]
-              : [releaseInput + execution];
-            const after = presentCoverage
-              ? [
-                  "workbench_check_replay=$coverage_status",
-                  "presentation_status=0",
-                  `${collector} "$coverage_status" ${String(Date.now())} --retain ${quote(logID)} ${String(step)}${directory === distributionRoot(root) ? " --no-job-summary" : ""} || presentation_status=$?`,
-                  '[ "$coverage_status" -eq 0 ] || exit "$coverage_status"',
-                  '[ "$presentation_status" -eq 0 ] || exit "$presentation_status"',
-                ]
-              : [];
-            return checkOutput(body, `${entry.name} (${entry.role})`, step, verbose, after);
+              const step = ++completed;
+              const releaseInput =
+                environment === "native" && entry.role === "release-verify"
+                  ? 'WORKBENCH_DIST_DIR="${WORKBENCH_RELEASE_ARTIFACT:-$WORKBENCH_DIST_DIR}" '
+                  : "";
+              const body = presentCoverage
+                ? ["coverage_status=0", `${execution} || coverage_status=$?`]
+                : [releaseInput + execution];
+              const after = presentCoverage
+                ? [
+                    "workbench_check_replay=$coverage_status",
+                    "presentation_status=0",
+                    `${collector} "$coverage_status" ${String(Date.now())} --retain ${quote(logID)} ${String(step)}${directory === distributionRoot(root) ? " --no-job-summary" : ""} || presentation_status=$?`,
+                    '[ "$coverage_status" -eq 0 ] || exit "$coverage_status"',
+                    '[ "$presentation_status" -eq 0 ] || exit "$presentation_status"',
+                  ]
+                : [];
+              return checkOutput(body, `${entry.name} (${entry.role})`, step, verbose, after);
+            });
+            return steps.length > 1 ? parallelCheckOutput(steps, width) : required(steps[0], "Empty check batch");
           })
           .join("\n"),
       ].join("\n");
@@ -595,7 +745,8 @@ async function runConfiguredChecks(
     const previousSummary = hasCoverage && existsSync(summaryPath) ? readFileSync(summaryPath) : undefined;
     let complete = false;
     let scriptDirectory: string | undefined;
-    let isolated: ReturnType<typeof prepareIsolatedChecks> | undefined;
+    let credentialLogs: string | undefined;
+    let isolated: Awaited<ReturnType<typeof prepareIsolatedChecks>> | undefined;
     let sessionFailure: unknown;
     const disposableBuilds: CheckBuildGeneration[] = [];
     const trackBuild =
@@ -611,40 +762,69 @@ async function runConfiguredChecks(
       const scoped = options.isolationGroups;
       let scriptPath: string | undefined;
       let invocation: string[];
-      if (process.platform === "win32" || scoped?.length) {
+      if (process.platform === "win32" || scoped?.length || workerTools.size) {
         scriptDirectory = mkdtempSync(join(tmpdir(), "workbench-check-session-"));
         scriptPath = join(scriptDirectory, "checks.sh");
         invocation = ["sh", "-eu", scriptPath.replaceAll("\\", "/")];
       } else invocation = ["sh", "-eu", "-c", script()];
       const execute = async () => {
         cancellation.checkpoint();
-        const prepared = prepareCheckCommand({
-          directory: directory,
-          name: `checks in '${required(group[0], "expected group[0]").location}' (${environment})`,
-          command: invocation,
-          selected: environment,
-          repositoryRoot: root,
-          dockerImage: required(group[0], "expected group[0]").dockerImage,
-          inspectTools: !plan.cleanup,
-          lockBuild: !plan.cleanup,
-          compilerSelection: options,
-        });
+        const prepared = await measureCheckPhase(
+          CheckWorkerPhase.Tools,
+          () =>
+            prepareCheckCommand({
+              directory: directory,
+              name: `checks in '${required(group[0], "expected group[0]").location}' (${environment})`,
+              command: invocation,
+              selected: environment,
+              repositoryRoot: root,
+              dockerImage: required(group[0], "expected group[0]").dockerImage,
+              inspectTools: !plan.cleanup,
+              lockBuild: !plan.cleanup && !credentialOnly,
+              compilerSelection: options,
+            }),
+          observe,
+        );
         // An implicit pnpm install would invalidate the dependency paths captured for scoped checks.
         if (reusePreparedModules) prepared.env.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false";
         const run = async (owner?: ProcessLock) => {
           cancellation.checkpoint();
           const use = async () => {
-            prepared.prepare(trackBuild);
+            if (credentialOnly) {
+              // A read-only scan keeps its logs without touching a verified build's retention state.
+              if (!verbose) {
+                credentialLogs = mkdtempSync(join(tmpdir(), "workbench-credential-logs-"));
+                prepared.env.WORKBENCH_BUILD_DIR = credentialLogs;
+              }
+            } else
+              await measureCheckPhase(
+                CheckWorkerPhase.Prepare,
+                () => {
+                  prepared.prepare(trackBuild);
+                },
+                observe,
+              );
             if (scriptPath) {
+              await Promise.all(
+                [...new Set(workerTools.values())].map(async (tool) => {
+                  const limit = await nativeWorkerLimit(tool, prepared.env, directory, cancellation.signal);
+                  if (limit !== undefined) workerLimits.set(tool, limit);
+                }),
+              );
               if (scoped?.length)
-                isolated = prepareIsolatedChecks(
-                  root,
-                  directory,
-                  scoped,
-                  prepared.env,
-                  prepared.builds?.directory,
-                  logID,
-                  offlinePerCommand,
+                isolated = await measureCheckPhase(
+                  CheckWorkerPhase.Isolate,
+                  () =>
+                    prepareIsolatedChecks(
+                      root,
+                      directory,
+                      scoped,
+                      prepared.env,
+                      prepared.builds?.directory,
+                      logID,
+                      offlinePerCommand,
+                    ),
+                  observe,
                 );
               writeFileSync(scriptPath, script(isolated?.wrap));
             }
@@ -686,6 +866,7 @@ async function runConfiguredChecks(
               });
             if (
               prepared.builds?.external &&
+              !credentialOnly &&
               environment === "native" &&
               completeSelection &&
               (plan.stage === "commit" || plan.stage === "ci") &&
@@ -709,7 +890,7 @@ async function runConfiguredChecks(
             await withCacheLock(prepared.profileDependencies, use, 0);
           else await use();
         };
-        if (prepared.builds && !plan.cleanup) await withBuildLock(prepared.builds, run);
+        if (prepared.builds && !plan.cleanup && !credentialOnly) await withBuildLock(prepared.builds, run);
         else await run();
       };
       if (environment === "native" && !plan.cleanup)
@@ -743,7 +924,7 @@ async function runConfiguredChecks(
             try {
               if (!plan.cleanup && (!verbose || group.some(({ role }) => role === "coverage"))) {
                 const paths = buildPaths(root, directory, environment, options);
-                const logs = join(paths.directory, "check-logs", logID);
+                const logs = join(credentialLogs ?? paths.directory, "check-logs", logID);
                 if (existsSync(logs)) {
                   const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? paths.identity.checkout;
                   const archive =
@@ -804,6 +985,9 @@ async function runConfiguredChecks(
                   /* The coordinator may already be gone. */
                 });
             }
+          },
+          () => {
+            if (credentialLogs) rmSync(credentialLogs, { recursive: true, force: true });
           },
           ...disposableBuilds.map((generation) => () => {
             cleanCheckBuild(generation);

@@ -27,6 +27,9 @@ Acquire dependencies separately from builds and checks using the selected source
 checks use prepared inputs and isolate the network while retaining private loopback. Run live checks separately. macOS
 permits networking for tests that use loopback. Windows uses whole-project inputs and the regular network environment.
 
+Support deep checkouts on Windows. Confine path workarounds to the affected tool invocation and its owned temporary
+resources. Verify the affected workflow with long paths and confirm the installation still works after cleanup.
+
 Concurrent gates for the same checkout wait for the active gate, then revalidate their selected inputs before reusing
 results or executing. Independent checkouts can progress separately. Cancellation stops starting additional checks,
 terminates the run's owned processes, and completes cleanup before releasing shared resources.

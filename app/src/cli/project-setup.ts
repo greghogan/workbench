@@ -39,7 +39,7 @@ export async function setupProject(root: string, idInput?: string): Promise<void
     : undefined;
   const id = idInput ?? existing ?? (await prompt("Root project ID", defaultId(root)));
   const edits = new ProjectEdits(root);
-  planProject(edits, id, { detect: true });
+  planProject(edits, id, { languages: detected(root, ".").map(([language]) => language) });
   edits.apply();
   console.log(
     `Configured ${projectName(required(readProjects(root)[0], "root project"))}. Existing project files and automation remain project-owned.`,

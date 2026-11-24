@@ -14,7 +14,11 @@ import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Readable, PassThrough } from "node:stream";
 import { afterEach, expect, test } from "vitest";
-import { createOwnedScratch, recoverScratch } from "../../../src/core/runtime/owned-scratch.mjs";
+import {
+  createOwnedScratch,
+  createWindowsDirectoryAlias,
+  recoverScratch,
+} from "../../../src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild } from "../../../src/core/runtime/owned-child.mjs";
 import { waitForCondition } from "../../fixtures/coordination.mjs";
 
@@ -244,3 +248,23 @@ test.each(["cancel", "drain"] as const)(
     }
   },
 );
+
+test("short tool directories keep their original spelling and over-budget aliases preserve the target", async () => {
+  const target = join(parent(), "dependency".repeat(12));
+  mkdirSync(target);
+  const file = join(target, "installed");
+  writeFileSync(file, "intact");
+  await expect(createWindowsDirectoryAlias(target, target.length)).resolves.toBeUndefined();
+  if (process.platform === "win32") {
+    await expect(createWindowsDirectoryAlias(target, 1)).rejects.toThrow(/within 1 characters/);
+    const alias = await createWindowsDirectoryAlias(target, target.length - 1);
+    if (!alias) throw new Error("Expected shorter directory");
+    try {
+      expect(readFileSync(join(alias.path, "installed"), "utf8")).toBe("intact");
+    } finally {
+      alias.release();
+    }
+    expect(existsSync(alias.path)).toBe(false);
+  } else await expect(createWindowsDirectoryAlias(target, 1)).resolves.toBeUndefined();
+  expect(readFileSync(file, "utf8")).toBe("intact");
+});

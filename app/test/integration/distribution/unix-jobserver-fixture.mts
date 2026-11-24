@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const deadline = AbortSignal.timeout(90000);
@@ -46,7 +46,7 @@ if (process.argv[2] === "command") {
   mkdirSync(markers, { mode: 0o700 });
   chmodSync(markers, 0o1777);
   const clients: ReturnType<typeof spawn>[] = [];
-  const launch = (label: string, key: string, home: string, uid: string, gid: string, gate = false) => {
+  const launch = (label: string, key: string, home: string, uid: string, gid: string, gate?: "direct" | "hook") => {
     const started = join(markers, `${label}.started`);
     const finish = join(markers, `${label}.finish`);
     const options = {
@@ -55,7 +55,7 @@ if (process.argv[2] === "command") {
       cwd: home,
       env: {
         HOME: home,
-        PATH: "/usr/bin:/bin",
+        PATH: [dirname(process.execPath), dirname(launcher), "/usr/bin", "/bin"].join(":"),
         WORKBENCH_DATA_HOME: join(home, "jobserver-data"),
         WORKBENCH_STATE_HOME: join(home, "jobserver-state"),
         WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: runtime,
@@ -64,7 +64,7 @@ if (process.argv[2] === "command") {
     const command = [process.execPath, import.meta.filename, "command", started, finish];
     let args = ["admitted-check", endpoint, key.repeat(64), "--", ...command];
     if (gate) {
-      const project = join(home, "offline-project");
+      const project = join(home, label + "-project");
       const records = join(project, "workbench");
       for (const path of [project, records]) {
         mkdirSync(path, { mode: 0o755 });
@@ -78,6 +78,8 @@ revision = ${JSON.stringify(pin.revision)}
 wrap_width = 120
 [compatibility]
 required = false
+[citations]
+library_dir = "library/citations"
 
 [[check]]
 name = "Offline check"
@@ -112,7 +114,35 @@ command = ${JSON.stringify([...command, "offline"])}
         "--no-cache",
       ];
     }
-    const child = spawn(process.execPath, [launcher, ...args], { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    let executable = process.execPath;
+    if (gate === "hook") {
+      // Exercise the shipped staged hook under an ordinary UID. A direct check does
+      // not enter the optional outer user namespace where ownership used to change.
+      const run = (program: string, ...parameters: string[]) => {
+        const result = spawnSync(program, parameters, { ...options, encoding: "utf8", timeout: 15000 });
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+      };
+      const dist = dirname(pinPath);
+      run("git", "init", "--quiet");
+      run("cp", join(dist, "app/resources/verification/CHARTER.md"), "workbench/CHARTER.md");
+      run("git", "add", "workbench/CHARTER.md");
+      run(
+        "git",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.org",
+        "commit",
+        "-qm",
+        "Initialize fixture charter",
+      );
+      run("cp", "-R", join(dist, ".githooks"), ".githooks");
+      run(process.execPath, launcher, "sync");
+      run("git", "add", ".");
+      executable = "git";
+      args = ["-c", "core.hooksPath=.githooks", "hook", "run", "pre-commit"];
+    } else args = [launcher, ...args];
+    const child = spawn(executable, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     clients.push(child);
     const closed = once(child, "close");
     let diagnostics = "";
@@ -136,7 +166,7 @@ command = ${JSON.stringify([...command, "offline"])}
     const first = launch("first", "a", firstHome, firstUid, firstGid);
     await first.wait(() => existsSync(first.started), "the first account to start a check");
     assert.equal(lstatSync(first.started).uid, Number(firstUid));
-    const second = launch("second", "b", secondHome, secondUid, secondGid, true);
+    const second = launch("second", "b", secondHome, secondUid, secondGid, "direct");
     await second.wait(() => second.diagnostics().includes("job limit"), "the second account to wait on the shared cap");
     assert.equal(existsSync(second.started), false);
     assert.equal(readdirSync(receipts).length, 1);
@@ -150,11 +180,19 @@ command = ${JSON.stringify([...command, "offline"])}
     writeFileSync(second.finish, "");
     assert.deepEqual(await second.closed, [0, null], second.diagnostics());
     await waitFor(() => readdirSync(receipts).length === 0, "the service to release both leases");
+    if (process.platform === "linux") {
+      const hook = launch("staged", "c", secondHome, secondUid, secondGid, "hook");
+      await hook.wait(() => existsSync(hook.started), "the staged hook to acquire a service slot");
+      assert.equal(readdirSync(receipts).length, 1, "the staged gate must use the machine jobserver");
+      writeFileSync(hook.finish, "");
+      assert.deepEqual(await hook.closed, [0, null], hook.diagnostics());
+      await waitFor(() => readdirSync(receipts).length === 0, "the staged gate to return its lease");
+    }
     console.log(
       "Verified offline check admission across two accounts and lease recovery after a launcher exits abruptly.",
     );
   } finally {
-    for (const label of ["first", "second"]) writeFileSync(join(markers, `${label}.finish`), "");
+    for (const label of ["first", "second", "staged"]) writeFileSync(join(markers, `${label}.finish`), "");
     for (const child of clients) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   }
 }
