@@ -4,7 +4,17 @@ import { currentExecutionEnvironment } from "../execution/environments/execution
 import { microsoftToolset, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../toolchains/msvc.js";
 import { guixChannelFile } from "../execution/environments/managed/managed-contract.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { distributionRoot } from "../projects/project-context.js";
@@ -448,25 +458,37 @@ export function buildPaths(
   };
 }
 
-export function prepareBuild(paths: BuildPaths): void {
+export interface CheckBuildGeneration {
+  directory: string;
+  kind: "builds" | "dependencies";
+  identity: BuildIdentity;
+  storageRoot: string;
+}
+
+export function prepareBuild(paths: BuildPaths, created?: (generation: CheckBuildGeneration) => void): void {
   if (!paths.external) {
     ownedPath(paths.projectDirectory, "build");
     if (paths.directory !== join(paths.projectDirectory, "build"))
       prepareOwnedDirectory(join(paths.projectDirectory, "build"), paths.directory, marker, paths.identity);
     return;
   }
-  prepareOwnedDirectory(paths.base, paths.directory, marker, paths.identity);
-  prepareBuildDependencies(paths);
+  const { identity, storageRoot, directory, dependencies } = paths;
+  if (prepareOwnedDirectory(paths.base, directory, marker, identity))
+    created?.({ directory, kind: "builds", identity, storageRoot });
+  if (prepareBuildDependencies(paths))
+    created?.({ directory: dependencies, kind: "dependencies", identity, storageRoot });
   ownedPath(paths.storageRoot, "downloads/pnpm");
   mkdirSync(paths.pnpmStore, { recursive: true, mode: 0o700 });
 }
 
 /** Managed GC roots are dependencies even when project outputs stay in the checkout. */
-export function prepareBuildDependencies(paths: BuildPaths): void {
-  prepareOwnedDirectory(paths.storageRoot, paths.dependencies, ".workbench-dependencies.json", paths.identity);
+export function prepareBuildDependencies(
+  paths: Pick<BuildPaths, "storageRoot" | "dependencies" | "identity">,
+): boolean {
+  return prepareOwnedDirectory(paths.storageRoot, paths.dependencies, ".workbench-dependencies.json", paths.identity);
 }
 
-function prepareOwnedDirectory(base: string, directory: string, filename: string, identity: BuildIdentity): void {
+function prepareOwnedDirectory(base: string, directory: string, filename: string, identity: BuildIdentity): boolean {
   ownedPath(base, relative(base, directory).split(sep).join("/"));
   recoverCacheDestinationSync(directory);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -477,10 +499,12 @@ function prepareOwnedDirectory(base: string, directory: string, filename: string
   try {
     // codeql[js/file-system-race] Exclusive creation (wx) fails on concurrent publication; the catch verifies the existing identity.
     writeFileSync(receipt, body, { flag: "wx", mode: 0o600 });
+    return true;
   } catch (error) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
     if (!isDeepStrictEqual(readBuildIdentity(directory, filename), identity))
       throw new Error(`${receipt}: build ownership does not match`, { cause: error });
+    return false;
   }
 }
 
@@ -698,6 +722,22 @@ export function withBuildLock<T>(
   return result;
 }
 
+/** Release generations created in a disposable checkout without inspecting neighboring cache entries. */
+export function cleanCheckBuild(generation: CheckBuildGeneration): void {
+  const { directory, identity, kind, storageRoot } = generation;
+  withBuildLock(generation, () => {
+    if (!existsSync(directory) || buildUseBlocker(identity)) return;
+    withCacheMeasurementLocks([directory], () => {
+      readBuildGeneration(storageRoot, directory, kind, identity);
+      if (kind === "dependencies") {
+        guixProfileRegistrations(directory);
+        releaseGuixProfiles(directory);
+      }
+      removeOwnedCacheSync(directory);
+    });
+  });
+}
+
 /** Only this root's marked products are disposable; dependency downloads and tool installations are separate. */
 export function cleanBuilds(paths: BuildPaths, dependencies = false): void {
   if (!existsSync(paths.roots) && !existsSync(paths.dependencyRoots)) {
@@ -748,4 +788,9 @@ export function assertBuildOutput(directory: string): void {
   if (!existsSync(receipt) && resolve(output) !== join(realpathSync(process.cwd()), "build"))
     throw new Error(`${output}: missing build ownership receipt`);
   ownedPath(output, within.split(sep).join("/"));
+}
+
+export function copyBuildOutputReceipt(output: string, privateOutput: string): void {
+  const receipt = ownedPath(output, marker);
+  if (existsSync(receipt)) copyFileSync(receipt, ownedPath(privateOutput, marker));
 }

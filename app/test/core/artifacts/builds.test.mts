@@ -18,6 +18,8 @@ import {
   buildPaths,
   buildStorageRoots,
   cleanBuilds,
+  cleanCheckBuild,
+  type CheckBuildGeneration,
   prepareBuild,
   withBuildLock,
 } from "../../../src/core/artifacts/builds.ts";
@@ -83,6 +85,27 @@ function fixture(languages = ["typescript"]) {
   const paths = buildPaths(root, root, "native");
   return { root, temporaryRoot, paths };
 }
+
+test("disposable check cleanup preserves a neighboring unowned generation and existing dependencies", () => {
+  const { paths } = fixture();
+  mkdirSync(paths.dependencies, { recursive: true });
+  const created: CheckBuildGeneration[] = [];
+  prepareBuild(paths, (generation) => created.push(generation));
+  const neighbor = join(paths.roots, "unowned");
+  mkdirSync(neighbor);
+  writeFileSync(join(neighbor, "keep"), "unknown ownership");
+  const repeated: CheckBuildGeneration[] = [];
+  prepareBuild(paths, (generation) => repeated.push(generation));
+  expect(repeated).toEqual([]);
+  const build = required(
+    created.find(({ kind }) => kind === "builds"),
+    "Expected a created build generation",
+  );
+  cleanCheckBuild(build);
+  expect(existsSync(paths.directory)).toBe(false);
+  expect(existsSync(paths.dependencies)).toBe(true);
+  expect(readFileSync(join(neighbor, "keep"), "utf8")).toBe("unknown ownership");
+});
 
 test.each(
   (
