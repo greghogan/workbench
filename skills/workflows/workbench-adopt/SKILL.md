@@ -25,7 +25,8 @@ Configure the project's actual language roots and check commands; adapt executab
 unneeded scaffolding. Preserve toolchain and environment pins unless their update is requested. Executable upgrades use
 `workbench update` independently of collection reconciliation; never commit or discard user work to satisfy them.
 
-Run structural validation and configured checks. Review the generated instructions, scope boundaries, discovery links,
+Run structural validation. Install the selected tools and run `workbench prepare` for the registered roots before
+running their configured checks. Review the generated instructions, scope boundaries, discovery links,
 and retained records. Report missing human input and unresolved policy choices precisely. Deliver the migration diff
 without staging or committing unless requested; ADRs, completed experiments, changed environment records, and their
 supporting files retain their human-review requirement.
