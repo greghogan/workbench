@@ -18,7 +18,7 @@ import { relative, resolve, sep } from "node:path";
 import { isRecord } from "../../runtime/values.mjs";
 
 export const coverageMetrics = ["lines", "statements", "functions", "branches"] as const;
-export const coverageSummaryPath = "coverage/coverage-summary.json";
+export { coverageSummaryPath } from "./coverage-contract.mjs";
 
 export function readCoverageSummary(value: unknown): Summary {
   if (!isRecord(value) || !isRecord(value.total)) throw new Error("invalid coverage summary");
