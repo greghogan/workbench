@@ -55,6 +55,7 @@ jobs:
         env:
           GH_TOKEN: ""
         run: |
+          CHECK_ROOTS='["."]' node scripts/ci-native-prerequisites.mts
           bash scripts/check-linux-service.sh user "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
           bash scripts/check-linux-service.sh system "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
       - name: Qualify the installed macOS user service
