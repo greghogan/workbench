@@ -25,6 +25,8 @@ registers existing language roots without replacing manifests or adopting the re
 with an explicit language for an application whose manifests are not recognized. Repeat `--check COMMAND` to connect
 more checks. These commands run through the platform's POSIX shell (Git Bash on Windows); they are not executed during
 initialization. Existing automation remains project-owned. Inspect the result with `workbench check --list`.
+For a registered language root, run `workbench tools install --path ROOT` and `workbench prepare --path ROOT`
+before the first check. Run preparation again when locked dependencies change.
 
 Application initialization copies the Workbench Makefile when the project has none. This includes language starters and
 adoption of existing applications. Records-only initialization leaves Makefiles alone.
