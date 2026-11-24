@@ -69,6 +69,35 @@ test("the combined check list labels and separates the two gate selections", asy
   }
 });
 
+test.runIf(process.platform === "linux")(
+  "an explicit dependency lock refresh is connected and stays out of commit checks",
+  async () => {
+    const { root, config, save } = fixture();
+    const name = "Refresh dependency lock";
+    config.check.push({
+      name,
+      role: "dependency-lock",
+      path: ".",
+      requires_setup: false,
+      online: true,
+      stages: [],
+      command: ["unused"],
+    });
+    save();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const options = { list: true, json: true, path: "." };
+      const selected = () => (JSON.parse(String(log.mock.lastCall?.[0])) as ReturnType<typeof inspectChecks>).selected;
+      await runGate(root, "check", { ...options, role: ["dependency-lock"] });
+      expect(selected()).toEqual([expect.objectContaining({ name })]);
+      await runGate(root, "check", { ...options, stage: "commit" });
+      expect(selected()).not.toContainEqual(expect.objectContaining({ name }));
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
+
 test("the combined extended gate selects an online check only once across both stages", async () => {
   const { root, config, save } = fixture();
   config.check.push({

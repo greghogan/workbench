@@ -141,6 +141,7 @@ export async function exerciseConsumerProfile(
             application,
             ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
           ]);
+          await cli(`${language}-prepare`, project, ["prepare", "--path", application]);
           if (language === "go") {
             await cli("go-native-build", project, [
               "shell",
@@ -234,7 +235,15 @@ export async function exerciseConsumerProfile(
             "MAVEN_ARGS",
           ];
           writeFileSync(configPath, editToml(configText, config));
-          await check(`${language}-offline`, project, ["--role", "test"], false, offline);
+          if (process.platform === "win32") {
+            const result = await cli(`${language}-offline`, project, ["check", "--role", "test"], true, offline);
+            assert.match(
+              consumerCommandDiagnostics(result).stderr,
+              /Offline check execution is unavailable on Windows/,
+            );
+          } else {
+            await check(`${language}-offline`, project, ["--role", "test"], false, offline);
+          }
         });
         if (language === "java") {
           await scenarios.run(
@@ -311,6 +320,7 @@ export async function exerciseConsumerProfile(
             ".",
             ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
           ]);
+          await cli(`${language}-adopt-prepare`, adopted, ["prepare", "--path", "."]);
           await check(`${language}-adopt-check`, adopted, ["--role", "test"]);
           const fault = consumerFault(language, adopted);
           writeFileSync(fault.path, fault.broken);
@@ -342,6 +352,7 @@ export async function exerciseConsumerProfile(
               `components/${language}`,
             ]);
           await finishRecords(name, project);
+          await cli(`${name}-prepare`, project, ["prepare"]);
           await check(`${name}-mixed-check`, project, ["--role", "test"]);
         });
       }
