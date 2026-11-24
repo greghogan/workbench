@@ -1,4 +1,3 @@
-import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   CheckState,
   diagnostic,
@@ -11,11 +10,21 @@ import { required } from "../../runtime/invariants.js";
 import { buildPaths } from "../../artifacts/builds.js";
 import { NativeToolUnavailable } from "../../toolchains/tool-probes.js";
 import { checkGroupExecution, freshCheckSessions, scopedCheckGroups } from "./check-cache-plan.js";
-import { openCheckReceipt } from "./check-cache-store.js";
-import { changedRunInputs, checkFingerprintBatch, inputDigest, type CheckFingerprint } from "./check-inputs.js";
+import {
+  openCheckReceipt,
+  revalidateCheckResults,
+  saveCheckReceipts,
+  type PreparedCheckReceipt,
+} from "./check-cache-store.js";
+import { changedRunInputs, inputDigest, type checkFingerprintBatch, type CheckFingerprint } from "./check-inputs.js";
 import { checkBackendName, type CheckIsolationBackend } from "./check-isolation.js";
 import type { CheckPlan, CheckSelection } from "./check-plan.js";
-import type { CheckCacheReport, CheckGateRunner, CheckRunResult } from "./check-report.js";
+import {
+  type CheckCacheReport,
+  type CheckGateRunner,
+  type CheckPhaseObserver,
+  type CheckRunResult,
+} from "./check-report.js";
 import { checkBuildProductIdentity } from "./check-build-products.js";
 
 type Groups = NonNullable<ReturnType<typeof scopedCheckGroups>>;
@@ -36,19 +45,32 @@ export async function withScopedCheckGroups(
   options: CheckSelection,
   plan: CheckPlan,
   groups: Groups,
+  inputs: {
+    before: () => ReturnType<typeof checkFingerprintBatch>;
+    after: () => ReturnType<typeof checkFingerprintBatch>;
+    observe: CheckPhaseObserver | undefined;
+    admit: ((selected: CheckPlan) => void) | undefined;
+  },
   run: CheckGateRunner,
   signal?: AbortSignal,
   recordReport?: (report: CheckRunResult) => void,
   isolation?: { backend: CheckIsolationBackend | undefined },
   freshOnly = false,
 ): Promise<void> {
-  const batch = checkFingerprintBatch(root, options);
-  const observe = (group: Groups[number], { scope, backend }: ReturnType<typeof checkGroupExecution>) => {
+  const batch = inputs.before();
+  const hasBuildOutputs = (group: Groups[number]) => group.build !== undefined || group.builds.length > 0;
+  const observe = async (group: Groups[number], { scope, backend }: ReturnType<typeof checkGroupExecution>) => {
+    signal?.throwIfAborted();
     let inputs: CheckFingerprint | undefined;
+    let captured: Awaited<ReturnType<typeof batch.isolation>> | undefined;
     if (group.reusable) {
       try {
-        inputs = batch.fingerprint(group.evidence, scope);
-        if (backend && inputs.scopedSource) inputs.key = inputDigest([inputs.key, backend.identity]);
+        if (!freshOnly || (backend && hasBuildOutputs(group))) {
+          inputs = await batch.fingerprint(group.evidence, scope);
+          if (backend && inputs.scopedSource) inputs.key = inputDigest([inputs.key, backend.identity]);
+        } else if (backend) {
+          captured = await batch.isolation(group.evidence, scope);
+        }
       } catch (error) {
         if (error instanceof NativeToolUnavailable) throw error;
         diagnostic(
@@ -60,10 +82,10 @@ export async function withScopedCheckGroups(
         );
       }
     }
-    return { group, inputs, scope, backend };
+    return { group, inputs, captured, scope, backend };
   };
-  const observations = groups.map((group) => observe(group, checkGroupExecution(root, group, isolation)));
-  const hasBuildOutputs = (group: Groups[number]) => group.build !== undefined || group.builds.length > 0;
+  const observations: Awaited<ReturnType<typeof observe>>[] = [];
+  for (const group of groups) observations.push(await observe(group, checkGroupExecution(root, group, isolation)));
   const buildFallback = new Set(
     observations.flatMap(({ group, backend, inputs }) =>
       hasBuildOutputs(group) && (!backend || !inputs?.scopedSource) ? [group.index] : [],
@@ -71,7 +93,7 @@ export async function withScopedCheckGroups(
   );
   for (const [index, { group, backend, scope }] of observations.entries())
     if (hasBuildOutputs(group) && backend && buildFallback.has(group.index)) {
-      observations[index] = observe(group, {
+      observations[index] = await observe(group, {
         backend: undefined,
         scope: {
           mode: "whole-project",
@@ -117,14 +139,16 @@ export async function withScopedCheckGroups(
     groups,
     entries.map((entry) => !!entry?.hit),
   );
+  inputs.admit?.({ ...plan, sessions: fresh });
   const freshChecks = new Set(fresh.flatMap((session) => session.checks));
-  const scopeFor = ({ group, inputs, scope, backend }: (typeof observations)[number]) => ({
+  const scopeFor = ({ group, inputs, captured, scope, backend }: (typeof observations)[number]) => ({
     path: group.path,
     environment: group.session.environment,
     checks: group.session.checks.map((check) => check.name),
-    ...(backend && inputs?.scopedSource ? { backend: checkBackendName(backend) } : {}),
+    ...(backend && (inputs?.scopedSource || captured?.scopedSource) ? { backend: checkBackendName(backend) } : {}),
     inputScope:
       inputs?.inputScope ??
+      captured?.inputScope ??
       (group.reusable && scope.mode === "scoped"
         ? { mode: "whole-project" as const, reason: "Group inputs could not be verified" }
         : scope),
@@ -170,9 +194,10 @@ export async function withScopedCheckGroups(
     ...(options.cache === false ? { reason: "Fresh run requested" } : {}),
     groups: scopes,
   };
-  const isolated = observations.flatMap(({ group, inputs, backend }) => {
+  const isolated = observations.flatMap(({ group, inputs, captured, backend }) => {
+    const source = inputs ?? captured;
     const checks = group.session.checks.filter((check) => freshChecks.has(check)).map((check) => check.name);
-    if (!checks.length || !backend || inputs?.inputScope?.mode !== "scoped" || !inputs.scopedSource) return [];
+    if (!checks.length || !backend || source?.inputScope?.mode !== "scoped" || !source.scopedSource) return [];
     const coveragePath =
       group.path === "." ? "coverage/coverage-summary.json" : group.path + "/coverage/coverage-summary.json";
     return [
@@ -180,16 +205,17 @@ export async function withScopedCheckGroups(
         directory: group.session.directory,
         group: {
           checks,
-          paths: inputs.inputScope.paths,
-          outputs: inputs.inputScope.outputs ?? [],
-          sourceDigest: inputDigest(inputs.scopedSource),
+          outputs: source.inputScope.outputs ?? [],
+          source: source.scopedSource,
           backend,
           ...(group.session.checks.some((check) => check.role === "coverage" || check.role === "test")
-            ? { coverage: { path: coveragePath, digest: inputs.coverageBaselines?.[coveragePath] ?? null } }
+            ? { coverage: { contents: source.coverageBaselines?.[coveragePath] ?? null } }
             : {}),
+          ...(group.session.checks.some((check) => check.role === "coverage") ? { instrumented: true } : {}),
           setup: group.setup,
+          ...(group.preparedSetup ? { preparedSetup: group.preparedSetup } : {}),
           ...(group.builds.length ? { requiresBuild: group.builds.map(({ name }) => name) } : {}),
-          ...(group.build?.inputs?.outputs?.length
+          ...(inputs && group.build?.inputs?.outputs?.length
             ? {
                 build: {
                   name: group.build.name,
@@ -207,38 +233,32 @@ export async function withScopedCheckGroups(
   const executedProducts = new Map<string, string>();
   const report = await run(freshPlan, cache, executedProducts);
   if (freshOnly) return;
-  try {
-    const current = checkFingerprintBatch(root, options);
-    for (const { group, inputs, scope, backend } of observations) {
-      if (!inputs) continue;
-      const next = current.fingerprint(group.evidence, scope);
-      const key = backend && next.scopedSource ? inputDigest([next.key, backend.identity]) : next.key;
-      if (backend && !group.session.checks.some((check) => freshChecks.has(check)))
-        for (const build of group.builds) {
-          const buildKey = builders.get(build.name)?.inputs?.key;
-          if (buildKey && freshChecks.has(build) && savedProducts.get(buildKey) !== executedProducts.get(buildKey))
-            throw new Error(`Prerequisite outputs from '${build.name}' changed while checking; rerun the gate`);
-        }
-      if (key === inputs.key) continue;
-      const changed = changedRunInputs(inputs, next);
-      throw new Error(
-        `check inputs changed during execution; rerun checks (${changed.join(", ") || "input scope"} in ${group.path})`,
-      );
-    }
-  } catch (error) {
-    if (reused) throw error;
-    diagnostic(
-      LogLevel.Warn,
-      DiagnosticOperation.CheckCache,
-      DiagnosticOutcome.Unavailable,
-      {},
-      error,
-      "checks passed; successful evidence could not be cached",
-    );
-    return;
-  }
-  await nextTurn();
-  signal?.throwIfAborted();
+  const revalidated = await revalidateCheckResults(
+    async () => {
+      const current = inputs.after();
+      for (const { group, inputs, scope, backend } of observations) {
+        if (!inputs) continue;
+        signal?.throwIfAborted();
+        const next = await current.revalidate(group.evidence, scope);
+        const key = backend && next.scopedSource ? inputDigest([next.key, backend.identity]) : next.key;
+        if (backend && !group.session.checks.some((check) => freshChecks.has(check)))
+          for (const build of group.builds) {
+            const buildKey = builders.get(build.name)?.inputs?.key;
+            if (buildKey && freshChecks.has(build) && savedProducts.get(buildKey) !== executedProducts.get(buildKey))
+              throw new Error(`Prerequisite outputs from '${build.name}' changed while checking; rerun the gate`);
+          }
+        if (key === inputs.key) continue;
+        const changed = changedRunInputs(inputs, next);
+        throw new Error(
+          `check inputs changed during execution; rerun checks (${changed.join(", ") || "input scope"} in ${group.path})`,
+        );
+      }
+      return true;
+    },
+    { reused: reused > 0, signal, observe: inputs.observe },
+  );
+  if (!revalidated) return;
+  const receipts: PreparedCheckReceipt[] = [];
   for (const observation of observations) {
     const { group } = observation;
     if (!group.session.checks.some((check) => freshChecks.has(check))) continue;
@@ -253,7 +273,11 @@ export async function withScopedCheckGroups(
     )
       continue;
     try {
-      entry.save({ ...selected, cache: { outcome: "fresh", inputScope: scope.inputScope, groups: [scope] } });
+      const receipt = entry.prepare({
+        ...selected,
+        cache: { outcome: "fresh", inputScope: scope.inputScope, groups: [scope] },
+      });
+      if (receipt) receipts.push(receipt);
     } catch (error) {
       diagnostic(
         LogLevel.Warn,
@@ -263,5 +287,10 @@ export async function withScopedCheckGroups(
         error,
       );
     }
+  }
+  try {
+    saveCheckReceipts(receipts);
+  } catch (error) {
+    diagnostic(LogLevel.Warn, DiagnosticOperation.CheckCache, DiagnosticOutcome.Unavailable, {}, error);
   }
 }

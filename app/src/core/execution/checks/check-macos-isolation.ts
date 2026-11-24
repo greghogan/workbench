@@ -1,8 +1,10 @@
+import { processFailure } from "../../runtime/process-outcome.mjs";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { removeOwnedTree } from "../../runtime/owned-scratch.mjs";
 
 const codesign = "/usr/bin/codesign";
 const shell = "/bin/sh";
@@ -65,8 +67,12 @@ export function signCheckShell(parent: string, readOnly: readonly string[], writ
     ["--force", "--sign", "-", "--entitlements", entitlements, bundle],
     ["--verify", "--strict", bundle],
   ]) {
-    const result = spawnSync(codesign, args, { encoding: "utf8", timeout: 5000 });
-    if (result.status !== 0) throw new Error("Cannot sign the macOS scoped check launcher", { cause: result.error });
+    const result = spawnSync(codesign, args, { encoding: "utf8", timeout: 5000, maxBuffer: 8192 });
+    const failure = processFailure("Sign or verify macOS scoped check launcher", result, {
+      stderr: result.stderr,
+      limit: 2048,
+    });
+    if (failure) throw failure;
   }
   return {
     executable,
@@ -75,7 +81,7 @@ export function signCheckShell(parent: string, readOnly: readonly string[], writ
       if (!info) return;
       if (!info.isDirectory() || info.uid !== process.getuid?.())
         throw new Error("The macOS scope container changed ownership");
-      rmSync(container, { recursive: true });
+      removeOwnedTree(container);
     },
   };
 }
@@ -100,6 +106,7 @@ export function macosDeveloperTools(env: NodeJS.ProcessEnv) {
   return {
     binaries,
     runtime,
+    clang,
     environment: {
       ...(sdk && !env.SDKROOT ? { SDKROOT: sdk } : {}),
       ...(clang && !env[linker] ? { [linker]: clang } : {}),
