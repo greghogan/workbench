@@ -77,14 +77,8 @@ test("language roots sharing a directory retain their identities when a compiler
   try {
     const c = { path: "lib", language: "c", compiler: "clang" as const };
     const cpp = { ...c, language: "cpp" };
-    const previous: Manifest = {
-      ...manifest,
-      native: { roots: [c, cpp], toolchains: undefined, ciToolchains: undefined },
-    };
-    const next: Manifest = {
-      ...previous,
-      native: { roots: [{ ...cpp, compiler: "gcc" }, c], toolchains: undefined, ciToolchains: undefined },
-    };
+    const previous: Manifest = { ...manifest, native: { roots: [c, cpp], toolchains: undefined } };
+    const next: Manifest = { ...previous, native: { roots: [{ ...cpp, compiler: "gcc" }, c], toolchains: undefined } };
     const path = join(root, "receipt.json");
     writeFileSync(
       path,

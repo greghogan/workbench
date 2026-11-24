@@ -15,13 +15,31 @@ import {
   windowsProcessExecutable,
   type WindowsProcess,
 } from "../../../src/core/runtime/windows-process.mts";
-import { runOwnedChild } from "../../../src/core/runtime/owned-child.mts";
+import { captureOwnedChild, runOwnedChild } from "../../../src/core/runtime/owned-child.mts";
 vi.mock("node:child_process", async (original) => {
   const actual = await original<typeof import("node:child_process")>();
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
 const roots: string[] = [];
+
+test.skipIf(process.platform !== "win32")("only the supervised child can confirm its Windows job", async () => {
+  const runtime = new URL("../../../src/core/runtime/windows-process.mjs", import.meta.url).href;
+  const code = `import { InheritedWindowsJob } from ${JSON.stringify(runtime)}; await InheritedWindowsJob.confirm(AbortSignal.timeout(30_000));`;
+  const run = (shareJob: boolean) =>
+    captureOwnedChild(process.execPath, ["--input-type=module", "-e", code], {
+      cwd: process.cwd(),
+      env: process.env,
+      signal: AbortSignal.timeout(95_000),
+      stopDescendantsOnExit: true,
+      ...(shareJob ? { shareWindowsJob: true } : {}),
+    });
+  const outside = await run(false);
+  expect(outside.status, outside.stderr).toBe(1);
+  expect(outside.stderr).toContain("No supervised Windows preparation job");
+  const inside = await run(true);
+  expect(inside.status, inside.stderr).toBe(0);
+});
 // Windows can keep temporary directories busy after process termination has been observed.
 const removeFixture = (directory: string) =>
   rm(directory, { recursive: true, force: true, maxRetries: 16, retryDelay: 50 });

@@ -10,6 +10,7 @@ import { terminalTable } from "../core/diagnostics/terminal-table.js";
 import { validateCommitPolicy } from "../core/git/commit.js";
 import {
   projectsFromData,
+  hasApplicationChecks,
   readConfig,
   readLanguageRoots,
   readProjects,
@@ -19,11 +20,12 @@ import { ProjectEdits } from "../core/projects/project-edits.js";
 import { projectName } from "../core/projects/project-hierarchy.js";
 import { defaultId } from "../core/projects/project-identity.js";
 import { registerConsumingProject } from "../core/projects/project-registration.js";
-import { configureGitHooks, gitHookNames, planProject, preflightGitHooks } from "../core/projects/projects.js";
+import { hookStatus, planProject, planGitHooks } from "../core/projects/projects.js";
 import { synchronize } from "../core/records/sync.js";
 import { detail, kinds } from "../core/records/record-identity.js";
 import { readText } from "../core/runtime/files.js";
 import { detected, planLanguage } from "../core/toolchains/languages.js";
+import { reviewStatus, ReviewSource } from "../core/review/review-service.js";
 import { quote } from "../core/toolchains/toolchains.js";
 
 export interface InitOptions {
@@ -39,6 +41,7 @@ export interface InitOptions {
   commitStyle?: CommitStyle;
   check?: string[];
   plan?: boolean;
+  detectedLanguages?: string[];
 }
 
 /** The preview and application share the same validated file plan; initialization never runs project commands. */
@@ -59,9 +62,13 @@ export async function initializeProject(requested: string, options: InitOptions)
   const adoptCollection = options.workbenchCollection ?? !existsSync(registryPath);
   const id = options.id ?? (existsSync(registryPath) ? readProjects(root)[0]?.id : undefined) ?? defaultId(root);
   const edits = new ProjectEdits(root);
+  const languages =
+    options.adopt && !options.language
+      ? (options.detectedLanguages ?? detected(root, ".").map(([language]) => language))
+      : [];
   planProject(edits, id, {
     ...(options.name === undefined ? {} : { name: options.name }),
-    detect: options.adopt === true && !options.language,
+    languages,
     ...(options.commitStyle === undefined ? {} : { commitStyle: options.commitStyle }),
     ...(options.recordsOnly ? { recordsOnly: true } : {}),
   });
@@ -79,10 +86,9 @@ export async function initializeProject(requested: string, options: InitOptions)
   }
   let language = options.language;
   if (!language && options.adopt && options.check?.length) {
-    const candidates = detected(root, ".");
-    if (candidates.length !== 1)
+    if (languages.length !== 1)
       throw new Error("select --language LANGUAGE to associate --check with an existing root");
-    language = candidates[0]?.[0];
+    language = languages[0];
   }
   if (language)
     planLanguage(edits, language, options.root ?? ".", {
@@ -105,14 +111,7 @@ export async function initializeProject(requested: string, options: InitOptions)
     if (repository.status !== 0 || realpathSync.native(repository.stdout.trim()) !== realpathSync.native(root))
       throw new Error("select the project's Git repository root; use --root for an application subdirectory");
   }
-  if (hasGit && options.hooks) preflightGitHooks(root, distribution);
-  if (!hasGit && options.hooks) {
-    for (const name of gitHookNames) {
-      const target = edits.read(`.githooks/${name}`);
-      if (target !== undefined && target !== readText(join(distribution, ".githooks", name)))
-        throw new Error(`.githooks/${name} already exists; retain your hooks by omitting --hooks`);
-    }
-  }
+  const activate = options.hooks ? planGitHooks(edits, distribution, hasGit) : undefined;
   const name = projects[0] ? projectName(projects[0]) : id;
   if (options.plan) {
     console.log(`Initialization plan for ${name}\n${root}\n`);
@@ -149,35 +148,44 @@ export async function initializeProject(requested: string, options: InitOptions)
   }
   synchronize(root, true, () => undefined);
   await registerConsumingProject(root);
-  if (options.hooks) configureGitHooks(root, distribution, () => undefined);
+  activate?.();
   console.log(`Initialized ${name}\n`);
   const roots = readLanguageRoots(root);
   const checks = readConfig(root);
+  const pin = checks.collections?.sources?.find((entry) => entry.id === "workbench");
+  const pending =
+    pin &&
+    reviewStatus(root, ReviewSource.Working).changes.some(
+      (change) => change.path.startsWith("workbench/collections/workbench/") && !change.approved,
+    );
+  const hooks = hookStatus(root);
+  const configured = hasApplicationChecks(checks);
   console.log(
     terminalTable(
       ["Setting", "Value"],
       [
         ["Directory", root],
         ["Languages", [...new Set(roots.map((entry) => entry.language))].join(", ") || "Not selected"],
+        ["Workbench executable", checks.tool?.revision ?? "Self-hosted"],
         [
           "Workbench ADR collection",
-          collection
-            ? options.yes
-              ? "Adopted and accepted"
-              : "Adopted; acceptance pending"
-            : collectionExists
-              ? "Existing selection preserved"
-              : "Not selected",
+          pin
+            ? (pin.commit ?? pin.revision) + (pending ? " (acceptance pending)" : " (review current)")
+            : "Not selected",
         ],
         [
           "Checks",
-          options.recordsOnly
-            ? "Workbench documents only"
-            : (checks.check?.length ?? 0) + (checks.check_suite?.length ?? 0)
-              ? "Application checks configured"
+          configured
+            ? "Application checks configured"
+            : checks.checks?.allow_empty
+              ? "Workbench documents only"
               : "Application checks not configured",
         ],
-        ["Git hooks", options.hooks ? "Workbench gates enabled" : "Existing selection preserved"],
+        ["Hook files", hooks.complete ? ".githooks/ installed" : "Workbench hook set incomplete or absent"],
+        [
+          "Git hooks",
+          hooks.enabled ? "Workbench gates enabled" : hooks.path ? "Selected path: " + hooks.path : "Default Git hooks",
+        ],
         ["Commit messages", validateCommitPolicy(root).style],
       ],
     ),
@@ -185,19 +193,24 @@ export async function initializeProject(requested: string, options: InitOptions)
   const next: string[] = [];
   if (!readText(join(root, projectPaths.charter)).trim())
     next.push(`Write ${projectPaths.charter}, or open workbench serve to edit it.`);
-  if (collection) {
-    if (!options.yes)
+  if (options.hooks)
+    next.push("Commit .githooks/ with the project. Enable it in each new clone with workbench init --hooks.");
+  else if (hooks.complete && !hooks.enabled && !hooks.path)
+    next.push("Enable the tracked hooks in this clone with workbench init --hooks.");
+  if (collection || pending) {
+    if (pending)
       next.push(
         "Accept the collection with workbench collection accept workbench --yes, or review its records individually.",
       );
-    next.push("Before committing, stage the collection reference: workbench collection stage workbench.");
+    if (collection)
+      next.push("Before committing, stage the collection reference: workbench collection stage workbench.");
   }
   if (language) {
     const path = quote(options.root ?? ".");
     next.push(`Install language tools: workbench tools install --path ${path}`);
     next.push(`Prepare dependencies: workbench prepare --path ${path}`);
   }
-  if (options.adopt && !options.check?.length && !(checks.check?.length || checks.check_suite?.length))
+  if (options.adopt && !options.check?.length && !configured)
     next.push("Connect your application checks; see docs/adoption.md.");
   next.push(
     options.recordsOnly ? "Run workbench validate." : "Inspect workbench check --list, then run workbench check.",

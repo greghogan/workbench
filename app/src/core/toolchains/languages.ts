@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { parse, type TomlTable } from "smol-toml";
 import { editToml } from "../configuration/toml-edit.js";
 import { ProjectEdits } from "../projects/project-edits.js";
-import { readLanguageRoots, readProjects } from "../projects/project-configuration.js";
+import {
+  hasApplicationChecks,
+  readConfig,
+  readLanguageRoots,
+  readProjects,
+} from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
 import { ownedPath, registeredRootPath } from "../runtime/paths.js";
 import { defaultId } from "../projects/project-identity.js";
@@ -104,20 +109,62 @@ export function planLanguage(
   const automation = parse(automationText);
   if (options.check?.length) {
     const checks = (automation.check ?? []) as TomlTable[];
-    for (const [index, command] of options.check.entries()) {
+    const prefix = `${languageId}@${normalized}: project check `;
+    const names = new Set(checks.map((check) => check.name));
+    let next = 1;
+    for (const command of options.check) {
       if (!command.trim()) throw new Error("--check requires a nonempty shell command");
-      const name = `${languageId}@${normalized}: project check ${String(index + 1)}`;
-      if (checks.some((check) => check.name === name)) throw new Error(`${name} is already configured`);
-      checks.push({ name, role: "test", path: normalized, command: ["sh", "-c", command] });
+      const argv = ["sh", "-c", command];
+      if (
+        checks.some(
+          (check) =>
+            typeof check.name === "string" &&
+            check.name.startsWith(prefix) &&
+            check.role === "test" &&
+            check.path === normalized &&
+            JSON.stringify(check.command) === JSON.stringify(argv),
+        )
+      )
+        continue;
+      while (names.has(prefix + String(next))) next++;
+      const name = prefix + String(next++);
+      names.add(name);
+      checks.push({ name, role: "test", path: normalized, command: argv });
     }
     automation.check = checks;
   } else if (!options.adopt) {
     const suites = (automation.check_suite ?? []) as TomlTable[];
-    if (!suites.some((suite) => suite.language === languageId && suite.path === normalized))
-      suites.push({ language: languageId, path: normalized });
+    if (!suites.some((suite) => suite.language === languageId && suite.path === normalized)) {
+      const suite: TomlTable = { language: languageId, path: normalized };
+      // A complete subdirectory includes new source files, manifests and lockfiles.
+      // Top-level starters need the whole checkout, including files added later.
+      if (normalized !== "." && configPath === projectPaths.automation) {
+        const groups = (automation.input_groups ?? {}) as TomlTable;
+        const stem = `starter-${languageId}-${normalized.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+        let name = stem;
+        for (let i = 2; Object.hasOwn(groups, name); i++) name = stem + "-" + String(i);
+        groups[name] = { paths: [normalized] };
+        suite.input_groups = [name];
+        automation.input_groups = groups;
+      }
+      suites.push(suite);
+    }
     automation.check_suite = suites;
   }
   if (Object.keys(automation).length) edits.write(configPath, editToml(automationText, automation));
+  if (options.check?.length || !options.adopt) {
+    // Once application checks exist, accidentally removing the last check must fail the gate.
+    const text = required(edits.read(projectPaths.config), "project configuration");
+    const config = parse(text);
+    const checks = config.checks as TomlTable | undefined;
+    if (
+      checks?.allow_empty === true &&
+      (!existsSync(join(root, projectPaths.config)) || !hasApplicationChecks(readConfig(root)))
+    ) {
+      delete checks.allow_empty;
+      edits.write(projectPaths.config, editToml(text, config));
+    }
+  }
   if (options.adopt) return;
   const reference = join(language.referenceRoot, language.reference);
   const prefix = normalized === "." ? "" : `${normalized}/`;
