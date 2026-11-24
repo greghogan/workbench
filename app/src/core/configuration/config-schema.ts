@@ -316,7 +316,9 @@ const commandFields = {
   stages: array(text),
   extended: boolean,
   online: boolean,
+  parallel: boolean,
   requires_setup: boolean,
+  requires_build: array(text),
   environment: text,
   warn_seconds: positive,
   ci: table({

@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mavenVersionInvocation } from "../../../../src/core/toolchains/maven/maven-environment.ts";
 import { tmpdir } from "node:os";
 import * as child from "../../../../src/core/runtime/owned-child.mjs";
 import * as diagnostics from "../../../../src/core/diagnostics/diagnostics.mjs";
@@ -217,6 +219,34 @@ test("invocation property edits preserve XML comments and do not confuse comment
     }),
   ).toThrow(/requires/);
 });
+
+test.skipIf(process.platform === "win32")(
+  "Maven version probes use the installed launcher and a clean project environment",
+  () => {
+    const { root, app } = fixture();
+    const directory = join(root, "Maven 日本");
+    mkdirSync(directory);
+    const launcher = join(directory, "mvn");
+    writeFileSync(
+      launcher,
+      [
+        "#!/bin/sh",
+        'test "$1" = --version || exit 1',
+        'test -z "${JAVA_TOOL_OPTIONS:-}${Jdk_Java_Options:-}${MAVEN_DEBUG_OPTS:-}" || exit 2',
+        'test "$MAVEN_SKIP_RC:$MAVEN_BASEDIR:$MAVEN_PROJECTBASEDIR" = "1:.:." || exit 3',
+        "test ! -d .mvn || exit 4",
+        'printf "Apache Maven 3.9.0\n"',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    for (const name of ["JAVA_TOOL_OPTIONS", "Jdk_Java_Options", "MAVEN_DEBUG_OPTS"]) vi.stubEnv(name, "inherited");
+    const [shell, ...args] = mavenVersionInvocation([launcher, "--version"]);
+    const result = spawnSync(shell ?? "sh", args, { cwd: app, encoding: "utf8", env: process.env });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("Apache Maven 3.9.0\n");
+  },
+);
 
 const jarBytes = zip([{ name: "META-INF/MANIFEST.MF", content: "Manifest-Version: 1.0\n\n" }]);
 test("one-pass workspace checks use a verified private offline cache and Maven reactor ordering", async () => {
