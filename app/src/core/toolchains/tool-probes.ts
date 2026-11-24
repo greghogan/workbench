@@ -10,6 +10,7 @@ export interface ToolProbe {
   reportArgs?: string[];
   compilerVariable?: "WORKBENCH_CC" | "WORKBENCH_CXX" | "WORKBENCH_MSVC_CC";
   showOutput?: boolean;
+  invocation?: (command: string[]) => string[];
 }
 
 /** A required SDK cannot run; executing the gate cannot repair this prerequisite. */
@@ -60,17 +61,7 @@ export function probeScript(
   enforce: boolean,
   managed = false,
 ): string[] {
-  if (probe.executable === "mvn") {
-    // A version probe needs the installed launcher, independent of any project's .mvn files and path.
-    command = [
-      "sh",
-      "-eu",
-      "-c",
-      'launcher=$(command -v "$1"); shift; cd "$(dirname "$launcher")"; export MAVEN_SKIP_RC=1 MAVEN_BASEDIR=.; unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_HOME M2_HOME; exec "./${launcher##*/}" "$@"',
-      "workbench-maven-version",
-      ...command,
-    ];
-  }
+  const invoke = (args: string[]) => probe.invocation?.(args) ?? args;
   const lines = [
     [
       "workbench_probe",
@@ -81,14 +72,19 @@ export function probeScript(
       String(enforce),
       managed ? "pinned environment" : "host",
       String(!probe.reportArgs && probe.showOutput !== false),
-      ...command,
+      ...invoke(command),
     ]
       .map(quote)
       .join(" "),
   ];
   if (probe.reportArgs)
     lines.push(
-      `if [ "\${workbench_quiet_tools:-0}" != 1 ]; then ${[...command.slice(0, command.length - probe.args.length), ...probe.reportArgs].map(quote).join(" ")}; fi`,
+      `if [ "\${workbench_quiet_tools:-0}" != 1 ]; then ${invoke([
+        ...command.slice(0, command.length - probe.args.length),
+        ...probe.reportArgs,
+      ])
+        .map(quote)
+        .join(" ")}; fi`,
     );
   return lines;
 }

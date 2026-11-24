@@ -55,6 +55,7 @@ const transientCodes = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",
   "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_RES_CONTENT_LENGTH_MISMATCH",
   "UND_ERR_SOCKET",
 ]);
 
@@ -108,10 +109,36 @@ export function retryableNetworkFailure(error: unknown): boolean {
   const result = networkFailure(error);
   return result.transient && !result.exhausted;
 }
-export function retryAfterMilliseconds(value: string | null, now = Date.now()): number {
+function retryAfterDelay(value: string | null, now: number): number {
   if (!value) return 0;
   const seconds = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
-  return Number.isFinite(seconds) ? Math.max(0, Math.min(seconds, 60_000)) : 0;
+  return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+}
+
+export function retryAfterMilliseconds(value: string | null, now = Date.now()): number {
+  return Math.min(retryAfterDelay(value, now), 60_000);
+}
+
+function githubRateLimit(response: Response, source: string, headers: RequestInit["headers"]): Error | undefined {
+  if (response.status !== 403 && response.status !== 429) return undefined;
+  const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
+  const now = Date.now();
+  const retryAfter = retryAfterDelay(response.headers.get("retry-after"), now);
+  if (!exhausted && retryAfter === 0 && response.status === 403) return undefined;
+  const reset = response.headers.get("x-ratelimit-reset");
+  const epoch = reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : 0;
+  const resetAt = exhausted && Number.isSafeInteger(epoch) && epoch > now && epoch <= 8.64e15 ? epoch : 0;
+  const wait = Math.max(retryAfter, resetAt ? resetAt - now : 0) || 60_000;
+  const retryAt = resetAt > 0 || retryAfter > 60_000 ? now + wait : 0;
+  const authenticated = new Headers(headers).has("authorization");
+  const message =
+    `GitHub API rate limit (HTTP ${String(response.status)}) from ${source}.` +
+    (retryAt && retryAt <= 8.64e15 ? ` Retry after ${new Date(retryAt).toISOString()}.` : "");
+  if (!authenticated && exhausted)
+    return new AcquisitionRejected(`${message} Set GH_TOKEN or GITHUB_TOKEN for authenticated acquisition.`);
+  // A reset beyond the retry window must never be shortened to the normal delay cap.
+  if (wait > 60_000) return new AcquisitionRejected(message);
+  return new NetworkUnavailable(message, undefined, wait);
 }
 
 /** A cleanup failure vetoes replay; all callers retain the primary failure as well. */
@@ -210,6 +237,10 @@ export async function networkResponse(url: string | URL, options: RequestInit = 
     )
       throw new NetworkUnavailable(`Connection failed: ${source}`, { cause });
     throw cause;
+  }
+  if (location.origin === "https://api.github.com") {
+    const throttled = githubRateLimit(response, source, options.headers);
+    if (throttled) return rejectNetworkResponse(response, throttled);
   }
   if ([408, 429].includes(response.status) || response.status >= 500) {
     const failure = new NetworkUnavailable(
