@@ -242,6 +242,10 @@ regenerable generations and installations superseded by a verified working patch
 compatibility profiles, last working selections, active work, retained results, and explicit keeps protect assets.
 Missing or unreadable registered projects prevent uncertain shared-tool cleanup. Automatic cleanup preserves records,
 experiment evidence, and retained logs; a maintenance failure reports separately from successful checks.
+After a completed filesystem scan, successful gates reuse its retention decision until the earliest time an entry can
+age out. If no entry can age out, reuse continues while the evidence stays the same. Pending operations, changed
+evidence, and low free space trigger a fresh pass. Prepared images and managed stores also use their managers' live
+state for cleanup.
 
 Build fingerprints can also become obsolete without a toolchain update, for example after lockfile or build-option
 changes. Automatic retention normally keeps two generations for each root, environment, CI target and tool selection:
@@ -252,6 +256,9 @@ active work, explicit keeps, the latest verified replacement and latest attempt 
 generation receipts and revalidates deletion under locks; it does not remove unmanaged Cargo targets or other legacy
 directories. Host platforms retain independent generations. Older receipts without platform provenance remain available
 for explicit reviewed pruning; new activity records that provenance for automatic retention.
+
+Successful check results age out under `cache.max_age_days`, measured from the last fresh verification. This limit
+is independent of check logs and human review receipts. Export reports to keep them beyond the cache lifetime.
 
 Rust outputs can also accumulate inside a retained generation. Automatic pruning inspects verified, Workbench-owned
 Cargo output and removes complete obsolete build units and completed incremental sessions. Both the unit-based layout
@@ -582,6 +589,10 @@ location for builds, dependency installations, and the shared pnpm package store
 caches are separate. The root must be outside the checkout. Ignored local storage overrides take precedence over global
 settings. Separate namespaces identify canonical checkouts (including worktrees), language roots, environments,
 toolchain/lock inputs, and build modes.
+
+Workbench's own Vitest configuration uses the selected build directory for its transform caches, including when
+invoked directly outside a Workbench shell. Coverage keeps its modules in run-owned scratch. Source setup uses a
+temporary installation of the locked package manager to prepare the regular dependency cache.
 
 `workbench paths --path examples/languages/rust` prints the selected locations without creating them. `--shell` prepares
 storage and prints shell exports; `--direnv` also prints watches for personal/project settings and the tool inputs used

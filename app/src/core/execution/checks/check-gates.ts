@@ -4,9 +4,15 @@ import { verifyCIImages } from "../ci/ci-images.js";
 import { checkAgentCommit, checkAgentPush } from "../../review/agent-review.js";
 import { checkReview } from "../../review/review-check.js";
 import { checkRecordRetention } from "../../records/record-retention.js";
-import { checkSecrets } from "../../runtime/secrets.js";
 import { resolve } from "node:path";
-import { checkReportDestination, writeCheckReport, type CheckRunResult } from "./check-report.js";
+import {
+  withCheckReport,
+  writeCheckReport,
+  measureCheckPhase,
+  type CheckPhase,
+  type CheckPhaseObserver,
+  type CheckRunResult,
+} from "./check-report.js";
 import { inspectChecks, listChecks, runChecks, type CheckInspectionOptions } from "./checks.js";
 import { validate } from "../../records/validation.js";
 import { releaseAfterFailure } from "../../storage/cache-lock.js";
@@ -82,6 +88,7 @@ async function executeGate(
   mode: "check" | "pre-commit" | "pre-push",
   options: GateOptions,
   recordReport?: (report: CheckRunResult) => void,
+  observe?: CheckPhaseObserver,
 ): Promise<void> {
   if (mode !== "check" && options.extended) throw new Error("--extended applies only to check");
   if (mode !== "check" && (options.role?.length || options.excludeRole?.length))
@@ -121,13 +128,12 @@ async function executeGate(
     if (!combined) throw new Error("--connectivity-url applies only to the combined check gate");
     probeUrl(options.connectivityUrl);
   }
-  if (!options.list && mode === "pre-commit" && process.env.WORKBENCH_REVIEW_TREE) {
+  const stagedCommit = !options.list && mode === "pre-commit" ? process.env.WORKBENCH_REVIEW_TREE : undefined;
+  if (stagedCommit) {
     const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root;
-    checkRecordRetention(owner, process.env.WORKBENCH_REVIEW_TREE);
-    if (!provisionalCommitRequested(process.env.WORKBENCH_REVIEW_TREE))
-      checkReview(owner, process.env.WORKBENCH_REVIEW_TREE);
-    checkAgentCommit(owner, process.env.WORKBENCH_REVIEW_TREE);
-    await checkSecrets(root);
+    checkRecordRetention(owner, stagedCommit);
+    if (!provisionalCommitRequested(stagedCommit)) checkReview(owner, stagedCommit);
+    checkAgentCommit(owner, stagedCommit);
   }
   if (!options.list && mode === "pre-push" && process.env.WORKBENCH_PUSH_TIP) {
     if (!process.env.WORKBENCH_PUSH_REMOTE) throw new Error("Push review requires the remote revision");
@@ -161,9 +167,8 @@ async function executeGate(
     }
     return;
   }
-  const validateGate = focused ? undefined : () => validate(root);
+  const validateGate = focused ? undefined : () => validate(root, observe);
   if (mode !== "pre-push") {
-    const stagedCommit = mode === "pre-commit" ? process.env.WORKBENCH_REVIEW_TREE : undefined;
     const receipt = stagedCommit && process.env[commitGateResultEnvironment];
     let fresh = 0,
       reused = 0;
@@ -174,7 +179,7 @@ async function executeGate(
           recordReport?.(report);
         }
       : recordReport;
-    await runChecks(root, selected, validateGate, observeRun);
+    await runChecks(root, selected, validateGate, observeRun, observe, stagedCommit !== undefined);
     if (receipt) writeNew(receipt, `${stagedCommit}\n${String(fresh)}\n${String(reused)}\n`, 0o600);
   }
 
@@ -188,14 +193,15 @@ async function executeGate(
     );
   };
   if (!inspectChecks(root, online).selected.length) {
-    if (mode === "pre-push") await validatePush();
+    if (mode === "pre-push")
+      await measureCheckPhase("Validation and prepared image availability", validatePush, observe);
     console.log(
       combined && options.extended ? "No additional online checks." : "No online pre-push checks are configured.",
     );
     return;
   }
   if (combined && !(await onlineReachable(options.connectivityUrl))) return;
-  await runChecks(root, online, mode === "pre-push" ? validatePush : validateGate, recordReport);
+  await runChecks(root, online, mode === "pre-push" ? validatePush : validateGate, recordReport, observe);
 }
 
 export async function runGate(
@@ -205,28 +211,41 @@ export async function runGate(
 ): Promise<void> {
   if (!options.report) return executeGate(root, mode, options);
   if (options.list) throw new Error("--report requires execution; --json describes the plan");
-  const path = resolve(root, options.report);
-  checkReportDestination(path);
-  const runs: CheckRunResult[] = [];
-  let success = false;
-  let error: string | undefined;
-  const save = () => {
-    writeCheckReport(path, {
-      version: 1,
-      kind: "workbench-check-report",
-      success,
-      ...(error === undefined ? {} : { error }),
-      runs,
-    });
-  };
-  try {
-    await executeGate(root, mode, options, (run) => {
-      runs.push(run);
-    });
-    success = true;
-  } catch (failure) {
-    error = safeOutput(failure instanceof Error ? failure.message : String(failure)).slice(0, 8192);
-    releaseAfterFailure(save, failure, "Check gate and report publication both failed");
-  }
-  save();
+  return withCheckReport(resolve(root, options.report), async (path) => {
+    const runs: CheckRunResult[] = [];
+    const phases: CheckPhase[] = [];
+    const started = new Date().toISOString();
+    let success = false;
+    let error: string | undefined;
+    const save = () => {
+      writeCheckReport(path, {
+        version: 1,
+        kind: "workbench-check-report",
+        success,
+        started,
+        finished: new Date().toISOString(),
+        phases,
+        ...(error === undefined ? {} : { error }),
+        runs,
+      });
+    };
+    try {
+      await executeGate(
+        root,
+        mode,
+        options,
+        (run) => {
+          runs.push(run);
+        },
+        (phase) => {
+          phases.push(phase);
+        },
+      );
+      success = true;
+    } catch (failure) {
+      error = safeOutput(failure instanceof Error ? failure.message : String(failure)).slice(0, 8192);
+      releaseAfterFailure(save, failure, "Check gate and report publication both failed");
+    }
+    save();
+  });
 }

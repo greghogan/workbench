@@ -831,6 +831,7 @@ container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-nix"
+managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
 inputs = [
   ".devcontainer/nix/image.nix",
   "browser.nix",
@@ -870,6 +871,7 @@ container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-guix"
+managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",

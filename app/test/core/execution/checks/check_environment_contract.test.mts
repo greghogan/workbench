@@ -276,7 +276,7 @@ test.each([
   },
 );
 
-test("agent compiler selections and terminal include paths produce identical check inputs and child environments", () => {
+test("agent compiler selections and terminal include paths produce identical check inputs and child environments", async () => {
   const { root } = fixture(["c", "cpp"]);
   expect(spawnSync("git", ["init", "--quiet"], { cwd: root }).status).toBe(0);
   const names = ["CC", "CXX", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"];
@@ -284,11 +284,11 @@ test("agent compiler selections and terminal include paths produce identical che
   vi.stubEnv("CC", "agent-cc");
   vi.stubEnv("CXX", "agent-cxx");
   const plan = checkPlan(root, [configuredCheck({ command: [process.execPath, "-e", "process.exit(0)"] })]);
-  const before = checkFingerprint(root, {}, plan);
+  const before = await checkFingerprint(root, {}, plan);
   vi.stubEnv("CC", undefined);
   vi.stubEnv("CXX", undefined);
   for (const name of names.slice(2)) vi.stubEnv(name, "/user/include-or-libraries");
-  expect(checkFingerprint(root, {}, plan)).toEqual(before);
+  expect(await checkFingerprint(root, {}, plan)).toEqual(before);
   const output = join(root, "child.json");
   const command = [
     process.execPath,
@@ -324,13 +324,13 @@ test("unrelated PATH additions and profile symlink spelling do not select a diff
   expect(checkBaseEnvironment(root, root, source)).toEqual(checkBaseEnvironment(root, root));
 });
 
-test("native gates ignore caller Git and shell replacements, including while identifying cached inputs", () => {
+test("native gates ignore caller Git and shell replacements, including while identifying cached inputs", async () => {
   const { base, root } = fixture();
   expect(spawnSync("git", ["init", "--quiet"], { cwd: root }).status).toBe(0);
   expect(spawnSync("git", ["add", "."], { cwd: root }).status).toBe(0);
   const plan = checkPlan(root, [configuredCheck({ command: [process.execPath, "-e", "process.exit(0)"] })]);
   const clean = checkBaseEnvironment(root, root);
-  const before = checkFingerprint(root, {}, plan);
+  const before = await checkFingerprint(root, {}, plan);
   const poison = join(base, "caller-tools");
   mkdirSync(poison);
   for (const name of ["git", "bash", "sh", "env"])
@@ -342,7 +342,7 @@ test("native gates ignore caller Git and shell replacements, including while ide
   expect(actual).toEqual(clean);
   expect(actual.PATH?.split(delimiter)).not.toContain(poison);
   expect(spawnSync("git", ["--version"], { env: actual, encoding: "utf8" }).status).toBe(0);
-  expect(checkFingerprint(root, {}, plan)).toEqual(before);
+  expect(await checkFingerprint(root, {}, plan)).toEqual(before);
 });
 
 test("a project can explicitly forward its caller PATH instead of using pristine host discovery", () => {
@@ -558,7 +558,7 @@ test("Cargo ancestor discovery ignores absent candidates and discovers newly cre
   expect(checkConfigurationFiles(root, root, env)).toEqual(before);
 });
 
-test("user tool configuration bytes invalidate evidence without changing source or printing their contents", () => {
+test("user tool configuration bytes invalidate evidence without changing source or printing their contents", async () => {
   const { base, root } = fixture(["java"]);
   const definition = join(root, "workbench/languages/java");
   mkdirSync(definition, { recursive: true });
@@ -588,16 +588,16 @@ test("user tool configuration bytes invalidate evidence without changing source 
   ]);
   const env = nativeCheckEnvironment(root, root);
   expect(checkConfigurationFiles(root, root, env)).toContain(settings);
-  const before = checkFingerprint(root, {}, plan);
+  const before = await checkFingerprint(root, {}, plan);
   writeFileSync(settings, "changed private settings");
-  const after = checkFingerprint(root, {}, plan);
+  const after = await checkFingerprint(root, {}, plan);
   expect(after.components.source).toBe(before.components.source);
   expect(after.components.environment).not.toBe(before.components.environment);
   expect(changedConfigurationFiles(before, after)).toEqual([settings]);
   expect(JSON.stringify(after)).not.toContain("private settings");
 });
 
-test("staged snapshots reuse environment evidence when checkout paths sort across user configuration", () => {
+test("staged snapshots reuse environment evidence when checkout paths sort across user configuration", async () => {
   const { base, root } = fixture();
   const home = join(base, "home"),
     snapshot = join(base, "a-snapshot"),
@@ -615,11 +615,11 @@ test("staged snapshots reuse environment evidence when checkout paths sort acros
   const checks = [
     configuredCheck({ name: "fixture", role: "test", command: [process.execPath, "-e", "process.exit(0)"] }),
   ];
-  const working = checkFingerprint(root, {}, checkPlan(root, checks));
+  const working = await checkFingerprint(root, {}, checkPlan(root, checks));
   cpSync(root, snapshot, { recursive: true });
   vi.stubEnv("WORKBENCH_LOCAL_CONFIG_ROOT", root);
   vi.stubEnv("WORKBENCH_EPHEMERAL_CHECKOUT", "1");
-  const staged = checkFingerprint(snapshot, {}, checkPlan(snapshot, checks));
+  const staged = await checkFingerprint(snapshot, {}, checkPlan(snapshot, checks));
   expect(staged.components.environment).toBe(working.components.environment);
   expect(staged.configurationFiles).toEqual(working.configurationFiles);
   expect(staged.key).toBe(working.key);

@@ -68,6 +68,7 @@ interface OfflineState {
   tree: string | undefined;
   binfmtUnavailable: boolean;
   guestMachine: string | undefined;
+  guestIdentity: string;
 }
 const state = vi.hoisted((): OfflineState => ({
   tools: "",
@@ -89,6 +90,7 @@ const state = vi.hoisted((): OfflineState => ({
   tree: undefined,
   binfmtUnavailable: false,
   guestMachine: undefined,
+  guestIdentity: "",
 }));
 vi.mock("../../../src/core/toolchains/acquisition/network-command.mts", () => ({
   acquireCommand: vi.fn<typeof import("../../../src/core/toolchains/acquisition/network-command.mts").acquireCommand>(
@@ -187,6 +189,7 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (import
         if (command === process.execPath) return JSON.stringify({ configuration: state.config });
         if (command === "docker" && args[0] === "info")
           return args.includes("{{.Architecture}}") ? (process.arch === "arm64" ? "aarch64" : "x86_64") : state.daemon;
+        if (command === "docker" && args[0] === "run" && args.includes("--pull=never")) return state.guestIdentity;
         if (command === "git") return "frozen-head";
         if (command === "docker" && args[0] === "exec" && args.at(-2) === "uname" && args.at(-1) === "-m")
           return state.guestMachine ?? (state.platform === "amd64" ? "x86_64" : "aarch64");
@@ -234,6 +237,7 @@ beforeEach(() => {
   state.tree = undefined;
   state.binfmtUnavailable = false;
   state.guestMachine = undefined;
+  state.guestIdentity = `${String(process.getuid?.())}:${String(process.getgid?.())}`;
   state.target = "ghcr.io/example/offline:test";
   state.digest = `ghcr.io/example/offline@sha256:${"b".repeat(64)}`;
   state.registryDigest = undefined;
@@ -1431,6 +1435,27 @@ linuxTest("a CI operation restores only its selected toolchain inputs once for b
   );
   expect(workspaces[0]).toContain("/checkout,dst=/workbench");
   expect(workspaces.slice(1)).toEqual(Array.from({ length: 2 }, () => `type=bind,src=${root},dst=/workbench`));
+});
+
+linuxTest("a differently owned guest isolates host paths and exports reports even when its command fails", async () => {
+  const reports = join(temporary, "reports");
+  mkdirSync(reports);
+  state.guestIdentity = "200001:200002";
+  state.fail = "failing-check";
+  await expect(
+    withPreparedProfile(root, "offline", { image: state.image }, (run) =>
+      run(["failing-check"], { reports, network: "none" }),
+    ),
+  ).rejects.toThrow(/selected failure/);
+  const create = state.calls.find((call) => call[1] === "create");
+  expect(create).toContain(`type=bind,src=${root},dst=/run/workbench-host-source,readonly`);
+  expect(create).toContain(`type=bind,src=${reports},dst=/run/workbench-host-reports,readonly`);
+  const container = required(create, "Expected container creation")[
+    required(create, "Expected container creation").indexOf("--name") + 1
+  ];
+  expect(typeof container).toBe("string");
+  expect(state.calls.at(-2)).toEqual(["docker", "cp", `${String(container)}:/reports/.`, reports]);
+  expect(state.calls.at(-1)).toEqual(["docker", "rm", "--force", container]);
 });
 
 linuxTest("architecture operations overlap while another operation on the same architecture waits", async () => {

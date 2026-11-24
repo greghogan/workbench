@@ -158,13 +158,23 @@ declares OCI recipes, the image must appear there with its declared kind for eve
 Its prepared roots must cover all the language roots selected for that builder. Qualify and publish toolchain-only
 images for each required architecture before selecting them in `ci.images`. CI restores locked inputs for the
 operation's selected roots and toolchains separately. The offline and online check partitions reuse that acquisition.
+Set `offline.managed_profiles` on a Nix or Guix toolchain image for roots that need the manager to build their
+project dependencies. Workbench uses this for its C and C++ examples to match the selected compiler and runtime.
+The resulting profiles are available for the lifetime of the CI operation. Other locked downloads are restored
+from the root's verified dependency declaration when present.
+Guix needs mount namespaces while building managed profiles. The preparation container requests this access separately
+from the offline check container. Guix and Nix may fetch missing store items from their configured binary caches during
+acquisition. The toolchain images retain reusable build inputs, and development images also retain the locked project
+inputs for offline use.
+Each CI target has one overall result. Prepared Linux reports also retain the offline and online results with the
+checks selected for each phase.
 
 The local workspace can remain `host`. Omit `ci.images.native` to use verified tools and caches directly on Linux.
-macOS and Windows always use native host execution. Nix and Guix CI pull their prepared images from the configured
-registry and fail if retrieval fails. Their host shells remain available for local development. Build, verify, and
-publish the required images before pushing a change that affects them, using local preparation or the explicit native
-preparation workflow.
-Routine check jobs never build them. The pre-push gate checks registry manifests for every prepared image required by
+Native consumer integration runs on the runner so its fixture projects can acquire dependencies and exercise the Linux
+network boundary. macOS and Windows always use native host execution. Nix and Guix CI pull prepared toolchain images
+from the configured registry. Their host shells remain available for local development. Build, verify, and publish
+required images before pushing a change that affects them, using local preparation or the native preparation workflow.
+The pre-push gate checks registry manifests for every prepared image required by
 the outgoing revision's CI targets, including other Linux architectures. It does not pull layers, build images, or
 accept a local-only image as proof of publication. Missing images and registry access failures block the push with the
 affected profiles and references. Combined checks perform the same availability check in their online phase. Registry
