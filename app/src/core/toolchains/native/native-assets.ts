@@ -37,6 +37,14 @@ const files = {
   ruby: ".ruby-version",
   php: ".php-version",
 };
+export const nativeToolVersionFiles = [
+  ...Object.values(files),
+  ".tool-versions",
+  ".gcc-version",
+  ".msvc-version",
+  "rust-toolchain.toml",
+  miriToolchainFile,
+];
 
 /** Language contracts require effective native selections, independently of selector-file spelling. */
 export function assertNativeToolSelection(root: string, directory: string, selection: CompilerSelection = {}): void {
@@ -152,6 +160,17 @@ function assetCatalog(distribution: string, name: string): unknown {
   return configurationValue(`asset-catalog:${path}`, () => JSON.parse(readText(path)) as unknown);
 }
 
+function nativeAssetCatalog(distribution: string) {
+  return assetCatalog(distribution, "native-assets") as Record<string, Record<string, Record<string, ToolAsset>>>;
+}
+
+export function availableNativeAssetVersions(distribution: string, name: string): string[] {
+  const platform = `${process.platform}-${process.arch}`;
+  return Object.entries(nativeAssetCatalog(distribution)[name] ?? {})
+    .filter(([, platforms]) => Object.hasOwn(platforms, platform) || Object.hasOwn(platforms, "any"))
+    .map(([version]) => version);
+}
+
 export function assetFor(
   distribution: string,
   tool: Tool,
@@ -213,11 +232,9 @@ export function assetFor(
             : {}),
         };
       }
-      const assets = assetCatalog(distribution, "native-assets") as Record<
-        string,
-        Record<string, Record<string, ToolAsset>>
-      >;
-      const selected = assets[tool.name]?.[tool.version]?.[platform];
+      const assets = nativeAssetCatalog(distribution);
+      const platforms = assets[tool.name]?.[tool.version];
+      const selected = platforms?.[platform] ?? platforms?.any;
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
       if (
