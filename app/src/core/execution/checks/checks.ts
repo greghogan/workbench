@@ -132,6 +132,7 @@ function inspectConfiguredChecks(root: string, options: CheckSelection) {
     ...(check.extended ? { extended: true } : {}),
     online: check.online,
     requiresSetup: check.requiresSetup,
+    ...(check.requiresBuild ? { requiresBuild: check.requiresBuild } : {}),
     ...(check.inputs ? { inputs: check.inputs } : {}),
   });
   return {
@@ -274,7 +275,11 @@ export async function runChecks(
                   ),
               );
               if (setup && shouldPrepareSource(options)) {
-                const env = { ...checkBaseEnvironment(root, root), WORKBENCH_OFFLINE: "1" };
+                const env = {
+                  ...checkBaseEnvironment(root, root),
+                  WORKBENCH_DISTRIBUTION_ROOT: distributionRoot(root),
+                  WORKBENCH_OFFLINE: "1",
+                };
                 const command = [process.execPath, join(root, "scripts/setup-development.mjs"), "--reuse-prepared"];
                 // Generated helpers are inputs to other groups. Finish publishing them before any fingerprint or view.
                 await cancellation.execute(
@@ -290,7 +295,8 @@ export async function runChecks(
                 root,
                 options,
                 plan,
-                (selected, cache) => runCheckGroups(root, options, selected, cancellation, owner, recordReport, cache),
+                (selected, cache, products) =>
+                  runCheckGroups(root, options, selected, cancellation, owner, recordReport, cache, products),
                 cancellation.signal,
                 recordReport,
                 {
@@ -631,7 +637,15 @@ async function runConfiguredChecks(
             prepared.prepare(trackBuild);
             if (scriptPath) {
               if (scoped?.length)
-                isolated = prepareIsolatedChecks(root, directory, scoped, prepared.env, logID, offlinePerCommand);
+                isolated = prepareIsolatedChecks(
+                  root,
+                  directory,
+                  scoped,
+                  prepared.env,
+                  prepared.builds?.directory,
+                  logID,
+                  offlinePerCommand,
+                );
               writeFileSync(scriptPath, script(isolated?.wrap));
             }
             const execution =
@@ -649,6 +663,27 @@ async function runConfiguredChecks(
                     [...offlineSession, ...prepared.invocation],
                   );
             await cancellation.execute(execution, directory, prepared.env, false, owner);
+            cancellation.checkpoint();
+            for (const retain of isolated?.retainBuildOutputs ?? [])
+              try {
+                retain();
+              } catch (error) {
+                diagnostic(
+                  LogLevel.Warn,
+                  DiagnosticOperation.CheckCache,
+                  DiagnosticOutcome.Unavailable,
+                  {},
+                  error,
+                  "checks passed; declared build output could not be retained",
+                );
+              }
+            const products = isolated?.productIdentities;
+            if (products?.size && process.send && process.connected)
+              await new Promise<void>((resolve) => {
+                process.send?.({ type: CheckMessage.BuildProducts, products: [...products] }, () => {
+                  resolve();
+                });
+              });
             if (
               prepared.builds?.external &&
               environment === "native" &&
