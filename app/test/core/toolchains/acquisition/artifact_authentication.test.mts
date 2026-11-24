@@ -450,3 +450,41 @@ test("verifier setup failures remove their private authentication home", async (
 function requestURL(value: Parameters<typeof globalThis.fetch>[0]): string {
   return typeof value === "string" ? value : value instanceof URL ? value.href : value.url;
 }
+
+test("RubyGems verification binds locked bytes to the expected workflow and retains the proof offline", async () => {
+  fixture();
+  const archive = file("../../../fixtures/rubygems/securerandom-0.4.1.gem");
+  const proof = file("../../../fixtures/rubygems/securerandom-0.4.1.json").toString("utf8");
+  const sha256 = createHash("sha256").update(archive).digest("hex");
+  const attestation = {
+    format: "message-signature" as const,
+    url: "https://rubygems.org/api/v1/attestations/securerandom-0.4.1.json",
+    subject: "securerandom-0.4.1.gem",
+    signer: "https://github.com/ruby/securerandom/.github/workflows/push_gem.yml@refs/tags/v0.4.1",
+    roots: file("../../../../../scripts/keys/sigstore-trusted-root.jsonl").toString("utf8"),
+  };
+  const asset = { url: "https://rubygems.org/downloads/securerandom-0.4.1.gem", sha256, attestation };
+  vi.stubGlobal("fetch", (url: URL | string) =>
+    Promise.resolve(new Response(String(url) === asset.url ? new Uint8Array(archive) : proof)),
+  );
+  const path = await download(asset);
+  expect(readFileSync(path)).toEqual(archive);
+  vi.stubEnv("WORKBENCH_OFFLINE", "1");
+  vi.stubGlobal("fetch", () => {
+    throw new Error("Offline verification attempted a download");
+  });
+  expect(await download(asset)).toBe(path);
+  await expect(
+    download({ ...asset, attestation: { ...attestation, signer: attestation.signer + "-other" } }),
+  ).rejects.toThrow(/verification failed/);
+  expect(() => {
+    verifyAttestation(proof, sha256, attestation, "sha256", Buffer.alloc(archive.length));
+  }).toThrow(/verification failed/);
+  expect(() => {
+    verifyAttestation("[]", sha256, attestation, "sha256", archive);
+  }).toThrow(/verification failed/);
+  expect(() => {
+    const { signer, subject, roots } = attestation;
+    verifyAttestation(proof, sha256, { signer, subject, roots });
+  }).toThrow(/verification failed/);
+});

@@ -15,6 +15,7 @@ import {
   parseRunReport,
   reportDirectory,
   runSucceeded,
+  writeRunReport,
   type RunReport,
 } from "./support/ci-results.mjs";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
@@ -53,6 +54,11 @@ export async function executePreparedCISelection(
     const run = createRunReport(ids, directory);
     const split =
       options.operation === CIOperation.Checks && targets.every((target) => target.kind !== "compatibility");
+    const networks = split
+      ? (["offline", "online"] as const)
+      : options.operation === CIOperation.Release
+        ? (["offline"] as const)
+        : (["all"] as const);
     const selections = targets.map((target) => ({
       path: target.path,
       ...(target.kind === "native" && target.toolchain ? { toolchain: target.toolchain } : {}),
@@ -78,7 +84,7 @@ export async function executePreparedCISelection(
         : { WORKBENCH_CI_OPERATION: options.operation, WORKBENCH_CI_INSTALL_PREREQUISITES: "1" }),
     };
     await withPreparedProfile(root, options.profile, { image: options.image, selections }, async (execute) => {
-      for (const network of split ? ["offline", "online"] : ["all"]) {
+      for (const network of networks) {
         await lifecycle.checkpoint();
         const partition = split ? join(partitionRoot, network) : directory;
         mkdirSync(partition, { recursive: true });
@@ -110,10 +116,28 @@ export async function executePreparedCISelection(
         }
         if (failure !== undefined && runSucceeded(result))
           result.errors.push({ phase: network, message: errorMessage(failure) });
-        const started = new Map(run.targets.map((target) => [target.id, target.started]));
-        run.targets = result.targets.map((target) => {
-          const initial = started.get(target.id);
-          return initial === undefined ? target : { ...target, started: initial };
+        const previous = new Map(run.targets.map((target) => [target.id, target]));
+        run.targets = result.targets.map(({ id, ...outcome }) => {
+          const initial = previous.get(id);
+          const checks = targets.find((target) => target.id === id)?.checks ?? [];
+          return {
+            id,
+            ...outcome,
+            ...(initial?.started ? { started: initial.started } : {}),
+            ...(split && network !== "all"
+              ? {
+                  partitions: [
+                    ...(initial?.partitions ?? []),
+                    {
+                      ...outcome,
+                      report: reportDirectory(partition, id),
+                      network,
+                      checks: checks.filter((check) => check.ciNetwork === network).map((check) => check.name),
+                    },
+                  ],
+                }
+              : {}),
+          };
         });
         run.errors.push(...result.errors);
         if (!runSucceeded(run)) break;
@@ -146,6 +170,7 @@ export async function executeHostedCISelection(
       profile: options.profile,
       image: options.image.image,
     });
+    writeRunReport(join(directory, "results.json"), run);
     if (!runSucceeded(run)) throw new Error("Prepared CI target failed; inspect retained reports");
     return;
   }

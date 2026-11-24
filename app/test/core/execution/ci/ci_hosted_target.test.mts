@@ -16,7 +16,11 @@ import { acquireCIImage } from "../../../../src/core/execution/ci/ci-images.ts";
 import { installContainerTools } from "../../../../src/core/toolchains/native/native-tools.ts";
 import { withPreparedProfile } from "../../../../src/core/artifacts/offline-profiles.ts";
 import { executeCITargets } from "../../../../src/core/execution/ci/support/ci-execution.mjs";
-import { createRunReport, writeRunReport } from "../../../../src/core/execution/ci/support/ci-results.mjs";
+import {
+  createRunReport,
+  parseRunReport,
+  writeRunReport,
+} from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import type { AcquiredCIImage } from "../../../../src/core/execution/ci/support/ci-image-contract.mjs";
 vi.mock("../../../../src/core/execution/ci/ci-targets.ts", () => ({ ciTargets: vi.fn() }));
@@ -212,12 +216,16 @@ test.each([CIOperation.Checks, CIOperation.Release])(
             ["none", "offline"],
             ["host", "online"],
           ]
-        : [["host", "all"]],
+        : [["none", "offline"]],
     );
   },
 );
 
 test("an online failure fails the combined target and retains both partition reports", async () => {
+  target.checks = [
+    { name: "Unit tests", role: "test", command: [], source: undefined, ciNetwork: "offline" },
+    { name: "Locked advisory scan", role: "advisory", command: [], source: undefined, ciNetwork: "online" },
+  ];
   const reports = join(root, "local-rehearsal");
   const began = new Date("2026-01-01T00:00:00Z").toISOString();
   const online = new Date("2026-01-01T00:01:00Z").toISOString();
@@ -245,7 +253,12 @@ test("an online failure fails the combined target and retains both partition rep
     started: began,
     finished: online,
     error: "Locked dependency advisory failed",
+    partitions: [
+      { network: "offline", success: true, checks: ["Unit tests"], started: began, finished: online },
+      { network: "online", success: false, checks: ["Locked advisory scan"], started: online, finished: online },
+    ],
   });
   for (const partition of ["offline", "online"])
     expect(existsSync(join(result.report, partition, "guest-results.json"))).toBe(true);
+  expect(parseRunReport(JSON.parse(JSON.stringify(run)) as unknown, [target.id], reports)).toEqual(run);
 });

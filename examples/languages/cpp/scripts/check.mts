@@ -5,4 +5,5 @@ const distribution = resolve(process.argv[3]);
 const { runNativeChecks } = (await import(
   pathToFileURL(join(distribution, "scripts/native-c-checks.mjs")).href
 )) as typeof import("../../../../scripts/native-c-checks.mjs");
-await runNativeChecks("cpp", distribution, process.argv[2] ?? "");
+const role = process.argv[2] ?? "";
+await runNativeChecks("cpp", distribution, role === "acquire" ? "acquire-manifest" : role);
