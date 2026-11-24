@@ -1268,56 +1268,19 @@
   },
   "bundler": {
     "4.0.23": {
-      "linux-x64": {
+      "any": {
         "url": "https://rubygems.org/downloads/bundler-4.0.23.gem",
         "sha256": "407ba8a1d928f412847f819aa5f8b6aef7c59fb51feb517112af8a165487287b",
         "format": "binary",
         "strip": 0,
         "bin": ".",
         "executable": "bundler.gem",
-        "authenticationUnavailable": {
-          "reason": "RubyGems publishes a SHA-256 digest; the Bundler gem is not signed and has no published provenance attestation.",
-          "source": "https://rubygems.org/api/v1/gems/bundler.json",
-          "checked": "2026-10-23"
-        }
-      },
-      "linux-arm64": {
-        "url": "https://rubygems.org/downloads/bundler-4.0.23.gem",
-        "sha256": "407ba8a1d928f412847f819aa5f8b6aef7c59fb51feb517112af8a165487287b",
-        "format": "binary",
-        "strip": 0,
-        "bin": ".",
-        "executable": "bundler.gem",
-        "authenticationUnavailable": {
-          "reason": "RubyGems publishes a SHA-256 digest; the Bundler gem is not signed and has no published provenance attestation.",
-          "source": "https://rubygems.org/api/v1/gems/bundler.json",
-          "checked": "2026-10-23"
-        }
-      },
-      "darwin-arm64": {
-        "url": "https://rubygems.org/downloads/bundler-4.0.23.gem",
-        "sha256": "407ba8a1d928f412847f819aa5f8b6aef7c59fb51feb517112af8a165487287b",
-        "format": "binary",
-        "strip": 0,
-        "bin": ".",
-        "executable": "bundler.gem",
-        "authenticationUnavailable": {
-          "reason": "RubyGems publishes a SHA-256 digest; the Bundler gem is not signed and has no published provenance attestation.",
-          "source": "https://rubygems.org/api/v1/gems/bundler.json",
-          "checked": "2026-10-23"
-        }
-      },
-      "win32-x64": {
-        "url": "https://rubygems.org/downloads/bundler-4.0.23.gem",
-        "sha256": "407ba8a1d928f412847f819aa5f8b6aef7c59fb51feb517112af8a165487287b",
-        "format": "binary",
-        "strip": 0,
-        "bin": ".",
-        "executable": "bundler.gem",
-        "authenticationUnavailable": {
-          "reason": "RubyGems publishes a SHA-256 digest; the Bundler gem is not signed and has no published provenance attestation.",
-          "source": "https://rubygems.org/api/v1/gems/bundler.json",
-          "checked": "2026-10-23"
+        "attestation": {
+          "url": "https://rubygems.org/api/v1/attestations/bundler-4.0.23.json",
+          "format": "message-signature",
+          "subject": "bundler-4.0.23.gem",
+          "signer": "https://github.com/ruby/rubygems/.github/workflows/release.yml@refs/tags/v4.0.23",
+          "roots": "scripts/keys/sigstore-trusted-root.jsonl"
         }
       }
     }
