@@ -1,0 +1,28 @@
+// Generated from coverage-contract.mts; edit the TypeScript source.
+const coverageSummaryPath = "coverage/coverage-summary.json";
+const coverageSummaryName = "coverage-summary.json";
+const normalizedCoverageReports = ["report.json", "profile.out", coverageSummaryName];
+const rawCoverageReports = ["report.json", "profile.out", "jacoco.xml", "lcov.info"];
+const javaCoverageEvidence = "java-coverage/.workbench-run.json";
+const retainedCoverageNames = [...rawCoverageReports, coverageSummaryName, "tests.json"];
+const coverageReportLimit = 64 * 1024 ** 2;
+function coverageEvidenceStep(name) {
+  const match = /^coverage-([1-9]\d*)\.(.+)$/.exec(name);
+  if (!match?.[1] || !retainedCoverageNames.some(
+    (format) => match[2] === format || match[2] === `${format}.zst` || match[2] === `${format}.gz`
+  ))
+    return void 0;
+  const step = Number(match[1]);
+  return Number.isSafeInteger(step) ? step : void 0;
+}
+export {
+  coverageEvidenceStep,
+  coverageReportLimit,
+  coverageSummaryName,
+  coverageSummaryPath,
+  javaCoverageEvidence,
+  normalizedCoverageReports,
+  rawCoverageReports,
+  retainedCoverageNames
+};
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbImNvdmVyYWdlLWNvbnRyYWN0Lm10cyJdLCJzb3VyY2VzQ29udGVudCI6WyJleHBvcnQgY29uc3QgY292ZXJhZ2VTdW1tYXJ5UGF0aCA9IFwiY292ZXJhZ2UvY292ZXJhZ2Utc3VtbWFyeS5qc29uXCI7XG5leHBvcnQgY29uc3QgY292ZXJhZ2VTdW1tYXJ5TmFtZSA9IFwiY292ZXJhZ2Utc3VtbWFyeS5qc29uXCI7XG5leHBvcnQgY29uc3Qgbm9ybWFsaXplZENvdmVyYWdlUmVwb3J0cyA9IFtcInJlcG9ydC5qc29uXCIsIFwicHJvZmlsZS5vdXRcIiwgY292ZXJhZ2VTdW1tYXJ5TmFtZV0gYXMgY29uc3Q7XG5leHBvcnQgY29uc3QgcmF3Q292ZXJhZ2VSZXBvcnRzID0gW1wicmVwb3J0Lmpzb25cIiwgXCJwcm9maWxlLm91dFwiLCBcImphY29jby54bWxcIiwgXCJsY292LmluZm9cIl0gYXMgY29uc3Q7XG5leHBvcnQgY29uc3QgamF2YUNvdmVyYWdlRXZpZGVuY2UgPSBcImphdmEtY292ZXJhZ2UvLndvcmtiZW5jaC1ydW4uanNvblwiO1xuZXhwb3J0IGNvbnN0IHJldGFpbmVkQ292ZXJhZ2VOYW1lcyA9IFsuLi5yYXdDb3ZlcmFnZVJlcG9ydHMsIGNvdmVyYWdlU3VtbWFyeU5hbWUsIFwidGVzdHMuanNvblwiXSBhcyBjb25zdDtcbmV4cG9ydCBjb25zdCBjb3ZlcmFnZVJlcG9ydExpbWl0ID0gNjQgKiAxMDI0ICoqIDI7XG5cbmV4cG9ydCBmdW5jdGlvbiBjb3ZlcmFnZUV2aWRlbmNlU3RlcChuYW1lOiBzdHJpbmcpOiBudW1iZXIgfCB1bmRlZmluZWQge1xuICBjb25zdCBtYXRjaCA9IC9eY292ZXJhZ2UtKFsxLTldXFxkKilcXC4oLispJC8uZXhlYyhuYW1lKTtcbiAgaWYgKFxuICAgICFtYXRjaD8uWzFdIHx8XG4gICAgIXJldGFpbmVkQ292ZXJhZ2VOYW1lcy5zb21lKFxuICAgICAgKGZvcm1hdCkgPT4gbWF0Y2hbMl0gPT09IGZvcm1hdCB8fCBtYXRjaFsyXSA9PT0gYCR7Zm9ybWF0fS56c3RgIHx8IG1hdGNoWzJdID09PSBgJHtmb3JtYXR9Lmd6YCxcbiAgICApXG4gIClcbiAgICByZXR1cm4gdW5kZWZpbmVkO1xuICBjb25zdCBzdGVwID0gTnVtYmVyKG1hdGNoWzFdKTtcbiAgcmV0dXJuIE51bWJlci5pc1NhZmVJbnRlZ2VyKHN0ZXApID8gc3RlcCA6IHVuZGVmaW5lZDtcbn1cbiJdLCJtYXBwaW5ncyI6IjtBQUFPLE1BQU0sc0JBQXNCO0FBQzVCLE1BQU0sc0JBQXNCO0FBQzVCLE1BQU0sNEJBQTRCLENBQUMsZUFBZSxlQUFlLG1CQUFtQjtBQUNwRixNQUFNLHFCQUFxQixDQUFDLGVBQWUsZUFBZSxjQUFjLFdBQVc7QUFDbkYsTUFBTSx1QkFBdUI7QUFDN0IsTUFBTSx3QkFBd0IsQ0FBQyxHQUFHLG9CQUFvQixxQkFBcUIsWUFBWTtBQUN2RixNQUFNLHNCQUFzQixLQUFLLFFBQVE7QUFFekMsU0FBUyxxQkFBcUIsTUFBa0M7QUFDckUsUUFBTSxRQUFRLDhCQUE4QixLQUFLLElBQUk7QUFDckQsTUFDRSxDQUFDLFFBQVEsQ0FBQyxLQUNWLENBQUMsc0JBQXNCO0FBQUEsSUFDckIsQ0FBQyxXQUFXLE1BQU0sQ0FBQyxNQUFNLFVBQVUsTUFBTSxDQUFDLE1BQU0sR0FBRyxNQUFNLFVBQVUsTUFBTSxDQUFDLE1BQU0sR0FBRyxNQUFNO0FBQUEsRUFDM0Y7QUFFQSxXQUFPO0FBQ1QsUUFBTSxPQUFPLE9BQU8sTUFBTSxDQUFDLENBQUM7QUFDNUIsU0FBTyxPQUFPLGNBQWMsSUFBSSxJQUFJLE9BQU87QUFDN0M7IiwibmFtZXMiOltdLCJmaWxlIjoiYXBwL3NyYy9jb3JlL2V4ZWN1dGlvbi9jaGVja3MvY292ZXJhZ2UtY29udHJhY3QubWpzIn0=
