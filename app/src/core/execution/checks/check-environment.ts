@@ -41,9 +41,9 @@ const contextNames = [
   "XDG_DATA_DIRS",
   "WORKBENCH_LOCAL_CONFIG_ROOT",
   "WORKBENCH_EPHEMERAL_CHECKOUT",
+  "WORKBENCH_SELF_HOSTED_SOURCE",
   "WORKBENCH_COLLECTIONS_MATERIALIZED",
   "WORKBENCH_DISTRIBUTION_MATERIALIZED",
-  // A nested Workbench command already runs the executable selected by its project pin.
   "WORKBENCH_EXECUTING_SPEC",
   "WORKBENCH_POLICY_REVIEW",
   "WORKBENCH_PROFILE_CONTEXT",
@@ -118,6 +118,7 @@ const languageBudgets: Record<string, string[]> = {
 // Nested integration workflows must find the same manager stores as their owning project.
 // Keep storage locations across roots without forwarding other languages' compiler or test options.
 const managerLocations: Record<string, string[]> = {
+  go: ["GOMODCACHE", "GOPATH"],
   rust: ["CARGO_HOME", "RUSTUP_HOME"],
   python: ["UV_PYTHON_INSTALL_DIR", "UV_PYTHON_CACHE_DIR"],
 };
