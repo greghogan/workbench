@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { candidateRevision, readCandidate } from "./ci-candidate.mts";
+import { candidateRevision, hostTarget, readCandidate } from "./ci-candidate.mts";
+import { bundleCacheFile, readPreparedBundles } from "./bundle-cache.mts";
 import { required } from "../app/src/core/runtime/values.mjs";
 import { launchdNativeHelper } from "../app/src/core/distribution/launchd-paths.mts";
 import { launchdHelperBytes } from "./launchd-helper.mts";
@@ -10,8 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [option, archive, ...extra] = process.argv.slice(2);
-if (option !== undefined && (option !== "--archive" || !archive || extra.length))
-  throw new Error("Use package-workbench.mjs [--archive OUTPUT]");
+const prepared = option === "--prepared-bundles" && !archive && !extra.length;
+if (!prepared && option !== undefined && (option !== "--archive" || !archive || extra.length))
+  throw new Error("Use package-workbench.mjs [--prepared-bundles | --archive OUTPUT]");
 
 async function deliverArchive(source: string, output: string, expected?: string): Promise<void> {
   if (output.endsWith(".zip")) {
@@ -31,27 +33,23 @@ async function packageWorkbench(archive?: string): Promise<void> {
   const candidate = process.env.WORKBENCH_CI_CANDIDATE;
   if (archive && candidate) {
     const repository = required(process.env.WORKBENCH_CI_REPOSITORY, "Missing candidate repository");
-    const proof = readCandidate(candidate, repository, candidateRevision(root));
+    const proof = readCandidate(candidate, repository, candidateRevision(root), hostTarget());
     const source = join(candidate, "workbench-artifacts", "workbench.tar.gz");
     await deliverArchive(source, archive, proof.sha256);
     return;
   }
-  const [{ compileBundles, publishBundles }, { collectToolingArtifacts }, { verifyRuntimeDependencies }] =
-    await Promise.all([
-      import("./bundle-build.mjs"),
-      import("./build-tooling.mts"),
-      import("./runtime-dependencies.mjs"),
-    ]);
-  const bundles = await compileBundles(root);
-  verifyRuntimeDependencies({ root, artifacts: collectToolingArtifacts(root), ...bundles });
-  publishBundles(root, bundles);
+  if (!prepared) await buildBundles(root);
+  const verified = required(readPreparedBundles(root), "Shared bundles differ from this checkout");
   const runtime = createRequire(import.meta.url)(
     "../bundle/package.cjs",
   ) as typeof import("../app/src/core/artifacts/package.js");
-  const generated: { path: string; contents: Uint8Array; executable?: true }[] = [...bundles.outputs];
-  const launchd = launchdHelperBytes(root);
+  const generated: { path: string; contents: Uint8Array; executable?: true }[] = [
+    ...verified.files.map(({ path, bytes }) => ({ path, contents: bytes })),
+    { path: bundleCacheFile, contents: Buffer.from(JSON.stringify(verified.value) + "\n") },
+  ];
+  const launchd = process.platform === "darwin" ? launchdHelperBytes(root) : undefined;
   if (launchd) generated.push({ path: launchdNativeHelper, contents: launchd, executable: true });
-  const windows = windowsServiceHelperBytes(root);
+  const windows = process.platform === "win32" ? windowsServiceHelperBytes(root) : undefined;
   if (windows) generated.push({ path: windowsNativeHelper, contents: windows });
   if (!archive) await runtime.prepareWorkbenchPackage(root, { generated });
   else {
@@ -64,4 +62,16 @@ async function packageWorkbench(archive?: string): Promise<void> {
     }
   }
 }
+async function buildBundles(root: string) {
+  const [{ compileBundles, publishBundles }, { collectToolingArtifacts }, { verifyRuntimeDependencies }] =
+    await Promise.all([
+      import("./bundle-build.mjs"),
+      import("./build-tooling.mts"),
+      import("./runtime-dependencies.mjs"),
+    ]);
+  const bundles = await compileBundles(root);
+  verifyRuntimeDependencies({ root, artifacts: collectToolingArtifacts(root), ...bundles });
+  return publishBundles(root, bundles);
+}
+
 await packageWorkbench(archive);

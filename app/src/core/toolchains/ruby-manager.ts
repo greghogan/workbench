@@ -4,12 +4,14 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { readText } from "../runtime/files.js";
 import { assetFor } from "./native/native-assets.js";
@@ -19,24 +21,77 @@ import { download } from "./tool-downloads.js";
 import { execute } from "./tool-execution.js";
 import { required } from "../runtime/invariants.js";
 import { acquisitionIdentity } from "./acquisition/artifact-policy.js";
-import { rubyLockChecksums } from "../execution/environments/managed/managed-check-inputs.mjs";
+import {
+  gemPublisherFile,
+  gemPublishers,
+  lockedBundlerVersion,
+  rubyLockChecksums,
+  verifyBundlerChecksum,
+} from "../execution/environments/managed/managed-check-inputs.mjs";
 import { hashFile } from "../runtime/file-reads.js";
 import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
+import { ownedPath } from "../runtime/paths.js";
+import { writeAtomic } from "../runtime/file-publication.mjs";
+
+const gemReceipt = ".workbench-gems";
+
+export function usesRubyCheckInstallation(
+  directory: string,
+  distribution: string,
+  setup: readonly { directory: string; command: readonly string[] }[],
+): boolean {
+  const expected = ["node", "scripts/check.mjs", "setup", "{workbench}"];
+  if (
+    !setup.some(
+      ({ directory: path, command }) =>
+        path === directory && command.length === expected.length && expected.every((value, i) => command[i] === value),
+    )
+  )
+    return false;
+  const runner = join(directory, "scripts/check.mjs");
+  const reference = join(distribution, "examples/languages/ruby/scripts/check.mjs");
+  return (
+    existsSync(runner) &&
+    (runner === reference || (existsSync(reference) && readFileSync(runner).equals(readFileSync(reference))))
+  );
+}
+
+/** The reference setup and its isolated consumers select the same installed dependency graph. */
+export function rubyCheckInstallation(authority: string, ruby: string, env: NodeJS.ProcessEnv) {
+  const manifest = join(authority, "Gemfile");
+  const identity = createHash("sha256")
+    .update(
+      JSON.stringify([
+        ruby,
+        existsSync(manifest) ? readText(manifest) : null,
+        readText(join(authority, "Gemfile.lock")),
+        existsSync(join(authority, gemPublisherFile)) ? readText(join(authority, gemPublisherFile)) : null,
+      ]),
+    )
+    .digest("hex");
+  const base =
+    env.BUNDLE_PATH ??
+    (env.WORKBENCH_DEPENDENCIES_DIR
+      ? join(env.WORKBENCH_DEPENDENCIES_DIR, "ruby")
+      : join(userDirectory("cache"), "dependencies", "ruby", createHash("sha256").update(authority).digest("hex")));
+  return { path: ownedPath(base, identity.slice(0, 24)), identity };
+}
 
 export function bundlerVersion(directory: string): string {
-  const version = /\nBUNDLED WITH\n +([0-9]+\.[0-9]+\.[0-9]+)\s*$/.exec(readText(join(directory, "Gemfile.lock")))?.[1];
-  return required(version, "Gemfile.lock must pin BUNDLED WITH to an exact version");
+  return required(lockedBundlerVersion(directory), "Gemfile.lock must pin BUNDLED WITH to an exact version");
 }
 
 export function bundlerInstallation(directory: string, distribution: string, env: NodeJS.ProcessEnv = process.env) {
   const authority = env.BUNDLE_GEMFILE ? dirname(resolve(env.BUNDLE_GEMFILE)) : directory;
-  if (env.BUNDLE_FROZEN !== "false" && !/^CHECKSUMS\n/m.test(readText(join(authority, "Gemfile.lock"))))
+  if (env.BUNDLE_FROZEN !== "false" && !/^CHECKSUMS\r?$/m.test(readText(join(authority, "Gemfile.lock"))))
     throw new Error("Frozen Bundler installs require a CHECKSUMS section; refresh the lock explicitly");
   const version = bundlerVersion(authority);
   const asset = required(
     assetFor(distribution, { name: "bundler", version, source: "Gemfile.lock" }),
     "missing verified Bundler bootstrap",
   );
+  verifyBundlerChecksum(authority, version, asset.sha256);
   const ruby = execute(
     "ruby",
     ["-e", `print [RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, RbConfig::CONFIG.fetch("prefix")].join(':')`],
@@ -104,7 +159,20 @@ export async function executeBundler(directory: string, distribution: string, ar
   else
     await withCacheLock(destination, async () => {
       if (!existsSync(destination)) {
-        const archive = await download(asset);
+        const inputs = managedInputRepository(authority);
+        const attestation = asset.attestation;
+        const proof =
+          inputs && attestation?.format === "message-signature"
+            ? gemPublishers(authority).get(attestation.subject)
+            : undefined;
+        let archive: string;
+        if (inputs && attestation && proof?.bundle) {
+          const integrity = `sha256-${Buffer.from(asset.sha256, "hex").toString("base64")}`;
+          const { file, bytes } = readManagedInput(inputs, asset.url, integrity);
+          const { verifyAttestation } = await import("./acquisition/attestation-verification.js");
+          verifyAttestation(proof.bundle, asset.sha256, attestation, "sha256", bytes);
+          archive = file;
+        } else archive = await download(asset);
         mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
         const stage = `${destination}.${randomUUID()}.partial`;
         mkdirSync(stage, { mode: 0o700 });
@@ -128,6 +196,14 @@ export async function executeBundler(directory: string, distribution: string, ar
       }
       verify();
     });
+  const standardSetup =
+    args.length === 3 && args[0] === "install" && args[1] === "--jobs" && /^\d+$/.test(args[2] ?? "");
+  const frozen = process.env.BUNDLE_FROZEN !== "false";
+  const gems =
+    frozen && process.env.WORKBENCH_CHECK_SCOPED !== "1" && process.env.BUNDLE_GEMFILE
+      ? rubyCheckInstallation(authority, key, process.env)
+      : undefined;
+  const prepared = process.env.WORKBENCH_CHECK_SCOPED === "1" ? process.env.WORKBENCH_CHECK_PREPARED_GEMS : undefined;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     // Ruby encodes filenames and load paths from the locale, independently of -E.
@@ -145,11 +221,14 @@ export async function executeBundler(directory: string, distribution: string, ar
     // Bundler and its Ruby workers exchange UTF-8 paths even when the host uses the C locale.
     RUBYOPT: "-EUTF-8:UTF-8",
     // Both downloaded extension caches and installed gems depend on this runtime's SDK ABI.
-    BUNDLE_PATH: join(
-      process.env.BUNDLE_PATH ??
-        join(userDirectory("cache"), "dependencies", "ruby", createHash("sha256").update(authority).digest("hex")),
-      key,
-    ),
+    BUNDLE_PATH:
+      prepared ??
+      gems?.path ??
+      join(
+        process.env.BUNDLE_PATH ??
+          join(userDirectory("cache"), "dependencies", "ruby", createHash("sha256").update(authority).digest("hex")),
+        key,
+      ),
     BUNDLE_VERSION: version,
     BUNDLE_FROZEN: process.env.BUNDLE_FROZEN ?? "true",
     BUNDLE_DISABLE_VERSION_CHECK: "true",
@@ -163,31 +242,92 @@ export async function executeBundler(directory: string, distribution: string, ar
   const actual = execute("ruby", [executable, "--version"], { env, capture: true }).trim();
   if (actual !== version && actual !== `Bundler version ${version}`)
     throw new Error(`expected Bundler ${version}, received ${actual}`);
+  if (prepared && standardSetup) {
+    const expected = rubyCheckInstallation(authority, key, process.env).identity;
+    if (readText(join(prepared, gemReceipt)) !== expected)
+      throw new Error("Prepared Ruby gems do not match this checkout");
+    execute("ruby", [executable, "check"], { cwd: directory, env });
+    return;
+  }
   const offlineInstall =
     args[0] === "install" &&
     (process.env.WORKBENCH_CHECK_INPUTS !== undefined || process.env.WORKBENCH_OFFLINE === "1");
-  const staged = offlineInstall && !env.BUNDLE_CACHE_PATH ? createOwnedScratch(tmpdir(), "workbench-gems") : undefined;
-  try {
-    if (staged) {
-      env.BUNDLE_CACHE_PATH = join(staged.directory, "gems");
-      stageBundlerArchives(authority, downloads, env.BUNDLE_CACHE_PATH);
+  const run = async () => {
+    const gems =
+      frozen && args[0] === "install"
+        ? await (
+            await import("./ruby-gem-proofs.js")
+          ).verifyRubyGems(
+            authority,
+            distribution,
+            process.env.WORKBENCH_CHECK_SCOPED === "1" ? env.BUNDLE_CACHE_PATH : undefined,
+          )
+        : [];
+    const staged =
+      !env.BUNDLE_CACHE_PATH && (offlineInstall || gems.length)
+        ? createOwnedScratch(tmpdir(), "workbench-gems")
+        : undefined;
+    try {
+      if (staged) {
+        env.BUNDLE_CACHE_PATH = join(staged.directory, "gems");
+        stageBundlerArchives(authority, downloads, env.BUNDLE_CACHE_PATH);
+        for (const gem of gems)
+          copyFileSync(gem.path, join(env.BUNDLE_CACHE_PATH, gem.archive), constants.COPYFILE_FICLONE);
+      }
+      execute(
+        "ruby",
+        args[0] === "exec" && args[1] === "ruby"
+          ? [
+              // Bundler's native exec starts another Ruby process, which can lose a private Windows console's
+              // locale. Preloading its standard setup keeps dependency activation and the selected interpreter
+              // in this process, including Unicode working directories and load paths.
+              "-I",
+              join(destination, "gems", `bundler-${version}`, "lib"),
+              "-rbundler/setup",
+              ...args.slice(2),
+            ]
+          : [executable, ...args, ...(offlineInstall ? ["--local"] : [])],
+        { cwd: directory, env },
+      );
+      if (gems.length && env.BUNDLE_PATH) {
+        await mkdir(env.BUNDLE_PATH, { recursive: true, mode: 0o700 });
+        writeAtomic(
+          join(env.BUNDLE_PATH, ".workbench-gem-authentication.json"),
+          JSON.stringify(
+            gems.map(({ archive, publisher, embeddedSignature }) => ({
+              archive,
+              sigstorePublisher: publisher,
+              embeddedSignature,
+            })),
+            null,
+            2,
+          ) + "\n",
+          0o600,
+        );
+      }
+    } finally {
+      staged?.release();
     }
-    execute(
-      "ruby",
-      args[0] === "exec" && args[1] === "ruby"
-        ? [
-            // Bundler's native exec starts another Ruby process, which can lose a private Windows console's
-            // locale. Preloading its standard setup keeps dependency activation and the selected interpreter
-            // in this process, including Unicode working directories and load paths.
-            "-I",
-            join(destination, "gems", `bundler-${version}`, "lib"),
-            "-rbundler/setup",
-            ...args.slice(2),
-          ]
-        : [executable, ...args, ...(offlineInstall ? ["--local"] : [])],
-      { cwd: directory, env },
-    );
-  } finally {
-    staged?.release();
+  };
+  if (!gems || !standardSetup) {
+    await run();
+    return;
   }
+  await withCacheLock(gems.path, async () => {
+    const verified = join(gems.path, gemReceipt);
+    if (existsSync(verified) && readText(verified) === gems.identity) {
+      try {
+        execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
+        return;
+      } catch {
+        // Bundler will repair an incomplete installation from the verified archives.
+      }
+    }
+    rmSync(verified, { force: true });
+    await run();
+    if (rubyCheckInstallation(authority, key, process.env).identity !== gems.identity)
+      throw new Error("Ruby dependency declarations changed during installation");
+    await mkdir(gems.path, { recursive: true, mode: 0o700 });
+    writeAtomic(verified, gems.identity, 0o600);
+  });
 }
