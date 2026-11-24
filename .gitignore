@@ -59,6 +59,7 @@ __pycache__/
 !/scripts/check-bootstrap.mjs
 !/scripts/check-coverage-summary.mjs
 !/app/src/core/execution/checks/check-detail-data.mjs
+!/app/src/core/execution/checks/coverage-contract.mjs
 !/scripts/check-node-runtime.mjs
 !/scripts/check-pgo.mjs
 !/scripts/check-python.mjs
