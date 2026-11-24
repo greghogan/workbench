@@ -96,6 +96,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/toolchains/dependency-identity.mts",
   "app/src/core/diagnostics/diagnostic-contract.mts",
   "app/src/core/runtime/directory-publication.mts",
+  "app/src/core/diagnostics/check-entry.mts",
   "app/src/core/diagnostics/diagnostic-errors.mts",
   "app/src/core/diagnostics/diagnostic-text.mts",
   "app/src/core/diagnostics/diagnostic-writer.mts",
@@ -268,6 +269,7 @@ const bundledSources = new Set<string>([
   "scripts/prepare-screen-reader.mts",
   "scripts/check-screen-reader.mts",
   "scripts/check-rust-cache.mts",
+  "scripts/vitest-build-cache.mts",
   ...toolingAdditionalSources.filter((path) => path.startsWith("app/test/fixtures/")),
 ]);
 

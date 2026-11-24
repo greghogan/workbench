@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { WeightedCache } from "../storage/weighted-cache.js";
 import { retainedBytes } from "../runtime/retained-bytes.js";
-import { InvalidInput, MissingResource } from "../runtime/input-errors.js";
+import { InvalidInput, MissingResource, StateConflict } from "../runtime/input-errors.js";
 import { repositoryCommitObject, repositoryObjects } from "./repository-reads.js";
 export interface GitEntry {
   readonly mode: string;
@@ -680,19 +680,25 @@ export function refreshReviewPaths(root: string, tree: string, paths: readonly s
   return withRefreshedReviewIndex(root, tree, paths, false, (run) => run(["write-tree"]));
 }
 
+/** Decode NUL-separated stage-zero entries for a captured source or a private Git index. */
+export function stageZeroEntries(output: string): Map<string, GitEntry> {
+  const entries = new Map<string, GitEntry>();
+  for (const row of output.split("\0")) {
+    if (!row) continue;
+    const tab = row.indexOf("\t");
+    const [mode, oid, stage] = row.slice(0, tab).split(" ");
+    if (tab < 0 || !mode || !oid) throw new InvalidInput("Invalid Git index entry");
+    if (stage !== "0") throw new StateConflict("Git source index has unresolved entries");
+    entries.set(row.slice(tab + 1), { mode, oid });
+  }
+  return entries;
+}
+
 /** Read normalized entries without persisting a transient tree. */
 export function refreshedReviewEntries(root: string, tree: string, paths: readonly string[], unfiltered = false) {
-  return withRefreshedReviewIndex(root, tree, paths, unfiltered, (run) => {
-    const entries = new Map<string, GitEntry>();
-    for (const row of run(["ls-files", "--stage", "-z"]).split("\0")) {
-      if (!row) continue;
-      const tab = row.indexOf("\t");
-      const [mode, oid, stage] = row.slice(0, tab).split(" ");
-      if (tab < 0 || !mode || !oid || stage !== "0") throw new Error("Invalid normalized Git index entry");
-      entries.set(row.slice(tab + 1), { mode, oid });
-    }
-    return entries;
-  });
+  return withRefreshedReviewIndex(root, tree, paths, unfiltered, (run) =>
+    stageZeroEntries(run(["ls-files", "--stage", "-z"])),
+  );
 }
 /** Write a tree using a private copy of the selected index, preserving the live index and lock. */
 export function stagedReviewTree(root: string): string {

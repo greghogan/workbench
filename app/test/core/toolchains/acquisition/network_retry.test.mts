@@ -9,6 +9,7 @@ import {
   NetworkRetryExhausted,
   retryNetwork,
   networkResponse,
+  readNetworkBody,
   transientNetworkFailure,
   retryAfterMilliseconds,
 } from "../../../../src/core/toolchains/acquisition/network-retry.mts";
@@ -107,6 +108,38 @@ test("HTTP acquisition honors Retry-After and releases rejected response bodies"
   expect(await (await request).text()).toBe("verified");
   expect(cancel).toHaveBeenCalledOnce();
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+test("an HTTP headers timeout permits retry and leaves a successful response body active", async () => {
+  fakeClock();
+  const active: AbortSignal[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, options: { signal: AbortSignal }) => {
+      active.push(options.signal);
+      return active.length > 1
+        ? Promise.resolve(new Response("complete"))
+        : new Promise<Response>((_resolve, reject) => {
+            options.signal.addEventListener(
+              "abort",
+              () => {
+                reject(new Error("fetch interrupted", { cause: options.signal.reason }));
+              },
+              { once: true },
+            );
+          });
+    }),
+  );
+  const result = retryNetwork("Read with response deadline", () => networkResponse("https://service.example/input"));
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(active).toHaveLength(1);
+  expect(active[0]?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1_001);
+  expect(active[0]?.aborted).toBe(true);
+  expect(active).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(active[1]?.aborted).toBe(false);
+  expect(await (await result).text()).toBe("complete");
 });
 
 test("GitHub throttles authenticated acquisition without treating unrelated 403s as rate limits", async () => {
@@ -215,6 +248,24 @@ test("a real acquisition child recovers from an outage while a deterministic fai
   }
 });
 
+test("a stalled acquisition attempt is stopped before a fresh attempt runs", { timeout: 15_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-attempt-deadline-"));
+  try {
+    const counter = join(root, "attempts");
+    const stalled =
+      "import {existsSync, writeFileSync} from 'node:fs'; const path=process.argv[1]; if (!existsSync(path)) { writeFileSync(path,'started');setInterval(()=>{},1000); } else console.log('recovered');";
+    await expect(
+      acquireCommand("Stalled acquisition", process.execPath, ["--input-type=module", "-e", stalled, counter], {
+        timeoutMs: 9_000,
+        attemptTimeoutMs: 1_500,
+        capture: true,
+      }),
+    ).resolves.toBe("recovered");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("response cleanup failure preserves both errors and prevents replay", async () => {
   const response = new Response("busy", { status: 503 });
   const cleanup = new Error("response could not be released");
@@ -249,4 +300,25 @@ test("a caller-selected deadline cancels active acquisition with an explicit out
   await expect(acquireCommand("Invalid acquisition", process.execPath, [], { timeoutMs: -1 })).rejects.toThrow(
     "Invalid acquisition deadline",
   );
+});
+
+test("body deadlines follow pending reads and ignore consumer pauses", async () => {
+  fakeClock();
+  const cancel = vi.fn();
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from("prefix"));
+      },
+      cancel,
+    }),
+  );
+  const iterator = readNetworkBody(response, "fixture", { idleMs: 100 });
+  expect((await iterator.next()).value).toEqual(Buffer.from("prefix"));
+  await vi.advanceTimersByTimeAsync(5000);
+  const pending = expect(iterator.next()).rejects.toThrow(/no response body progress/);
+  await vi.advanceTimersByTimeAsync(100);
+  await pending;
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(response.body?.locked).toBe(false);
 });

@@ -5,7 +5,7 @@ import type { Tool } from "./native-assets.js";
 import type { ToolAsset } from "../tool-downloads.js";
 import { isRecord } from "../../runtime/values.mjs";
 
-function location(tool: Tool): string {
+export function nativeArtifactRecordPath(tool: Tool): string {
   if (!/^[a-z][a-z0-9_-]*$/.test(tool.name) || !/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*$/.test(tool.version))
     throw new Error("Invalid native tool identity");
   return join(
@@ -25,7 +25,7 @@ interface ArtifactRecord {
 }
 function store(tool: Tool) {
   return new BoundedState<ArtifactRecord | null>(
-    () => location(tool),
+    () => nativeArtifactRecordPath(tool),
     1024 * 1024,
     (input) => {
       if (input === null) return null;
