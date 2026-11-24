@@ -37,12 +37,12 @@ export async function withCachedChecks(
   isolation?: { backend: CheckIsolationBackend | undefined },
 ): Promise<void> {
   signal?.throwIfAborted();
-  const run: CheckGateRunner = async (selected, cache) => {
+  const run: CheckGateRunner = async (selected, cache, products) => {
     const security = selected.sessions.some((session) => session.checks.some((check) => check.role === "secret"));
-    if (!security) return execute(selected, cache);
+    if (!security) return execute(selected, cache, products);
     const source = () => checkFingerprintBatch(root, options).freshSource();
     const before = source();
-    const report = await execute(selected, cache);
+    const report = await execute(selected, cache, products);
     signal?.throwIfAborted();
     if (source() !== before)
       throw new Error(
