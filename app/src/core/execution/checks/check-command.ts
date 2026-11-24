@@ -4,7 +4,7 @@ import { withBuildLock, withBuildUse } from "../../artifacts/builds.js";
 import { withCacheLock, withCacheLockSync } from "../../storage/cache-lock.js";
 import { withCacheSizeChanges } from "../../storage/cache-size.js";
 import { CheckCancellation } from "./check-cancellation.js";
-import { prepareCheckCommand } from "./check-preparation.js";
+import { prepareCheckCommand, type CheckCommandRequest } from "./check-preparation.js";
 import { type CompilerSelection } from "../../toolchains/compilers.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 import { inSelectedShell, type CheckEnvironment } from "../environments/environments.js";
@@ -14,6 +14,34 @@ import { withToolCacheUse, withToolCacheUseAsync } from "../../toolchains/tool-c
 import { selectedToolRequirements } from "../../toolchains/tool-references.js";
 import { checkWaitReason } from "./check-coordination.js";
 import { writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
+
+function commandContext(request: CheckCommandRequest) {
+  const { directory, repositoryRoot, selected, compilerSelection } = request;
+  const native = selected === "native" && request.inspectTools !== false;
+  const tools =
+    native && repositoryRoot
+      ? selectedToolRequirements(
+          repositoryRoot,
+          relative(repositoryRoot, directory).replaceAll("\\", "/") || ".",
+          compilerSelection,
+        )
+      : undefined;
+  // Tool selection precedes the lease. Preparation and cache writes must be inside it.
+  function prepare() {
+    const command = prepareCheckCommand(request);
+    const lock =
+      command.profileDependencies && !inSelectedShell(directory, selected ?? "native")
+        ? command.profileDependencies
+        : undefined;
+    const run = <T>(execute: () => T) =>
+      withCacheSizeChanges([command.builds?.directory, command.builds?.dependencies], () => {
+        command.prepare();
+        return execute();
+      });
+    return { command, lock, run };
+  }
+  return { prepare, native, tools };
+}
 
 export function runCommand(
   directory: string,
@@ -28,43 +56,34 @@ export function runCommand(
   execution: { output?: "stderr"; toolProbesOnly?: boolean } = {},
 ): void {
   withConfigurationSnapshot(() => {
+    const context = commandContext({
+      directory,
+      name,
+      command,
+      selected,
+      repositoryRoot,
+      dockerImage,
+      inspectTools,
+      lockBuild,
+      compilerSelection,
+      toolProbesOnly: execution.toolProbesOnly ?? false,
+    });
     const execute = () => {
-      const prepared = prepareCheckCommand({
-        directory: directory,
-        name: name,
-        command: command,
-        selected: selected,
-        repositoryRoot: repositoryRoot,
-        dockerImage: dockerImage,
-        inspectTools: inspectTools,
-        lockBuild: lockBuild,
-        compilerSelection: compilerSelection,
-        toolProbesOnly: execution.toolProbesOnly ?? false,
-      });
-      const run = () => {
-        withCacheSizeChanges([prepared.builds?.directory, prepared.builds?.dependencies], () => {
-          prepared.prepare();
+      const { command: prepared, run, lock } = context.prepare();
+      const invoke = () => {
+        run(() => {
           executePreparedCommand(prepared, execution.output);
         });
       };
       const use = () => {
-        if (prepared.builds && prepared.profile && !inSelectedShell(directory, selected))
-          withCacheLockSync(prepared.builds.dependencies, run, 0);
-        else run();
+        if (lock) withCacheLockSync(lock, invoke, 0);
+        else invoke();
       };
       if (prepared.builds && lockBuild) withBuildLock(prepared.builds, use);
       else use();
     };
-    if (selected === "native" && inspectTools) {
-      const tools = repositoryRoot
-        ? selectedToolRequirements(
-            repositoryRoot,
-            relative(repositoryRoot, directory).replaceAll("\\", "/") || ".",
-            compilerSelection,
-          )
-        : undefined;
-      withToolCacheUse(execute, tools);
-    } else execute();
+    if (context.native) withToolCacheUse(execute, context.tools);
+    else execute();
   });
 }
 
@@ -80,30 +99,18 @@ export async function runCommandAsync(
   forwardExitStatus?: (status: number) => void,
 ): Promise<void> {
   return withConfigurationSnapshot(async () => {
+    const context = commandContext({ directory, name, command, selected, repositoryRoot, compilerSelection });
     const execute = async () => {
       cancellation.checkpoint();
-      const prepared = prepareCheckCommand({
-        directory: directory,
-        name: name,
-        command: command,
-        selected: selected,
-        repositoryRoot: repositoryRoot,
-        dockerImage: undefined,
-        inspectTools: true,
-        lockBuild: false,
-        compilerSelection: compilerSelection,
-      });
-      const run = (owner?: ProcessLock) =>
-        withCacheSizeChanges([prepared.builds?.directory, prepared.builds?.dependencies], async () => {
-          cancellation.checkpoint();
-          prepared.prepare();
+      const { command: prepared, run, lock } = context.prepare();
+      const invoke = (owner?: ProcessLock) => {
+        cancellation.checkpoint();
+        return run(async () => {
           await cancellation.execute(prepared.invocation, directory, prepared.env, true, owner, forwardExitStatus);
           cancellation.checkpoint();
         });
-      const use = (owner?: ProcessLock) =>
-        prepared.builds && prepared.profile && !inSelectedShell(directory, selected)
-          ? withCacheLock(prepared.builds.dependencies, () => run(owner), 0)
-          : run(owner);
+      };
+      const use = (owner?: ProcessLock) => (lock ? withCacheLock(lock, () => invoke(owner), 0) : invoke(owner));
       if (prepared.builds) {
         const checkout = prepared.builds.identity.checkout;
         await withBuildUse(
@@ -120,16 +127,8 @@ export async function runCommandAsync(
         );
       } else await use();
     };
-    if (selected === "native") {
-      const tools = repositoryRoot
-        ? selectedToolRequirements(
-            repositoryRoot,
-            relative(repositoryRoot, directory).replaceAll("\\", "/") || ".",
-            compilerSelection,
-          )
-        : undefined;
-      await withToolCacheUseAsync(execute, tools);
-    } else await execute();
+    if (context.native) await withToolCacheUseAsync(execute, context.tools);
+    else await execute();
   });
 }
 
