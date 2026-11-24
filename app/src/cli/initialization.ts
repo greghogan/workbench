@@ -191,8 +191,11 @@ export async function initializeProject(requested: string, options: InitOptions)
         "Accept the collection with workbench collection accept workbench --yes, or review its records individually.",
       );
   }
-  if (language && !options.adopt)
-    next.push(`Install language tools: workbench tools install --path ${quote(options.root ?? ".")}`);
+  if (language) {
+    const path = quote(options.root ?? ".");
+    next.push(`Install language tools: workbench tools install --path ${path}`);
+    next.push(`Prepare dependencies: workbench prepare --path ${path}`);
+  }
   if (options.adopt && !options.check?.length && !(checks.check?.length || checks.check_suite?.length))
     next.push("Connect your application checks; see docs/adoption.md.");
   next.push(
