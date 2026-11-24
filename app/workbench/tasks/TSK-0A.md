@@ -33,7 +33,7 @@ reviews, policy compatibility, and fresh security checks still run independently
 ## Delivery checklist
 
 - [x] Reuse independent native checks with declared inputs and retain evidence for fresh work.
-- [ ] Enforce declared inputs on Linux and macOS and share offline preparation across CLI, hooks, and CI.
+- [x] Enforce declared inputs on Linux and macOS and share offline preparation across CLI, hooks, and CI.
 - [ ] Reuse verified build products as inputs to dependent scoped checks.
 - [ ] Integrate scoped checks and preparation across all Workbench runners and examples.
 
@@ -144,6 +144,9 @@ reviews, policy compatibility, and fresh security checks still run independently
 
 Only coverage checks read the committed coverage baseline.
 
+Scoped macOS checks can borrow worker slots through their assigned jobserver FIFO. The service endpoint and other jobs'
+FIFOs stay outside the sandbox.
+
 The selected checks and required setup resolve to an input scope per reusable group. Project configuration and explicit
 additional inputs join that scope. The staged hook inventories the Git tree it captured, while working checks include
 matching untracked files. Uncertain scoped discovery falls back to the whole project and retains declared inputs.
@@ -158,6 +161,33 @@ A complete gate can reuse checks with distinct input scopes even within one exec
 configured order, and fresh checks recreate the setup they need. The staged-hook test verifies that narrower results
 remain reusable alongside fresh whole-project checks and that a fresh dependent still gets its setup output.
 
+When the system service is running, Linux checks wait for admission before entering the offline sandbox. Compatible
+Linux checks can then borrow worker slots from the system jobserver inside the sandbox. The installed-service test
+covers admission for offline checks across user accounts.
+
 The check tests cover transitive groups, suite overrides, literal paths, file mode changes, ignored inputs, and
 whole-project fallback. The Git hook test uses staged declarations and files while their working copies differ. A
 synthetic Go gate reused the launcher test after an independent edit and ran the credential scan.
+
+Linux checks restrict child processes to the captured source and private writable outputs. Coverage uses the committed
+baseline. Inputs that cannot be captured safely use whole-project verification. The macOS App Sandbox probe exercised
+the file rules, pinned runtime, child processes, and loopback. Windows AppContainer honored an app-package read grant
+outside the captured scope, so Windows uses whole-project verification and the regular network environment.
+
+Application tests use their own Go implementation fixture. The Go gate also verifies that initialization copies the
+shipped starter. Editing the shipped implementation changes the Go and starter inputs while preserving the application
+coverage key.
+
+The application and reference suites declare their source and setup inputs. Scoped checks use prepared dependencies in a
+private workspace, with shared package contents protected from writes. Check setup and reporting use writable locations
+outside the captured source. Checks requiring the ordinary project registry or persistent build output use whole-project
+verification. Documentation checks build the executables they run, including from an empty build directory. Checks keep
+matching application dependencies in place and retain staged outputs through the last worker.
+
+Workbench refreshes its generated helpers before capturing check inputs. The setup step verifies the prepared dependency
+graph without regenerating files while other checks use them.
+
+Native CI acquires verified package-manager bootstraps and locked dependencies before offline execution. Development
+images carry those inputs alongside the toolchain. Verification builds a fresh source snapshot and runs the built
+programs with networking disabled and dependencies supplied by the image. Local online advisories run independently of
+the pre-push image availability check.

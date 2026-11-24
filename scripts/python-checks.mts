@@ -1,12 +1,17 @@
 import { required } from "../app/src/core/runtime/values.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 const role = process.argv[2];
 const managed = !!process.env.WORKBENCH_CHECK_INPUTS;
-function run(args: string[], capture = false) {
-  const child = spawnSync("uv", args, { stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8" });
+const scoped = process.env.WORKBENCH_CHECK_SCOPED === "1";
+function run(args: string[], capture = false, env = process.env) {
+  const child = spawnSync("uv", args, {
+    env,
+    stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    encoding: "utf8",
+  });
   if (child.error || child.status !== 0)
     throw new Error(`Python ${String(role)} failed: ${String(child.error ?? child.status)}`);
   return child.stdout;
@@ -62,5 +67,11 @@ if (role === "setup") {
   };
   const command = commands[role ?? ""];
   if (!command) throw new Error(`Unknown Python check role: ${String(role)}`);
-  run(["run", "--locked", ...command]);
+  // Editable setuptools builds write into src. Scoped checks can import the
+  // starter's source directly while uv installs only its locked dependencies.
+  if (scoped) {
+    run(["sync", "--locked", "--no-install-project"]);
+    const PYTHONPATH = [resolve("src"), process.env.PYTHONPATH].filter(Boolean).join(delimiter);
+    run(["run", "--no-sync", ...command], false, { ...process.env, PYTHONPATH });
+  } else run(["run", "--locked", ...command]);
 }

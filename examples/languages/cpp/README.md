@@ -101,15 +101,23 @@ verifies unavailable-backend behavior; unsupported AVX2 tests report a skip. Thi
 a performance improvement. Sanitizers use ASan and UBSan on Linux and macOS, and ASan on Windows x64. Both sanitizer and
 portable-only builds retain the complete test suite.
 
-After the test/build check:
+## Starter examples
+
+After the native build, put its output directory first on the search path for the current shell:
+
+```sh
+export PATH="$PWD/build/native:$PATH"
+```
+
+The documentation check runs these commands against the executable it just built.
 
 ```console
-$ "$WORKBENCH_BUILD_DIR/debug/count" a banana
+$ count a banana
 3
 ```
 
 ```console
-$ "$WORKBENCH_BUILD_DIR/debug/count" --json a banana
+$ count --json a banana
 {"count":3}
 ```
 
