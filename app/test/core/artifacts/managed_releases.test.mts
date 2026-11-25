@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { managedPreparationFixtures } from "../../fixtures/managed-preparation.mjs";
 import { expect, test } from "vitest";
 
 const repository = resolve(import.meta.dirname, "../../../..");
@@ -162,5 +163,37 @@ else if(args[0]==='exec' && args.includes('--workdir')) {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  },
+);
+
+const { storeProject, run } = managedPreparationFixtures();
+test.skipIf(process.platform !== "linux").each(["nix", "guix"] as const)(
+  "%s release recipes run in the registered builder store with read-only sources",
+  async (builder) => {
+    const project = storeProject(builder, 'checkout, "quoted"');
+    const output = join(project.base, 'release, "quoted"');
+    mkdirSync(output);
+    const command = ["node", "/workbench/scripts/package-managed.mjs", builder];
+    const result = await run(project, builder, [
+      "scripts/prepare-managed-release.mjs",
+      builder,
+      project.root,
+      "other",
+      output,
+      ...command,
+    ]);
+    expect(result.code, result.output).toBe(0);
+    const call = required(
+      result.calls.find(({ name, args }) => name === "docker" && args[0] === "create"),
+      "Expected managed release container",
+    ).args;
+    expect(call).toContain(`type=bind,"src=${project.root.replaceAll('"', '""')}",dst=/preparation,readonly`);
+    expect(call).toContain(`type=bind,"src=${output.replaceAll('"', '""')}",dst=/output`);
+    expect(call).toContain("/preparation/other");
+    expect(call).toEqual(
+      expect.arrayContaining([expect.stringMatching(`^type=volume,src=workbench-managed-${builder}-`)]),
+    );
+    expect(call.slice(-6)).toEqual(["/workbench/scripts/managed-builder-daemon.sh", builder, "release", ...command]);
+    expect(call.includes("--security-opt=apparmor=unconfined")).toBe(builder === "guix");
   },
 );
