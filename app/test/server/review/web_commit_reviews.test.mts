@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { webServers, readWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
+import { webServers, readWebPage, readReconciledWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
 import { breadcrumbLinks, parseDOM } from "../../fixtures/dom.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { commitVersion, committedReview } from "../../../src/core/review/review-units.ts";
@@ -398,7 +398,7 @@ test("browser reviews immutable commit versions independently and advances throu
       "Encoded document\n\nWorkbench-Provisional: true",
     );
   git(root, "update-ref", "refs/heads/feature/encoded", binaryCommit);
-  const encoded = parseDOM((await readWebPage(web, `/history?commit=${binaryCommit}`)).html).window.document;
+  const encoded = parseDOM((await readReconciledWebPage(web, `/history?commit=${binaryCommit}`)).html).window.document;
   expect(encoded.querySelector("main")?.textContent).toContain("download and inspect");
   const download = [...encoded.querySelectorAll<HTMLAnchorElement>("a")].find(
       (link) => link.textContent === "Download current file",
@@ -439,8 +439,9 @@ test("feature source inspection preserves literal Markdown and immutable support
     branch = git(root, "commit-tree", tree, "-p", head, "-m", "Feature history"),
     web = await fixtures.start(root);
   git(root, "update-ref", "refs/heads/feature/history", branch);
-  const rendered = parseDOM((await readWebPage(web, `/history?commit=${branch}&path=${encodeURIComponent(path)}`)).html)
-      .window.document,
+  const rendered = parseDOM(
+      (await readReconciledWebPage(web, `/history?commit=${branch}&path=${encodeURIComponent(path)}`)).html,
+    ).window.document,
     links = [...rendered.querySelectorAll<HTMLAnchorElement>(".commit-navigation a")];
   expect(rendered.querySelector("form[data-review]")).toBeNull();
   expect(rendered.querySelector(".document a")).toBeNull();
@@ -600,7 +601,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
     [...(group?.querySelectorAll(":scope > [data-task-group-items] > [data-task-node] > [data-record-id]") ?? [])].map(
       (item) => item.getAttribute("data-record-id"),
     ),
-  ).toEqual(["demo:ADR-0", "app:CHARTER", "app:ADR-0", "app:ADR-1", "app:TSK-1"]);
+  ).toEqual(["demo:ADR-0", "app:ADR-0", "app:ADR-1", "app:TSK-1"]);
   const project = parseDOM((await readWebPage(web, "/reviews?scope=demo")).html).window.document;
   const sections = [...project.querySelectorAll("[data-review-source]")];
   expect(sections.map((section) => section.getAttribute("data-review-source"))).toEqual([
@@ -664,9 +665,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const backToEarlier = new URL(step(shared, "prev"), web.url);
   expect(backToEarlier.pathname).toBe("/records/app:TSK-0");
   expect(Object.fromEntries(backToEarlier.searchParams)).toEqual({ workflow: "1", scope: "app", layout: "split" });
-  const charter = step(shared, "next");
-  expect(new URL(charter, web.url).searchParams.get("path")).toBe("app/workbench/CHARTER.md");
-  const appPolicy = step(await read(charter), "next");
+  const appPolicy = step(shared, "next");
   expect(new URL(appPolicy, web.url).searchParams.get("path")).toBe(appPath);
   const appDocument = await read(appPolicy);
   expect(appDocument.querySelector(".page-heading h1")?.textContent).toBe("app:ADR-0: API");
@@ -695,7 +694,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const commitContext = document.querySelector(".commit-review-context");
   expect(commitContext?.textContent).toContain("Deliver shared policy");
   expect(commitContext?.textContent).not.toContain("Shared policy change");
-  expect(commitContext?.textContent).toContain("File 1 of 4");
+  expect(commitContext?.textContent).toContain("File 1 of 3");
   expect(commitContext?.textContent).toContain(first.slice(0, 12));
   expect(document.querySelector('nav[aria-label="Breadcrumb"]')?.textContent).not.toContain(first.slice(0, 8));
   const next = document.querySelector('a[rel="next"]')?.getAttribute("href");
@@ -704,7 +703,7 @@ test("cross-scope reviews stay with the task across commits and return to the se
     scope: "app",
     task: "app:TSK-1",
     commit: first,
-    path: "app/workbench/CHARTER.md",
+    path: appPath,
   });
   const submitReview = (reviewed: Document) => {
     const form = reviewed.querySelector("form[data-review]");
@@ -730,13 +729,12 @@ test("cross-scope reviews stay with the task across commits and return to the se
   const redirected = await redirectAfter(await submitReview(document));
   expect(Object.fromEntries(new URL(redirected, web.url).searchParams)).toMatchObject({
     commit: rewrittenFirst,
-    path: "app/workbench/CHARTER.md",
+    path: appPath,
     scope: "app",
   });
   expect(committedReview(root, rewrittenFirst).changes.find((change) => change.path === adrPath)?.approved).toBe(true);
-  const following = await confirm(redirected);
-  expect(new URL(following, web.url).searchParams.get("path")).toBe(appPath);
-  const oldPolicy = await read(following);
+  expect(committedReview(root, rewrittenFirst).changes.find((change) => change.charter)?.approved).toBe(false);
+  const oldPolicy = await read(redirected);
   const newParagraph = "Verify each deployed policy.";
   const contents = readFileSync(join(root, appPath), "utf8") + `\n${newParagraph}\n`;
   const [blob] = writeReviewBlobs(root, [Buffer.from(contents)]);

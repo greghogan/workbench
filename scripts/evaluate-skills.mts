@@ -153,10 +153,10 @@ for (const name of names) {
     skillsSha256: snapshot(join(distribution, "skills")),
     assessmentPrompt: cases[name].review,
   };
-  let before: ReturnType<typeof prepare> | undefined;
+  let before: Awaited<ReturnType<typeof prepare>> | undefined;
   try {
     report.harnessVersion = command(root, env, harness, ["--version"]).trim();
-    before = prepare(root, distribution, env, name);
+    before = await prepare(root, distribution, env, name);
     report.fixtureSha256 = before.snapshot;
     console.log(`${name}: prepared; running ${harness}`);
     const reply = join(resultDirectory, "reply.md");

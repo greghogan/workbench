@@ -1,5 +1,5 @@
 import { required } from "../../../../src/core/runtime/invariants.ts";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import { inspectChecks, runChecks } from "../../../../src/core/execution/checks/checks.ts";
@@ -13,6 +13,28 @@ import { stageFixtures } from "../../../fixtures/check-stages.mjs";
 const distribution = resolve(import.meta.dirname, "../../../../..");
 
 const fixture = stageFixtures();
+
+test("check planning revalidates a shared root when it is replaced", () => {
+  const { root, config, save } = fixture();
+  const directory = join(root, "standalone");
+  mkdirSync(directory);
+  for (const role of ["setup", "test"])
+    config.check.push({
+      name: `standalone ${role}`,
+      role,
+      path: "standalone",
+      command: [process.execPath, "step.cjs", role],
+    });
+  save();
+  expect(
+    readChecks(root)
+      .filter((check) => check.location === "standalone")
+      .map((check) => check.directory),
+  ).toEqual([directory, directory]);
+  rmSync(directory, { recursive: true });
+  writeFileSync(directory, "replaced");
+  expect(() => readChecks(root)).toThrow(/standalone setup.*real directory/);
+});
 
 test("extended checks preserve the ordinary gate and match the scope and platform preview", async () => {
   const { root, config, save, events, clear } = fixture();

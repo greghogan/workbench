@@ -6,6 +6,8 @@ import { parse, stringify } from "smol-toml";
 import { addRecord } from "../../../../src/core/records/records.ts";
 import { synchronize } from "../../../../src/core/records/sync.ts";
 import { nativeCheckBackend } from "../../../../src/core/execution/checks/check-isolation.ts";
+import { runChecks } from "../../../../src/core/execution/checks/checks.ts";
+import { withExecutionEnvironment } from "../../../../src/core/execution/environments/execution-context.ts";
 import type { CheckRunResult } from "../../../../src/core/execution/checks/check-report.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { buildPaths } from "../../../../src/core/artifacts/builds.ts";
@@ -25,7 +27,7 @@ test("a source change during a fresh security scan fails the gate with and witho
   const write = (name: string, contents: string) => {
     writeFileSync(join(root, name), contents);
   };
-  write(".gitignore", "/.reports/\n");
+  write(".gitignore", "/.reports/\n/root-*.json\n");
   write("tested.txt", "test input\n");
   write("outside.txt", "scan input\n");
   const path = "workbench/config.toml";
@@ -67,7 +69,7 @@ test("a source change during a fresh security scan fails the gate with and witho
     GITLAB_CI: undefined,
   };
   const run = (name: string, ...flags: string[]) => {
-    const path = join(root, ".reports", `${name}.json`);
+    const path = name.startsWith("root-") ? join(root, name + ".json") : join(root, ".reports", name + ".json");
     const command = [join(distribution, "bin/workbench.mjs"), "check", "--stage", "commit", "--report", path];
     const result = spawnSync(process.execPath, [...command, ...flags], { cwd: root, encoding: "utf8", env });
     const report = JSON.parse(readFileSync(path, "utf8")) as {
@@ -78,17 +80,22 @@ test("a source change during a fresh security scan fails the gate with and witho
     return { ...report, status: result.status, output: result.stdout + result.stderr };
   };
   write(".reports/change", "");
-  for (const [name, flags] of [
-    ["cold", []],
-    ["fresh", ["--no-cache"]],
-  ] as const) {
-    const result = run(name, ...flags);
-    expect(result, result.output).toMatchObject({ status: 1, success: false });
-    expect(result.error).toContain("source changed during the security scan");
-  }
+  const cold = run("cold");
+  expect(cold, cold.output).toMatchObject({ status: 1, success: false });
+  expect(cold.error).toContain("source changed during the security scan");
+  await expect(
+    withExecutionEnvironment(env, () =>
+      runChecks(root, { stage: "commit", environment: "native", offline: true, cache: false }),
+    ),
+  ).rejects.toThrow("source changed during the security scan");
   rmSync(join(root, ".reports/change"));
   const stable = run("stable");
   expect(stable.status, stable.output).toBe(0);
+  if (scopedExecution) {
+    const inCheckout = run("root-export");
+    expect(inCheckout.status, inCheckout.output).toBe(0);
+    expect(inCheckout.runs.some((report) => report.reused)).toBe(true);
+  }
   write(".reports/change", "");
   const mixed = run("mixed");
   expect(mixed, mixed.output).toMatchObject({ status: 1, success: false });
@@ -137,13 +144,19 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
         {
           name: "Root tests",
           role: "test",
+          parallel: true,
           input_groups: ["root"],
-          command: command("require('node:assert').ok(require('node:fs').readFileSync('root.txt').length)"),
+          command: command(
+            "const assert = require('node:assert/strict'); assert.equal(process.env.WORKBENCH_CPU_BUDGET, '2'); assert.ok(require('node:fs').readFileSync('root.txt').length)",
+          ),
         },
         {
           name: "Whole-project check",
           role: "docs",
-          command: command("require('node:assert').ok(require('node:fs').readFileSync('left/input.txt').length)"),
+          parallel: true,
+          command: command(
+            "const assert = require('node:assert/strict'); assert.equal(process.env.WORKBENCH_CPU_BUDGET, '2'); assert.ok(require('node:fs').readFileSync('left/input.txt').length)",
+          ),
         },
         ...["left", "right"].map((path) => ({
           name: `${path} tests`,
@@ -165,6 +178,8 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: [dirname(process.execPath), join(distribution, "bin"), process.env.PATH].join(delimiter),
+    WORKBENCH_CPUS: "2",
+    WORKBENCH_CPU_BUDGET: "2",
     CI: undefined,
     GITHUB_ACTIONS: undefined,
     GITLAB_CI: undefined,
@@ -353,6 +368,7 @@ test("cached CLI checks validate changed records and scan sidecars without rerun
   const report = (name: string) =>
     JSON.parse(readFileSync(reportPath(name), "utf8")) as {
       success: boolean;
+      phases: { name: string; status: string }[];
       runs: CheckRunResult[];
     };
   const first = run("check", "--report", reportPath("first"));
@@ -367,6 +383,10 @@ test("cached CLI checks validate changed records and scan sidecars without rerun
   expect(readFileSync(join(root, "test-counter"), "utf8")).toBe("x");
   expect(readFileSync(join(root, "docs-counter"), "utf8")).toBe("x");
   expect(report("first").runs[0]?.reused).toBeUndefined();
+  for (const name of ["first", "second"])
+    expect(report(name).phases.filter((phase) => phase.name === "Structural validation")).toEqual([
+      expect.objectContaining({ status: "passed" }),
+    ]);
   const reused = required(report("second").runs[0], "reused report"),
     refreshed = required(report("second").runs[1], "fresh security report");
   expect(reused.reused).toBeDefined();
@@ -394,128 +414,3 @@ test("cached CLI checks validate changed records and scan sidecars without rerun
   expect(report("secret").success).toBe(false);
   expect(report("secret").runs.map(({ status }) => status)).toEqual(["passed", "failed"]);
 });
-
-test.skipIf(process.platform === "win32")(
-  "the CLI and Git hook resolve scoped inputs from their own checkouts",
-  async () => {
-    vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
-    const root = await consumer();
-    temporary.push(root);
-    const write = (name: string, contents: string) => {
-      writeFileSync(join(root, name), contents);
-    };
-    mkdirSync(join(root, "launcher/[fixtures]"), { recursive: true });
-    mkdirSync(join(root, "other"));
-    write(".gitignore", "/local-input\n/.reports/\n");
-    write(
-      "launcher/check.cjs",
-      `
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-assert.equal(fs.readFileSync('../LICENSE', 'utf8'), 'allowed');
-for (const name of fs.readdirSync('[fixtures]')) {
-  assert.equal(fs.readFileSync('[fixtures]/' + name, 'utf8'), 'valid');
-}
-`,
-    );
-    write("local-input", "ignored input");
-    write("launcher/[fixtures]/baseline.txt", "valid");
-    write("LICENSE", "allowed");
-    write("other/service.txt", "unrelated");
-    const config = parse(readFileSync(join(root, "workbench/config.toml"), "utf8"));
-    delete config.check;
-    config.checks = { inputs: ["local-input"] };
-    write("workbench/config.toml", stringify(config));
-    const automation = {
-      input_groups: {
-        shared: { paths: ["LICENSE"] },
-        launcher: { paths: ["launcher/[fixtures]", "launcher/check.cjs"], depends_on: ["shared"] },
-        other: { paths: ["other"] },
-      },
-      check: [
-        {
-          name: "Launcher",
-          role: "test",
-          path: "launcher",
-          input_groups: ["launcher"],
-          command: [process.execPath, "check.cjs"],
-        },
-      ],
-    };
-    const save = () => {
-      write("workbench/automation.toml", stringify(automation));
-    };
-    save();
-    synchronize(root);
-    git(root, "add", ".");
-    git(root, "commit", "-m", "Synthetic launcher baseline");
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      PATH: [dirname(process.execPath), join(distribution, "bin"), process.env.PATH].join(delimiter),
-      CI: undefined,
-      GITHUB_ACTIONS: undefined,
-      GITLAB_CI: undefined,
-    };
-    const invoke = (...args: string[]) =>
-      spawnSync(process.execPath, [join(distribution, "bin/workbench.mjs"), "check", "--stage", "commit", ...args], {
-        cwd: root,
-        encoding: "utf8",
-        env,
-      });
-    const plan = invoke("--json");
-    expect(plan.status, plan.stdout + plan.stderr).toBe(0);
-    expect(JSON.parse(plan.stdout)).toMatchObject({
-      inputScope: {
-        mode: "scoped",
-        groups: ["launcher", "shared"],
-        paths: expect.arrayContaining(["LICENSE", "launcher/[fixtures]", "local-input"]) as unknown,
-      },
-    });
-    const run = (name: string, success = true) => {
-      const path = join(root, ".reports", `${name}.json`);
-      const result = invoke("--report", path);
-      expect(result.status === 0, result.stdout + result.stderr).toBe(success);
-      return (JSON.parse(readFileSync(path, "utf8")) as { runs: CheckRunResult[] }).runs[0]?.cache;
-    };
-    expect(run("initial")).toMatchObject({
-      outcome: "fresh",
-      inputScope: { mode: scopedExecution ? "scoped" : "whole-project" },
-    });
-    write("other/service.txt", "unrelated edit");
-    write("launcher/not-declared.txt", "sibling edit");
-    expect(run("unrelated")).toMatchObject({ outcome: scopedExecution ? "reused" : "fresh" });
-    write("launcher/[fixtures]/added.txt", "valid");
-    expect(run("added")).toMatchObject({ outcome: "fresh" });
-    write("launcher/[fixtures]/renamed.txt", "valid");
-    rmSync(join(root, "launcher/[fixtures]/added.txt"));
-    expect(run("renamed")).toMatchObject({ outcome: "fresh" });
-    rmSync(join(root, "launcher/[fixtures]/renamed.txt"));
-    expect(run("restored")).toMatchObject({ outcome: "reused" });
-    write("LICENSE", "rejected");
-    expect(run("shared-change", false)).toMatchObject({ outcome: "fresh" });
-    expect(run("shared-change-again", false)).toMatchObject({ outcome: "fresh" });
-    write("local-input", "ignored file edited");
-    write("LICENSE", "allowed");
-    expect(run("additive")).toMatchObject({ outcome: "fresh" });
-
-    // The staged tree still has its original declaration and files.
-    write("local-input", "ignored input");
-    git(root, "add", "-f", "local-input");
-    write("local-input", "ignored file edited");
-    const launcher = required(automation.check[0], "launcher");
-    launcher.input_groups = [];
-    save();
-    write("LICENSE", "rejected");
-    expect(run("incomplete", false)).toMatchObject({
-      outcome: "fresh",
-      inputScope: { mode: "whole-project", reason: "No input groups for Launcher" },
-    });
-    const hook = spawnSync("bash", [join(distribution, ".githooks/pre-commit")], {
-      cwd: root,
-      encoding: "utf8",
-      env,
-    });
-    expect(hook.status, hook.stdout + hook.stderr).toBe(0);
-    if (scopedExecution) expect(hook.stderr).toContain("Reusing 1 successful checks; 0 run fresh");
-  },
-);

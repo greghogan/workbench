@@ -15,14 +15,18 @@ import { vcpkgTripletName } from "../../../src/core/toolchains/vcpkg.ts";
 import {
   assertBuildOutput,
   buildEnvironment,
+  buildLockDirectory,
   buildPaths,
   buildStorageRoots,
   cleanBuilds,
   cleanCheckBuild,
   type CheckBuildGeneration,
   prepareBuild,
+  waitForBuildUse,
   withBuildLock,
 } from "../../../src/core/artifacts/builds.ts";
+import { acquireProcessLock } from "../../../src/core/storage/process-lock.ts";
+import { required } from "../../../src/core/runtime/values.mjs";
 
 const temporary: string[] = [];
 test("default Windows storage leaves room for MSVC compiler-generated object paths", () => {
@@ -105,6 +109,30 @@ test("disposable check cleanup preserves a neighboring unowned generation and ex
   expect(existsSync(paths.directory)).toBe(false);
   expect(existsSync(paths.dependencies)).toBe(true);
   expect(readFileSync(join(neighbor, "keep"), "utf8")).toBe("unknown ownership");
+});
+
+test("build use waits for a live cleanup and observes cancellation", async () => {
+  const { paths } = fixture();
+  const directory = buildLockDirectory(paths.identity);
+  const notice = vi.fn<(lock: string) => void>();
+  const cancellation = new AbortController();
+  const lock = required(acquireProcessLock(directory), "test cleanup lock");
+  try {
+    const waiting = waitForBuildUse(paths, { signal: cancellation.signal, notice });
+    expect(notice).toHaveBeenCalledExactlyOnceWith(directory);
+    cancellation.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+
+    const admitted = await waitForBuildUse(paths, {
+      signal: AbortSignal.timeout(5000),
+      notice: () => {
+        lock.release();
+      },
+    });
+    admitted.release();
+  } finally {
+    if (existsSync(directory)) lock.release();
+  }
 });
 
 test.each(
