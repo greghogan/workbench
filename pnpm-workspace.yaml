@@ -7,3 +7,6 @@ engineStrict: true
 # Keep lint dependencies on a patched minimatch release.
 overrides:
   minimatch: 11.0.10
+
+patchedDependencies:
+  ast-v8-to-istanbul@1.0.8: scripts/patches/ast-v8-to-istanbul-1.0.8.patch
