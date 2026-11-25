@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { clipped } from "../app/src/core/diagnostics/diagnostic-text.mjs";
+import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -18,11 +19,106 @@ import {
   type ProfileSample,
 } from "./profile-model.mjs";
 
+/** Compare the captured Git trees rather than rereading files that may have changed during profiling. */
+async function sourceComparison(base: string, tree: string) {
+  const git = (...args: string[]) =>
+    execFileSync("git", ["--no-replace-objects", ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const before = git("rev-parse", "--verify", "--end-of-options", base + "^{tree}").trim();
+  const ts = await import("typescript");
+  const totals = { application: { added: 0, removed: 0 }, tests: { added: 0, removed: 0 } };
+  interface Routine {
+    path: string;
+    name: string;
+    lines: number;
+  }
+  const current: Routine[] = [];
+  const implementations = new Map<string, { before: Routine[]; after: Routine[] }>();
+  function scan(revision: string, path: string, when: "before" | "after") {
+    const contents = git("cat-file", "blob", revision);
+    const source = ts.createSourceFile(path, contents, ts.ScriptTarget.Latest, false);
+    function visit(node: import("typescript").Node) {
+      if (
+        (ts.isFunctionDeclaration(node) ||
+          ts.isMethodDeclaration(node) ||
+          ts.isArrowFunction(node) ||
+          ts.isFunctionExpression(node)) &&
+        node.body
+      ) {
+        const start = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+        const end = source.getLineAndCharacterOfPosition(node.getEnd()).line;
+        const routine = {
+          path,
+          name: node.name?.getText(source) ?? "line " + String(start + 1),
+          lines: end - start + 1,
+        };
+        if (when === "after") current.push(routine);
+        if (routine.lines >= 8) {
+          const body = node.body.getText(source);
+          const matches = implementations.get(body) ?? { before: [], after: [] };
+          matches[when].push(routine);
+          implementations.set(body, matches);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  const fields = git(
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--raw",
+    "--no-abbrev",
+    "--numstat",
+    "-z",
+    before,
+    tree,
+    "--",
+    "app/src",
+    "app/test",
+    "scripts",
+  ).split("\0");
+  const changed = new Map<string, { prior: string; current: string }>();
+  for (let i = 0; i < fields.length; i++) {
+    const row = fields[i];
+    if (!row) continue;
+    if (row.startsWith(":")) {
+      const [, , prior, current] = row.split(" ");
+      const path = fields[++i];
+      if (path && prior && current) changed.set(path, { prior, current });
+      continue;
+    }
+    const [added, removed, ...parts] = row.split("\t");
+    const path = parts.join("\t");
+    if (!/\.(?:tsx?|mts|cts)$/.test(path) || added === "-" || removed === "-") continue;
+    const tests = path.startsWith("app/test/");
+    const total = tests ? totals.tests : totals.application;
+    total.added += Number(added);
+    total.removed += Number(removed);
+    if (tests) continue;
+    const file = changed.get(path);
+    if (!file) throw new Error("Missing source identity for " + path);
+    if (!/^0+$/.test(file.prior)) scan(file.prior, path, "before");
+    if (!/^0+$/.test(file.current)) scan(file.current, path, "after");
+  }
+  return {
+    before,
+    tree,
+    totals,
+    longestChangedRoutines: current.sort((a, b) => b.lines - a.lines).slice(0, 10),
+    fewerCopiesInChangedFiles: [...implementations.values()].filter(
+      ({ before, after }) => before.length > 1 && before.length > after.length,
+    ),
+  };
+}
+
 const { values } = parseArgs({
   options: {
     case: { type: "string", multiple: true },
     samples: { type: "string", default: "3" },
     output: { type: "string" },
+    compare: { type: "string" },
   },
 });
 const selected = [...new Set(values.case ?? profileCases)],
@@ -35,11 +131,13 @@ if (!parent) throw new Error("Use a configured Workbench shell/check or select -
 mkdirSync(parent, { recursive: true });
 const directory = mkdtempSync(join(resolve(parent), "capture-")),
   results: ProfileResult[] = [];
+const sourceTree = workingReviewTree(process.cwd());
 const report = {
   status: "running" as "running" | "passed" | "failed",
   error: "",
   schema_version: 1,
-  sourceTree: workingReviewTree(process.cwd()),
+  sourceTree,
+  ...(values.compare ? { structure: await sourceComparison(values.compare, sourceTree) } : {}),
   node: process.version,
   platform: platform(),
   architecture: arch(),
