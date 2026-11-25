@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parse } from "smol-toml";
 import { editToml } from "../app/src/core/configuration/toml-edit.ts";
 import { relativePath, registeredRootPath } from "../app/src/core/runtime/paths.ts";
@@ -30,11 +30,11 @@ export type PropertyID = keyof typeof propertyTitles;
 export function isPropertyID(value: string): value is PropertyID {
   return Object.hasOwn(propertyTitles, value);
 }
-export const documentProperties: Record<PropertyID, (options: PropertyOptions) => PropertyOutcome> = {
+export const documentProperties: Record<PropertyID, (options: PropertyOptions) => Promise<PropertyOutcome>> = {
   "toml-values": (options) => {
     return outcome(
       "toml-values",
-      fc.check(
+      replay(
         fc.property(fc.oneof(scalar, fc.array(scalar, { maxLength: 12 })), (value) => {
           const source =
             '# document comment\n[values] # table comment\nkeep = "unchanged" # preserved comment\nchange = 0 # value comment\n';
@@ -53,7 +53,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "toml-structure": (options) => {
     return outcome(
       "toml-structure",
-      fc.check(
+      replay(
         fc.property(fc.string(), fc.integer(), (name, count) => {
           const source = "# root\n[settings]\nreplace = 1 # retain this\nremove = true # retain that\n";
           const desired = { settings: { replace: { name, count } } };
@@ -73,7 +73,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
       .map((parts) => parts.join(""));
     return outcome(
       "relative-paths",
-      fc.check(
+      replay(
         fc.property(fc.array(segment, { minLength: 1, maxLength: 5 }), (parts) => {
           const path = parts.join("/");
           relativePath(path, "generated path");
@@ -104,7 +104,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "scope-ownership": (options) => {
     return outcome(
       "scope-ownership",
-      fc.check(
+      replay(
         fc.property(fc.uniqueArray(fc.integer({ min: 0, max: 100_000 }), { maxLength: 20 }), (ids) => {
           const project = [
             { id: "root", path: "." },
@@ -127,7 +127,26 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   },
 };
 
-function outcome<T>(id: PropertyID, result: fc.RunDetails<T>): PropertyOutcome {
+// Observe the final shrunk counterexample before the CLI serializes it for deterministic replay.
+async function replay<T>(property: fc.Property<T>, options: PropertyOptions): Promise<fc.RunDetails<T>> {
+  let result: fc.RunDetails<T> | undefined;
+  await fc.assert(property, {
+    ...options,
+    noDefaultPlugins: true,
+    plugins: [
+      () => ({
+        onAllRunsComplete(details) {
+          result = details;
+        },
+      }),
+    ],
+  });
+  if (!result) throw new Error("Missing property run details");
+  return result;
+}
+
+async function outcome<T>(id: PropertyID, pending: Promise<fc.RunDetails<T>>): Promise<PropertyOutcome> {
+  const result = await pending;
   return {
     id,
     status: result.interrupted ? "aborted" : result.failed ? "failed" : "passed",
@@ -141,8 +160,8 @@ function outcome<T>(id: PropertyID, result: fc.RunDetails<T>): PropertyOutcome {
       : {}),
   };
 }
-export function verifyProperty(id: PropertyID, options: PropertyOptions): void {
-  const result = documentProperties[id](options);
+export async function verifyProperty(id: PropertyID, options: PropertyOptions): Promise<void> {
+  const result = await documentProperties[id](options);
   assert.equal(result.status, "passed", JSON.stringify(result));
 }
 
