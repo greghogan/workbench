@@ -43,6 +43,10 @@ function fixture() {
   writeFileSync(join(root, "source.txt"), "original\n");
   git(root, "add", ".");
   git(root, "commit", "-qm", "Baseline");
+  return root;
+}
+function archiveFixture() {
+  const root = fixture();
   enableArchive(root, { branch: "records", groupSize: 1 });
   git(root, "add", "workbench/config.toml");
   git(root, "commit", "-qm", "Configure archival");
@@ -92,7 +96,7 @@ writeFileSync(path + "/owner.json", JSON.stringify({ host: hostname(), pid: proc
 test.each(["rebase", "merge"] as const)(
   "%s preserves logical records when the target archived a formerly live record",
   (kind) => {
-    const root = fixture();
+    const root = archiveFixture();
     git(root, "checkout", "-qb", "feature");
     commit(root, "feature.txt", "feature\n", "Feature work");
     const original = git(root, "rev-parse", "HEAD");
@@ -113,7 +117,7 @@ test.each(["rebase", "merge"] as const)(
 test.each(["rebase", "merge"] as const)(
   "%s resolves staged conflicts through explicit continuation and can abort safely",
   (kind) => {
-    const root = fixture();
+    const root = archiveFixture();
     git(root, "checkout", "-qb", "feature");
     commit(root, "source.txt", "feature\n", "Feature change");
     const original = git(root, "rev-parse", "HEAD");
@@ -139,7 +143,7 @@ test.each(["rebase", "merge"] as const)(
 );
 
 test("a resolved textual conflict cannot hide a conflicting live copy of an archived record", () => {
-  const root = fixture(),
+  const root = archiveFixture(),
     path = "workbench/tasks/TSK-00.md";
   git(root, "checkout", "-qb", "feature");
   commit(root, path, readFileSync(join(root, path), "utf8") + "\nEdited accepted account.\n", "Edit retained account");
@@ -166,7 +170,7 @@ test("dirty checkouts are refused before refs or fetch state change", () => {
 });
 
 test("an old feature acquires a target's archive explicitly without activating its configuration", () => {
-  const provider = fixture(),
+  const provider = archiveFixture(),
     remote = mkdtempSync(join(tmpdir(), "workbench-integration-remote-"));
   roots.push(remote);
   const original = git(provider, "rev-parse", "HEAD~1");
@@ -198,7 +202,7 @@ test("an old feature acquires a target's archive explicitly without activating i
 });
 
 test("continuation repairs a stale archive pin while preserving resolved allocation counters", () => {
-  const root = fixture();
+  const root = archiveFixture();
   transferArchive(root);
   const state = readFileSync(join(root, "workbench/state.toml"), "utf8");
   git(root, "checkout", "-qb", "feature");

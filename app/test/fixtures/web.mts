@@ -95,8 +95,13 @@ export function webServers() {
     },
   };
 }
-export async function readWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string, fresh = true) {
-  if (fresh) await web.monitor.reconcile(true);
+export async function readReconciledWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string) {
+  await web.monitor.reconcileAfterChange();
+  return readWebPage(web, path);
+}
+
+/** Use the server's ordinary request path; tests reconcile explicitly after direct fixture mutations. */
+export async function readWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string) {
   const response = await fixtureRequest(web.url + path);
   return { response, html: await response.text() };
 }

@@ -1,5 +1,12 @@
+import { npmCommand } from "../../../src/core/toolchains/npm-command.ts";
 import { bundleSource, lazyBundles } from "../../../src/core/distribution/bundle-artifacts.mts";
-import { bundleInputDigest, reuseBundles, bundleCacheFile } from "../../../../scripts/bundle-cache.mts";
+import {
+  bundleInputDigest,
+  reuseBundles,
+  bundleCacheFile,
+  developmentToolingReceipt,
+} from "../../../../scripts/bundle-cache.mts";
+import { buildTooling } from "../../../../scripts/build-tooling.mts";
 import { afterEach, expect, test } from "vitest";
 import {
   cpSync,
@@ -9,6 +16,8 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
   symlinkSync,
 } from "node:fs";
@@ -44,6 +53,8 @@ function fixture() {
   writeFileSync(
     join(root, "package.json"),
     JSON.stringify({
+      name: "workbench-bundle-fixture",
+      version: "1.0.0",
       files: ["bin", "bundle", "scripts", "app/src", "languages"],
       bin: { workbench: "bin/workbench.mjs" },
     }),
@@ -57,6 +68,28 @@ function fixture() {
   }
   return root;
 }
+
+test("development setup reuses intact helpers and repairs damaged output", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-development-tooling-"));
+  temporary.push(root);
+  mkdirSync(join(root, "scripts"));
+  const authored = join(root, "scripts/fixture.mts");
+  const emitted = join(root, "scripts/fixture.mjs");
+  const receipt = join(root, developmentToolingReceipt);
+  const prepare = () => buildTooling({ root, operation: "prepare-development" });
+  writeFileSync(authored, "export const value: number = 42;\n");
+  await prepare();
+  const expected = readFileSync(emitted, "utf8");
+  utimesSync(receipt, new Date(0), new Date(0));
+  await prepare();
+  expect(statSync(receipt).mtimeMs).toBe(0);
+  writeFileSync(emitted, "damaged output\n");
+  await prepare();
+  expect(readFileSync(emitted, "utf8")).toBe(expected);
+  writeFileSync(authored, "export const value: number = 84;\n");
+  await prepare();
+  expect(readFileSync(emitted, "utf8")).toContain("value = 84");
+});
 
 test("bundle candidates are read-only, ordered for publication, executable, and verified by the same construction", async () => {
   const root = fixture();
@@ -101,6 +134,13 @@ test("source snapshots reuse intact bundles only for matching canonical build in
   expect(reuseBundles(root, target)).toBe(true);
   writeFileSync(join(target, "workbench/notes.md"), "Unrelated record content\n");
   expect(reuseBundles(root, target)).toBe(true);
+  writeFileSync(join(target, "app/test/only.test.mts"), "export const testFixture = true;\n");
+  expect(reuseBundles(root, target)).toBe(true);
+  const consumer = join(target, bundleSource("consumer"));
+  const originalConsumer = readFileSync(consumer, "utf8");
+  writeFileSync(consumer, "export const changedConsumer = true;\n");
+  expect(reuseBundles(root, target)).toBe(false);
+  writeFileSync(consumer, originalConsumer);
   const source = join(target, bundleSource("main"));
   writeFileSync(source, "export const value: number = 43;\n");
   expect(reuseBundles(root, target)).toBe(false);
@@ -116,6 +156,19 @@ test("source snapshots reuse intact bundles only for matching canonical build in
   expect(reuseBundles(root)).toBe(false);
   expect(reuseBundles(root, target)).toBe(true);
   verifyBundles(target, set);
+});
+
+test("the npm source package carries the receipt needed to start its server", async () => {
+  const root = fixture();
+  publishBundles(root, await compileBundles(root));
+  const { command, prefix } = npmCommand();
+  const packed = spawnSync(command, [...prefix, "pack", "--ignore-scripts", "--offline", "--dry-run", "--json"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(packed.status, packed.stderr).toBe(0);
+  const [manifest] = JSON.parse(packed.stdout) as [{ files: { path: string }[] }];
+  expect(manifest.files.map(({ path }) => path)).toContain(bundleCacheFile);
 });
 
 test("bundle caching rejects symbolic-link inputs instead of overlooking changes to their targets", async () => {
@@ -430,7 +483,7 @@ test("coverage builds use authored helpers even when emitted ESM would be invali
   mkdirSync(capture);
   const workspace = await coverageWorkspace(root, capture);
   const result = spawnSync(process.execPath, ["-e", 'console.log(require("./bundle/main.cjs").value)'], {
-    cwd: workspace,
+    cwd: workspace.root,
     encoding: "utf8",
   });
   expect(result.status, result.stderr).toBe(0);

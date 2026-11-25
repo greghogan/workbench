@@ -88,7 +88,7 @@ test.for(["files", "reftable"] as const)(
     const reviewRef = "refs/heads/topic",
       web = await servers.start(linked, { pollInterval: 250 });
     const page = async (path: string) => {
-      const { response, html } = await readWebPage(web, path, false);
+      const { response, html } = await readWebPage(web, path);
       expect(response.status).toBe(200);
       return html;
     };
