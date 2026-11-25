@@ -62,19 +62,17 @@ test("validated user and checkout CPU budgets bound concurrency and propagate on
   vi.stubEnv("WORKBENCH_CPUS", "1");
   expect(executionResources(root, 49).cpusPerJob).toBe(1);
   expect(cpuBudget({ WORKBENCH_CPUS: "4" })).toBe(cpus);
+  vi.stubEnv("WORKBENCH_BUILD_DIR", join(root, "build"));
   const vitestConfig = (await import("../../../../../vitest.config.mjs")).default;
+  const testConfig = async () =>
+    required((await vitestConfig({ command: "serve", mode: "test" })).test, "Vitest test config");
   for (const budget of [1, 4, 8, 16, 64]) {
     vi.stubEnv("WORKBENCH_CPUS", String(budget));
-    expect(required(vitestConfig({ command: "serve", mode: "test" }).test, "Vitest test config").maxWorkers).toBe(
-      Math.min(available, budget),
-    );
+    expect((await testConfig()).maxWorkers).toBe(Math.min(available, budget));
   }
   vi.stubEnv("WORKBENCH_CPUS", undefined);
-  expect(required(vitestConfig({ command: "serve", mode: "test" }).test, "Vitest test config").maxWorkers).toBe(
-    available,
-  );
-  expect(required(vitestConfig({ command: "serve", mode: "test" }).test, "Vitest test config").pool).toBe("forks");
-  expect(required(vitestConfig({ command: "serve", mode: "test" }).test, "Vitest test config").isolate).toBe(true);
+  expect((await testConfig()).maxWorkers).toBe(available);
+  expect(await testConfig()).toMatchObject({ pool: "forks", isolate: true });
   const env = cpuEnvironment(4, { GOFLAGS: "-mod=readonly -p=12" });
   expect(env.GOFLAGS).toBe(`-mod=readonly -p=${String(cpus)}`);
   expect(cpuEnvironment(4, env)).toEqual(env);
