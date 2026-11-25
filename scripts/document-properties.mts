@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parse } from "smol-toml";
 import { editToml } from "../app/src/core/configuration/toml-edit.ts";
 import { relativePath, registeredRootPath } from "../app/src/core/runtime/paths.ts";
@@ -30,7 +30,7 @@ export type PropertyID = keyof typeof propertyTitles;
 export function isPropertyID(value: string): value is PropertyID {
   return Object.hasOwn(propertyTitles, value);
 }
-export const documentProperties: Record<PropertyID, (options: PropertyOptions) => PropertyOutcome> = {
+export const documentProperties: Record<PropertyID, (options: PropertyOptions) => Promise<PropertyOutcome>> = {
   "toml-values": (options) => {
     return outcome(
       "toml-values",
@@ -141,8 +141,8 @@ function outcome<T>(id: PropertyID, result: fc.RunDetails<T>): PropertyOutcome {
       : {}),
   };
 }
-export function verifyProperty(id: PropertyID, options: PropertyOptions): void {
-  const result = documentProperties[id](options);
+export async function verifyProperty(id: PropertyID, options: PropertyOptions): Promise<void> {
+  const result = await documentProperties[id](options);
   assert.equal(result.status, "passed", JSON.stringify(result));
 }
 

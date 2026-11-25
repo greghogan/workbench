@@ -10,6 +10,7 @@ export interface ProfileMeasurement {
   blockInputOps: number;
   blockOutputOps: number;
   maximumRssKiB: number;
+  processIO?: { readBytes: number; readCalls: number; writeBytes: number; writeCalls: number };
 }
 export function decodeMeasurement(value: unknown): ProfileMeasurement {
   if (!value || typeof value !== "object") throw new Error("Profiling measurement was not produced");
@@ -18,6 +19,15 @@ export function decodeMeasurement(value: unknown): ProfileMeasurement {
   for (const key of keys)
     if (!(key in value) || typeof record[key] !== "number" || !Number.isFinite(record[key]) || record[key] < 0)
       throw new Error(`Invalid profiling measurement: ${key}`);
+  if ("processIO" in record) {
+    const io = record.processIO;
+    if (!io || typeof io !== "object") throw new Error("Invalid process IO measurement");
+    for (const key of ["readBytes", "readCalls", "writeBytes", "writeCalls"]) {
+      const count = (io as Record<string, unknown>)[key];
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+        throw new Error("Invalid process IO measurement " + key);
+    }
+  }
   return value as ProfileMeasurement;
 }
 export interface ProfileSample {

@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
+import { gitRefFormat } from "../../../src/core/git/refs.ts";
 import { InputWatch } from "../../../src/server/workspace/input-watch.ts";
 import { distribution, git } from "../../fixtures/adoption.mjs";
 import { initRefFormat, linkedCheckout } from "../../fixtures/ref-recovery.mts";
@@ -60,6 +61,7 @@ test.for(["files", "reftable"] as const)(
     vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
     vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
     const linked = linkedCheckout(root, "linked");
+    expect(gitRefFormat(linked)).toBe(format);
     configurePlanning(root, { branch: "planning", auto_prune: true });
     const planRef = "refs/heads/planning",
       identity = planIdentity("demo", "external-ref");
@@ -88,7 +90,7 @@ test.for(["files", "reftable"] as const)(
     const reviewRef = "refs/heads/topic",
       web = await servers.start(linked, { pollInterval: 250 });
     const page = async (path: string) => {
-      const { response, html } = await readWebPage(web, path, false);
+      const { response, html } = await readWebPage(web, path);
       expect(response.status).toBe(200);
       return html;
     };
