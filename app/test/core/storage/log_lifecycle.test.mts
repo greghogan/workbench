@@ -1,3 +1,4 @@
+import { syntheticChildEnvironment } from "../../fixtures/process.mjs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, hostname } from "node:os";
@@ -37,7 +38,7 @@ function fixture(abandoned = false) {
   if (abandoned) {
     const path = join(directory, ".workbench-log-run.json"),
       value = JSON.parse(readFileSync(path, "utf8")) as { owner: { pid: number; host: string } };
-    const exited = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" });
+    const exited = spawnSync(process.execPath, ["-e", ""], { env: syntheticChildEnvironment(), encoding: "utf8" });
     if (exited.status !== 0) throw new Error("fixture process did not exit");
     value.owner = { pid: exited.pid, host: hostname() };
     writeFileSync(path, JSON.stringify(value));

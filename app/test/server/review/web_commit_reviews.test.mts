@@ -3,7 +3,7 @@ import { filePreviewByteLimit } from "../../../src/server/review/file-comparison
 import { expect, test } from "vitest";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { webServers, readWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
+import { webServers, readWebPage, readReconciledWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
 import { breadcrumbLinks, parseDOM } from "../../fixtures/dom.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { commitVersion, committedReview } from "../../../src/core/review/review-units.ts";
@@ -369,7 +369,7 @@ test("browser reviews immutable commit versions independently and advances throu
       "Encoded document\n\nWorkbench-Provisional: true",
     );
   git(root, "update-ref", "refs/heads/feature/encoded", binaryCommit);
-  const encoded = parseDOM((await readWebPage(web, `/history?commit=${binaryCommit}`)).html).window.document;
+  const encoded = parseDOM((await readReconciledWebPage(web, `/history?commit=${binaryCommit}`)).html).window.document;
   expect(encoded.querySelector("main")?.textContent).toContain("download and inspect");
   const download = [...encoded.querySelectorAll<HTMLAnchorElement>("a")].find(
       (link) => link.textContent === "Download current file",
@@ -410,8 +410,9 @@ test("feature source inspection preserves literal Markdown and immutable support
     branch = git(root, "commit-tree", tree, "-p", head, "-m", "Feature history"),
     web = await fixtures.start(root);
   git(root, "update-ref", "refs/heads/feature/history", branch);
-  const rendered = parseDOM((await readWebPage(web, `/history?commit=${branch}&path=${encodeURIComponent(path)}`)).html)
-      .window.document,
+  const rendered = parseDOM(
+      (await readReconciledWebPage(web, `/history?commit=${branch}&path=${encodeURIComponent(path)}`)).html,
+    ).window.document,
     links = [...rendered.querySelectorAll<HTMLAnchorElement>(".commit-navigation a")];
   expect(rendered.querySelector("form[data-review]")).toBeNull();
   expect(rendered.querySelector(".document a")).toBeNull();
