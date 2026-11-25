@@ -112,6 +112,7 @@ test("workflow source changes retain the view and include only the selected scop
   );
   mkdirSync(join(directory, "TSK-01"));
   writeFileSync(join(directory, "TSK-01/notes.md"), "# Notes\n\nSee ADR-0.\n");
+  await web.monitor.reconcile(true);
 
   const childLink = plans
     .querySelector<HTMLAnchorElement>('[data-record-id="solver:TSK-0"] a[data-card-link]')
@@ -142,6 +143,7 @@ test("workflow source changes retain the view and include only the selected scop
   expect(work.querySelectorAll(".task-queue > li")).toHaveLength(1);
   expect(work.querySelector('.task-queue > li[data-task-node="solver:TSK-0"]')).not.toBeNull();
   changeTaskQueue(root, { action: "remove", reference: "solver:TSK-0" });
+  await web.monitor.reconcile(true);
   expect((await read("/work?scope=solver")).querySelectorAll(".task-queue > li")).toHaveLength(0);
   expect((await read("/work?scope=graphmp")).querySelectorAll(".task-queue > li")).toHaveLength(0);
 });
@@ -267,6 +269,7 @@ test("referenced records open the unified review queue at their owning record", 
   }
   const leafPath = join(root, "packages/compute/src/solver/workbench/decisions/ADR-00.md");
   writeFileSync(leafPath, readFileSync(leafPath, "utf8") + "\nSee company:ADR-0.\n");
+  await web.monitor.reconcile(true);
   const leaf = parseDOM((await readWebPage(web, "/records/solver:ADR-0")).html).window.document;
   const externalReview = leaf.querySelector('[data-record-id="company:ADR-0"] a.badge.pending')?.getAttribute("href");
   if (!externalReview) throw new Error("Missing collection review reference");
@@ -351,9 +354,8 @@ test("local collections share the collection list, remain read only, and are abs
   expect(management.querySelector("main")?.textContent).toContain("Local · read only");
   expect(management.querySelector('main option[value="hostrules"]')).toBeNull();
   expect(management.querySelector('[aria-label="Main navigation"]')?.textContent).toContain("Reviews");
-  const collections = parseDOM((await readWebPage(web, "/collections")).html).window.document;
-  expect(collections.querySelector("main")?.textContent).toContain("hostrules");
-  expect(collections.querySelector("main")?.textContent).not.toContain("workbench sync");
+  expect(management.querySelector("main")?.textContent).toContain("hostrules");
+  expect(management.querySelector("main")?.textContent).not.toContain("workbench sync");
   const search = parseDOM((await readWebPage(web, "/records?all=1&q=Localonlyneedle")).html).window.document;
   expect(search.querySelector("[data-record-id]")).toBeNull();
   const local = parseDOM((await readWebPage(web, "/records/hostrules:ADR-0")).html).window.document;
