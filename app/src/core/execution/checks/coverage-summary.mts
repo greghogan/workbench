@@ -15,6 +15,7 @@ export interface SummaryOptions {
   jobSummary?: string;
   notice?: string | undefined;
   group?: (path: string) => string;
+  headlineGroup?: string;
 }
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -103,11 +104,27 @@ export function normalizedSummary(map: CoverageMap, root: string) {
 
 function compareCoverage(current: Summary, baseline?: Summary, group?: SummaryOptions["group"]) {
   const total = { label: "total", before: baseline && coverageTotals(baseline), after: coverageTotals(current) };
-  const files = baseline ? [...new Set([...Object.keys(current), ...Object.keys(baseline)])].sort() : [];
+  const files = baseline
+    ? [...new Set([...Object.keys(current), ...Object.keys(baseline)])].sort()
+    : Object.keys(current);
   const groups = [total];
+  if (group) {
+    const byGroup = new Map<string, string[]>();
+    for (const path of files) {
+      const label = group(path);
+      const members = byGroup.get(label);
+      if (members) members.push(path);
+      else byGroup.set(label, [path]);
+    }
+    for (const [label, paths] of byGroup)
+      groups.push({
+        label,
+        before: baseline && coverageTotals(baseline, paths),
+        after: coverageTotals(current, paths),
+      });
+  }
   let notice: string | undefined;
   if (baseline) {
-    const byGroup = new Map<string, string[]>();
     const common: string[] = [],
       added: string[] = [],
       removed: string[] = [];
@@ -115,12 +132,6 @@ function compareCoverage(current: Summary, baseline?: Summary, group?: SummaryOp
       if (!Object.hasOwn(baseline, path)) added.push(path);
       else if (!Object.hasOwn(current, path)) removed.push(path);
       else common.push(path);
-      if (group) {
-        const label = group(path);
-        const members = byGroup.get(label);
-        if (members) members.push(path);
-        else byGroup.set(label, [path]);
-      }
     }
     if (added.length || removed.length) {
       const before = coverageTotals(baseline, common),
@@ -133,10 +144,8 @@ function compareCoverage(current: Summary, baseline?: Summary, group?: SummaryOp
       if (added.length) groups.push({ label: "Added files", before: undefined, after: coverageTotals(current, added) });
       if (removed.length) groups.push({ label: "Removed files", before: coverageTotals(baseline, removed), after: {} });
     }
-    for (const [label, paths] of byGroup)
-      groups.push({ label, before: coverageTotals(baseline, paths), after: coverageTotals(current, paths) });
   }
-  return { files, groups, total, notice };
+  return { files: baseline ? files : [], groups, total, notice };
 }
 
 export function coverageChange(
@@ -201,6 +210,21 @@ export function coverageRepository(repository: string) {
     : repository;
 }
 
+/** Capture only revision metadata before a scoped coverage command loses access
+ * to Git. Content digests in the report identify the bytes actually measured. */
+export function coverageCheckout(repository: string) {
+  const status = spawnSync(
+    "git",
+    ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal"],
+    { cwd: coverageRepository(repository), encoding: "utf8" },
+  );
+  if (status.status !== 0) return { checkout: null, pending: null };
+  return {
+    checkout: /^# branch\.oid ([0-9a-f]+)$/m.exec(status.stdout)?.[1] ?? null,
+    pending: /^[12u?] /m.test(status.stdout),
+  };
+}
+
 export function reportSummaryChange(current: Summary, root: string, output: string, options: SummaryOptions = {}) {
   const revision = options.revision ?? process.env.WORKBENCH_COVERAGE_BASE ?? "HEAD";
   if (!revision || revision.startsWith("-") || /[\r\n:]/.test(revision))
@@ -225,11 +249,18 @@ export function reportSummaryChange(current: Summary, root: string, output: stri
       throw new Error("invalid committed coverage summary");
   }
   if (options.writeSummary !== false) writeAtomic(output, JSON.stringify(current, null, 2) + "\n");
+  const headline = comparison.groups.find(({ label }) => label === options.headlineGroup);
+  const lines = headline?.after.lines;
+  const headlineNotice =
+    lines?.total && headline
+      ? `${headline.label} line coverage ${String(coveragePercentage(lines))}% (${String(lines.covered)}/${String(lines.total)}).`
+      : undefined;
+  const notes = [options.notice, headlineNotice].filter(Boolean).join(" ");
   const presentation =
-    (options.notice ? options.notice + "\n\n" : "") +
+    (notes ? notes + "\n\n" : "") +
     `Coverage root: ${relative(repository, root).split(sep).join("/") || "."}\n\n` +
     coverageChange(current, baseline, revision, comparison);
-  const notice = [options.notice, comparison.notice].filter(Boolean).join(" ");
+  const notice = [notes, comparison.notice].filter(Boolean).join(" ");
   emitCheckDetail({
     version: 1,
     kind: "coverage",

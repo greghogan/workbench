@@ -164,3 +164,31 @@ test("coverage presents the selected committed baseline in console output and th
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("the application coverage headline excludes tooling even without a committed baseline", () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-source-coverage-"));
+  const consoleOutput = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const jobSummary = join(root, "job-summary.md");
+  try {
+    vi.stubEnv("WORKBENCH_CHECK_BASELINE", undefined);
+    const files = [
+      fileCoverage(join(root, "app/src/covered.ts"), 1),
+      fileCoverage(join(root, "app/src/uncovered.ts"), 0),
+      fileCoverage(join(root, "scripts/covered.mts"), 1),
+    ];
+    const map = coverage.createCoverageMap(Object.fromEntries(files.map((entry) => [entry.path, entry])));
+    reportCoverageChange(map, root, join(root, "coverage.json"), {
+      group: (path) => (path.startsWith("app/src/") ? "Application source" : "Tooling"),
+      headlineGroup: "Application source",
+      jobSummary,
+    });
+    const headline = /Application source line coverage 50% \(1\/2\)/;
+    assert.match(readFileSync(jobSummary, "utf8"), headline);
+    assert.match(String(consoleOutput.mock.calls[0]?.[0]), headline);
+    assert.match(readFileSync(jobSummary, "utf8"), /total \| lines \| — \| 66\.66% \(2\/3\)/);
+  } finally {
+    vi.unstubAllEnvs();
+    consoleOutput.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
