@@ -2,7 +2,7 @@ import { channel } from "node:diagnostics_channel";
 import type { ChildProcess } from "node:child_process";
 import type { Worker } from "node:worker_threads";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** Observational ownership evidence only: never capture command arguments, environment, or source text. */
 export function traceCoverageProducers(
@@ -37,7 +37,7 @@ export function traceCoverageProducers(
     const started = () => {
       if (!child.pid) return;
       const name = `process-${String(child.pid)}.json`,
-        entry = { pid: child.pid, ...owner };
+        entry = { pid: child.pid, executable: basename(child.spawnfile), ...owner };
       write(name, entry);
       child.once("exit", (status, signal) => {
         write(name, { ...entry, status, signal });

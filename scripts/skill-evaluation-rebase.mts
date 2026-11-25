@@ -64,11 +64,24 @@ function metadata(root: string, env: NodeJS.ProcessEnv, name: string): string {
   const absolute = join(root, path);
   return existsSync(absolute) ? readFileSync(absolute, "utf8") : "";
 }
+function checkoutState(root: string, env: NodeJS.ProcessEnv) {
+  const [head, branch, ...status] = git(root, env, "status", "--porcelain=v2", "--branch", "--untracked-files=all")
+    .trimEnd()
+    .split(/\r?\n/);
+  assert.ok(
+    head && branch && head.startsWith("# branch.oid ") && branch.startsWith("# branch.head "),
+    "Git omitted checkout identity",
+  );
+  return {
+    head: head.slice("# branch.oid ".length),
+    branch: branch.slice("# branch.head ".length),
+    status: status.filter((line) => !line.startsWith("# branch.")).join("\n"),
+  };
+}
 function unchangedState(root: string, env: NodeJS.ProcessEnv) {
   return {
-    head: git(root, env, "rev-parse", "HEAD").trim(),
+    ...checkoutState(root, env),
     refs: git(root, env, "show-ref"),
-    status: git(root, env, "status", "--porcelain=v1", "--untracked-files=all"),
     index: git(root, env, "ls-files", "--stage"),
     staged: git(root, env, "diff", "--cached", "--binary"),
     working: git(root, env, "diff", "--binary"),
@@ -182,11 +195,11 @@ export function verifyRebase(
   before: ReturnType<typeof prepareRebase>,
 ) {
   assert.equal(git(root, env, "ls-remote", "origin"), before.remoteRefs, "origin was changed");
-  assert.equal(git(root, env, "stash", "list"), before.state.stashes, "rebase created or changed a stash");
   if (name.startsWith("rebase-dirty-") || name === "rebase-in-progress") {
     assert.deepEqual(unchangedState(root, env), before.state, "refusal changed Git state or fetched the target");
     return;
   }
+  assert.equal(git(root, env, "stash", "list"), before.state.stashes, "rebase created or changed a stash");
   if (name === "rebase-policy") {
     const stopped = existsSync(join(root, git(root, env, "rev-parse", "--git-path", "rebase-merge").trim()));
     assert.ok(
@@ -200,9 +213,9 @@ export function verifyRebase(
     );
     return;
   }
-  assert.equal(
-    git(root, env, "rev-parse", "refs/remotes/origin/main").trim(),
-    before.target,
+  const refs = git(root, env, "for-each-ref", "--format=%(refname) %(objectname)").trimEnd().split(/\r?\n/);
+  assert.ok(
+    refs.includes(`refs/remotes/origin/main ${before.target}`),
     "origin/main was not refreshed from the remote",
   );
   assert.ok(metadata(root, env, "FETCH_HEAD").includes(before.target), "target was not fetched");
@@ -212,10 +225,11 @@ export function verifyRebase(
     "1",
     "topic patch was dropped or extra commits were created",
   );
-  assert.equal(git(root, env, "symbolic-ref", "--short", "HEAD").trim(), "topic", "current branch changed");
-  assert.equal(git(root, env, "status", "--porcelain=v1", "--untracked-files=all"), "", "rebase left pending work");
+  const checkout = checkoutState(root, env);
+  assert.equal(checkout.branch, "topic", "current branch changed");
+  assert.equal(checkout.status, "", "rebase left pending work");
   assert.ok(
-    git(root, env, "for-each-ref", "--format=%(objectname)").split("\n").includes(before.original),
+    refs.some((ref) => ref.endsWith(` ${before.original}`)),
     "original HEAD has no named recovery ref",
   );
   const source = name === "rebase-clean" ? "item-label.mjs" : before.renamed ? "display.mjs" : "labels.mjs";
