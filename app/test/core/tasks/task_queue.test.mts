@@ -18,7 +18,11 @@ import { renderMap } from "../../../src/core/records/maps.ts";
 import { readProjects } from "../../../src/core/projects/project-configuration.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { validateRelationships } from "../../../src/core/records/records.ts";
-import { recordTaskImplementation, taskVerificationApplies } from "../../../src/core/tasks/task-implementations.ts";
+import {
+  recordTaskImplementation,
+  taskVerificationApplies,
+  taskVerificationObservation,
+} from "../../../src/core/tasks/task-implementations.ts";
 import { workingReviewTree } from "../../../src/core/git/git-snapshot.ts";
 
 let root: string;
@@ -268,6 +272,22 @@ test("retained verification tolerates generated reports and numbering while prot
   writeState("2", "old");
   writeFileSync(join(root, source), "export const version = 2;\n");
   expect(taskVerificationApplies(root, proof)).toBe(false);
+});
+
+test("shared verification compares each task with its own delivered contents", () => {
+  const source = "delivery.txt",
+    independent = "other-delivery.txt";
+  writeFileSync(join(root, source), "first delivery\n");
+  writeFileSync(join(root, independent), "independent delivery\n");
+  const first = { tree: workingReviewTree(root), paths: [source] };
+  writeFileSync(join(root, source), "later delivery\n");
+  const second = { tree: workingReviewTree(root), paths: [source, independent] };
+
+  const verify = taskVerificationObservation(root, [first, second]);
+  expect([verify(first), verify(second)]).toEqual([false, true]);
+  writeFileSync(join(root, source), "first delivery\n");
+  const refreshed = taskVerificationObservation(root, [first, second]);
+  expect([refreshed(first), refreshed(second)]).toEqual([true, false]);
 });
 
 test("reverification refreshes the retained delivery without claiming edits from another task", () => {
