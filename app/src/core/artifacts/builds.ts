@@ -625,20 +625,17 @@ export function acquireBuildUse(paths: Pick<BuildPaths, "identity">): ProcessLoc
   });
 }
 
-/** Register before launch. The caller records and drains children before releasing use. */
-export async function withBuildUse<T>(
+/** Wait for a live build or cleanup, while preserving locks with uncertain ownership. */
+export async function waitForBuildUse(
   paths: Pick<BuildPaths, "identity">,
-  action: (owner: ProcessLock) => Promise<T>,
   wait?: { signal: AbortSignal; notice: (lock: string) => void },
-): Promise<T> {
-  let owner: ProcessLock;
+): Promise<ProcessLock> {
   const deadline = performance.now() + 30_000;
   let reported = false;
   for (;;) {
     wait?.signal.throwIfAborted();
     try {
-      owner = acquireBuildUse(paths);
-      break;
+      return acquireBuildUse(paths);
     } catch (error) {
       if (!(error instanceof CacheBusy)) throw error;
       const lock = buildLockDirectory(paths.identity);
@@ -653,6 +650,15 @@ export async function withBuildUse<T>(
       await delay(100, undefined, { signal: wait.signal });
     }
   }
+}
+
+/** Register before launch. The caller records and drains children before releasing use. */
+export async function withBuildUse<T>(
+  paths: Pick<BuildPaths, "identity">,
+  action: (owner: ProcessLock) => Promise<T>,
+  wait?: Parameters<typeof waitForBuildUse>[1],
+): Promise<T> {
+  const owner = await waitForBuildUse(paths, wait);
   let result: T;
   try {
     result = await action(owner);
