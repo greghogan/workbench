@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type ServerResponse, IncomingMessage, ServerResponse as Response } from "node:http";
 import * as fs from "node:fs";
-import { webServers, readWebPage, hiddenValue, postWebForm } from "../../fixtures/web.mjs";
+import { webServers, readReconciledWebPage, hiddenValue, postWebForm } from "../../fixtures/web.mjs";
 import { configureDiagnostics, type DiagnosticEvent } from "../../../src/core/diagnostics/diagnostics.mjs";
 
 import { Socket } from "node:net";
@@ -34,14 +34,24 @@ function collect(): DiagnosticEvent[] {
 test("peer resets are quiet cancellations while malformed HTTP remains an operator warning", () => {
   const events = collect(),
     server = createLocalServer(() => undefined, new WebMetrics());
-  for (const code of ["ECONNRESET", "HPE_INVALID_METHOD"]) {
+  for (const [code, bytes] of [
+    ["ECONNRESET", 0],
+    ["HPE_INVALID_METHOD", 8],
+    ["ERR_HTTP_REQUEST_TIMEOUT", 0],
+    ["ERR_HTTP_REQUEST_TIMEOUT", 12],
+  ] as const) {
     const socket = new Socket();
+    Object.defineProperty(socket, "bytesRead", { value: bytes });
     server.emit("clientError", Object.assign(new Error(code), { code }), socket);
     expect(socket.destroyed).toBe(true);
   }
-  expect(events.map(({ level, outcome, error }) => ({ level, outcome, code: error?.code }))).toEqual([
-    { level: "debug", outcome: "cancelled", code: "ECONNRESET" },
-    { level: "warn", outcome: "rejected", code: "HPE_INVALID_METHOD" },
+  expect(
+    events.map(({ level, outcome, error, fields }) => [level, outcome, error?.code, fields.connectionBytesRead]),
+  ).toEqual([
+    ["debug", "cancelled", "ECONNRESET", 0],
+    ["warn", "rejected", "HPE_INVALID_METHOD", 8],
+    ["debug", "cancelled", "ERR_HTTP_REQUEST_TIMEOUT", 0],
+    ["warn", "rejected", "ERR_HTTP_REQUEST_TIMEOUT", 12],
   ]);
 });
 test("nested request observers share one quiet cancellation log while maintaining separate metrics", () => {
@@ -82,7 +92,7 @@ test("HTTP failures correlate private operator causes with a controlled browser 
         }),
       ),
   });
-  const page = await readWebPage(web, "/collections");
+  const page = await readReconciledWebPage(web, "/collections");
   const response = await postWebForm(web, "/actions/collection-preview", {
     csrf: hiddenValue(page.html, "csrf"),
     source: "/fixture",
@@ -131,7 +141,7 @@ test("a completed edit remains applied when the following refresh fails", async 
   const events = collect(),
     root = servers.project(),
     web = await servers.start(root);
-  const editor = await readWebPage(web, "/records/demo:ADR-0?view=edit");
+  const editor = await readReconciledWebPage(web, "/records/demo:ADR-0?view=edit");
   const file = join(root, "workbench/decisions/ADR-00.md"),
     reconcile = web.monitor.reconcile.bind(web.monitor);
   // Watcher reconciliation can race the action. Fail every refresh after the edit reaches disk,
