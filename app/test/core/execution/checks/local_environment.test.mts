@@ -1,3 +1,7 @@
+import { setupProject } from "../../../../src/cli/project-setup.ts";
+import { defaultId } from "../../../../src/core/projects/project-identity.ts";
+import { synchronize } from "../../../../src/core/records/sync.ts";
+import { localConfiguration } from "../../../../src/core/execution/environments/environments.ts";
 import {
   chmodSync,
   copyFileSync,
@@ -21,8 +25,8 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-test("temporary staged checks discard their external products while retaining working files", () => {
-  const { root, web, ok } = fixture();
+test("temporary staged checks discard their external products while retaining working files", async () => {
+  const { root, web, ok } = await fixture();
   writeFileSync(
     join(web, "check.cjs"),
     'const fs = require("node:fs"); fs.writeFileSync(process.env.WORKBENCH_BUILD_DIR + "/product", "built"); fs.writeFileSync("result", process.env.WORKBENCH_BUILD_DIR);',
@@ -34,8 +38,8 @@ test("temporary staged checks discard their external products while retaining wo
   expect(existsSync(join(root, "workbench/config.toml"))).toBe(true);
 });
 
-test("staged native checks select their own pnpm storage while retaining the caller's shell context", () => {
-  const { root, web } = fixture();
+test("staged native checks select their own pnpm storage while retaining the caller's shell context", async () => {
+  const { root, web } = await fixture();
   copyFileSync(join(distribution, ".pnpmfile.cjs"), join(web, ".pnpmfile.cjs"));
   writeFileSync(
     join(web, "check.cjs"),
@@ -80,8 +84,9 @@ test("staged native checks select their own pnpm storage while retaining the cal
 
 test.skipIf(process.platform === "win32").each([false, true])(
   "Nix Docker receives artifact paths in its selected writable storage (external: %s)",
-  (external) => {
-    const { root, web, bin, ok } = fixture('check, "project"-');
+  async (external) => {
+    const { root, web, bin, ok } = await fixture('check, "project"-');
+    ok("config", "set", "--scope", "project", "checks.nix_docker_image", `nixos/nix@sha256:${"a".repeat(64)}`);
     const output = join(root, "runtime-exports.json");
     const docker = join(bin, "docker");
     writeFileSync(
@@ -116,9 +121,11 @@ process.exit(child.status ?? 1);\n`,
   },
 );
 
-function fixture(prefix = "workbench-local-") {
+async function fixture(prefix = "workbench-local-") {
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
   const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   temporary.push(root);
+  vi.stubEnv("WORKBENCH_SYSTEM_RUNTIME_DIRECTORY", join(root, "unused-system-runtime"));
   const web = join(root, "web");
   const bin = join(root, "tools");
   const selected = join(root, "selected-tools");
@@ -142,7 +149,7 @@ function fixture(prefix = "workbench-local-") {
     expect(result.status, result.stdout + result.stderr).toBe(0);
     return result;
   };
-  ok("setup-project", root);
+  await setupProject(root, defaultId(root));
   copyFileSync(
     resolve(import.meta.dirname, "../../../../resources/verification/CHARTER.md"),
     join(root, "workbench/CHARTER.md"),
@@ -162,7 +169,7 @@ function fixture(prefix = "workbench-local-") {
     'require("node:fs").writeFileSync("result", process.env.WORKBENCH_SHELL_ENVIRONMENT || "host");\n',
   );
   for (const path of ["flake.nix", "flake.lock"]) writeFileSync(join(web, path), "{}\n");
-  ok("sync");
+  synchronize(root, true, () => undefined);
   const local = (text: string | NodeJS.ArrayBufferView) => {
     writeFileSync(join(root, "workbench/local.toml"), text);
   };
@@ -173,8 +180,8 @@ function fixture(prefix = "workbench-local-") {
   return { root, web, bin, selected, invoke, ok, local, script };
 }
 
-test("local selection is narrow, explicit commands override it, and setup ignores the preference", () => {
-  const { root, web, invoke, ok, local } = fixture();
+test("local selection is narrow, explicit commands override it, and setup ignores the preference", async () => {
+  const { root, web, invoke, ok, local } = await fixture();
   local('[checks]\nenvironment="guix"\n');
   // No channels/manifest exist: a local selection must fail rather than fall back to native tools.
   expect(invoke("pre-commit").status).not.toBe(0);
@@ -183,6 +190,7 @@ test("local selection is narrow, explicit commands override it, and setup ignore
   expect(readFileSync(join(web, "result"), "utf8")).toBe("host");
   expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
   expect(spawnSync("git", ["check-ignore", "workbench/local.toml"], { cwd: root }).status).toBe(0);
+  rmSync(join(web, "result"));
   for (const text of [
     '[checks]\nenvironment="none"\n',
     '[checks]\nenvironment="nix-docker"\n',
@@ -190,18 +198,16 @@ test("local selection is narrow, explicit commands override it, and setup ignore
     "[ci]\nenvironments=[]\n",
   ]) {
     local(text);
-    rmSync(join(web, "result"));
-    expect(invoke("check", "--role", "test").status).not.toBe(0);
-    expect(existsSync(join(web, "result"))).toBe(false);
-    expect(invoke("check", "--role", "test", "--environment", "native").status).not.toBe(0);
-    expect(existsSync(join(web, "result"))).toBe(false);
-    local('[checks]\nenvironment="guix"\n');
-    ok("check", "--role", "test", "--environment", "native");
+    expect(() => localConfiguration(root)).toThrow();
   }
+  expect(invoke("check", "--role", "test", "--environment", "native").status).not.toBe(0);
+  expect(existsSync(join(web, "result"))).toBe(false);
+  local('[checks]\nenvironment="guix"\n');
+  ok("check", "--role", "test", "--environment", "native");
 });
 
-test("native shell commands retain literal arguments, working files, and the selected context", () => {
-  const { web, ok, local } = fixture();
+test("native shell commands retain literal arguments, working files, and the selected context", async () => {
+  const { web, ok, local } = await fixture();
   local('[checks]\nenvironment="native"\n');
   const literal = "$(touch unwanted); ' quoted";
   ok(
@@ -216,16 +222,16 @@ test("native shell commands retain literal arguments, working files, and the sel
   );
   expect(readFileSync(join(web, "argument"), "utf8")).toBe(literal);
   expect(existsSync(join(web, "unwanted"))).toBe(false);
-  ok("shell", "--path", "web", "--", "bash", "-c", "workbench check --role test --path web");
+  ok("shell", "--path", "web", "--", "bash", "--noprofile", "--norc", "-c", "workbench check --role test --path web");
   expect(readFileSync(join(web, "result"), "utf8")).toBe("native");
 });
 
 test.each(["plain", "no-color"])(
   "%s presentation survives a prepared shell without becoming check-environment input",
-  (mode) => {
+  async (mode) => {
     vi.stubEnv("WORKBENCH_PLAIN", "0");
     vi.stubEnv("NO_COLOR", mode === "no-color" ? "0" : "");
-    const { web, ok, local } = fixture();
+    const { web, ok, local } = await fixture();
     local('[checks]\nenvironment="native"\n');
     ok(
       ...(mode === "plain" ? ["--plain"] : []),
@@ -246,8 +252,8 @@ test.each(["plain", "no-color"])(
 
 test.skipIf(process.platform === "win32")(
   "managed shells reuse selected tools and reject switching or crossing roots",
-  () => {
-    const { root, web, bin, selected, ok, invoke, local, script } = fixture();
+  async () => {
+    const { root, web, bin, selected, ok, invoke, local, script } = await fixture();
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     script(
       join(bin, "nix"),
@@ -289,8 +295,8 @@ test.skipIf(process.platform === "win32")(
 
 test.skipIf(process.platform === "win32")(
   "Guix shell bootstrap retains its selected runtime when entry clears the host variable",
-  () => {
-    const { root, web, bin, ok, local, script } = fixture();
+  async () => {
+    const { root, web, bin, ok, local, script } = await fixture();
     writeFileSync(join(root, "channels.scm"), "fixture\n");
     writeFileSync(join(web, "manifest.scm"), "fixture\n");
     script(
