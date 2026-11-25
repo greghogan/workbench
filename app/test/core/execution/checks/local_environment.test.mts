@@ -1,3 +1,4 @@
+import { localConfiguration } from "../../../../src/core/execution/environments/environments.ts";
 import {
   chmodSync,
   copyFileSync,
@@ -82,6 +83,7 @@ test.skipIf(process.platform === "win32").each([false, true])(
   "Nix Docker receives artifact paths in its selected writable storage (external: %s)",
   (external) => {
     const { root, web, bin, ok } = fixture('check, "project"-');
+    ok("config", "set", "--scope", "project", "checks.nix_docker_image", `nixos/nix@sha256:${"a".repeat(64)}`);
     const output = join(root, "runtime-exports.json");
     const docker = join(bin, "docker");
     writeFileSync(
@@ -183,6 +185,7 @@ test("local selection is narrow, explicit commands override it, and setup ignore
   expect(readFileSync(join(web, "result"), "utf8")).toBe("host");
   expect(spawnSync("git", ["init", "-q"], { cwd: root }).status).toBe(0);
   expect(spawnSync("git", ["check-ignore", "workbench/local.toml"], { cwd: root }).status).toBe(0);
+  rmSync(join(web, "result"));
   for (const text of [
     '[checks]\nenvironment="none"\n',
     '[checks]\nenvironment="nix-docker"\n',
@@ -190,14 +193,12 @@ test("local selection is narrow, explicit commands override it, and setup ignore
     "[ci]\nenvironments=[]\n",
   ]) {
     local(text);
-    rmSync(join(web, "result"));
-    expect(invoke("check", "--role", "test").status).not.toBe(0);
-    expect(existsSync(join(web, "result"))).toBe(false);
-    expect(invoke("check", "--role", "test", "--environment", "native").status).not.toBe(0);
-    expect(existsSync(join(web, "result"))).toBe(false);
-    local('[checks]\nenvironment="guix"\n');
-    ok("check", "--role", "test", "--environment", "native");
+    expect(() => localConfiguration(root)).toThrow();
   }
+  expect(invoke("check", "--role", "test", "--environment", "native").status).not.toBe(0);
+  expect(existsSync(join(web, "result"))).toBe(false);
+  local('[checks]\nenvironment="guix"\n');
+  ok("check", "--role", "test", "--environment", "native");
 });
 
 test("native shell commands retain literal arguments, working files, and the selected context", () => {
@@ -216,7 +217,7 @@ test("native shell commands retain literal arguments, working files, and the sel
   );
   expect(readFileSync(join(web, "argument"), "utf8")).toBe(literal);
   expect(existsSync(join(web, "unwanted"))).toBe(false);
-  ok("shell", "--path", "web", "--", "bash", "-c", "workbench check --role test --path web");
+  ok("shell", "--path", "web", "--", "bash", "--noprofile", "--norc", "-c", "workbench check --role test --path web");
   expect(readFileSync(join(web, "result"), "utf8")).toBe("native");
 });
 
