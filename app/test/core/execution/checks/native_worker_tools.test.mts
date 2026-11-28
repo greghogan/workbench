@@ -9,7 +9,7 @@ import { stageFixtures } from "../../../fixtures/check-stages.mjs";
 
 const fixture = stageFixtures();
 
-test.runIf(unixWorkerFifoSupported)("explicit GNU Make parallelism keeps command-only admission", () => {
+test.runIf(unixWorkerFifoSupported)("explicit GNU Make parallelism keeps command-only admission", async () => {
   const { root, config, save } = fixture();
   config.check.push({ name: "Make build", role: "build", path: ".", command: ["make", "-kj2", "all"] });
   save();
@@ -21,8 +21,8 @@ test.runIf(unixWorkerFifoSupported)("explicit GNU Make parallelism keeps command
   try {
     writeFileSync(join(bin, "make"), '#!/bin/sh\nprintf "GNU Make 4.4\\n"\n', { mode: 0o700 });
     const env = { PATH: bin, WORKBENCH_CPU_BUDGET: "1" };
-    expect(nativeWorkerLimit("make", env)).toBe(1);
-    expect(nativeWorkerLimit("make", { ...env, GNUMAKEFLAGS: "--jobs=2" })).toBeUndefined();
+    expect(await nativeWorkerLimit("make", env, root)).toBe(1);
+    expect(await nativeWorkerLimit("make", { ...env, GNUMAKEFLAGS: "--jobs=2" }, root)).toBeUndefined();
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
