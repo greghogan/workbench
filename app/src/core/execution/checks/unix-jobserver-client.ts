@@ -10,8 +10,10 @@ import { isRecord } from "../../runtime/values.mjs";
 import { acquireProcessLock, type ProcessLock } from "../../storage/process-lock.js";
 import {
   jobserverPaths,
+  jobserverClaim,
   jobserverProject,
   jobserverProtocol,
+  jobserverWorkerPipe,
   readJobFrames,
   sendJobFrame,
 } from "./unix-jobserver-protocol.js";
@@ -52,19 +54,21 @@ export async function withUnixJobLease<T>(
   signal: AbortSignal,
   action: (owner: ProcessLock, signal: AbortSignal, workerPipe?: string) => Promise<T>,
   workers?: number,
+  claim: string = randomUUID(),
 ): Promise<T> {
   signal.throwIfAborted();
+  if (!jobserverClaim.test(claim)) throw new Error("Invalid machine job claim");
   if (!jobserverProject.test(project)) throw new Error("Invalid project identity for machine job admission");
   if (unixJobserverIdentity() !== expected)
     throw new Error("The machine jobserver stopped or restarted during this check run");
-  const paths = jobserverPaths(systemRuntimeDirectory());
+  const runtime = systemRuntimeDirectory();
+  const paths = jobserverPaths(runtime);
   const inbox = lstatSync(paths.inbox);
   if (!inbox.isDirectory() || inbox.uid !== 0 || (inbox.mode & 0o7777) !== 0o1733)
     throw new Error("The machine job request directory is unavailable");
-  const claim = randomUUID();
   const owner = acquireProcessLock(join(paths.inbox, claim), true);
   if (!owner) throw new Error("Could not retain machine job ownership");
-  const workerPipe = workers === undefined ? undefined : join(paths.inbox, `${claim}.fifo`);
+  const workerPipe = workers === undefined ? undefined : jobserverWorkerPipe(runtime, claim);
   let madePipe = false;
   const lost = new AbortController();
   const socket = new Socket();

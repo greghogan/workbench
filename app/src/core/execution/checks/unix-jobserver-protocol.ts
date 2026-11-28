@@ -15,6 +15,11 @@ export function jobserverPaths(runtime: string) {
   };
 }
 
+export function jobserverWorkerPipe(runtime: string, claim: string): string {
+  if (!jobserverClaim.test(claim)) throw new Error("Invalid machine job claim");
+  return join(jobserverPaths(runtime).inbox, `${claim}.fifo`);
+}
+
 export function sendJobFrame(socket: Socket, value: unknown): void {
   socket.write(JSON.stringify(value) + "\n");
 }
