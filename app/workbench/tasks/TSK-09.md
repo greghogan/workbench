@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 added_at: 2026-11-12T12:39:15.000Z
 ---
 
@@ -64,7 +64,7 @@ same publisher and records the artifacts actually published in REL.
       toolchain images before switching CI to them.
 - [x] Use one publisher for artifact delivery and official releases. Support the configured triggers and write REL
       records from the published outputs.
-- [ ] Embed an installation manifest in native toolchain archives and verify the whole archive before extraction.
+- [x] Embed an installation manifest in native toolchain archives and verify the whole archive before extraction.
       Qualify offline ZIP import, relocation, and tool activation on macOS and Windows with an empty cache.
 
 ## Implementation account
@@ -158,6 +158,12 @@ build, and smoke checks in a separate checkout.
 A native archive can back a regular development shell. Workbench seeds a cache for the selected verified generation and
 installs the tools at their final host paths. The Java example ran the build and smoke checks from the imported archive
 on the receiving host.
+
+Native tarballs and ZIPs carry an installation manifest that binds the target and profile to the retained downloads and
+upstream proof files. A recipient can import the archive directly by its trusted SHA-256. Workbench checks the archive
+before extraction and the payload before running the normal offline installer. The qualification built and exported a
+pinned Go toolchain, imported it into a fresh cache, and ran it there on Linux, macOS, and Windows. Native CI repeats
+the ZIP qualification on macOS and Windows.
 
 Nix and Guix exports can back the same shell command. The isolated store is restored under the pinned bootstrap with
 networking disabled. Linux x64 rehearsals ran Go from a Nix export and Node.js from a signed Guix export. Both used
