@@ -91,6 +91,7 @@ __pycache__/
 !/app/src/core/diagnostics/diagnostics.mjs
 !/scripts/elf.mjs
 !/app/src/core/artifacts/engineering-run.mjs
+!/app/src/core/artifacts/image-tool-progress.mjs
 !/scripts/executable-hardening.mjs
 !/app/src/core/runtime/file-publication.mjs
 !/scripts/guix-profile-command.mjs
@@ -159,6 +160,7 @@ __pycache__/
 /app/src/core/toolchains/acquisition/network-retry.mjs
 /app/src/core/toolchains/acquisition/network-command.mjs
 /app/src/core/distribution/bundle-layout.mjs
+/app/src/core/distribution/bundle-receipt.mjs
 /app/src/core/artifacts/github-release.mjs
 /app/src/core/toolchains/acquisition/metadata-http.mjs
 /app/src/core/verification/document-fixtures.mjs
