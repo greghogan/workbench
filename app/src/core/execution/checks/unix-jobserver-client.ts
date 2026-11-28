@@ -11,8 +11,10 @@ import { acquireProcessLock, type ProcessLock } from "../../storage/process-lock
 import {
   administratorOwned,
   jobserverPaths,
+  jobserverClaim,
   jobserverProject,
   jobserverProtocol,
+  jobserverWorkerPipe,
   readJobFrames,
   sendJobFrame,
 } from "./unix-jobserver-protocol.js";
@@ -53,19 +55,22 @@ export async function withUnixJobLease<T>(
   signal: AbortSignal,
   action: (owner: ProcessLock, signal: AbortSignal, workerPipe?: string) => Promise<T>,
   workers?: number,
+  claim: string = randomUUID(),
+  observer?: (reason?: string) => void,
 ): Promise<T> {
   signal.throwIfAborted();
+  if (!jobserverClaim.test(claim)) throw new Error("Invalid machine job claim");
   if (!jobserverProject.test(project)) throw new Error("Invalid project identity for machine job admission");
   if (unixJobserverIdentity() !== expected)
     throw new Error("The machine jobserver stopped or restarted during this check run");
-  const paths = jobserverPaths(systemRuntimeDirectory());
+  const runtime = systemRuntimeDirectory();
+  const paths = jobserverPaths(runtime);
   const inbox = lstatSync(paths.inbox);
   if (!inbox.isDirectory() || !administratorOwned(inbox.uid) || (inbox.mode & 0o7777) !== 0o1733)
     throw new Error("The machine job request directory is unavailable");
-  const claim = randomUUID();
   const owner = acquireProcessLock(join(paths.inbox, claim), true);
   if (!owner) throw new Error("Could not retain machine job ownership");
-  const workerPipe = workers === undefined ? undefined : join(paths.inbox, `${claim}.fifo`);
+  const workerPipe = workers === undefined ? undefined : jobserverWorkerPipe(runtime, claim);
   let madePipe = false;
   const lost = new AbortController();
   const socket = new Socket();
@@ -90,11 +95,21 @@ export async function withUnixJobLease<T>(
     }
     await new Promise<void>((resolve, reject) => {
       let granted = false;
-      socket.setTimeout(5000, () => socket.destroy(new Error("Machine jobserver connection timed out")));
+      let previous: string | undefined;
+      let deadline: NodeJS.Timeout;
+      // Only complete, valid replies extend the wait.
+      const expectReply = (ms: number) => {
+        clearTimeout(deadline);
+        deadline = setTimeout(() => socket.destroy(new Error("Machine jobserver response timed out")), ms);
+      };
+      expectReply(5000);
+      socket.once("close", () => {
+        clearTimeout(deadline);
+      });
       socket.once("connect", () => {
         try {
           if (unixJobserverIdentity() !== expected) throw new Error("The machine jobserver changed while connecting");
-          socket.setTimeout(0);
+          expectReply(15_000);
           sendJobFrame(socket, {
             version: jobserverProtocol,
             project,
@@ -115,8 +130,14 @@ export async function withUnixJobLease<T>(
       });
       readJobFrames(socket, (reply) => {
         if (isRecord(reply) && reply.state === "waiting" && typeof reply.reason === "string" && !granted) {
-          writeDiagnosticText(`Waiting for the machine jobserver (${reply.reason}).`);
+          expectReply(15_000);
+          if (previous !== reply.reason && observer) observer(reply.reason);
+          else if (previous !== reply.reason)
+            writeDiagnosticText(`Waiting for the machine jobserver (${reply.reason}).`);
+          previous = reply.reason;
         } else if (isRecord(reply) && reply.state === "granted" && !granted) {
+          clearTimeout(deadline);
+          observer?.();
           granted = true;
           resolve();
         } else if (isRecord(reply) && reply.state === "error" && typeof reply.message === "string") {
