@@ -5,7 +5,13 @@ import { writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
 import { windowsMainService, windowsServiceHelper } from "../../distribution/windows-service.js";
 import { runOwnedChild, type ChildOutcome } from "../../runtime/owned-child.mjs";
 import { isRecord } from "../../runtime/values.mjs";
-import { windowsJobControl, windowsJobId, windowsJobProject } from "./windows-jobserver-protocol.js";
+import { workerEnvironment, type WorkerTool } from "./native-worker-tools.js";
+import {
+  windowsJobControl,
+  windowsJobId,
+  windowsJobProject,
+  windowsJobSemaphore,
+} from "./windows-jobserver-protocol.js";
 
 const refreshMilliseconds = 500;
 const absentService = new Set([2, 1060, 1062]);
@@ -42,12 +48,15 @@ export async function runWindowsAdmittedCheck(
   command: string,
   args: string[],
   signal: AbortSignal,
+  tool?: WorkerTool,
+  workers?: number,
 ) {
   const helper = windowsServiceHelper(distribution);
   if (!helper || !windowsJobId.test(generation) || !windowsJobProject.test(project))
     throw new Error("The Windows machine jobserver is unavailable");
   const id = randomBytes(16).toString("hex");
   const identity = `${id} ${generation}`;
+  const semaphore = workers === undefined ? undefined : windowsJobSemaphore(generation, id);
   const finished = new AbortController();
   const lost = new AbortController();
   const execution = AbortSignal.any([signal, lost.signal]);
@@ -61,14 +70,15 @@ export async function runWindowsAdmittedCheck(
   try {
     result = await runOwnedChild(command, args, {
       cwd: process.cwd(),
-      env: process.env,
+      env: workerEnvironment(tool, semaphore, process.env),
       signal: execution,
       stopDescendantsOnExit: true,
       windowsAdmission: {
         jobId: id,
         async wait(pid, signal) {
           lifecycle.requested = true;
-          let reply = await request(helper, `start ${identity} ${project} ${String(pid)}`, signal);
+          const limit = workers === undefined ? "" : ` ${String(workers)}`;
+          let reply = await request(helper, `start ${identity} ${project} ${String(pid)}${limit}`, signal);
           let reason: unknown;
           while (reply.generation === generation && reply.state === "waiting") {
             if (typeof reply.reason === "string" && reason !== reply.reason) {
