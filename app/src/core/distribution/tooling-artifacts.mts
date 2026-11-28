@@ -12,6 +12,7 @@ export const toolingAdditionalSources = [
 
 /** CI runs these authored, erasable TypeScript modules with its selected Node runtime. */
 export const nativeSources: ReadonlySet<string> = new Set([
+  "scripts/check-native-archive.mts",
   "scripts/ci-cache.mts",
   "scripts/ci-cache-metrics.mts",
   "scripts/ci-acquire.mts",

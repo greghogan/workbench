@@ -775,13 +775,13 @@ export function registerArtifactCommands(program: Command, root: string): void {
       .command("import")
       .description("Authenticate and verify an artifact on the receiving host")
       .argument("<profile>")
-      .argument("<directory>"),
+      .argument("<source>", "Transfer directory or standalone native input archive"),
   )
-    .requiredOption("--sha256 <sha256>", "Trusted digest of the transferred manifest")
+    .requiredOption("--sha256 <sha256>", "Trusted digest of the transfer manifest or standalone archive")
     .option("--verified-on-target", "Use release verification from the authenticated export")
     .action(async (profile: string, directory: string, selected: Options) => {
       const row = one(root, profile, selected);
-      const expected = required(selected.sha256, "The transferred manifest needs a trusted SHA-256");
+      const expected = required(selected.sha256, "The transfer needs a trusted SHA-256");
       const image = imageOperation(root, row, selected.toolchain);
       if (image) {
         requireImageHost(image.architecture);

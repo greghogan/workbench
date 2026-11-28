@@ -19,6 +19,7 @@ import * as artifactCatalog from "../../../src/core/artifacts/artifact-catalog.t
 import {
   artifactHost,
   artifactPlan,
+  artifactPlatforms,
   decodeArtifactCatalog,
   type ArtifactPlanEntry,
 } from "../../../src/core/artifacts/artifact-catalog.ts";
@@ -42,7 +43,12 @@ import { parseRelease } from "../../../src/core/records/releases.ts";
 import { packageCIRelease, publishCIRelease } from "../../../src/core/execution/ci/ci-release.ts";
 import { plannedCIPackages, verifyCIPackages } from "../../../src/core/execution/ci/ci-packages.ts";
 import { editArtifactProfile } from "../../../src/core/artifacts/artifact-profile-edits.ts";
-import { restoreNativeArchive, writeNativeArchive } from "../../../src/core/artifacts/native-archive.ts";
+import {
+  restoreNativeArchive,
+  writeNativeArchive,
+  type NativeArchiveIdentity,
+} from "../../../src/core/artifacts/native-archive.ts";
+import { hashFile } from "../../../src/core/runtime/file-reads.js";
 import { withCacheLock } from "../../../src/core/storage/cache-lock.ts";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -648,34 +654,50 @@ test("all profiles selects matching outputs while explicit profiles reject missi
   );
 });
 
-test("native archives relocate tool inputs and include dependency caches only for development", async () => {
-  const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-"));
-  scratch.push(root);
-  const cache = join(root, "source-cache");
-  for (const [path, content] of [
-    ["authentication/signer", "pinned upstream signature"],
-    ["downloads/jdk.tar.gz", "upstream distribution"],
-    ["go-mod/cache/module.zip", "dependency archive"],
-    ["toolchains/java/previously-installed", "installed file"],
-    ["builds/build-output", "built project"],
-  ] as const) {
-    mkdirSync(join(cache, path, ".."), { recursive: true });
-    writeFileSync(join(cache, path), content);
-  }
-  for (const kind of ["toolchain", "development"] as const) {
-    const archive = join(root, `${kind}.tar.gz`);
-    const target = join(root, `${kind}-cache`);
-    await writeNativeArchive(cache, archive, kind);
-    await restoreNativeArchive(archive, target, kind);
-    expect(readFileSync(join(target, "downloads/jdk.tar.gz"), "utf8")).toBe("upstream distribution");
-    expect(readFileSync(join(target, "authentication/signer"), "utf8")).toBe("pinned upstream signature");
-    expect(readdirSync(target).sort()).toEqual(
-      kind === "toolchain" ? ["authentication", "downloads"] : ["authentication", "downloads", "go-mod"],
-    );
-    if (kind === "development")
-      expect(readFileSync(join(target, "go-mod/cache/module.zip"), "utf8")).toBe("dependency archive");
-  }
-});
+const archivePlatform = artifactPlatforms.find((platform) => platform === artifactHost());
+function archiveIdentity(kind: NativeArchiveIdentity["kind"], platform = archivePlatform): NativeArchiveIdentity {
+  const target = required(platform, "Expected a supported archive host");
+  return { platform: target, kind, profile: "native", inputs: "a".repeat(64), requirements: { platform: target } };
+}
+
+test.skipIf(!archivePlatform)(
+  "native archives authenticate before extraction and restore only the selected reusable inputs",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-"));
+    scratch.push(root);
+    const cache = join(root, "source-cache");
+    for (const [path, content] of [
+      ["authentication/signer", "pinned upstream signature"],
+      ["downloads/jdk.tar.gz", "upstream distribution"],
+      ["go-mod/cache/module.zip", "dependency archive"],
+      ["toolchains/java/previously-installed", "installed file"],
+      ["builds/build-output", "built project"],
+    ] as const) {
+      mkdirSync(join(cache, path, ".."), { recursive: true });
+      writeFileSync(join(cache, path), content);
+    }
+    for (const kind of ["toolchain", "development"] as const) {
+      const identity = archiveIdentity(kind);
+      const archive = join(root, identity.platform.startsWith("linux-") ? `${kind}.tar.gz` : `${kind}.zip`);
+      const target = join(root, `${kind}-cache`);
+      await writeNativeArchive(cache, archive, identity);
+      await expect(restoreNativeArchive(archive, target, identity, "0".repeat(64))).rejects.toThrow(/SHA-256/);
+      expect(existsSync(target)).toBe(false);
+      const digest = hashFile(archive);
+      await expect(
+        restoreNativeArchive(archive, `${target}-mismatch`, { ...identity, inputs: "b".repeat(64) }, digest),
+      ).rejects.toThrow(/installation manifest does not match/);
+      await restoreNativeArchive(archive, target, identity, digest);
+      expect(readFileSync(join(target, "downloads/jdk.tar.gz"), "utf8")).toBe("upstream distribution");
+      expect(readFileSync(join(target, "authentication/signer"), "utf8")).toBe("pinned upstream signature");
+      expect(readdirSync(target).sort()).toEqual(
+        kind === "toolchain" ? ["authentication", "downloads"] : ["authentication", "downloads", "go-mod"],
+      );
+      if (kind === "development")
+        expect(readFileSync(join(target, "go-mod/cache/module.zip"), "utf8")).toBe("dependency archive");
+    }
+  },
+);
 
 test("native archive restore refuses link entries even inside an allowed cache directory", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-link-"));
@@ -688,8 +710,43 @@ test("native archive restore refuses link entries even inside an allowed cache d
   pack.finalize();
   await completed;
   const target = join(root, "restored");
-  await expect(restoreNativeArchive(archive, target, "toolchain")).rejects.toThrow(/native archive entry/);
+  await expect(
+    restoreNativeArchive(archive, target, archiveIdentity("toolchain", "linux-x64"), hashFile(archive)),
+  ).rejects.toThrow(/native archive entry/);
   expect(readdirSync(join(target, "downloads"))).toEqual([]);
+});
+
+test("an authenticated native archive rejects a file that differs from the embedded inventory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-inventory-"));
+  scratch.push(root);
+  const archive = join(root, "native.tar.gz");
+  const identity = archiveIdentity("toolchain", "linux-x64");
+  const pack = tar.pack();
+  const completed = pipeline(pack, createGzip(), createWriteStream(archive));
+  pack.entry({ name: "downloads", type: "directory" });
+  pack.entry({ name: "downloads/asset", mode: 0o600 }, "ALTERED");
+  pack.entry(
+    { name: "workbench-installation.json" },
+    JSON.stringify({
+      version: 1,
+      ...identity,
+      entries: [
+        { path: "downloads", type: "directory", mode: 0o700 },
+        {
+          path: "downloads/asset",
+          type: "file",
+          mode: 0o600,
+          size: 7,
+          sha256: createHash("sha256").update("PINNED!").digest("hex"),
+        },
+      ],
+    }),
+  );
+  pack.finalize();
+  await completed;
+  await expect(restoreNativeArchive(archive, join(root, "restore"), identity, hashFile(archive))).rejects.toThrow(
+    /installation manifest does not match/,
+  );
 });
 
 test.skipIf(!["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"].includes(artifactHost()))(
