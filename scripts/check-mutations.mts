@@ -94,7 +94,7 @@ await withEngineeringReport(report, save, async () => {
         absWorkingDir: root,
         stdin: {
           contents:
-            'import {writeFileSync} from "node:fs"; import {documentProperties} from "./scripts/document-properties.mts"; const [selected,evidence] = process.argv.slice(2); if(!evidence) throw new Error("Missing outcome destination"); const results = Object.entries(documentProperties).filter(([id])=>selected === "all" || id===selected).map(([,verify])=>verify({numRuns:100,seed:20261103})); writeFileSync(evidence, JSON.stringify(await Promise.all(results)));',
+            'import {writeFileSync} from "node:fs"; import {documentProperties} from "./scripts/document-properties.mts"; const [selected,evidence] = process.argv.slice(2); if(!evidence) throw new Error("Missing outcome destination"); const results = Object.entries(documentProperties).filter(([id])=>selected === "all" || id===selected).map(([,verify])=>verify({numRuns:100,seed:20261103})); writeFileSync(evidence, JSON.stringify(results));',
           resolveDir: root,
           loader: "ts",
         },

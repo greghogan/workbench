@@ -19,6 +19,7 @@ import * as artifactCatalog from "../../../src/core/artifacts/artifact-catalog.t
 import {
   artifactHost,
   artifactPlan,
+  artifactPlatforms,
   decodeArtifactCatalog,
   type ArtifactPlanEntry,
 } from "../../../src/core/artifacts/artifact-catalog.ts";
@@ -30,7 +31,7 @@ import {
   inspectFileArtifactStates,
   verifyFileArtifact,
 } from "../../../src/core/artifacts/artifact-files.ts";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 import { distribution, git } from "../../fixtures/adoption.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { createHash } from "node:crypto";
@@ -42,7 +43,12 @@ import { parseRelease } from "../../../src/core/records/releases.ts";
 import { packageCIRelease, publishCIRelease } from "../../../src/core/execution/ci/ci-release.ts";
 import { plannedCIPackages, verifyCIPackages } from "../../../src/core/execution/ci/ci-packages.ts";
 import { editArtifactProfile } from "../../../src/core/artifacts/artifact-profile-edits.ts";
-import { restoreNativeArchive, writeNativeArchive } from "../../../src/core/artifacts/native-archive.ts";
+import {
+  restoreNativeArchive,
+  writeNativeArchive,
+  type NativeArchiveIdentity,
+} from "../../../src/core/artifacts/native-archive.ts";
+import { hashFile } from "../../../src/core/runtime/file-reads.js";
 import { withCacheLock } from "../../../src/core/storage/cache-lock.ts";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -125,7 +131,7 @@ test("GitHub publication preserves drafts when downloaded bytes differ from the 
 });
 
 test("GitLab publishes authenticated imports and distinct profile builds in one exact tagged release", async () => {
-  const root = webFixture();
+  const root = recordProject();
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-gitlab-"));
   scratch.push(root, storage);
   vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -315,7 +321,7 @@ function configuration(platform: string) {
 test.skipIf(process.platform !== "linux")(
   "release builds use the configured CI image and track changes to its inputs",
   async () => {
-    const root = webFixture();
+    const root = recordProject();
     const storage = mkdtempSync(join(tmpdir(), "workbench-release-image-"));
     scratch.push(root, storage);
     vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -364,7 +370,7 @@ inputs = ["image-pin.txt"]
 );
 
 test("build and publish checks the tagged source before building and retains the verified output on delivery failure", async () => {
-  const root = webFixture();
+  const root = recordProject();
   const storage = mkdtempSync(join(tmpdir(), "workbench-build-publication-"));
   scratch.push(root, storage);
   vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -423,7 +429,7 @@ test("build and publish checks the tagged source before building and retains the
 test.skipIf(process.platform === "win32")(
   "interrupting a build batch preserves its completed output and stops admission",
   async () => {
-    const root = webFixture();
+    const root = recordProject();
     const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-interruption-"));
     const marker = join(storage, "active-build");
     scratch.push(root, storage);
@@ -512,7 +518,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test("artifact retention waits for a verified replacement and preserves in-use and transferred generations", async () => {
-  const root = webFixture();
+  const root = recordProject();
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-retention-"));
   scratch.push(root, storage);
   vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -556,7 +562,7 @@ test("artifact retention waits for a verified replacement and preserves in-use a
 });
 
 test("CI verifies distinct profile packages and refuses incomplete or changed release transfers", async () => {
-  const root = webFixture();
+  const root = recordProject();
   const storage = mkdtempSync(join(tmpdir(), "workbench-ci-release-"));
   scratch.push(root, storage);
   vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -707,34 +713,50 @@ test("all profiles selects matching outputs while explicit profiles reject missi
   );
 });
 
-test("native archives relocate tool inputs and include dependency caches only for development", async () => {
-  const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-"));
-  scratch.push(root);
-  const cache = join(root, "source-cache");
-  for (const [path, content] of [
-    ["authentication/signer", "pinned upstream signature"],
-    ["downloads/jdk.tar.gz", "upstream distribution"],
-    ["go-mod/cache/module.zip", "dependency archive"],
-    ["toolchains/java/previously-installed", "installed file"],
-    ["builds/build-output", "built project"],
-  ] as const) {
-    mkdirSync(join(cache, path, ".."), { recursive: true });
-    writeFileSync(join(cache, path), content);
-  }
-  for (const kind of ["toolchain", "development"] as const) {
-    const archive = join(root, `${kind}.tar.gz`);
-    const target = join(root, `${kind}-cache`);
-    await writeNativeArchive(cache, archive, kind);
-    await restoreNativeArchive(archive, target, kind);
-    expect(readFileSync(join(target, "downloads/jdk.tar.gz"), "utf8")).toBe("upstream distribution");
-    expect(readFileSync(join(target, "authentication/signer"), "utf8")).toBe("pinned upstream signature");
-    expect(readdirSync(target).sort()).toEqual(
-      kind === "toolchain" ? ["authentication", "downloads"] : ["authentication", "downloads", "go-mod"],
-    );
-    if (kind === "development")
-      expect(readFileSync(join(target, "go-mod/cache/module.zip"), "utf8")).toBe("dependency archive");
-  }
-});
+const archivePlatform = artifactPlatforms.find((platform) => platform === artifactHost());
+function archiveIdentity(kind: NativeArchiveIdentity["kind"], platform = archivePlatform): NativeArchiveIdentity {
+  const target = required(platform, "Expected a supported archive host");
+  return { platform: target, kind, profile: "native", inputs: "a".repeat(64), requirements: { platform: target } };
+}
+
+test.skipIf(!archivePlatform)(
+  "native archives authenticate before extraction and restore only the selected reusable inputs",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-"));
+    scratch.push(root);
+    const cache = join(root, "source-cache");
+    for (const [path, content] of [
+      ["authentication/signer", "pinned upstream signature"],
+      ["downloads/jdk.tar.gz", "upstream distribution"],
+      ["go-mod/cache/module.zip", "dependency archive"],
+      ["toolchains/java/previously-installed", "installed file"],
+      ["builds/build-output", "built project"],
+    ] as const) {
+      mkdirSync(join(cache, path, ".."), { recursive: true });
+      writeFileSync(join(cache, path), content);
+    }
+    for (const kind of ["toolchain", "development"] as const) {
+      const identity = archiveIdentity(kind);
+      const archive = join(root, identity.platform.startsWith("linux-") ? `${kind}.tar.gz` : `${kind}.zip`);
+      const target = join(root, `${kind}-cache`);
+      await writeNativeArchive(cache, archive, identity);
+      await expect(restoreNativeArchive(archive, target, identity, "0".repeat(64))).rejects.toThrow(/SHA-256/);
+      expect(existsSync(target)).toBe(false);
+      const digest = hashFile(archive);
+      await expect(
+        restoreNativeArchive(archive, `${target}-mismatch`, { ...identity, inputs: "b".repeat(64) }, digest),
+      ).rejects.toThrow(/installation manifest does not match/);
+      await restoreNativeArchive(archive, target, identity, digest);
+      expect(readFileSync(join(target, "downloads/jdk.tar.gz"), "utf8")).toBe("upstream distribution");
+      expect(readFileSync(join(target, "authentication/signer"), "utf8")).toBe("pinned upstream signature");
+      expect(readdirSync(target).sort()).toEqual(
+        kind === "toolchain" ? ["authentication", "downloads"] : ["authentication", "downloads", "go-mod"],
+      );
+      if (kind === "development")
+        expect(readFileSync(join(target, "go-mod/cache/module.zip"), "utf8")).toBe("dependency archive");
+    }
+  },
+);
 
 test("native archive restore refuses link entries even inside an allowed cache directory", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-link-"));
@@ -747,14 +769,49 @@ test("native archive restore refuses link entries even inside an allowed cache d
   pack.finalize();
   await completed;
   const target = join(root, "restored");
-  await expect(restoreNativeArchive(archive, target, "toolchain")).rejects.toThrow(/native archive entry/);
+  await expect(
+    restoreNativeArchive(archive, target, archiveIdentity("toolchain", "linux-x64"), hashFile(archive)),
+  ).rejects.toThrow(/native archive entry/);
   expect(readdirSync(join(target, "downloads"))).toEqual([]);
+});
+
+test("an authenticated native archive rejects a file that differs from the embedded inventory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-native-archive-inventory-"));
+  scratch.push(root);
+  const archive = join(root, "native.tar.gz");
+  const identity = archiveIdentity("toolchain", "linux-x64");
+  const pack = tar.pack();
+  const completed = pipeline(pack, createGzip(), createWriteStream(archive));
+  pack.entry({ name: "downloads", type: "directory" });
+  pack.entry({ name: "downloads/asset", mode: 0o600 }, "ALTERED");
+  pack.entry(
+    { name: "workbench-installation.json" },
+    JSON.stringify({
+      version: 1,
+      ...identity,
+      entries: [
+        { path: "downloads", type: "directory", mode: 0o700 },
+        {
+          path: "downloads/asset",
+          type: "file",
+          mode: 0o600,
+          size: 7,
+          sha256: createHash("sha256").update("PINNED!").digest("hex"),
+        },
+      ],
+    }),
+  );
+  pack.finalize();
+  await completed;
+  await expect(restoreNativeArchive(archive, join(root, "restore"), identity, hashFile(archive))).rejects.toThrow(
+    /installation manifest does not match/,
+  );
 });
 
 test.skipIf(!["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"].includes(artifactHost()))(
   "directory release packaging preserves runnable output through verified transfer",
   async () => {
-    const root = webFixture();
+    const root = recordProject();
     const cache = mkdtempSync(join(tmpdir(), "workbench-release-directory-"));
     scratch.push(root, cache);
     vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
@@ -811,7 +868,7 @@ test.skipIf(!["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"].includes
 test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.arch))(
   "a managed artifact uses frozen preparation inputs and verifies the authenticated export in a fresh checkout",
   async () => {
-    const root = webFixture();
+    const root = recordProject();
     const storage = mkdtempSync(join(tmpdir(), "workbench-store-artifact-"));
     scratch.push(root, storage);
     vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
@@ -905,7 +962,7 @@ test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.a
 );
 
 test("a guided profile is reusable and confirmation preserves concurrent catalog edits", () => {
-  const root = webFixture();
+  const root = recordProject();
   scratch.push(root);
   const path = join(root, "workbench/profiles.toml");
   const original = "# Keep existing recipes\n" + stringify(configuration(artifactHost()));
@@ -933,7 +990,7 @@ test("a guided profile is reusable and confirmation preserves concurrent catalog
 });
 
 test("an explicit file transfer authenticates the manifest, checks bytes, and verifies on the receiver", async () => {
-  const root = webFixture();
+  const root = recordProject();
   scratch.push(root);
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-test-"));
   scratch.push(storage);
@@ -1000,7 +1057,7 @@ test("an explicit file transfer authenticates the manifest, checks bytes, and ve
 });
 
 test("distinct verified bytes for one current recipe require an explicit generation", async () => {
-  const root = webFixture();
+  const root = recordProject();
   scratch.push(root);
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-test-"));
   scratch.push(storage);
@@ -1037,7 +1094,7 @@ test("distinct verified bytes for one current recipe require an explicit generat
 });
 
 test("a changed verifier cannot inherit verification or approve a modified payload", async () => {
-  const root = webFixture();
+  const root = recordProject();
   scratch.push(root);
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-verifier-"));
   scratch.push(storage);
@@ -1076,7 +1133,7 @@ test("a changed verifier cannot inherit verification or approve a modified paylo
 });
 
 test("a changed verifier script requires fresh verification of the same release bytes", async () => {
-  const root = webFixture();
+  const root = recordProject();
   const storage = mkdtempSync(join(tmpdir(), "workbench-artifact-verifier-files-"));
   scratch.push(root, storage);
   vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);

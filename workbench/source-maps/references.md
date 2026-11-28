@@ -58,6 +58,8 @@
   `scripts/check-rust.mts`: adapt build, coverage, and timing tools. Native checks also verify optimized static-library
   linkage, unsupported LTO combinations, and release behavior before preparing artifacts;
   app/test/core/toolchains/native_release.test.mts covers failure safety.
+- `scripts/verify-release-executable.mts` runs a relocated binary for project-defined assertions. The generated
+  C, C++ and Go release verifiers include this helper so they also work outside the checkout.
 - `scripts/ci-linux/bootstrap.py`: authenticates and privately stages the initial Node runtime before activation.
 - `workbench/quality.json`: declares coverage floors for Workbench TypeScript, including CLI subprocess execution.
 - `scripts/node-coverage-reports.mts`: Validates raw Node coverage reports and produces bounded diagnostics without
