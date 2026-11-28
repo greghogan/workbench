@@ -13,7 +13,7 @@ import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
 import { openPromise, type Entry, type ZipFile } from "yauzl";
 import { archiveDecoder } from "./artifact-decoders.js";
-import { ByteLimit, TarGuard, type ArtifactLimits } from "./artifact-streams.js";
+import { ByteLimit, DigestStream, TarGuard, type ArtifactLimits } from "./artifact-streams.js";
 import { archivePath, unsafeArchiveText } from "./archive-paths.js";
 
 function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefined> {
@@ -108,7 +108,7 @@ export async function extractZipArchive(
   strip: number,
   limits: ArtifactLimits,
   links: Readonly<Record<string, string>> | "contained" = {},
-  _fileDigests?: Map<string, string>,
+  fileDigests?: Map<string, string>,
   parent?: AbortSignal,
 ): Promise<string> {
   if (limits.milliseconds <= 0) throw new Error("tool extraction exceeded its deadline");
@@ -202,11 +202,12 @@ export async function extractZipArchive(
         mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
         const source = await zip.openReadStreamPromise(entry);
         active = source;
-        const measured = new ByteLimit(size, "archive entry");
+        const measured = fileDigests ? new DigestStream(size, "archive entry") : new ByteLimit(size, "archive entry");
         await pipeline(source, measured, createWriteStream(output, { flags: "wx", mode: (mode || 0o755) & 0o755 }), {
           signal,
         });
         if (measured.bytes !== size) throw new Error("truncated archive entry");
+        if (measured instanceof DigestStream) fileDigests?.set(name, measured.hash.digest("hex"));
         active = undefined;
       }
     }
