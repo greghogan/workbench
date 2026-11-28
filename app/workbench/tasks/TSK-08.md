@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-3
 ---
@@ -38,7 +38,7 @@ the service is explicit.
 - [x] Share adaptive command admission across projects and accounts through the system service.
 - [x] Share worker slots on Linux through per-job FIFOs.
 - [x] Share worker slots on macOS and qualify the native service with a per-job FIFO.
-- [ ] Share worker slots on Windows through per-job named semaphores.
+- [x] Share worker slots on Windows through per-job named semaphores.
 
 ## Implementing-agent detail
 
@@ -94,12 +94,14 @@ the service is explicit.
 ## Implementation account
 
 The installed service admits native checks individually and managed environments as a session. Admission rotates among
-projects and uses one shared job limit, CPU and memory observations, and the caller's existing execution limits. Checks
-execute under the requesting account. Linux and macOS use protected local sockets, and Windows uses the authenticated
-SCM channel and Windows Job Objects. Interrupted work keeps its lease until its processes exit. Ordinary checks use
-local scheduling when the service is unavailable. Structural validation and cleanup need no worker slots.
+projects and uses one shared job limit, CPU and memory observations, and the caller's execution limits. Checks run under
+the requesting account. Linux and macOS use protected local sockets. Windows uses the authenticated SCM channel and
+Windows Job Objects. A lease remains assigned until interrupted processes exit. When the service is unavailable, checks
+use the local scheduler. Structural validation and cleanup need no worker slots.
 
-On Linux and macOS, compatible GNU Make, Ninja, CMake with Ninja, and Cargo builds share worker slots through job-owned
-FIFOs. Each command keeps its implicit slot. The service lends and reclaims extra slots, gives waiting projects access
-to idle slots, and pauses admission when token accounting needs recovery. Commands with explicit parallel settings or
-inherited jobservers use those settings.
+On Linux and macOS, compatible GNU Make, Ninja, CMake with Ninja, and Cargo builds borrow slots through job-owned FIFOs.
+On Windows, Ninja and CMake with Ninja use per-job named semaphores that only the requesting account and service can
+open. Both mechanisms use the same service pool. Each cooperative command retains its implicit slot, and the service
+reclaims borrowed slots after the job and its subprocesses exit. It makes idle capacity available to waiting projects
+and pauses admission when token accounting needs recovery. Commands with explicit parallel settings or inherited
+jobservers keep those settings.
