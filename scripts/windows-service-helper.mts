@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { isMainScript } from "./script-entry.mjs";
 import { windowsNativeHelper } from "../app/src/core/distribution/windows-service-paths.mts";
@@ -13,6 +14,7 @@ const sources = [
   "windows-browser-relay.c",
   "windows-control.c",
   "windows-coordinator.c",
+  "windows-job-semaphore.c",
   "windows-private.c",
   "windows-registration.c",
   "windows-service-path.c",
@@ -50,7 +52,16 @@ function identity(root: string, bytes: Buffer) {
 
 export function windowsServiceHelperBytes(root: string): Buffer | undefined {
   const input = process.env.WORKBENCH_WINDOWS_SERVICE_HELPER_INPUT;
-  if (!input) return undefined;
+  if (!input) {
+    if (process.platform !== "win32" || process.arch !== "x64")
+      throw new Error("The Windows service helper requires an x64 Windows build host");
+    const target = mkdtempSync(join(tmpdir(), "workbench-scm-"));
+    try {
+      return compile(root, target);
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  }
   if (!isAbsolute(input)) throw new Error("WORKBENCH_WINDOWS_SERVICE_HELPER_INPUT must be an absolute directory");
   const bytes = artifact(join(input, program), 4 * 1024 * 1024);
   if (artifact(join(input, receipt), 4096).toString() !== JSON.stringify(identity(root, bytes)) + "\n")
@@ -58,13 +69,7 @@ export function windowsServiceHelperBytes(root: string): Buffer | undefined {
   return bytes;
 }
 
-if (isMainScript(import.meta.url)) {
-  const output = process.argv[2];
-  if (process.platform !== "win32" || process.arch !== "x64" || !output || process.argv.length !== 3)
-    throw new Error("Run on Windows x64 using the native compiler environment and supply an output directory");
-  const root = process.cwd(),
-    target = resolve(output);
-  mkdirSync(target, { mode: 0o700 });
+function compile(root: string, target: string) {
   execFileSync(
     "cl.exe",
     [
@@ -86,5 +91,16 @@ if (isMainScript(import.meta.url)) {
     { cwd: target, stdio: "inherit" },
   );
   const bytes = artifact(join(target, program), 4 * 1024 * 1024);
+  return bytes;
+}
+
+if (isMainScript(import.meta.url)) {
+  const output = process.argv[2];
+  if (process.platform !== "win32" || process.arch !== "x64" || !output || process.argv.length !== 3)
+    throw new Error("Run on Windows x64 using the native compiler environment and supply an output directory");
+  const root = process.cwd(),
+    target = resolve(output);
+  mkdirSync(target, { mode: 0o700 });
+  const bytes = compile(root, target);
   writeFileSync(join(target, receipt), JSON.stringify(identity(root, bytes)) + "\n", { flag: "wx", mode: 0o600 });
 }
