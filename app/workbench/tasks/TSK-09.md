@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-9: Unified artifact profiles, transfer, and publication
@@ -62,7 +62,7 @@ replacing the latest stable release.
 ## Delivery checklist
 
 - [x] Separate toolchain preparation from dependencies and deliver the shared artifact catalog, CLI, CI and publisher.
-- [ ] Verify native toolchain archive imports, including offline ZIP activation on macOS and Windows.
+- [x] Verify native toolchain archive imports, including offline ZIP activation on macOS and Windows.
 
 ## Implementing-agent detail
 
@@ -208,97 +208,75 @@ Maintain these contracts with consumer and platform checks. Keep the full config
 
 ## Implementation account
 
-The C and C++ runners resolve release executables from the project build and run its verification script.
+### Profiles, builds, and retention
 
-Local Nix and Guix builds use the configured store. CI requires matching verified toolchain images for both managers,
-including images used only by release packaging. The runner verifies the packaged outputs on the target platform.
+The catalog defines workspace and packaging recipes together. Example scopes own their recipes and keep their language
+check roots. The terminal workflow can save a custom catalog selection and choose artifact kinds at build time. Native,
+Nix, and Guix prepare toolchains separately from locked development inputs. The C and C++ runners find release
+executables in the project build and run the recipe's verification script.
 
-The project catalog defines artifact choices and keeps workspace and packaging recipes in the same file. The terminal
-workflow can save a custom selection from the catalog and choose output kinds at build time. Native, Nix, and Guix
-distinguish toolchain preparation from the locked inputs used for a development build. Registered example scopes
-identify ownership without changing their language check roots.
+Artifact listing shows current and outdated outputs, prerequisites, and measured sizes with their timestamps. Image
+inspection compares current inputs with the target's last verified recipe. The CLI and service report preparation
+progress. A matching local image can be qualified for another checkout without rebuilding it. Explicit registry lookup
+distinguishes a missing image from a failed lookup. File inventory shares source and verifier observations across
+formats. Follow-up commands select the unique matching artifact, including verified imports. If several equally verified
+generations contain different bytes, the caller selects one.
 
-Artifact listing reports current and outdated outputs, build prerequisites, and sizes with their measurement time. Image
-inspection compares current inputs with the target’s last verified recipe. The CLI and service show progress during
-local image preparation. Registry lookup is explicit and distinguishes missing images from lookup failures. A matching
-local image can be qualified for another checkout without rebuilding it. File inventory shares source and verifier
-observations across formats. Follow-up commands select a unique current artifact, including a verified import. If
-several equally verified outputs contain different bytes, select a generation explicitly.
+A build batch can export or publish after all its selected builds succeed. A failed delivery or interruption preserves
+completed outputs and reports selections that did not start. Retrying an export reuses matching bytes and verification.
+Cache retention can retire superseded generations after a verified replacement, while protecting active generations,
+exports, and imported verification. Prune previews show shared owners and distinguish reclaimable space from image sizes
+that count shared layers.
 
-A build batch can export its outputs or publish them after every selected build succeeds. Verified outputs remain
-available if delivery fails. Retrying an export reuses matching bytes and verification. An interrupted batch preserves
-completed outputs and reports which selections did not start.
+### CI and release delivery
 
-Verified local builds can retire superseded generations under the cache retention settings. Prune previews identify
-shared owners and distinguish estimated recoverable space from image sizes that include shared layers. Active
-generations, exports, and imported target evidence remain available.
+Local and hosted CI and the pre-push image check resolve targets and recipes from the same catalog. Toolchain
+preparation qualifies tools and compilers without installing project dependencies. CI acquires locked dependencies once
+per operation and shares them between offline and online phases. Local Nix and Guix builds use the configured store, and
+hosted release jobs use matching verified toolchain images. All six Linux toolchain images passed offline qualification
+and were published with checked registry digests. The ARM64 images ran through binfmt on Linux x64. Local and hosted
+native Go rehearsals covered offline checks and online advisories without changing the lockfile. The Nix and Guix x64
+images also ran Go offline with separately prepared dependencies.
 
-The example release recipes use the shared catalog and their owning project scopes. Directory-shaped releases are packed
-as Linux tarballs or ZIPs for macOS and Windows. POSIX archives preserve executable modes and contained links. Existing
-single-file packagers retain their output bytes. Native CI and local rehearsal check a fresh extraction of the retained
-archive. The native Linux x64 Go rehearsal passed this check. The artifact workflow also built, verified, and exported
-native Go and Java releases, Nix Go closure and portable archives, and Guix Go portable, relocatable, and Docker
-packages. The single Go Guix SquashFS output ran offline through Apptainer outside the source and builder stores. Each
-configured Workbench release target packages the shared JavaScript bundles as an installable npm tarball with its
-platform’s service support. macOS and Windows also provide ZIPs of those files. The verifier starts the extracted
-executable outside the source checkout.
+The reference workflow, local rehearsal, and generated GitHub and GitLab pipelines share equivalent package work and
+verify distinct variants on their configured targets. Exclusions retain their reasons. Linux directory-shaped releases
+use tarballs, and macOS and Windows use ZIPs. POSIX archives retain modes and contained links. Single-file packagers
+keep their output bytes. CI and local rehearsal verify a fresh extraction. Workbench packages its JavaScript bundles
+with the service support for each target as an installable npm tarball and provides ZIPs for macOS and Windows.
+Verification runs the extracted executable outside the checkout.
 
-CI checks its selected image recipes and platforms against the artifact catalog. The same selection feeds local
-rehearsal, hosted jobs, and the pre-push registry check. The separate preparation workflow can build and verify
-toolchain-only images through the catalog before the check gate switches to those images. CI restores locked inputs for
-the selected roots and toolchains once per operation. The offline and online check partitions use the same acquisition.
-Toolchain image qualification uses the ordinary tool and compiler probes without starting project dependency setup.
-Local and hosted prepared-image jobs share the runner. Rehearsals of both entry points on native Linux x64 acquired Go
-dependencies once per operation and passed five offline checks and the online advisory check. The Nix Linux x64 image
-passed tool and compiler qualification and all four configured Go checks offline. Each rehearsal preserved the lockfile.
-All six Linux toolchain images passed offline qualification and were published with verified registry digests. The ARM64
-images ran through binfmt on Linux x64. CI selects these toolchain profiles, and a Guix x64 Go rehearsal passed with
-separately restored project dependencies. Local rehearsal, the reference workflow, and generated GitHub and GitLab
-pipelines plan release package checks from the catalog. Equivalent recipes share work. Distinct formats and targets
-retain separate verification, and explicit exclusions retain their reason. The reference workflow groups related formats
-by owner, target, and builder.
+A tagged release reuses qualifying checks and verifies newly built bytes when the tag changes them. A clean source
+checkout binds release builds to a revision. Verification authenticates the native target exports against the tagged
+source. A single publishing job can assemble generations from multiple profiles or targets. It publishes the exact
+portable tarball and native ZIPs for Workbench and records the verified remote downloads in REL. Separate verifier
+inputs let updated checks requalify retained bytes.
 
-The general artifact export carries transfer metadata binding the recipe, inputs, payload digest, and verification. The
-receiving host authenticates that metadata against a supplied checksum and verifies the payload in private storage. The
-receiver can select the retained generation for publication without rebuilding the file. Release builds bind to a Git
-revision only from a clean checkout. The publication commands share byte verification and use hosted release results to
-produce release records. File recipes can declare verifier inputs separately so an updated verifier can check retained
-bytes. One release can combine distinct profile builds for the same target and format, as well as generations from
-different targets. The publisher authenticates target verification against the same tagged source. Hosted CI checks the
-source and packages on the selected native runners. Tagged delivery reuses matching checks and verifies separate bytes
-when a recipe uses the tag. One publishing job assembles the complete delivery from the target exports. Workbench's
-release workflow publishes the exact portable tarball and native ZIPs from the selected Checks run. It creates a project
-release record from the verified remote downloads and retains it with the workflow run. Branch publication reuses
-matching prepared images and retains the source revision and verified registry digests with the run, including
-deliveries completed before a later failure. Branch delivery prepares and exports images separately from publishing. The
-explicit image preparation workflow uses the same separation, with independent preparation and delivery for each image.
-The publishing job authenticates the transferred bytes before registry sign-in. GitLab uses an environment-scoped
-credential for a destination outside the source project's job-token authority. OCI delivery resolves the published
-digest at the registry. A retried delivery reuses the same image under an input-derived tag and rejects a tag pointing
-to different bytes.
+Branch and explicit image workflows separate preparation from credentialed publication. Branch delivery reuses matching
+prepared images and records the source revision, registry digests, and any outputs published before a later failure. The
+image publisher authenticates the transfer before registry sign-in. GitLab uses an environment-scoped credential when
+the job token cannot reach the destination. The publisher verifies the digest at the registry, reuses identical bytes
+under the input-derived tag on retry, and reports a conflict if the tag points elsewhere.
 
-OCI archives carry one immutable image and no registry tags. Workbench authenticates the archive before loading it and
-qualifies it offline on the receiving host. An assembled candidate has its own tag until verification succeeds, so a
-failed replacement preserves the accepted image. Qualification reads inherited Dev Container settings from the
-transferred image.
+### Transfer and offline use
 
-Managed preparation can export the realized profiles and their store dependencies without assembling an image. Guix
-restore verifies archive signatures against the recipient's authorized keys before introducing objects into the store.
-Archive recipes reuse the selected preparation profile. Receiving inputs must match the export, and the verifier
-receives the authenticated archive and a fresh checkout. The built-in verifier uses a pinned bootstrap in a disposable
-container. It restores and pins the profiles, then runs the selected checks as an unprivileged user with fresh caches
-and no network access.
+Exports bind the recipe, inputs, payload digest, and verification. The receiver authenticates the metadata from a
+trusted checksum, stages and verifies the payload, and can later publish that exact generation. OCI archives carry one
+immutable image without registry tags. Workbench authenticates the archive before loading it, reads the image's Dev
+Container settings, and qualifies it offline. A temporary tag protects the prior image until qualification succeeds.
 
-Native Linux archives carry original tool downloads and authentication data from a private acquisition cache.
-Development archives can also carry package caches. Import restores the inputs at new paths, reruns the normal tool
-installer with networking disabled, and verifies the selected project. The Java toolchain transfer installed the signed
-JDK in a fresh cache. The development transfer also restored the Maven dependencies and passed the Java example's setup,
-build, and smoke checks in a separate checkout.
+Native archives carry original tool downloads and their authentication evidence. The embedded manifest binds the profile
+and platform to those entries. Import checks the complete archive against the trusted digest, then verifies the staged
+files and runs the native installer offline at the new location. Development archives can also carry dependency caches
+and back a regular development shell. The Java qualification restored a signed JDK and Maven dependencies in a fresh
+cache, then ran setup, build, and smoke checks in a separate checkout. A Go qualification installed and ran the pinned
+toolchain on Linux, macOS, and Windows. Native CI repeats ZIP import on macOS and Windows.
 
-A native archive can back a regular development shell. Workbench seeds a cache for the selected verified generation and
-installs the tools at their final host paths. The Java example ran the build and smoke checks from the imported archive
-on the receiving host.
+Managed exports restore realized profiles and their store dependencies without assembling an image. Guix verifies
+archive signatures against authorized keys before adding store objects. The built-in verifier uses a pinned bootstrap,
+authenticated export, and fresh checkout in a disposable container, then pins the restored profiles and checks them
+offline as an unprivileged user. The same exports can back a development shell. Linux x64 rehearsals ran Go from Nix and
+Node.js from signed Guix with linked Git worktrees and host-owned output files.
 
-Nix and Guix exports can back the same shell command. The isolated store is restored under the pinned bootstrap with
-networking disabled. Linux x64 rehearsals ran Go from a Nix export and Node.js from a signed Guix export. Both used
-linked worktrees, resolved their Git metadata, and wrote files with the host user's ownership.
+Artifact qualification also built and exported native Go and Java releases, Nix Go closures and portable archives, and
+Guix Go portable, relocatable, and Docker packages. The Guix SquashFS package ran Go offline in Apptainer outside the
+source checkout and builder stores.
