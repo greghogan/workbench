@@ -12,6 +12,7 @@ export const toolingAdditionalSources = [
 
 /** CI runs these authored, erasable TypeScript modules with its selected Node runtime. */
 export const nativeSources: ReadonlySet<string> = new Set([
+  "scripts/check-native-archive.mts",
   "scripts/ci-cache.mts",
   "scripts/ci-cache-metrics.mts",
   "scripts/ci-acquire.mts",
@@ -22,6 +23,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/ci-candidate.mts",
   "scripts/bundle-cache.mts",
   "app/src/core/distribution/bundle-layout.mts",
+  "app/src/core/distribution/bundle-receipt.mts",
   "scripts/ci-hosted.mts",
   "scripts/ci-native-prerequisites.mts",
   "scripts/ci-plan-contract.mts",
@@ -49,6 +51,7 @@ export const bootstrapProbeSources: ReadonlySet<string> = new Set([
 ]);
 /** Entry points copied runners may import from a pinned distribution. */
 export const consumerHelpers = {
+  "scripts/verify-release-executable.mts": ["verifyReleaseExecutable"],
   "scripts/cpu-budget.mts": ["cpuBudget"],
   "scripts/check-helpers.mts": ["emitCheckDetail", "withEngineeringRun", "processFailure"],
   "scripts/java-check.mts": ["runJavaCheck", "runJavaCheckCommand", "decodeJavaRuntime", "javaRuntimeArguments"],
@@ -232,6 +235,9 @@ const bundledSources = new Set<string>([
   // Sent as a standalone program into managed shells; no checkout-relative imports may remain.
   "scripts/cache-ownership.mts",
   "scripts/check-security-results.mts",
+  "examples/languages/c/scripts/release-verify.mts",
+  "examples/languages/cpp/scripts/release-verify.mts",
+  "examples/languages/go/scripts/release-verify.mts",
   "examples/languages/go/scripts/docker-mount.mts",
   "examples/languages/rust/scripts/release-verify.mts",
   "app/src/core/runtime/owned-scratch.mts",
