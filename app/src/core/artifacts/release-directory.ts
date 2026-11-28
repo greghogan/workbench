@@ -13,9 +13,34 @@ import { hashFile } from "../runtime/file-reads.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { extractArchive } from "../toolchains/tool-downloads.js";
+import type { ProcessLock } from "../storage/process-lock.js";
 
 type ReleaseHeader = Partial<Header> & Pick<Header, "name" | "type">;
 type ReleaseArchive = "tar.gz" | "zip";
+
+export async function packZipPaths(
+  directory: string,
+  archive: string,
+  paths: string[],
+  signal: AbortSignal,
+  owner?: ProcessLock,
+) {
+  const command =
+    process.platform === "win32"
+      ? join(required(process.env.SystemRoot, "SystemRoot is required to locate Windows tar.exe"), "System32/tar.exe")
+      : process.platform === "darwin"
+        ? "/usr/bin/tar"
+        : "bsdtar";
+  const outcome = await captureOwnedChild(
+    command,
+    ["--format", "zip", "--no-mac-metadata", "-cf", resolve(archive), "--", ...paths],
+    { cwd: directory, env: process.env, signal, ...(owner ? { owner } : {}), stopDescendantsOnExit: true },
+    1024 * 1024,
+  );
+  const failure = processFailure("Write ZIP archive", outcome, outcome);
+  if (failure) throw failure;
+  signal.throwIfAborted();
+}
 
 async function* releaseEntries(root: string, signal: AbortSignal) {
   const contained = (path: string) => {
@@ -65,22 +90,7 @@ export async function packReleaseDirectory(
       if (process.platform === "win32" && header.type === "symlink")
         throw new Error(`Windows release archive cannot preserve the symbolic link ${header.name}`);
     }
-    const command =
-      process.platform === "win32"
-        ? join(required(process.env.SystemRoot, "SystemRoot is required to locate Windows tar.exe"), "System32/tar.exe")
-        : process.platform === "darwin"
-          ? "/usr/bin/tar"
-          : "bsdtar";
-    const outcome = await captureOwnedChild(
-      command,
-      ["--format", "zip", "--no-mac-metadata", "-cf", resolve(artifact), "--", basename(root)],
-      { cwd: dirname(root), env: process.env, signal, stopDescendantsOnExit: true },
-      1024 * 1024,
-    );
-    const failure = processFailure("Write release ZIP archive", outcome, outcome);
-    if (failure) throw failure;
-    signal.throwIfAborted();
-    return;
+    return packZipPaths(dirname(root), artifact, [basename(root)], signal);
   }
   const pack = tar.pack();
   const transfer = pipeline(pack, createGzip(), createWriteStream(artifact, { flags: "wx", mode: 0o600 }), { signal });
