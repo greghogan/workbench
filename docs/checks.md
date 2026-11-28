@@ -62,9 +62,8 @@ GNU jobserver FIFO protocol. Each command receives its implicit slot and can bor
 worker limit. Explicit parallel arguments and an inherited jobserver keep their own scheduling. Isolated build
 environments and other commands use command-level admission.
 
-On Linux, the launcher acquires its permit before entering the offline sandbox. A scoped check can borrow worker
-slots through its own FIFO, while the service endpoint stays outside the scope. On macOS, scoped checks use
-command-level admission.
+On Linux and macOS, the launcher acquires its permit before entering the sandbox. A compatible scoped check can
+borrow worker slots through its own FIFO. The service endpoint and other jobs' pipes stay outside the scope.
 
 Set `parallel = true` on independent offline `docs`, `format`, `license`, `lint`, `test`, or `type` checks that do not modify
 shared inputs or outputs. Adjacent opted-in checks within a native session may run together while other roots are

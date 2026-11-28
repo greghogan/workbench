@@ -70,6 +70,14 @@ jobs:
         env:
           GH_TOKEN: ""
         run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
+      - name: Qualify scoped and unscoped macOS worker sharing
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ""
+        run: |
+          command -v gmake >/dev/null || brew install make
+          bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts" workers
       - name: Qualify the installed Windows services
         if: runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64'
         timeout-minutes: 12

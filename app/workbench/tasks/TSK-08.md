@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Approved
 depends_on:
   - workbench-app:TSK-3
 added_at: 2026-11-12T12:39:15.000Z
@@ -16,8 +16,10 @@ ownership established by workbench-app:TSK-3.
 
 Use available worker slots, recent host CPU use and contention, and available memory to decide when to start expensive
 work. Give each new job time to ramp up. When CPU is saturated, the worker pool is full, or memory is under pressure,
-delay new launches while running jobs continue. Compatible build tools draw worker slots from the pool. Other commands
-take one admission permit and keep their own internal parallelism.
+delay new launches while running jobs continue.
+
+Compatible build tools on Linux, macOS, and Windows draw worker slots from the pool. Worker sharing includes scoped
+checks on Linux and macOS. Other commands take one admission permit and manage their own workers.
 
 ```mermaid
 flowchart LR
@@ -29,14 +31,15 @@ flowchart LR
   Admission --> Other[Other commands]
 ```
 
-Ordinary checks can run with their existing per-invocation scheduling when the system service is unavailable. Report
-standalone execution and keep service startup explicit. Existing free-space checks and pruning remain in effect.
-Download reservations and disk-space admission can be planned separately.
+When the system service is unavailable, checks use per-invocation scheduling and report standalone execution. Starting
+the service is explicit.
 
 ## Delivery checklist
 
 - [x] Share adaptive command admission across projects and accounts through the system service.
-- [x] Add and verify native worker cooperation with the machine-wide pool.
+- [x] Share worker slots on Linux through per-job FIFOs.
+- [x] Share worker slots on macOS through per-job FIFOs, including in scoped checks.
+- [ ] Share worker slots on Windows through per-job named semaphores.
 
 ## Implementing-agent detail
 
@@ -59,8 +62,12 @@ Download reservations and disk-space admission can be planned separately.
 
 ### Worker cooperation
 
-- Verify pinned GNU Make, Ninja, and Cargo/rustc builds with the GNU jobserver FIFO on Linux. Verify the same protocol
-  on macOS before enabling it there. Start Windows at command granularity.
+- Use the GNU jobserver FIFO for compatible Linux and macOS tools. For scoped macOS checks, prepare the job's FIFO
+  before signing the launcher and grant read-write access to that exact path. Keep the service endpoint and other jobs'
+  pipes outside the sandbox.
+- On Windows, implement GNU Make's named-semaphore jobserver protocol. Grant the owning account access to its job's
+  semaphore and account for its slots through the shared pool. Enable the protocol for tools verified with native
+  Windows builds. Other tools continue to use command-level admission.
 - Use a verified capability list for built-in runners. Enable native cooperation in custom or sandboxed environments
   after verifying access to the protocol. With CMake/Ninja on the shared pool, leave explicit parallel overrides unset
   so Ninja can join.
@@ -78,10 +85,11 @@ execute under the requesting account. Linux and macOS use protected local socket
 SCM channel and Windows Job Objects. Interrupted work keeps its lease until its processes exit. Ordinary checks use
 local scheduling when the service is unavailable.
 
-Compatible GNU Make, Ninja, CMake with Ninja, and Cargo builds on Linux and macOS share worker slots through job-owned
-FIFOs. Each command keeps its implicit slot. The service lends and reclaims extra slots, gives waiting projects access
-to idle slots, and pauses admission when token accounting needs recovery. Windows admits commands. Explicit parallel
-settings and inherited jobservers keep their existing scheduling.
+On Linux and macOS, compatible GNU Make, Ninja, CMake with Ninja, and Cargo builds share worker slots through job-owned
+FIFOs. Scoped macOS launchers can open their own FIFO, with the service endpoint and other jobs' pipes outside the
+scope. Each command keeps its implicit slot. The service lends and reclaims extra slots, gives waiting projects access
+to idle slots, and pauses admission when token accounting needs recovery. Commands with explicit parallel settings or
+inherited jobservers use those settings.
 
 ## Verification
 
@@ -92,6 +100,10 @@ settings and inherited jobservers keep their existing scheduling.
   and waiting jobs start after recovery.
 - Verify with pinned tools that independent builds share the worker budget, including across accounts wherever native
   sharing is enabled. Exercise cancellation, abrupt termination, and recovery without duplicated or stranded slots.
+- On macOS, verify a scoped build and its subprocesses can borrow and return slots through their FIFO while adjacent
+  files and other jobs' FIFOs remain inaccessible. Cover ordinary unscoped worker sharing as well.
+- On Windows, verify concurrent native builds share the worker budget across user sessions and recover capacity after
+  service restart. Exercise command admission for a tool without semaphore support.
 - Verify standalone invocation, coordinator loss mid-run, and service restart. Exercise representative builds on small
   and large hosts to choose and document default admission tuning and the memory reserve. Keep timing estimates out of
   test assertions.

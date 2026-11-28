@@ -267,7 +267,12 @@ export function linuxCheckInvocation(
   ];
 }
 
-function macosCheckInvocation(scope: string, isolation: CheckIsolation, inherited: NodeJS.ProcessEnv) {
+function macosCheckInvocation(
+  scope: string,
+  isolation: CheckIsolation,
+  inherited: NodeJS.ProcessEnv,
+  releaseLaunchers: (() => void)[],
+) {
   const { project, directory, source, temporary, runtime, outputs, tools } = isolation;
   const owner = registrationRoot(project);
   const associations = new Map<string, string>();
@@ -303,7 +308,13 @@ function macosCheckInvocation(scope: string, isolation: CheckIsolation, inherite
     readOnly.push(actual + sep);
   }
   if (temporary) writable.push(temporary + sep);
-  const shell = signCheckShell(scope, readOnly, writable);
+  let shell: ReturnType<typeof signCheckShell> | undefined;
+  let workerLaunchers = 0;
+  const sign = (directory: string, paths: string[]) => {
+    const launcher = signCheckShell(directory, readOnly, paths);
+    releaseLaunchers.push(launcher.release);
+    return launcher;
+  };
   const variables: Record<string, string> = {
     ...Object.fromEntries(
       Object.entries(inherited).flatMap(([name, value]) => {
@@ -321,22 +332,32 @@ function macosCheckInvocation(scope: string, isolation: CheckIsolation, inherite
       }),
     ),
     ...(temporary ? { HOME: temporary, TMPDIR: temporary, TMP: temporary, TEMP: temporary } : {}),
-    ...Object.fromEntries(Object.entries(isolation.environment ?? {}).map(([name, path]) => [name, translate(path)])),
+    ...Object.fromEntries(
+      Object.entries(isolation.environment ?? {}).map(([name, value]) => [
+        name,
+        isAbsolute(value) ? translate(value) : value,
+      ]),
+    ),
   };
   return {
     translate,
-    launch: (command: string[]) => [
-      "/usr/bin/env",
-      ...Object.entries(variables).map(([name, value]) => `${name}=${value}`),
-      shell.executable,
-      "-eu",
-      "-c",
-      'cd "$1"; shift; exec "$@"',
-      "workbench",
-      translate(directory),
-      ...command,
-    ],
-    release: shell.release,
+    launch: (command: string[], workerPipe?: true | string) => {
+      const launcher =
+        typeof workerPipe === "string"
+          ? sign(join(scope, `worker-${String(workerLaunchers++)}`), [...writable, workerPipe])
+          : (shell ??= sign(scope, writable));
+      return [
+        "/usr/bin/env",
+        ...Object.entries(variables).map(([name, value]) => `${name}=${value}`),
+        launcher.executable,
+        "-eu",
+        "-c",
+        'cd "$1"; shift; exec "$@"',
+        "workbench",
+        translate(directory),
+        ...command,
+      ];
+    },
   };
 }
 
@@ -435,7 +456,7 @@ export async function prepareIsolatedChecks(
       string,
       {
         group: CheckIsolationGroup;
-        launch: (command: string[], workerPipe?: boolean) => string[];
+        launch: (command: string[], workerPipe?: true | string) => string[];
         translate: (path: string) => string;
       }
     >();
@@ -772,17 +793,18 @@ export async function prepareIsolatedChecks(
         environment,
         ...(sourceMounts ? { sourceMounts } : {}),
       };
-      const macos = group.backend.kind === "macos" ? macosCheckInvocation(scope, isolation, env) : undefined;
-      if (macos) releaseLaunchers.push(macos.release);
-      const execution = macos ?? {
-        translate: (path: string) => path,
-        launch: (command: string[], workerPipe?: boolean) =>
-          linuxCheckInvocation(group.backend.executable, isolation, command, workerPipe),
-      };
+      const execution =
+        group.backend.kind === "macos"
+          ? macosCheckInvocation(scope, isolation, env, releaseLaunchers)
+          : {
+              translate: (path: string) => path,
+              launch: (command: string[], workerPipe?: true | string) =>
+                linuxCheckInvocation(group.backend.executable, isolation, command, workerPipe === true),
+            };
       for (const name of group.checks) commands.set(name, { group, ...execution });
     }
     return {
-      wrap: (name: string, command: string[], workerPipe?: boolean) => {
+      wrap: (name: string, command: string[], workerPipe?: true | string) => {
         const options = commands.get(name);
         if (!options) return command;
         const { group, launch, translate } = options;

@@ -338,6 +338,8 @@ macOS, or Windows host, run the following with the permissions the installed ser
 WORKBENCH_EXTENDED_DISPOSABLE_HOST=1 workbench check --extended --role installed-services
 ```
 
+The macOS shared-service check requires GNU Make 4.4 or newer on `PATH` as `gmake`.
+
 Test automatic Windows startup from a Linux x64 host with access to KVM, QEMU, and `virt-customize` with its Windows
 first-boot helper. Prepare a powered-down Windows Server 2025 Desktop Experience guest in a standalone qcow2 image
 that boots with Q35. Retain a SHA-256 for that image and for the pinned, verified Windows x64
