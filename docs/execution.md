@@ -46,8 +46,8 @@ The group limit counts local check sessions. When the installed system service i
 commands and isolated environment sessions against a machine-wide limit shared by projects and OS accounts. The service
 delays new launches under sustained CPU contention or memory pressure.
 
-Compatible GNU Make, Ninja, CMake with Ninja, and Cargo commands can share the pool's worker slots on Linux and macOS.
-Other commands keep their internal parallelism after admission. See [Checks](checks.md) for administrator settings and
+Compatible build tools can share the pool's worker slots on Linux, macOS, and Windows. Other commands keep their
+internal parallelism after admission. See [Checks](checks.md) for supported tools, administrator settings, and
 standalone behavior.
 
 Inspection, execution, and successful-check evidence use the same resolved ordering and optional limits. Selecting one

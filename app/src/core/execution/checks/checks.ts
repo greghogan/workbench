@@ -19,7 +19,7 @@ import { prepareCheckLogs, checkLogDirectory, buildPaths, withBuildLock } from "
 import { withCacheLock } from "../../storage/cache-lock.js";
 import { runCheckGroups } from "./check-runner.js";
 import { CheckCancellation } from "./check-cancellation.js";
-import { workerTool, type WorkerTool } from "./native-worker-tools.js";
+import { nativeWorkerLimit, workerTool, type WorkerTool } from "./native-worker-tools.js";
 import { jobserverWorkerPipe } from "./unix-jobserver-protocol.js";
 import { systemRuntimeDirectory } from "../../distribution/unix-system-authority.js";
 import { withCheckCoordination } from "./check-coordination.js";
@@ -591,7 +591,18 @@ async function runConfiguredChecks(
       environment === "native" &&
       projectKey !== undefined &&
       group.some(({ role, command }) => role === "setup" && command[0] === ".");
-    const admitted = (launcher: string[], command: string[], workers?: WorkerTool, claim?: string) =>
+    const workerTools = new Map(
+      (environment === "native" && projectKey && !admitSession ? group : []).flatMap((entry) => {
+        const tool = workerTool(entry);
+        return tool ? [[entry.name, tool] as const] : [];
+      }),
+    );
+    const workerLimits = new Map<WorkerTool, number>();
+    const admitted = (
+      launcher: string[],
+      command: string[],
+      worker?: { tool: WorkerTool; limit: number; claim?: string },
+    ) =>
       options.machineJobserver && projectKey
         ? [
             ...(jobserverRuntime ? ["env", `WORKBENCH_SYSTEM_RUNTIME_DIRECTORY=${jobserverRuntime}`] : []),
@@ -599,15 +610,15 @@ async function runConfiguredChecks(
             "admitted-check",
             options.machineJobserver,
             projectKey,
-            ...(workers ? ["--workers", workers] : []),
-            ...(claim ? ["--worker-claim", claim] : []),
+            ...(worker ? ["--workers", worker.tool, "--worker-limit", String(worker.limit)] : []),
+            ...(worker?.claim ? ["--worker-claim", worker.claim] : []),
             "--",
             ...command,
           ]
         : command;
     // Authenticate on the host, then run each admitted command with its requested network isolation.
-    const checkCommand = (command: string[], workers?: WorkerTool, claim?: string) =>
-      environment === "native" && projectKey && !admitSession ? admitted(launcher, [...offline, ...command], workers, claim) : command;
+    const checkCommand = (command: string[], worker?: Parameters<typeof admitted>[2]) =>
+      environment === "native" && projectKey && !admitSession ? admitted(launcher, [...offline, ...command], worker) : command;
     const script = (
       wrap: (name: string, command: string[], workerPipe?: true | string) => string[] = (_name, command) => command,
     ) =>
@@ -656,16 +667,18 @@ async function runConfiguredChecks(
                     ? [...launcher, "dependency-setup", "--", ...command]
                     : command;
               const scope = scopedChecks.get(entry.name);
-              const workers = projectKey && environment === "native" ? workerTool(entry) : undefined;
+              const tool = workerTools.get(entry.name);
+              const limit = tool && workerLimits.get(tool);
               // The signed macOS launcher declares the exact pipe that the admission client creates for this job.
-              const claim = workers && scope === "macos" ? randomUUID() : undefined;
-              const workerPipe = claim ? jobserverWorkerPipe(systemRuntimeDirectory(), claim) : workers && true;
+              const claim = limit && scope === "macos" ? randomUUID() : undefined;
+              const worker = tool && limit ? { tool, limit, ...(claim ? { claim } : {}) } : undefined;
+              const workerPipe = claim ? jobserverWorkerPipe(systemRuntimeDirectory(), claim) : worker && true;
               const invocation = wrap(entry.name, setup, workerPipe);
               const observed =
                 entry.warnSeconds === undefined
                   ? invocation
                   : [...launcher, "observe", String(entry.warnSeconds), "--", ...invocation];
-              const execution = checkCommand(observed, workers, claim).map(quote).join(" ");
+              const execution = checkCommand(observed, worker).map(quote).join(" ");
               const presentCoverage = entry.role === "coverage";
               const collector = presentCoverage
                 ? checkCommand(
@@ -717,7 +730,7 @@ async function runConfiguredChecks(
       const scoped = options.isolationGroups;
       let scriptPath: string | undefined;
       let invocation: string[];
-      if (process.platform === "win32" || scoped?.length) {
+      if (process.platform === "win32" || scoped?.length || workerTools.size) {
         scriptDirectory = mkdtempSync(join(tmpdir(), "workbench-check-session-"));
         scriptPath = join(scriptDirectory, "checks.sh");
         invocation = ["sh", "-eu", scriptPath.replaceAll("\\", "/")];
@@ -753,6 +766,12 @@ async function runConfiguredChecks(
               }
             } else await measureCheckPhase(CheckWorkerPhase.Prepare, prepared.prepare, observe);
             if (scriptPath) {
+              await Promise.all(
+                [...new Set(workerTools.values())].map(async (tool) => {
+                  const limit = await nativeWorkerLimit(tool, prepared.env, directory, cancellation.signal);
+                  if (limit !== undefined) workerLimits.set(tool, limit);
+                }),
+              );
               if (scoped?.length)
                 isolated = await measureCheckPhase(
                   CheckWorkerPhase.Isolate,
