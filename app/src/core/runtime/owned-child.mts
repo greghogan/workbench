@@ -23,6 +23,7 @@ export interface OwnedChildOptions {
   input?: string | Readable;
   inheritInput?: boolean;
   inheritOutput?: boolean;
+  mergeToStderr?: boolean;
   shutdown?: "cancel" | "drain";
   stopDescendantsOnExit?: boolean;
   windowsVerbatimArguments?: boolean;
@@ -85,7 +86,7 @@ function connectOutput(child: OwnedChild, options: OwnedChildOptions): void {
   if (!child.stdout || !child.stderr) throw new Error("Owned command output requires readable pipes");
   if (options.output) options.output(child.stdout, child.stderr);
   else {
-    child.stdout.pipe(process.stdout, { end: false });
+    child.stdout.pipe(options.mergeToStderr ? process.stderr : process.stdout, { end: false });
     child.stderr.pipe(process.stderr, { end: false });
   }
 }
