@@ -22,8 +22,9 @@
   and shared daemon, preserve launchd socket ownership during process restarts, and drain owned jobs on removal.
 - `src/core/distribution/windows-service.ts`, `src/core/distribution/windows-user-service.ts`: Manage owned Windows
   SCM services and per-account logon tasks for installed releases.
-- `src/server/http/windows-jobserver.ts`: Admits Windows check commands through the SCM control channel and recovers
-  leases only after their Windows Job Objects drain.
+- `src/core/execution/checks/windows-jobserver-client.ts`, `src/server/http/windows-jobserver.ts`, and
+  `src/server/http/windows-worker-semaphore.ts`: Admit Windows commands through the SCM control channel and lend worker
+  slots to compatible tools through per-job semaphores. Recover leases after their Windows Job Objects drain.
 - `src/core/distribution/runtime-distribution.ts`: Materializes an external executable into disposable CI checkouts.
 - `src/core/distribution/distribution-manifest.ts`: Verifies artifact inventories and resolves recorded input hashes.
 - `src/core/distribution/release-archive.ts`: Verifies release checksums and unpacks a private copy for qualification
