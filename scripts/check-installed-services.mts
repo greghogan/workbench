@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { processCancellation, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
+import { nativeToolInspection } from "../app/src/core/toolchains/native/native-tools.js";
 import { serviceCandidate } from "./service-check-inputs.mts";
 
 const cancellation = processCancellation();
@@ -18,13 +19,24 @@ try {
     ["bash", "scripts/check-macos-system-service.sh", artifacts],
     ["bash", "scripts/check-macos-system-service.sh", artifacts, "workers"],
   ];
+  const ninja =
+    process.platform === "win32"
+      ? nativeToolInspection(process.cwd(), "examples/languages/c").find(({ tool }) => tool === "ninja")
+      : undefined;
+  const workerNinja =
+    ninja && "state" in ninja && ninja.state === "installed"
+      ? ninja.executables.find(({ name }) => name.toLowerCase() === "ninja.exe")?.path
+      : undefined;
+  if (process.platform === "win32" && !workerNinja)
+    throw new Error("Install pinned Ninja with workbench tools install --path examples/languages/c --tool ninja");
   const windows = [
+    ...(workerNinja ? [["-WorkerNinja", workerNinja]] : []),
     ["-ResumeWorker", "-IdleWorkers", "-Handoff"],
     ["-PrivateService"],
     ["-Recovery"],
     ["-DesktopTask"],
   ].map((flags) => [
-    "powershell.exe",
+    "pwsh.exe",
     "-NoProfile",
     "-NonInteractive",
     "-ExecutionPolicy",

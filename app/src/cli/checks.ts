@@ -112,7 +112,16 @@ export function registerCheckCommands(program: Command, root: string): void {
             process.platform === "win32"
               ? await (
                   await import("../core/execution/checks/windows-jobserver-client.js")
-                ).runWindowsAdmittedCheck(distributionRoot(root), endpoint, project, command, args, cancellation.signal)
+                ).runWindowsAdmittedCheck(
+                  distributionRoot(root),
+                  endpoint,
+                  project,
+                  command,
+                  args,
+                  cancellation.signal,
+                  options.workers,
+                  workers,
+                )
               : await withUnixJobLease(
                   endpoint,
                   project,

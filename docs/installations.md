@@ -339,6 +339,11 @@ WORKBENCH_EXTENDED_DISPOSABLE_HOST=1 workbench check --extended --role installed
 ```
 
 The macOS shared-service check requires GNU Make 4.4 or newer on `PATH` as `gmake`.
+On Windows, install the pinned Ninja before running the native service checks.
+
+```powershell
+workbench tools install --path examples/languages/c --tool ninja
+```
 
 Test automatic Windows startup from a Linux x64 host with access to KVM, QEMU, and `virt-customize` with its Windows
 first-boot helper. Prepare a powered-down Windows Server 2025 Desktop Experience guest in a standalone qcow2 image

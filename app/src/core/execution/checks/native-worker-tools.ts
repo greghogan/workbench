@@ -36,7 +36,10 @@ const verifiedVersions = {
 } as const;
 
 export function nativeWorkerLimit(tool: WorkerTool | undefined, env: NodeJS.ProcessEnv): number | undefined {
-  if (!unixWorkerFifoSupported || !tool || /\s/.test(systemRuntimeDirectory())) return undefined;
+  if (!tool) return undefined;
+  if (process.platform === "win32") {
+    if (tool !== "ninja" && tool !== "cmake-ninja") return undefined;
+  } else if (!unixWorkerFifoSupported || /\s/.test(systemRuntimeDirectory())) return undefined;
   const makeFlags = tool === "make" || tool === "gmake" ? env.GNUMAKEFLAGS : undefined;
   if ([env.MAKEFLAGS, env.CARGO_MAKEFLAGS, makeFlags].some((flags) => flags && existingJobserver.test(flags)))
     return undefined;
@@ -51,14 +54,19 @@ export function nativeWorkerLimit(tool: WorkerTool | undefined, env: NodeJS.Proc
   return Math.min(cpuBudget(env), requestedCargoJobs ? Number(requestedCargoJobs) : Infinity, maximumJobserverWorkers);
 }
 
-export function workerEnvironment(tool: WorkerTool | undefined, pipe: string | undefined, env: NodeJS.ProcessEnv) {
+export function workerEnvironment(tool: WorkerTool | undefined, endpoint: string | undefined, env: NodeJS.ProcessEnv) {
   const result = { ...env };
   delete result.WORKBENCH_JOBSERVER_FIFO;
+  delete result.WORKBENCH_JOBSERVER_AUTH;
   delete result.WORKBENCH_SYSTEM_RUNTIME_DIRECTORY;
-  if (!tool || !pipe) return result;
-  result.WORKBENCH_JOBSERVER_FIFO = pipe;
-  if (tool === "cmake-ninja") return result;
-  const flags = `${env.MAKEFLAGS ?? ""} -j --jobserver-auth=fifo:${pipe}`.trim();
+  if (!tool || !endpoint) return result;
+  const auth = process.platform === "win32" ? endpoint : `fifo:${endpoint}`;
+  if (unixWorkerFifoSupported) result.WORKBENCH_JOBSERVER_FIFO = endpoint;
+  if (tool === "cmake-ninja") {
+    result.WORKBENCH_JOBSERVER_AUTH = auth;
+    return result;
+  }
+  const flags = `${env.MAKEFLAGS ?? ""} -j --jobserver-auth=${auth}`.trim();
   result.MAKEFLAGS = flags;
   if (tool === "cargo") {
     delete result.CARGO_BUILD_JOBS;

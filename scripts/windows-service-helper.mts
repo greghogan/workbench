@@ -12,6 +12,7 @@ const sources = [
   "windows-browser-relay.c",
   "windows-control.c",
   "windows-coordinator.c",
+  "windows-job-semaphore.c",
   "windows-private.c",
   "windows-registration.c",
   "windows-service-path.c",

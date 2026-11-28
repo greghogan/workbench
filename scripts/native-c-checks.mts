@@ -63,10 +63,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       args: string[] = [],
       options: EngineeringCommandOptions & { stdio?: "pipe" } = {},
     ) => {
-      const pipe = process.env.WORKBENCH_JOBSERVER_FIFO;
-      if (pipe && command === "cmake" && args[0] === "--build") {
+      const auth = process.env.WORKBENCH_JOBSERVER_AUTH;
+      if (auth && command === "cmake" && args[0] === "--build") {
         const env = { ...(options.env ?? process.env) };
-        env.MAKEFLAGS = `${env.MAKEFLAGS ?? ""} -j --jobserver-auth=fifo:${pipe}`.trim();
+        env.MAKEFLAGS = `${env.MAKEFLAGS ?? ""} -j --jobserver-auth=${auth}`.trim();
         delete env.CMAKE_BUILD_PARALLEL_LEVEL;
         const explicit = args.indexOf("--parallel");
         if (explicit !== -1) args = [...args.slice(0, explicit), ...args.slice(explicit + 2)];
