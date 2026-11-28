@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-3
 added_at: 2026-11-12T12:39:15.000Z
@@ -39,7 +39,7 @@ the service is explicit.
 - [x] Share adaptive command admission across projects and accounts through the system service.
 - [x] Share worker slots on Linux through per-job FIFOs.
 - [x] Share worker slots on macOS through per-job FIFOs, including in scoped checks.
-- [ ] Share worker slots on Windows through per-job named semaphores.
+- [x] Share worker slots on Windows through per-job named semaphores.
 
 ## Implementing-agent detail
 
@@ -90,6 +90,9 @@ FIFOs. Scoped macOS launchers can open their own FIFO, with the service endpoint
 scope. Each command keeps its implicit slot. The service lends and reclaims extra slots, gives waiting projects access
 to idle slots, and pauses admission when token accounting needs recovery. Commands with explicit parallel settings or
 inherited jobservers use those settings.
+
+Windows Ninja and CMake builds using Ninja share slots through per-job semaphores. Only the requesting account and the
+system service can open each semaphore. The service accounts for its slots until the job and its subprocesses finish.
 
 ## Verification
 

@@ -65,9 +65,10 @@ The first two default to the available logical CPU count. The memory reserve def
 1 GiB. Project and invocation settings can still limit local concurrency. Starting the service is explicit.
 
 On Linux and macOS, compatible GNU Make, Ninja, CMake with Ninja, and Cargo commands share worker slots through the
-GNU jobserver FIFO protocol. Each command receives its implicit slot and can borrow available slots up to its local
-worker limit. Explicit parallel arguments and an inherited jobserver keep their own scheduling. Isolated build
-environments and other commands use command-level admission.
+GNU jobserver FIFO protocol. On Windows, native Ninja and CMake with Ninja use named semaphores. Each command receives
+its implicit slot and can borrow available slots up to its local worker limit. Explicit parallel arguments and an
+inherited jobserver keep their own scheduling. Isolated build environments and other commands use command-level
+admission.
 
 On Linux and macOS, the launcher acquires its permit before entering the sandbox. A compatible scoped check can
 borrow worker slots through its own FIFO. The service endpoint and other jobs' pipes stay outside the scope.

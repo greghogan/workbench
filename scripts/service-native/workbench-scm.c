@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "windows-coordinator.h"
 #include "windows-control.h"
+#include "windows-job-semaphore.h"
 #include "windows-private.h"
 #include "windows-registration.h"
 #include "windows-service-path.h"
@@ -440,6 +441,8 @@ int wmain(int count, wchar_t **arguments) {
         SecureZeroMemory(output, sizeof(output));
     } else if (count == 5 && !wcscmp(arguments[1], L"job-observe")) {
         error = workbench_job_observe(arguments[2], arguments[3], arguments[4]);
+    } else if (count == 5 && !wcscmp(arguments[1], L"job-semaphore")) {
+        error = workbench_job_semaphore(arguments[2], arguments[3], arguments[4]);
     } else if (count == 4 && !wcscmp(arguments[1], L"job-control")) {
         BYTE output[workbench_control_capacity];
         DWORD length = 0;
