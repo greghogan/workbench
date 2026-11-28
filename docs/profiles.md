@@ -51,13 +51,22 @@ the pinned Dev Container CLI, and the project checkout. Workbench verifies the i
 selecting it for the profile. For a build that needs qualification on the destination, add `--unverified` when
 exporting. The receiver follows the same import procedure.
 
-A native Linux toolchain or development archive recipe declares `owner`, `native_profile`, and `bootstrap_image`.
-Select a matching native preparation profile and load the digest-pinned bootstrap image on each host. The bootstrap
-supplies OS prerequisites and the Workbench startup runtime. Workbench acquires pinned distributions in a private
-cache and carries the original downloads and upstream proof files. Development archives also carry supported package
-caches. On import, Workbench restores those inputs into a fresh cache, runs the native installer while disconnected,
-and runs the profile verifier from a separate checkout. A recipe qualifies only if all its selected tools and
-dependencies can be restored by this process.
+A native toolchain or development archive recipe declares `owner` and `native_profile`. Linux recipes also need a
+digest-pinned `bootstrap_image` loaded on each host. It supplies OS prerequisites and the Workbench startup runtime.
+macOS and Windows ZIP recipes use the matching host's system tools and runtime prerequisites.
+
+Workbench acquires pinned distributions in a private cache and packages the original downloads and upstream proof
+files. Development archives also carry supported package caches. The embedded `workbench-installation.json` records the
+target, profile inputs, prerequisites, and a SHA-256 inventory of the payload. Import checks the outer archive digest
+before extraction and verifies the inventory in private staging. The regular native installer authenticates the original
+distributions again and runs the profile verifier from a separate checkout.
+
+To transfer just the archive, obtain the SHA-256 of that file from a trusted channel. If using the full export directory,
+supply the SHA-256 of its transfer manifest instead. The same import command accepts either source.
+
+```sh
+workbench artifact import portable-go /path/to/artifact.zip --kind toolchain --format archive --sha256 EXPECTED_SHA256
+```
 
 Use an imported native archive with `workbench shell --artifact PROFILE`. Workbench restores its inputs into a
 separate reusable cache and installs the pinned tools on the host. The host must provide the runtime prerequisites
