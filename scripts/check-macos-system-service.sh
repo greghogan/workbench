@@ -2,8 +2,9 @@
 set -euo pipefail
 umask 077
 
-if [[ $(uname -s) != Darwin || $# != 1 || $(id -u) == 0 ]]; then
-    echo 'Usage on a disposable macOS runner: check-macos-system-service.sh ARTIFACTS' >&2
+mode=${2:-lifecycle}
+if [[ $(uname -s) != Darwin || $# -lt 1 || $# -gt 2 || $(id -u) == 0 || ($mode != lifecycle && $mode != workers) ]]; then
+    echo 'Usage on a disposable macOS runner: check-macos-system-service.sh ARTIFACTS [lifecycle|workers]' >&2
     exit 2
 fi
 sudo -n true
@@ -26,6 +27,7 @@ if sudo -n launchctl print "$target" >/dev/null 2>&1; then
 fi
 
 node=$(command -v node)
+archive_fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/service-update-fixture.mts
 developer_git="$(/usr/bin/xcode-select --print-path)/usr/bin/git"
 [[ -x "$developer_git" ]]
 fixture=$(sudo -n mktemp -d /private/var/db/workbench-qualification.XXXXXXXX)
@@ -34,8 +36,13 @@ management=(sudo -n /usr/bin/env -i HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:
 installed=("${management[@]}" "$install_bin/workbench")
 accounts=()
 registered=0
+memory_reserve=
+variants=
 cleanup() {
     local status=$? account
+    if [[ -n $variants ]]; then
+        rm -r -- "$variants" || status=1
+    fi
     if ((status != 0 && registered)); then
         sudo -n launchctl print "$target" 2>/dev/null |
             awk '/^[[:space:]]*(state|pid|last exit code|last terminating signal) = /' >&2 || true
@@ -64,9 +71,14 @@ cleanup() {
             status=1
         fi
     fi
-    for account in "${accounts[@]}"; do
+    for account in ${accounts[@]+"${accounts[@]}"}; do
         sudo -n dscl . -delete "/Users/$account" || status=1
     done
+    if [[ $memory_reserve == '<unset>' ]]; then
+        "${installed[@]}" config unset --scope global daemon.memory_reserve_bytes || status=1
+    elif [[ -n $memory_reserve ]]; then
+        "${installed[@]}" config set --scope global daemon.memory_reserve_bytes "$memory_reserve" || status=1
+    fi
     if ((status == 0)); then
         sudo -n rm -r -- "${runtime:?}" "${fixture:?}" || status=1
     else
@@ -82,20 +94,13 @@ sudo -n chmod 0755 "$fixture"
 cd "$fixture"
 sudo -n install -m 0555 "$node" "$fixture/node"
 sudo -n tar -xzf "$artifacts/workbench.tar.gz" -C "$fixture"
+tool_pin=$("$fixture/node" -e '
+const pin = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+console.log("[tool]\nrepository = " + JSON.stringify(pin.repository) + "\nrevision = " + JSON.stringify(pin.revision));
+' "$fixture/workbench/workbench-source.json")
 sudo -n install -m 0644 "$artifacts/workbench.tar.gz" "$fixture/archive.tar.gz"
 "${management[@]}" "$fixture/workbench/bin/workbench.mjs" install --archive "$fixture/archive.tar.gz" \
     --sha256 "$checksum" --directory "$install_bin"
-gzip -dc "$artifacts/workbench.tar.gz" | gzip -1n | sudo -n tee "$fixture/successor.tar.gz" >/dev/null
-successor=$(sudo -n shasum -a 256 "$fixture/successor.tar.gz" | awk '{print $1}')
-[[ $successor != "$checksum" ]]
-main="$fixture/workbench/bundle/main.cjs"
-sudo -n mv "$main" "$fixture/original-main.cjs"
-{
-    printf '%s\n' 'if (process.argv[2] === "serve" && process.argv.includes("--service")) process.exit(69);'
-    cat "$fixture/original-main.cjs"
-} | sudo -n tee "$main" >/dev/null
-sudo -n /usr/bin/env COPYFILE_DISABLE=1 tar -czf "$fixture/failing.tar.gz" workbench
-failing=$(sudo -n shasum -a 256 "$fixture/failing.tar.gz" | awk '{print $1}')
 port=861
 "${installed[@]}" install --service system --port "$port"
 sudo -n cp -p "$definition" "$fixture/registered.plist"
@@ -103,6 +108,111 @@ registered=1
 sudo -n plutil -lint "$definition"
 "${installed[@]}" install --service system --port "$port"
 sudo -n cmp -s "$definition" "$fixture/registered.plist"
+
+if [[ $mode == workers ]]; then
+    gnu_make=$(command -v gmake)
+    make_path="${gnu_make%/*}:/usr/bin:/bin"
+    memory_reserve=$("${installed[@]}" --plain config get --scope global daemon.memory_reserve_bytes)
+    "${installed[@]}" config set --scope global daemon.memory_reserve_bytes 0
+    sudo -n launchctl bootstrap system "$definition"
+    project="$fixture/job-project"
+    sudo -n install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$project" "$project/workbench" "$fixture/job-state"
+    neighbor="$runtime/job-requests/qualification-neighbor"
+    cat >"$project/workbench/projects.toml" <<'TOML'
+[[project]]
+id = "worker-qualification"
+path = "."
+TOML
+    cat >"$project/workbench/config.toml" <<'TOML'
+schema_version = 1
+
+[markdown]
+wrap_width = 100
+
+[compatibility]
+required = false
+
+[checks]
+pass_environment = ["PATH"]
+
+[input_groups.build]
+paths = ["Makefile"]
+
+[[check]]
+name = "Scoped GNU Make"
+role = "test"
+input_groups = ["build"]
+command = ["gmake", "scoped"]
+
+[[check]]
+name = "Unscoped GNU Make"
+role = "test"
+command = ["gmake", "unscoped"]
+TOML
+    printf '\n%s\n' "$tool_pin" >>"$project/workbench/config.toml"
+    {
+        printf 'neighbor := %s\n' "$neighbor"
+        cat <<'MAKE'
+open_neighbor = /usr/bin/perl -MFcntl=O_RDONLY,O_NONBLOCK -e 'exit(sysopen(FIFO, $$ARGV[0], O_RDONLY | O_NONBLOCK) ? 0 : 1)' '$(neighbor)'
+.PHONY: scoped unscoped first second
+scoped: first second
+	@if test "$${WORKBENCH_CHECK_SCOPED:-}" = 1; then ! $(open_neighbor); else $(open_neighbor); fi
+unscoped: first second
+	@$(open_neighbor)
+first second:
+	@set -eu; pipe=$${WORKBENCH_JOBSERVER_FIFO:?}; test -p "$$pipe"; \
+	: > "$$TMPDIR/worker-$${pipe##*/}-$@"; \
+	for i in $$(/usr/bin/jot 300); do \
+	  test -f "$$TMPDIR/worker-$${pipe##*/}-first" && test -f "$$TMPDIR/worker-$${pipe##*/}-second" && exit 0; \
+	  sleep .1; \
+	done; echo 'GNU Make did not receive an additional worker slot' >&2; exit 1
+MAKE
+    } >"$project/Makefile"
+    "$developer_git" -C "$project" init -q
+    "$developer_git" -C "$project" add .
+    "$developer_git" -C "$project" -c user.name=Qualification -c user.email=qualification@example.invalid \
+        commit -qm 'Jobserver fixture'
+    job_client=(env "PATH=$make_path" WORKBENCH_LOG_LEVEL=info "WORKBENCH_STATE_HOME=$fixture/job-state" "$node" "$install_bin/workbench")
+    "${job_client[@]}" project add "$project" >/dev/null
+    for ((waited = 0; waited < 80; waited++)); do
+        [[ -S "$runtime/jobs.sock" ]] && break
+        sleep .125
+    done
+    [[ -S "$runtime/jobs.sock" ]]
+    sudo -n /usr/bin/mkfifo -m 0666 "$neighbor"
+    for check in 'Scoped GNU Make' 'Unscoped GNU Make'; do
+        report="$fixture/job-state/$check.json"
+        if ! "${job_client[@]}" check "$project" --stage commit --role test --check "$check" \
+            --environment native --plain --verbose --no-cache --report "$report"; then
+            [[ ! -f "$report" ]] || /bin/cat "$report" >&2
+            exit 1
+        fi
+        if [[ "$check" == 'Scoped GNU Make' ]]; then
+            "$node" --input-type=module - "$report" <<'NODE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const cache = report.runs[0]?.cache;
+assert.equal(cache?.outcome, "fresh");
+const scope = cache.groups[0]?.inputScope;
+if (scope?.mode === "whole-project")
+  assert.match(scope.reason, /Scoped execution is unavailable/);
+else
+  assert.equal(scope?.mode, "scoped");
+NODE
+        fi
+    done
+    sudo -n rm "$neighbor"
+    exit 0
+fi
+
+variants=$(mktemp -d)
+successor=$("$node" "$archive_fixture" "$artifacts/workbench.tar.gz" "$variants/successor.tar.gz")
+[[ $successor != "$checksum" ]]
+failing=$("$node" "$archive_fixture" "$artifacts/workbench.tar.gz" "$variants/failing.tar.gz" posix-fail)
+for variant in successor failing; do
+    sudo -n install -m 0644 "$variants/$variant.tar.gz" "$fixture/$variant.tar.gz"
+done
 
 for index in 0 1; do
     account="wb${fixture##*.}$index"
@@ -122,7 +232,7 @@ for index in 0 1; do
     sudo -n install -d -o "$uid" -g staff -m 0700 "$home" "$home/project" "$home/project/workbench"
     printf '[[project]]\nid = "qualification"\nname = "macOS service project %s"\npath = "."\n' "$index" |
         sudo -n -u "$account" tee "$home/project/workbench/projects.toml" >/dev/null
-    printf 'schema_version = 1\n[compatibility]\nrequired = false\n[markdown]\nwrap_width = 100\n' |
+    printf 'schema_version = 1\n%s\n[compatibility]\nrequired = false\n[markdown]\nwrap_width = 100\n' "$tool_pin" |
         sudo -n -u "$account" tee "$home/project/workbench/config.toml" >/dev/null
     project_git=(sudo -n -u "$account" /usr/bin/env -i "HOME=$home" PATH=/usr/bin:/bin
         "$developer_git" -C "$home/project")
@@ -255,6 +365,7 @@ JS
 sudo -n test ! -e "$runtime/browser-sessions.json"
 "${installed[@]}" uninstall --service system
 registered=0
+memory_reserve=
 [[ ! -e $definition && -x $install_bin/workbench ]]
 sudo -n test -d "$runtime"
 if sudo -n launchctl print "$target" >/dev/null 2>&1; then
