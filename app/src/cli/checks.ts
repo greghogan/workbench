@@ -98,8 +98,14 @@ export function registerCheckCommands(program: Command, root: string): void {
     .argument("<project>")
     .argument("<command...>")
     .addOption(new Option("--workers <tool>").choices(["make", "gmake", "ninja", "cargo", "cmake-ninja"]))
+    .addOption(new Option("--worker-claim <id>").hideHelp())
     .action(
-      async (endpoint: string, project: string, [command, ...args]: string[], options: { workers?: WorkerTool }) => {
+      async (
+        endpoint: string,
+        project: string,
+        [command, ...args]: string[],
+        options: { workers?: WorkerTool; workerClaim?: string },
+      ) => {
         if (!command) throw new Error("An admitted check requires a command");
         const cancellation = processCancellation();
         try {
@@ -122,6 +128,7 @@ export function registerCheckCommands(program: Command, root: string): void {
                       stopDescendantsOnExit: true,
                     }),
                   workers,
+                  options.workerClaim,
                 );
           if (outcome.error) throw outcome.error;
           if (outcome.status !== null && outcome.signal === null) process.exitCode = outcome.status;
