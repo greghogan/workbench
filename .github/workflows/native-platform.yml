@@ -46,7 +46,8 @@ jobs:
         with:
           node-version: ${{ fromJSON(inputs.platform).node }}
           architecture: ${{ fromJSON(inputs.platform).architecture }}
-      - uses: ./.github/actions/prepare-runtime
+      - id: runtime
+        uses: ./.github/actions/prepare-runtime
         with:
           artifact: ${{ inputs.candidate }}
       - name: Qualify installed Linux services
@@ -59,19 +60,19 @@ jobs:
           bash scripts/check-linux-service.sh user "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
           bash scripts/check-linux-service.sh system "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
       - name: Qualify the installed macOS user service
-        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
         timeout-minutes: 5
         env:
           GH_TOKEN: ""
         run: bash scripts/check-macos-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
       - name: Qualify the installed shared macOS service
-        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
         timeout-minutes: 5
         env:
           GH_TOKEN: ""
         run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
       - name: Qualify scoped and unscoped macOS worker sharing
-        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
         timeout-minutes: 5
         env:
           GH_TOKEN: ""
@@ -98,7 +99,7 @@ jobs:
           if (-not $ninja.path) { throw 'Could not locate the verified Ninja executable.' }
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -WorkerNinja $ninja.path
       - name: Qualify the installed Windows services
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64'
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64' }}
         timeout-minutes: 12
         shell: pwsh
         env:

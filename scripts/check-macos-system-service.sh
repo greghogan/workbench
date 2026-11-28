@@ -92,17 +92,6 @@ sudo -n tar -xzf "$artifacts/workbench.tar.gz" -C "$fixture"
 sudo -n install -m 0644 "$artifacts/workbench.tar.gz" "$fixture/archive.tar.gz"
 "${management[@]}" "$fixture/workbench/bin/workbench.mjs" install --archive "$fixture/archive.tar.gz" \
     --sha256 "$checksum" --directory "$install_bin"
-gzip -dc "$artifacts/workbench.tar.gz" | gzip -1n | sudo -n tee "$fixture/successor.tar.gz" >/dev/null
-successor=$(sudo -n shasum -a 256 "$fixture/successor.tar.gz" | awk '{print $1}')
-[[ $successor != "$checksum" ]]
-main="$fixture/workbench/bundle/main.cjs"
-sudo -n mv "$main" "$fixture/original-main.cjs"
-{
-    printf '%s\n' 'if (process.argv[2] === "serve" && process.argv.includes("--service")) process.exit(69);'
-    cat "$fixture/original-main.cjs"
-} | sudo -n tee "$main" >/dev/null
-sudo -n /usr/bin/env COPYFILE_DISABLE=1 tar -czf "$fixture/failing.tar.gz" workbench
-failing=$(sudo -n shasum -a 256 "$fixture/failing.tar.gz" | awk '{print $1}')
 port=861
 "${installed[@]}" install --service system --port "$port"
 sudo -n cp -p "$definition" "$fixture/registered.plist"
@@ -191,6 +180,18 @@ MAKE
     sudo -n rm "$neighbor"
     exit 0
 fi
+
+gzip -dc "$artifacts/workbench.tar.gz" | gzip -1n | sudo -n tee "$fixture/successor.tar.gz" >/dev/null
+successor=$(sudo -n shasum -a 256 "$fixture/successor.tar.gz" | awk '{print $1}')
+[[ $successor != "$checksum" ]]
+main="$fixture/workbench/bundle/main.cjs"
+sudo -n mv "$main" "$fixture/original-main.cjs"
+{
+    printf '%s\n' 'if (process.argv[2] === "serve" && process.argv.includes("--service")) process.exit(69);'
+    cat "$fixture/original-main.cjs"
+} | sudo -n tee "$main" >/dev/null
+sudo -n /usr/bin/env COPYFILE_DISABLE=1 tar -czf "$fixture/failing.tar.gz" workbench
+failing=$(sudo -n shasum -a 256 "$fixture/failing.tar.gz" | awk '{print $1}')
 
 for index in 0 1; do
     account="wb${fixture##*.}$index"

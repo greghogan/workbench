@@ -97,7 +97,11 @@ test("bundle candidates are read-only, ordered for publication, executable, and 
   expect(readFileSync(join(root, "bundle/formatter.cjs"), "utf8")).toBe("old loader");
   const firstLoader = candidates.outputs.findIndex((output) => output.kind === "loader");
   expect(candidates.outputs.every((output, index) => output.kind !== "payload" || index < firstLoader)).toBe(true);
-  publishBundles(root, candidates);
+  const published = publishBundles(root, candidates);
+  for (const { path, contents } of published) expect(contents).toEqual(readFileSync(join(root, path)));
+  const archivedPayload = published.find(({ path }) => path === "bundle/formatter.cjs.br");
+  expect(archivedPayload).toBeDefined();
+  expect(brotliDecompressSync(archivedPayload?.contents ?? Buffer.alloc(0)).toString("utf8")).toContain("42");
   expect(existsSync(join(root, "bundle/formatter.cjs.gz"))).toBe(false);
   expect(existsSync(join(root, "bundle/formatter.cjs.br"))).toBe(true);
   verifyBundles(root, candidates);
