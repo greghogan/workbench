@@ -1,24 +1,43 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import tar from "tar-stream";
 import { archivePath } from "../toolchains/acquisition/archive-paths.js";
-import { ByteLimit, TarGuard, artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
+import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
+import { ByteLimit, DigestStream, TarGuard, artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import type { offlineProfile } from "./offline-profiles.js";
 import { ciCacheEnvironment } from "../execution/ci/support/ci-layout.mjs";
-import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
+import { ciProcessOwner, executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
 import { mountFields } from "../execution/environments/managed/managed-contract.mjs";
 import { readLanguageRoots } from "../projects/project-configuration.js";
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
 import { required } from "../runtime/invariants.js";
 import { dockerQuery } from "./docker-query.js";
+import { packZipPaths } from "./release-directory.js";
+import { hashFile, hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
+import { StateConflict } from "../runtime/input-errors.js";
+import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
+import { processFailure } from "../runtime/process-outcome.mjs";
+import type { ArtifactPlanEntry } from "./artifact-catalog.js";
 
 const sdkInputs = ["authentication", "downloads"];
 const dependencyInputs = ["go-mod", "npm", "pip", "uv", "xdg"];
 
-function inputs(kind: "toolchain" | "development") {
+export const nativeArchiveVersion = 1;
+const installationManifest = "workbench-installation.json";
+const manifestLimit = 64 * 1024 ** 2;
+export interface NativeArchiveIdentity {
+  platform: ArtifactPlanEntry["platform"];
+  kind: "toolchain" | "development";
+  profile: string;
+  inputs: string;
+  requirements: ArtifactPlanEntry["requirements"];
+  bootstrapImage?: string;
+}
+
+function inputs(kind: NativeArchiveIdentity["kind"]) {
   return kind === "toolchain" ? sdkInputs : [...sdkInputs, ...dependencyInputs];
 }
 
@@ -30,6 +49,59 @@ const limits = {
   decompressed: 34 * 1024 ** 3,
 };
 
+export function nativeArchiveDigest(archive: string): string {
+  return hashFile(archive, limits.compressed, "native archive");
+}
+
+type NativeArchiveEntry =
+  | { path: string; type: "directory"; mode: number }
+  | { path: string; type: "file"; mode: number; size: number; sha256?: string };
+
+async function inventory(
+  cache: string,
+  roots: readonly string[],
+  signal: AbortSignal,
+  digest: (absolute: string, path: string) => string | undefined | Promise<string> = hashFileAsync,
+): Promise<NativeArchiveEntry[]> {
+  const entries: NativeArchiveEntry[] = [];
+  let bytes = 0;
+  async function inspect(path: string): Promise<void> {
+    signal.throwIfAborted();
+    if (entries.length >= limits.entries - 1) throw new Error("Native archive exceeds its entry limit");
+    const name = join(cache, archivePath(path));
+    const stat = await lstat(name);
+    if (stat.isDirectory()) {
+      entries.push({ path, type: "directory", mode: 0o700 });
+      for (const child of (await readdir(name)).sort()) await inspect(`${path}/${child}`);
+    } else if (stat.isFile() && path.includes("/")) {
+      bytes += stat.size;
+      if (stat.size > limits.file || bytes > limits.retained - manifestLimit)
+        throw new Error("Native archive exceeds its retained byte limit");
+      const mode = 0o600 | (process.platform === "win32" ? 0 : stat.mode & 0o100);
+      const sha256 = await digest(name, path);
+      entries.push({ path, type: "file", mode, size: stat.size, ...(sha256 === undefined ? {} : { sha256 }) });
+    } else throw new Error(`Unsupported native archive entry: ${path}`);
+  }
+  for (const name of roots) await inspect(name);
+  if (!bytes) throw new Error("Native archive contains no reusable inputs");
+  return entries;
+}
+
+function manifest(identity: NativeArchiveIdentity, entries: NativeArchiveEntry[]) {
+  if (entries.some((entry) => entry.type === "file" && entry.sha256 === undefined))
+    throw new StateConflict("Native installation manifest is missing a file digest");
+  return {
+    version: nativeArchiveVersion,
+    platform: identity.platform,
+    kind: identity.kind,
+    profile: identity.profile,
+    inputs: identity.inputs,
+    requirements: identity.requirements,
+    ...(identity.bootstrapImage ? { bootstrapImage: identity.bootstrapImage } : {}),
+    entries,
+  };
+}
+
 function settle(promise: Promise<void>) {
   void promise.catch(() => {
     // The entry loop still awaits this pipeline and propagates its failure.
@@ -37,9 +109,30 @@ function settle(promise: Promise<void>) {
   return promise;
 }
 
-/** Only retain reusable inputs from the operation's private cache. */
-export async function writeNativeArchive(cache: string, archive: string, kind: "toolchain" | "development") {
+/** Keep original distributions and upstream proof files from the private acquisition cache. */
+export async function writeNativeArchive(cache: string, archive: string, identity: NativeArchiveIdentity) {
   const signal = AbortSignal.timeout(limits.milliseconds);
+  const allowed = new Set(inputs(identity.kind));
+  const roots = (await readdir(cache)).filter((name) => allowed.has(name)).sort();
+  const linux = identity.platform.startsWith("linux-");
+  const entries = await inventory(cache, roots, signal, linux ? () => undefined : hashFileAsync);
+  const document = () => {
+    const text = JSON.stringify(manifest(identity, entries)) + "\n";
+    if (Buffer.byteLength(text) > manifestLimit) throw new Error("Native installation manifest exceeds its byte limit");
+    return text;
+  };
+  if (!linux) {
+    const path = join(cache, installationManifest);
+    await writeFile(path, document(), { flag: "wx", mode: 0o600 });
+    try {
+      await packZipPaths(cache, archive, [...roots, installationManifest], signal, ciProcessOwner());
+      if ((await lstat(archive)).size > limits.compressed) throw new Error("Native archive exceeds its byte limit");
+    } finally {
+      await rm(path);
+    }
+    return;
+  }
+
   const pack = tar.pack();
   const transfer = settle(
     pipeline(
@@ -51,39 +144,29 @@ export async function writeNativeArchive(cache: string, archive: string, kind: "
       { signal },
     ),
   );
-  let bytes = 0;
-  let entries = 0;
-  async function append(name: string, optional = false): Promise<void> {
-    const file = join(cache, archivePath(name));
-    const stat = await lstat(file).catch((error: unknown) => {
-      if (!optional || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    });
-    if (!stat) return;
-    if (++entries > limits.entries) throw new Error("Native archive exceeds its entry limit");
-    if (stat.isDirectory()) {
-      await new Promise<void>((resolve, reject) => {
-        pack.entry({ name, type: "directory", mode: 0o700, mtime: new Date(0) }, (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      });
-      for (const child of (await readdir(file)).sort()) await append(`${name}/${child}`);
-      return;
-    }
-    if (!stat.isFile()) throw new Error(`Unsupported native cache entry: ${name}`);
-    bytes += stat.size;
-    if (stat.size > limits.file || bytes > limits.retained)
-      throw new Error("Native archive exceeds its retained byte limit");
-    await pipeline(
-      createReadStream(file),
-      new ByteLimit(stat.size, "native archive entry"),
-      pack.entry({ name, type: "file", size: stat.size, mode: 0o600 | (stat.mode & 0o100), mtime: new Date(0) }),
-      { signal },
-    );
-  }
   try {
-    for (const name of inputs(kind)) await append(name, true);
-    if (!bytes) throw new Error("Native acquisition produced no portable inputs");
+    for (const entry of entries) {
+      const header = { name: entry.path, mode: entry.mode, mtime: new Date(0) };
+      if (entry.type === "directory")
+        await new Promise<void>((done, fail) => {
+          pack.entry({ ...header, type: "directory" }, (error) => {
+            if (error) fail(error);
+            else done();
+          });
+        });
+      else {
+        const measured = new DigestStream(entry.size, "native archive entry");
+        await pipeline(
+          createReadStream(join(cache, entry.path)),
+          measured,
+          pack.entry({ ...header, type: "file", size: entry.size }),
+          { signal },
+        );
+        if (measured.bytes !== entry.size) throw new StateConflict("Native archive input changed during packing");
+        entry.sha256 = measured.hash.digest("hex");
+      }
+    }
+    pack.entry({ name: installationManifest, mode: 0o600, mtime: new Date(0) }, document());
     pack.finalize();
     await transfer;
   } catch (error) {
@@ -93,13 +176,15 @@ export async function writeNativeArchive(cache: string, archive: string, kind: "
   }
 }
 
-/** Restore authenticated archive bytes into a fresh cache, before any installer can see the files. */
-export async function restoreNativeArchive(archive: string, cache: string, kind: "toolchain" | "development") {
-  const signal = AbortSignal.timeout(limits.milliseconds);
+async function extractNativeTar(
+  archive: string,
+  cache: string,
+  allowed: ReadonlySet<string>,
+  signal: AbortSignal,
+  fileDigests: Map<string, string>,
+) {
   const extract = tar.extract();
   const paths = new Map<string, "directory" | "file">();
-  const allowed = new Set(inputs(kind));
-  await mkdir(cache, { mode: 0o700 });
   const transfer = settle(
     pipeline(
       createReadStream(archive),
@@ -116,18 +201,21 @@ export async function restoreNativeArchive(archive: string, cache: string, kind:
       const name = archivePath(entry.header.name);
       const { size, type } = entry.header;
       const parent = posix.dirname(name);
+      const descriptor = name === installationManifest;
       if (
-        (type !== "file" && type !== "directory") ||
         paths.has(name) ||
-        !allowed.has(name.split("/")[0] ?? "") ||
-        (parent === "." ? type !== "directory" : paths.get(parent) !== "directory")
+        (type !== "file" && type !== "directory") ||
+        (descriptor
+          ? type !== "file" || size > manifestLimit
+          : !allowed.has(name.split("/")[0] ?? "") ||
+            (parent === "." ? type !== "directory" : paths.get(parent) !== "directory"))
       )
         throw new Error(`Unsupported native archive entry: ${name}`);
       if (
         paths.size >= limits.entries ||
-        !Number.isSafeInteger(size) ||
         size < 0 ||
         size > limits.file ||
+        !Number.isSafeInteger(size) ||
         (type === "directory" && size !== 0)
       )
         throw new Error("Native archive entry exceeds its limit");
@@ -138,17 +226,19 @@ export async function restoreNativeArchive(archive: string, cache: string, kind:
         await mkdir(path, { mode: 0o700 });
         entry.resume();
       } else {
+        const bounded = new DigestStream(size, "native archive entry");
         await pipeline(
           entry,
-          new ByteLimit(size, "native archive entry"),
+          bounded,
           createWriteStream(path, { flags: "wx", mode: 0o600 | (entry.header.mode & 0o100) }),
           { signal },
         );
+        if (bounded.bytes !== size) throw new Error("Truncated native archive entry");
+        fileDigests.set(name, bounded.hash.digest("hex"));
       }
       paths.set(name, type);
     }
     await transfer;
-    if (!bytes) throw new Error("Native archive contains no reusable inputs");
   } catch (error) {
     extract.destroy(error as Error);
     await Promise.allSettled([transfer]);
@@ -156,37 +246,52 @@ export async function restoreNativeArchive(archive: string, cache: string, kind:
   }
 }
 
+/** Consume only authenticated bytes in private staging and expose the cache after verifying every entry. */
+export async function restoreNativeArchive(
+  archive: string,
+  cache: string,
+  identity: NativeArchiveIdentity,
+  sha256: string,
+) {
+  if (nativeArchiveDigest(archive) !== sha256)
+    throw new StateConflict("Native archive does not match the supplied SHA-256");
+  const signal = AbortSignal.timeout(limits.milliseconds);
+  const allowed = new Set(inputs(identity.kind));
+  await mkdir(cache, { mode: 0o700 });
+  const fileDigests = new Map<string, string>();
+  if (identity.platform.startsWith("linux-")) await extractNativeTar(archive, cache, allowed, signal, fileDigests);
+  else await extractZipArchive(archive, cache, 0, limits, undefined, fileDigests);
+  const path = join(cache, installationManifest);
+  const stored: unknown = JSON.parse(readBoundedFile(path, manifestLimit, "native installation manifest").toString());
+  const roots = (await readdir(cache)).filter((name) => name !== installationManifest).sort();
+  if (roots.some((name) => !allowed.has(name))) throw new Error("Unexpected native archive input directory");
+  const entries = await inventory(cache, roots, signal, (_absolute, file) => fileDigests.get(file));
+  if (JSON.stringify(stored) !== JSON.stringify(manifest(identity, entries)))
+    throw new StateConflict("Native installation manifest does not match the selected profile or extracted files");
+  await rm(path);
+}
+
 export async function runNativeArchivePreparation(
   root: string,
   source: string,
   cache: string,
   profile: ReturnType<typeof offlineProfile>,
-  image: string,
+  image: string | undefined,
   kind: "toolchain" | "development",
   phase: "build" | "verify",
 ) {
-  const offline = required(profile.offline, "Native archive requires a preparation profile");
+  const { offline } = profile;
   const roots = offline.paths ?? readLanguageRoots(source).map(({ path }) => path);
-  const architecture = process.arch === "x64" ? "amd64" : "arm64";
-  const user = required(process.getuid?.(), "Native archive execution requires a POSIX user");
-  const group = required(process.getgid?.(), "Native archive execution requires a POSIX group");
-  const daemon = await dockerQuery(["info", "--format", "{{.Architecture}}"]);
-  if (!(architecture === "amd64" ? ["amd64", "x86_64"] : ["arm64", "aarch64"]).includes(daemon))
-    throw new Error("Native archives require a Docker host matching the target architecture");
-  const imagePlatform = await dockerQuery(["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image]).catch(
-    (cause: unknown) => {
-      throw new Error(`Load the pinned native archive bootstrap locally before continuing: ${image}`, { cause });
-    },
-  );
-  if (imagePlatform !== `linux/${architecture}`) throw new Error("Native archive bootstrap does not match the target");
+  const container = process.platform === "linux";
   const prefix = phase === "build" ? "/workbench-acquisition" : "/workbench-restored";
-  const workspace = `${prefix}/source`;
-  const runtime = `${prefix}/runtime`;
-  const retained = `${prefix}/cache`;
-  const home = `/tmp${prefix}`;
   const distribution = materializeDistribution(root, source, "");
+  const workspace = container ? `${prefix}/source` : source;
+  const runtime = container ? `${prefix}/runtime` : distribution;
+  const retained = container ? `${prefix}/cache` : cache;
+  const home = container ? `/tmp${prefix}` : join(cache, "..", "home");
+  const node = container ? "node" : process.execPath;
   const preparation = (mode: string) => [
-    "node",
+    node,
     `${runtime}/scripts/prepare-development.mjs`,
     "native",
     mode,
@@ -195,11 +300,17 @@ export async function runNativeArchivePreparation(
     ...roots.flatMap((path) => ["--path", path]),
   ];
   const commands = [preparation("--tools-only")];
-  if (phase === "verify") commands.push(offline.verify.map((part) => part.replaceAll("{workbench}", runtime)));
+  if (phase === "verify")
+    commands.push(
+      offline.verify.map((part, index) =>
+        index === 0 && part === "node" ? node : part.replaceAll("{workbench}", runtime),
+      ),
+    );
   else if (kind === "development") commands.push(preparation("--acquire-only"));
   const env = {
-    ...ciCacheEnvironment(retained, `${home}/data`),
+    ...ciCacheEnvironment(retained, join(home, "data")),
     HOME: home,
+    ...(process.platform === "win32" ? { USERPROFILE: home } : {}),
     GNUPGHOME: `${home}/gpg`,
     XDG_CONFIG_HOME: `${home}/config`,
     XDG_CACHE_HOME: `${retained}/xdg`,
@@ -214,6 +325,49 @@ export async function runNativeArchivePreparation(
     CARGO_HOME: `${home}/cargo`,
     RUSTUP_HOME: `${home}/rustup`,
   };
+  if (!container) {
+    await mkdir(home, { mode: 0o700 });
+    const cancellation = processCancellation();
+    const owner = ciProcessOwner();
+    try {
+      for (const [program, ...arguments_] of commands) {
+        const outcome = await runOwnedChild(
+          required(program, "Native archive verification needs a command"),
+          arguments_,
+          {
+            cwd: source,
+            env: { ...process.env, ...env, WORKBENCH_LOCAL_CONFIG_ROOT: source },
+            signal: cancellation.signal,
+            ...(owner ? { owner } : {}),
+            inheritOutput: true,
+            stopDescendantsOnExit: true,
+          },
+        );
+        const failure = processFailure("Prepare native archive inputs", outcome);
+        if (failure) throw failure;
+      }
+    } finally {
+      cancellation.close();
+    }
+    return;
+  }
+  const bootstrap = required(image, "Linux native archives require a pinned bootstrap image");
+  const architecture = process.arch === "x64" ? "amd64" : "arm64";
+  const user = required(process.getuid?.(), "Native archive execution requires a POSIX user");
+  const group = required(process.getgid?.(), "Native archive execution requires a POSIX group");
+  const daemon = await dockerQuery(["info", "--format", "{{.Architecture}}"]);
+  if (!(architecture === "amd64" ? ["amd64", "x86_64"] : ["arm64", "aarch64"]).includes(daemon))
+    throw new Error("Native archives require a Docker host matching the target architecture");
+  const imagePlatform = await dockerQuery([
+    "image",
+    "inspect",
+    "--format",
+    "{{.Os}}/{{.Architecture}}",
+    bootstrap,
+  ]).catch((cause: unknown) => {
+    throw new Error(`Load the pinned native archive bootstrap locally before continuing: ${bootstrap}`, { cause });
+  });
+  if (imagePlatform !== `linux/${architecture}`) throw new Error("Native archive bootstrap does not match the target");
   await executeCI(
     "docker",
     [
@@ -237,7 +391,7 @@ export async function runNativeArchivePreparation(
       ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
       "--entrypoint",
       "node",
-      image,
+      bootstrap,
       "--input-type=module",
       "-e",
       `import { spawnSync } from "node:child_process";

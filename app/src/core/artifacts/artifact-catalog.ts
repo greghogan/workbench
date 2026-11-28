@@ -41,7 +41,7 @@ export interface StoreArtifactRecipe {
 export interface NativeArchiveRecipe {
   owner: string;
   nativeProfile: string;
-  bootstrapImage: string;
+  bootstrapImage?: string;
 }
 
 export type ArtifactRecipe = FileArtifactRecipe | ImageArtifactRecipe | StoreArtifactRecipe | NativeArchiveRecipe;
@@ -199,7 +199,13 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
         throw new InvalidInput(`${name}: the native preparation profile owns its inputs and commands`);
       const nativeProfile = string(recipe.native_profile, `${name}.native_profile: expected a profile name`);
       if (!/^[a-z][a-z0-9_-]*$/.test(nativeProfile)) throw new InvalidInput(`${name}: invalid native profile name`);
-      return { owner, nativeProfile, bootstrapImage: bootstrapReference(recipe.bootstrap_image, name) };
+      return {
+        owner,
+        nativeProfile,
+        ...(recipe.bootstrap_image === undefined
+          ? {}
+          : { bootstrapImage: bootstrapReference(recipe.bootstrap_image, name) }),
+      };
     }
     if (recipe.offline_profile !== undefined) {
       if (
@@ -298,15 +304,13 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
           throw new InvalidInput(`${name}: package a release directory as an archive or name its packaged output file`);
         if (
           "nativeProfile" in definition &&
-          (format !== "archive" ||
-            builder !== "native" ||
-            !targetSettings.platform.startsWith("linux-") ||
-            kind === "release" ||
-            profile.workspace === "devcontainer")
+          (format !== "archive" || builder !== "native" || kind === "release" || profile.workspace === "devcontainer")
         )
           throw new InvalidInput(
-            `${name}: native preparation profiles produce Linux toolchain or development archives in a host workspace`,
+            `${name}: native preparation profiles produce toolchain or development archives in a host workspace`,
           );
+        if ("nativeProfile" in definition && targetSettings.platform.startsWith("linux-") && !definition.bootstrapImage)
+          throw new InvalidInput(`${name}: Linux native archives need a pinned bootstrap_image`);
         const key = JSON.stringify([owner, target, kind, format]);
         if (selected.has(key)) throw new InvalidInput(`${name}: duplicate ${kind} ${format} for ${owner} on ${target}`);
         selected.add(key);
