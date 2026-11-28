@@ -9,6 +9,8 @@ export const windowsJobProject = /^[a-f0-9]{64}$/;
 export const windowsJobPid = /^[1-9]\d{0,9}$/;
 const execFileAsync = promisify(execFile);
 
+export const windowsJobSemaphore = (generation: string, id: string) => `Global\\Workbench-Workers-${generation}-${id}`;
+
 export async function windowsJobControl(
   helper: string,
   args: string[],

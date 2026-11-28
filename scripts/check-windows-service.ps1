@@ -10,7 +10,8 @@ param(
     [switch] $PrivateService,
     [switch] $Handoff,
     [switch] $Recovery,
-    [switch] $DesktopTask
+    [switch] $DesktopTask,
+    [string] $WorkerNinja
 )
 
 $ErrorActionPreference = 'Stop'
@@ -92,14 +93,20 @@ function Close-FixtureNode($Running) {
     } finally { $Running.process.Dispose() }
 }
 
+function Read-FixtureDiagnostic($Running) {
+    $messages = foreach ($stream in $Running.errors, $Running.output) {
+        if ($stream.Wait(5000)) { $stream.GetAwaiter().GetResult() }
+    }
+    return ($messages -join "`n") -replace '(?m)(Sign-in password: ).*', '$1[redacted]'
+}
+
 function Read-FixtureOutput($Running) {
     if (-not $Running.process.WaitForExit(60000)) { throw 'The fixture command did not finish.' }
     if (-not $Running.output.Wait(10000) -or -not $Running.errors.Wait(10000)) {
         throw 'The fixture command exited with its output still open.'
     }
     if ($Running.process.ExitCode -ne 0) {
-        $diagnostic = $Running.errors.GetAwaiter().GetResult() -replace '(?m)(Sign-in password: ).*', '$1[redacted]'
-        throw "Fixture command failed. $diagnostic"
+        throw "Fixture command failed. $(Read-FixtureDiagnostic $Running)"
     }
     return $Running.output.GetAwaiter().GetResult()
 }
@@ -786,7 +793,7 @@ process.on('exit', () => fixtureFs.writeFileSync($exitedPath, String(process.pid
 
 }
 
-function Assert-MachineAdmission {
+function Get-JobserverGeneration($Account) {
     $helper = Join-Path (Split-Path -Parent $launcher) '.workbench-installation/workbench-scm.exe'
     $probe = @'
 const { execFileSync } = require('node:child_process');
@@ -795,8 +802,12 @@ const reply = JSON.parse(execFileSync(helper, ['job-control', service, 'probe'],
 if (reply.state !== 'ready' || !/^[a-f0-9]{32}$/.test(reply.generation)) throw Error('Invalid jobserver discovery');
 console.log(reply.generation);
 '@
-    $generation = (Invoke-AccountNode $accounts[0] @('-e', $probe, $helper, $service)).Trim()
-    if ((Invoke-AccountNode $accounts[1] @('-e', $probe, $helper, $service)).Trim() -ne $generation) {
+    (Invoke-AccountNode $Account @('-e', $probe, $helper, $service)).Trim()
+}
+
+function Assert-MachineAdmission {
+    $generation = Get-JobserverGeneration $accounts[0]
+    if ((Get-JobserverGeneration $accounts[1]) -ne $generation) {
         throw 'The ordinary accounts discovered different Windows jobserver instances.'
     }
     $marker = @'
@@ -851,6 +862,179 @@ const timer = setInterval(() => { if (existsSync(finish)) clearInterval(timer); 
         } finally { Close-FixtureNode $second }
     } finally { Close-FixtureNode $first }
     Write-Output 'Windows verified cross-account job admission and reclaimed a command lease after abrupt launcher exit.'
+}
+
+function Assert-WorkerSharing([string] $Ninja) {
+    $tools = Join-Path $root verified-tools
+    New-Item -ItemType Directory -Path $tools | Out-Null
+    $executable = Join-Path $tools ninja.exe
+    Copy-Item -LiteralPath (Resolve-Path -LiteralPath $Ninja).ProviderPath -Destination $executable
+    # Adjust tool lookup inside the ordinary-account process without inheriting the administrator's profile environment.
+    $startup = Join-Path $tools worker-path.cjs
+    Set-Content -LiteralPath $startup -Value @'
+if (require('node:os').availableParallelism() < 2) throw Error('Worker qualification requires two logical CPUs');
+process.env.PATH = __dirname + ';' + (process.env.PATH || '');
+process.env.WORKBENCH_CPU_BUDGET = '2';
+'@
+    $daemonFile = Join-Path $configuration config.toml
+    $settings = Get-Content -LiteralPath $daemonFile
+    Set-Content -LiteralPath $daemonFile -Value ($settings -replace '^job_limit = 1$', 'job_limit = 2' `
+        -replace '^worker_slots = 1$', 'worker_slots = 2')
+    Restart-Service -Name $service
+    Wait-Service 'Running'
+    $generation = Get-JobserverGeneration $accounts[0]
+    $worker = @'
+const { existsSync, writeFileSync } = require('node:fs');
+const name = process.argv[2];
+const auth = /(?:^|\s)--jobserver-auth=(Global\\Workbench-Workers-[a-f0-9-]+)(?:\s|$)/.exec(process.env.MAKEFLAGS || '');
+if (!auth) throw Error('Ninja did not receive its Windows worker semaphore');
+writeFileSync(name, auth[1], { flag: 'wx' });
+const timer = setInterval(() => { if (existsSync(name + '.finish')) clearInterval(timer); }, 25);
+'@
+    $manifest = @'
+rule worker
+  command = "@NODE@" worker.cjs $out
+build first.started: worker
+build second.started: worker
+'@.Replace('@NODE@', $nodeExe)
+    foreach ($account in $accounts) {
+        Set-Content -LiteralPath (Join-Path $account.project worker.cjs) -Value $worker
+        Set-Content -LiteralPath (Join-Path $account.project build.ninja) -Value $manifest
+    }
+    Add-Content -LiteralPath (Join-Path $accounts[0].project build.ninja) -Value 'build held.started: worker first.started second.started'
+    Set-Content -LiteralPath (Join-Path $accounts[1].project build.ninja) -Value @'
+rule worker
+  command = "@NODE@" worker.cjs $out
+build first.started: worker
+build second.started: worker first.started
+build third.started: worker first.started
+'@.Replace('@NODE@', $nodeExe)
+    function Wait-Worker([string] $Path, $Running, [int] $TimeoutMilliseconds = 45000) {
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $Path)) {
+            if ($Running.process.HasExited) { Read-FixtureOutput $Running | Out-Null; throw 'A Ninja worker did not start.' }
+            if ($deadline.ElapsedMilliseconds -gt $TimeoutMilliseconds) {
+                # Capture the launcher, supervisor and target before killing them. Command lines can contain credentials.
+                $processes = @(Get-CimInstance Win32_Process -Property Name, ProcessId, ParentProcessId)
+                $below = @($Running.process.Id)
+                $tree = while ($below.Count) {
+                    $children = @($processes | Where-Object { $_.ParentProcessId -in $below })
+                    foreach ($child in $children) { "$($child.Name) [$($child.ProcessId), parent $($child.ParentProcessId)]" }
+                    $processes = @($processes | Where-Object { $_.ParentProcessId -notin $below })
+                    $below = @($children | ForEach-Object { $_.ProcessId })
+                }
+                if (-not $Running.process.HasExited) { $Running.process.Kill($true) }
+                $null = $Running.process.WaitForExit(10000)
+                throw "Timed out waiting for Ninja worker marker '$Path'. Launcher $($Running.process.Id), descendants: $($tree -join ', '). $(Read-FixtureDiagnostic $Running)"
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    $a = $accounts[0].project
+    $b = $accounts[1].project
+    $first = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('a' * 64), '--workers', 'ninja', '--worker-limit', '2', '--', $executable) $accounts[0]
+    try {
+        Wait-Worker (Join-Path $a first.started) $first
+        Wait-Worker (Join-Path $a second.started) $first
+        Write-Output 'The first account started two Ninja workers with its jobserver semaphore.'
+        $probe = @'
+const { spawnSync } = require('node:child_process');
+const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  'try { [Threading.Semaphore]::OpenExisting($env:WORKBENCH_TEST_SEMAPHORE).Dispose(); exit 1 } catch [UnauthorizedAccessException] { exit 0 }'],
+  { env: { ...process.env, WORKBENCH_TEST_SEMAPHORE: process.argv[1] }, encoding: 'utf8' });
+if (result.status !== 0) throw Error('A second account could open the semaphore or its access was unverified: ' + result.stderr);
+'@
+        Invoke-AccountNode $accounts[1] @('-e', $probe, (Get-Content -LiteralPath (Join-Path $a second.started))) | Out-Null
+        $second = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('b' * 64), '--workers', 'ninja', '--worker-limit', '2', '--', $executable) $accounts[1]
+        try {
+            $deadline = [Diagnostics.Stopwatch]::StartNew()
+            while (-not (Get-CimInstance Win32_Process -Filter "ParentProcessId = $($second.process.Id) AND Name = 'powershell.exe'")) {
+                if ($second.process.HasExited) { Read-FixtureOutput $second | Out-Null; throw 'The second Ninja command did not queue.' }
+                if ($deadline.ElapsedMilliseconds -gt 20000) { throw 'The second Ninja command did not reach admission.' }
+                Start-Sleep -Milliseconds 100
+            }
+            if ((Test-Path -LiteralPath (Join-Path $b first.started)) -or (Test-Path -LiteralPath (Join-Path $b second.started))) {
+                throw 'The shared service admitted a third worker.'
+            }
+            foreach ($name in 'first', 'second') {
+                New-Item -Path (Join-Path $a "$name.started.finish") -ItemType File | Out-Null
+            }
+            Wait-Worker (Join-Path $a held.started) $first
+            Wait-Worker (Join-Path $b first.started) $second
+            if ($first.process.HasExited) {
+                throw 'Ninja commands did not share the two-slot pool.'
+            }
+            $semaphore = Get-Content -LiteralPath (Join-Path $b first.started)
+            if ((Get-Content -LiteralPath (Join-Path $a second.started)) -eq $semaphore) {
+                throw 'The service exposed the same semaphore to both accounts.'
+            }
+            $first.process.Kill()
+            # Ninja checks for a new slot when one of its current subprocesses completes.
+            Invoke-AccountNode $accounts[1] @('-e', @'
+const { spawnSync } = require('node:child_process');
+const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+  $semaphore = [Threading.Semaphore]::OpenExisting($env:WORKBENCH_TEST_SEMAPHORE);
+  try {
+    if (-not $semaphore.WaitOne(30000)) { exit 1 }
+    $null = $semaphore.Release()
+  } finally { $semaphore.Dispose() }
+`], { env: { ...process.env, WORKBENCH_TEST_SEMAPHORE: process.argv[1] }, encoding: 'utf8' });
+if (result.status !== 0) throw Error('The surviving job did not recover the slot: ' + result.stderr);
+'@, $semaphore) | Out-Null
+            New-Item -Path (Join-Path $b first.started.finish) -ItemType File | Out-Null
+            Wait-Worker (Join-Path $b second.started) $second
+            Wait-Worker (Join-Path $b third.started) $second
+            foreach ($name in 'second', 'third') {
+                New-Item -Path (Join-Path $b "$name.started.finish") -ItemType File | Out-Null
+            }
+            Read-FixtureOutput $second | Out-Null
+        } finally { Close-FixtureNode $second }
+    } finally { Close-FixtureNode $first }
+    Write-Output 'Windows Ninja shared worker slots across accounts and recovered capacity after interruption.'
+
+    Restart-Service -Name $service
+    Wait-Service 'Running'
+    $restarted = Get-JobserverGeneration $accounts[0]
+    if ($restarted -eq $generation) { throw 'The restarted jobserver kept its previous generation.' }
+    foreach ($name in 'first.started', 'second.started', 'held.started', 'first.started.finish', 'second.started.finish') {
+        Remove-Item -LiteralPath (Join-Path $a $name)
+    }
+    Set-Content -LiteralPath (Join-Path $a workbench/config.toml) -Value @'
+schema_version = 1
+
+[markdown]
+wrap_width = 100
+
+[compatibility]
+required = false
+
+[checks]
+pass_environment = ["PATH"]
+
+[[check]]
+name = "Native Ninja workers"
+role = "test"
+command = ["ninja"]
+'@
+    $pin = Get-Content -LiteralPath (Join-Path $root workbench/workbench-source.json) -Raw | ConvertFrom-Json
+    $repository = ConvertTo-Json -InputObject $pin.repository -Compress
+    $revision = ConvertTo-Json -InputObject $pin.revision -Compress
+    Add-Content -LiteralPath (Join-Path $a workbench/config.toml) -Value "`n[tool]`nrepository = $repository`nrevision = $revision"
+    $afterRestart = Start-FixtureNode @('-r', $startup, $launcher, 'check', $a, '--stage', 'commit', '--role', 'test', '--environment', 'native', '--plain', '--verbose', '--no-cache') $accounts[0]
+    try {
+        foreach ($name in 'first.started', 'second.started') {
+            $marker = Join-Path $a $name
+            Wait-Worker $marker $afterRestart 120000
+            if ((Get-Content -LiteralPath $marker) -notlike "Global\Workbench-Workers-$restarted-*") {
+                throw 'Ninja did not join the restarted jobserver.'
+            }
+        }
+        foreach ($name in 'first.started.finish', 'second.started.finish', 'held.started.finish') {
+            New-Item -Path (Join-Path $a $name) -ItemType File | Out-Null
+        }
+        Read-FixtureOutput $afterRestart | Out-Null
+    } finally { Close-FixtureNode $afterRestart }
+    Write-Output 'Windows Ninja acquired a new semaphore after the service restarted.'
 }
 
 try {
@@ -925,6 +1109,10 @@ try {
     Assert-PortOwnership $true
     if ((Browse $null '/projects').status -ne 401) { throw 'The protected origin accepted an anonymous browser.' }
     Assert-MachineAdmission
+    if ($WorkerNinja) {
+        Assert-WorkerSharing $WorkerNinja
+        return
+    }
     $signIns = @((Sign-In $accounts[0]), (Sign-In $accounts[1]))
     for ($index = 0; $index -lt 2; $index++) {
         $project = Browse $signIns[$index] '/projects'
@@ -981,6 +1169,7 @@ try {
     }
     Write-Output 'Windows verified installed CLI sign-in, account isolation, restart, and owned service removal.'
 } catch {
+    Write-Host $_.ScriptStackTrace
     Write-Error -ErrorRecord $_ -ErrorAction Continue
     throw
 } finally {

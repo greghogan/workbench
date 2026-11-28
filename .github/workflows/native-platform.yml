@@ -79,6 +79,25 @@ jobs:
         run: |
           command -v gmake >/dev/null || brew install make
           bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts" workers
+      - name: Qualify cross-account Windows worker sharing
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64'
+        timeout-minutes: 6
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+        run: |
+          $artifacts = Join-Path $env:RUNNER_TEMP runtime-candidate/workbench-artifacts
+          $archive = Join-Path $artifacts workbench.tar.gz
+          $checksum = (Get-Content -LiteralPath (Join-Path $artifacts SHA256SUMS) -Raw).Split(' ')[0]
+          $node = (Get-Command node.exe).Source
+          node bin/workbench.mjs project add .
+          if ($LASTEXITCODE -ne 0) { throw 'Could not register the source checkout for jobserver qualification.' }
+          node bin/workbench.mjs tools install --path examples/languages/c --tool ninja
+          if ($LASTEXITCODE -ne 0) { throw 'Could not acquire pinned Ninja for jobserver qualification.' }
+          $tools = node bin/workbench.mjs tools --path examples/languages/c --json | ConvertFrom-Json
+          $ninja = ($tools | Where-Object tool -eq ninja).executables | Where-Object name -eq ninja.exe
+          if (-not $ninja.path) { throw 'Could not locate the verified Ninja executable.' }
+          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -WorkerNinja $ninja.path
       - name: Qualify the installed Windows services
         if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64' }}
         timeout-minutes: 12
