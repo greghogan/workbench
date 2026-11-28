@@ -2,8 +2,9 @@
 set -euo pipefail
 umask 077
 
-if [[ $(uname -s) != Darwin || $# != 1 || $(id -u) == 0 ]]; then
-    echo 'Usage on a disposable macOS runner: check-macos-system-service.sh ARTIFACTS' >&2
+mode=${2:-lifecycle}
+if [[ $(uname -s) != Darwin || $# -lt 1 || $# -gt 2 || $(id -u) == 0 || ($mode != lifecycle && $mode != workers) ]]; then
+    echo 'Usage on a disposable macOS runner: check-macos-system-service.sh ARTIFACTS [lifecycle|workers]' >&2
     exit 2
 fi
 sudo -n true
@@ -34,6 +35,7 @@ management=(sudo -n /usr/bin/env -i HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:
 installed=("${management[@]}" "$install_bin/workbench")
 accounts=()
 registered=0
+memory_reserve=
 cleanup() {
     local status=$? account
     if ((status != 0 && registered)); then
@@ -64,9 +66,14 @@ cleanup() {
             status=1
         fi
     fi
-    for account in "${accounts[@]}"; do
+    for account in ${accounts[@]+"${accounts[@]}"}; do
         sudo -n dscl . -delete "/Users/$account" || status=1
     done
+    if [[ $memory_reserve == '<unset>' ]]; then
+        "${installed[@]}" config unset --scope global daemon.memory_reserve_bytes || status=1
+    elif [[ -n $memory_reserve ]]; then
+        "${installed[@]}" config set --scope global daemon.memory_reserve_bytes "$memory_reserve" || status=1
+    fi
     if ((status == 0)); then
         sudo -n rm -r -- "${runtime:?}" "${fixture:?}" || status=1
     else
@@ -85,6 +92,97 @@ sudo -n tar -xzf "$artifacts/workbench.tar.gz" -C "$fixture"
 sudo -n install -m 0644 "$artifacts/workbench.tar.gz" "$fixture/archive.tar.gz"
 "${management[@]}" "$fixture/workbench/bin/workbench.mjs" install --archive "$fixture/archive.tar.gz" \
     --sha256 "$checksum" --directory "$install_bin"
+port=861
+"${installed[@]}" install --service system --port "$port"
+sudo -n cp -p "$definition" "$fixture/registered.plist"
+registered=1
+sudo -n plutil -lint "$definition"
+"${installed[@]}" install --service system --port "$port"
+sudo -n cmp -s "$definition" "$fixture/registered.plist"
+
+if [[ $mode == workers ]]; then
+    gnu_make=$(command -v gmake)
+    make_path="${gnu_make%/*}:/usr/bin:/bin"
+    memory_reserve=$("${installed[@]}" --plain config get --scope global daemon.memory_reserve_bytes)
+    "${installed[@]}" config set --scope global daemon.memory_reserve_bytes 0
+    sudo -n launchctl bootstrap system "$definition"
+    project="$fixture/job-project"
+    sudo -n install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$project" "$project/workbench" "$fixture/job-state"
+    neighbor="$runtime/job-requests/qualification-neighbor"
+    cat >"$project/workbench/projects.toml" <<'TOML'
+[[project]]
+id = "worker-qualification"
+path = "."
+TOML
+    cat >"$project/workbench/config.toml" <<'TOML'
+schema_version = 1
+
+[markdown]
+wrap_width = 100
+
+[compatibility]
+required = false
+
+[checks]
+pass_environment = ["PATH"]
+
+[input_groups.build]
+paths = ["Makefile"]
+
+[[check]]
+name = "Scoped GNU Make"
+role = "test"
+input_groups = ["build"]
+command = ["gmake", "scoped"]
+
+[[check]]
+name = "Unscoped GNU Make"
+role = "test"
+command = ["gmake", "unscoped"]
+TOML
+    {
+        printf 'neighbor := %s\n' "$neighbor"
+        cat <<'MAKE'
+open_neighbor = /usr/bin/perl -MFcntl=O_RDONLY,O_NONBLOCK -e 'exit(sysopen(FIFO, $$ARGV[0], O_RDONLY | O_NONBLOCK) ? 0 : 1)' '$(neighbor)'
+.PHONY: scoped unscoped first second
+scoped: first second
+	@test "$${WORKBENCH_CHECK_SCOPED:-}" = 1 || { echo 'GNU Make ran outside its declared scope' >&2; exit 1; }
+	@! $(open_neighbor)
+unscoped: first second
+	@$(open_neighbor)
+first second:
+	@set -eu; pipe=$${WORKBENCH_JOBSERVER_FIFO:?}; test -p "$$pipe"; \
+	: > "$$TMPDIR/worker-$${pipe##*/}-$@"; \
+	for i in $$(/usr/bin/jot 300); do \
+	  test -f "$$TMPDIR/worker-$${pipe##*/}-first" && test -f "$$TMPDIR/worker-$${pipe##*/}-second" && exit 0; \
+	  sleep .1; \
+	done; echo 'GNU Make did not receive an additional worker slot' >&2; exit 1
+MAKE
+    } >"$project/Makefile"
+    "$developer_git" -C "$project" init -q
+    "$developer_git" -C "$project" add .
+    "$developer_git" -C "$project" -c user.name=Qualification -c user.email=qualification@example.invalid \
+        commit -qm 'Jobserver fixture'
+    job_client=(env "PATH=$make_path" "WORKBENCH_STATE_HOME=$fixture/job-state" "$node" "$install_bin/workbench")
+    "${job_client[@]}" project add "$project" >/dev/null
+    for ((waited = 0; waited < 80; waited++)); do
+        [[ -S "$runtime/jobs.sock" ]] && break
+        sleep .125
+    done
+    [[ -S "$runtime/jobs.sock" ]]
+    sudo -n /usr/bin/mkfifo -m 0666 "$neighbor"
+    for check in 'Scoped GNU Make' 'Unscoped GNU Make'; do
+        report="$fixture/job-state/$check.json"
+        if ! "${job_client[@]}" check "$project" --stage commit --role test --check "$check" \
+            --environment native --plain --verbose --no-cache --report "$report"; then
+            [[ ! -f "$report" ]] || /bin/cat "$report" >&2
+            exit 1
+        fi
+    done
+    sudo -n rm "$neighbor"
+    exit 0
+fi
+
 gzip -dc "$artifacts/workbench.tar.gz" | gzip -1n | sudo -n tee "$fixture/successor.tar.gz" >/dev/null
 successor=$(sudo -n shasum -a 256 "$fixture/successor.tar.gz" | awk '{print $1}')
 [[ $successor != "$checksum" ]]
@@ -96,13 +194,6 @@ sudo -n mv "$main" "$fixture/original-main.cjs"
 } | sudo -n tee "$main" >/dev/null
 sudo -n /usr/bin/env COPYFILE_DISABLE=1 tar -czf "$fixture/failing.tar.gz" workbench
 failing=$(sudo -n shasum -a 256 "$fixture/failing.tar.gz" | awk '{print $1}')
-port=861
-"${installed[@]}" install --service system --port "$port"
-sudo -n cp -p "$definition" "$fixture/registered.plist"
-registered=1
-sudo -n plutil -lint "$definition"
-"${installed[@]}" install --service system --port "$port"
-sudo -n cmp -s "$definition" "$fixture/registered.plist"
 
 for index in 0 1; do
     account="wb${fixture##*.}$index"
@@ -255,6 +346,7 @@ JS
 sudo -n test ! -e "$runtime/browser-sessions.json"
 "${installed[@]}" uninstall --service system
 registered=0
+memory_reserve=
 [[ ! -e $definition && -x $install_bin/workbench ]]
 sudo -n test -d "$runtime"
 if sudo -n launchctl print "$target" >/dev/null 2>&1; then
