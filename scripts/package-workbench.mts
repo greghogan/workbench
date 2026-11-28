@@ -44,11 +44,11 @@ async function packageWorkbench(archive?: string): Promise<void> {
     ]);
   const bundles = await compileBundles(root);
   verifyRuntimeDependencies({ root, artifacts: collectToolingArtifacts(root), ...bundles });
-  publishBundles(root, bundles);
+  const published = publishBundles(root, bundles);
   const runtime = createRequire(import.meta.url)(
     "../bundle/package.cjs",
   ) as typeof import("../app/src/core/artifacts/package.js");
-  const generated: { path: string; contents: Uint8Array; executable?: true }[] = [...bundles.outputs];
+  const generated: { path: string; contents: Uint8Array; executable?: true }[] = [...published];
   const launchd = launchdHelperBytes(root);
   if (launchd) generated.push({ path: launchdNativeHelper, contents: launchd, executable: true });
   const windows = windowsServiceHelperBytes(root);

@@ -1,9 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { join } from "node:path";
 import type { ConfiguredCheck } from "./check-configuration.js";
 import { systemRuntimeDirectory } from "../../distribution/unix-system-authority.js";
 import { cpuBudget } from "./cpu-budget.mjs";
 import { maximumJobserverWorkers, unixWorkerFifoSupported } from "./unix-jobserver-protocol.js";
+
+const captureVersion = promisify(execFile);
 
 export type WorkerTool = "cargo" | "make" | "gmake" | "ninja" | "cmake-ninja";
 
@@ -13,7 +16,7 @@ const existingJobserver = /(?:^|\s)(?:-j(?:[0-9]+)?|--jobs(?:=\S+)?|--jobserver-
 const groupedMakeJobs = /^-[bBdehikLmnpqrRsStvw]+j[0-9]*$/;
 
 export function workerTool(check: ConfiguredCheck): WorkerTool | undefined {
-  const [command, subcommand, , runner] = check.command;
+  const [command, subcommand, action, runner] = check.command;
   if (check.command.some((arg) => parallelOption.test(arg))) return undefined;
   if (command === "make" || command === "gmake")
     return check.command.some((arg) => groupedMakeJobs.test(arg)) ? undefined : command;
@@ -22,6 +25,8 @@ export function workerTool(check: ConfiguredCheck): WorkerTool | undefined {
   if (
     command === "node" &&
     subcommand === "scripts/check.mjs" &&
+    action !== "format" &&
+    action !== "format-write" &&
     runner === "{workbench}" &&
     ["c", "cpp"].some((language) => check.source?.endsWith(join("languages", language, "automation.toml")))
   )
@@ -35,8 +40,12 @@ const verifiedVersions = {
   cargo: { pattern: /^cargo (\d+)\.(\d+)/, major: 1, minor: 100 },
 } as const;
 
-export function nativeWorkerLimit(tool: WorkerTool | undefined, env: NodeJS.ProcessEnv): number | undefined {
-  if (!tool) return undefined;
+export async function nativeWorkerLimit(
+  tool: WorkerTool,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
   if (process.platform === "win32") {
     if (tool !== "ninja" && tool !== "cmake-ninja") return undefined;
   } else if (!unixWorkerFifoSupported || /\s/.test(systemRuntimeDirectory())) return undefined;
@@ -45,9 +54,18 @@ export function nativeWorkerLimit(tool: WorkerTool | undefined, env: NodeJS.Proc
     return undefined;
   const executable = tool === "cmake-ninja" ? "ninja" : tool;
   const { pattern, major, minor } = verifiedVersions[executable === "gmake" ? "make" : executable];
-  const version = spawnSync(executable, ["--version"], { env, encoding: "utf8", timeout: 5000, maxBuffer: 4096 });
-  if (version.status !== 0) return undefined;
-  const parts = pattern.exec(version.stdout.trim());
+  const version = await captureVersion(executable, ["--version"], {
+    cwd,
+    env,
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 4096,
+    ...(signal ? { signal } : {}),
+  }).catch(() => {
+    signal?.throwIfAborted();
+    return undefined;
+  });
+  const parts = version && pattern.exec(version.stdout.trim());
   if (!parts || Number(parts[1]) < major || (Number(parts[1]) === major && Number(parts[2]) < minor)) return undefined;
   const requestedCargoJobs = tool === "cargo" ? env.CARGO_BUILD_JOBS : undefined;
   if (requestedCargoJobs && !/^[1-9][0-9]*$/.test(requestedCargoJobs)) return undefined;

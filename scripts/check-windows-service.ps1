@@ -919,7 +919,7 @@ build third.started: worker first.started
     }
     $a = $accounts[0].project
     $b = $accounts[1].project
-    $first = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('a' * 64), '--workers', 'ninja', '--', $executable) $accounts[0]
+    $first = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('a' * 64), '--workers', 'ninja', '--worker-limit', '2', '--', $executable) $accounts[0]
     try {
         Wait-Worker (Join-Path $a first.started) $first
         Wait-Worker (Join-Path $a second.started) $first
@@ -932,7 +932,7 @@ const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-C
 if (result.status !== 0) throw Error('A second account could open the semaphore or its access was unverified: ' + result.stderr);
 '@
         Invoke-AccountNode $accounts[1] @('-e', $probe, (Get-Content -LiteralPath (Join-Path $a second.started))) | Out-Null
-        $second = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('b' * 64), '--workers', 'ninja', '--', $executable) $accounts[1]
+        $second = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $generation, ('b' * 64), '--workers', 'ninja', '--worker-limit', '2', '--', $executable) $accounts[1]
         try {
             $deadline = [Diagnostics.Stopwatch]::StartNew()
             while (-not (Get-CimInstance Win32_Process -Filter "ParentProcessId = $($second.process.Id) AND Name = 'powershell.exe'")) {
@@ -983,14 +983,38 @@ if (result.status !== 0) throw Error('The surviving job did not recover the slot
     Wait-Service 'Running'
     $restarted = Get-JobserverGeneration $accounts[0]
     if ($restarted -eq $generation) { throw 'The restarted jobserver kept its previous generation.' }
-    Remove-Item -LiteralPath (Join-Path $a first.started), (Join-Path $a second.started), (Join-Path $a held.started)
-    $afterRestart = Start-FixtureNode @('-r', $startup, $launcher, 'admitted-check', $restarted, ('a' * 64), '--workers', 'ninja', '--', $executable) $accounts[0]
+    foreach ($name in 'first.started', 'second.started', 'held.started', 'first.started.finish', 'second.started.finish') {
+        Remove-Item -LiteralPath (Join-Path $a $name)
+    }
+    Set-Content -LiteralPath (Join-Path $a workbench/config.toml) -Value @'
+schema_version = 1
+
+[markdown]
+wrap_width = 100
+
+[compatibility]
+required = false
+
+[checks]
+pass_environment = ["PATH"]
+
+[[check]]
+name = "Native Ninja workers"
+role = "test"
+command = ["ninja"]
+'@
+    $afterRestart = Start-FixtureNode @('-r', $startup, $launcher, 'check', $a, '--stage', 'commit', '--role', 'test', '--environment', 'native', '--plain', '--verbose', '--no-cache') $accounts[0]
     try {
-        Wait-Worker (Join-Path $a held.started) $afterRestart
-        if ((Get-Content -LiteralPath (Join-Path $a held.started)) -notlike "Global\Workbench-Workers-$restarted-*") {
-            throw 'Ninja did not join the restarted jobserver.'
+        foreach ($name in 'first.started', 'second.started') {
+            $marker = Join-Path $a $name
+            Wait-Worker $marker $afterRestart
+            if ((Get-Content -LiteralPath $marker) -notlike "Global\Workbench-Workers-$restarted-*") {
+                throw 'Ninja did not join the restarted jobserver.'
+            }
         }
-        New-Item -Path (Join-Path $a held.started.finish) -ItemType File | Out-Null
+        foreach ($name in 'first.started.finish', 'second.started.finish', 'held.started.finish') {
+            New-Item -Path (Join-Path $a $name) -ItemType File | Out-Null
+        }
         Read-FixtureOutput $afterRestart | Out-Null
     } finally { Close-FixtureNode $afterRestart }
     Write-Output 'Windows Ninja acquired a new semaphore after the service restarted.'

@@ -73,8 +73,8 @@ export async function compileBundles(root: string, signal?: AbortSignal, sourceI
   return set;
 }
 
-/** Every candidate is closed before activation; payloads precede the loaders that reference them. */
-export function publishBundles(root: string, set: BundleSet): void {
+/** Publish and return the exact distribution bytes, including compressed payloads. */
+export function publishBundles(root: string, set: BundleSet): BundleOutput[] {
   if (bundleInputDigest(root) !== set.inputs)
     throw new Error("Source changed during bundle construction; rebuild with stable inputs");
   const outputs = set.outputs.map((output) =>
@@ -106,6 +106,7 @@ export function publishBundles(root: string, set: BundleSet): void {
   }
   if (failed) throw failure;
   saveBundleCache(root, set.inputs, outputs);
+  return outputs;
 }
 
 export function verifyBundles(root: string, set: BundleSet): void {

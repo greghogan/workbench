@@ -5,8 +5,9 @@ import { runGate, type GateOptions } from "../core/execution/checks/check-gates.
 import type { CheckSelection } from "../core/execution/checks/check-plan.js";
 import { runCheckSession } from "../core/execution/checks/checks.js";
 import { acquireCheckInputs, type AcquisitionSelection } from "../core/execution/checks/check-acquisition.js";
+import { maximumJobserverWorkers } from "../core/execution/checks/unix-jobserver-protocol.js";
 import { withUnixJobLease } from "../core/execution/checks/unix-jobserver-client.js";
-import { nativeWorkerLimit, workerEnvironment, type WorkerTool } from "../core/execution/checks/native-worker-tools.js";
+import { workerEnvironment, type WorkerTool } from "../core/execution/checks/native-worker-tools.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { processCancellation, runOwnedChild } from "../core/runtime/owned-child.mjs";
 import { processFailure } from "../core/runtime/process-outcome.mjs";
@@ -96,18 +97,25 @@ export function registerCheckCommands(program: Command, root: string): void {
     .argument("<project>")
     .argument("<command...>")
     .addOption(new Option("--workers <tool>").choices(["make", "gmake", "ninja", "cargo", "cmake-ninja"]))
+    .addOption(new Option("--worker-limit <count>").hideHelp())
     .addOption(new Option("--worker-claim <id>").hideHelp())
     .action(
       async (
         endpoint: string,
         project: string,
         [command, ...args]: string[],
-        options: { workers?: WorkerTool; workerClaim?: string },
+        options: { workers?: WorkerTool; workerLimit?: string; workerClaim?: string },
       ) => {
         if (!command) throw new Error("An admitted check requires a command");
+        const workers = options.workerLimit === undefined ? undefined : Number(options.workerLimit);
+        if (
+          Boolean(options.workers) !== (workers !== undefined) ||
+          (workers !== undefined &&
+            (!/^[1-9]\d*$/.test(options.workerLimit ?? "") || workers > maximumJobserverWorkers))
+        )
+          throw new Error("An admitted check requires a supported worker tool and limit together");
         const cancellation = processCancellation();
         try {
-          const workers = nativeWorkerLimit(options.workers, process.env);
           const outcome =
             process.platform === "win32"
               ? await (
