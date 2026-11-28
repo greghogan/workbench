@@ -1,0 +1,27 @@
+// Generated from verify-release-executable.mts; edit the TypeScript source.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+async function verifyReleaseExecutable(source, verify) {
+  const directory = mkdtempSync(join(tmpdir(), "workbench-release-check-"));
+  try {
+    const executable = join(directory, basename(source));
+    copyFileSync(source, executable);
+    await verify((args) => {
+      const result = spawnSync(executable, args, { cwd: directory, encoding: "utf8" });
+      if (result.error) throw result.error;
+      if (result.status !== 0) {
+        const reason = result.signal ?? "exit " + String(result.status);
+        throw new Error(`${basename(source)} release check failed (${reason}): ${result.stderr.trim()}`);
+      }
+      return result.stdout;
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+export {
+  verifyReleaseExecutable
+};
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbInZlcmlmeS1yZWxlYXNlLWV4ZWN1dGFibGUubXRzIl0sInNvdXJjZXNDb250ZW50IjpbImltcG9ydCB7IHNwYXduU3luYyB9IGZyb20gXCJub2RlOmNoaWxkX3Byb2Nlc3NcIjtcbmltcG9ydCB7IGNvcHlGaWxlU3luYywgbWtkdGVtcFN5bmMsIHJtU3luYyB9IGZyb20gXCJub2RlOmZzXCI7XG5pbXBvcnQgeyB0bXBkaXIgfSBmcm9tIFwibm9kZTpvc1wiO1xuaW1wb3J0IHsgYmFzZW5hbWUsIGpvaW4gfSBmcm9tIFwibm9kZTpwYXRoXCI7XG5cbi8qKiBSdW4gYSByZWxvY2F0ZWQgZXhlY3V0YWJsZSB3aXRob3V0IGFjY2VzcyB0byBuZWlnaGJvcmluZyBidWlsZCBwcm9kdWN0cy5cbiAqIFRoZSBwcm9qZWN0IHN1cHBsaWVzIHRoZSBpbnZvY2F0aW9ucyBhbmQgY2hlY2tzIHRoZWlyIHJlc3VsdHMuICovXG5leHBvcnQgYXN5bmMgZnVuY3Rpb24gdmVyaWZ5UmVsZWFzZUV4ZWN1dGFibGUoXG4gIHNvdXJjZTogc3RyaW5nLFxuICB2ZXJpZnk6IChydW46IChhcmdzOiByZWFkb25seSBzdHJpbmdbXSkgPT4gc3RyaW5nKSA9PiB2b2lkIHwgUHJvbWlzZTx2b2lkPixcbik6IFByb21pc2U8dm9pZD4ge1xuICBjb25zdCBkaXJlY3RvcnkgPSBta2R0ZW1wU3luYyhqb2luKHRtcGRpcigpLCBcIndvcmtiZW5jaC1yZWxlYXNlLWNoZWNrLVwiKSk7XG4gIHRyeSB7XG4gICAgY29uc3QgZXhlY3V0YWJsZSA9IGpvaW4oZGlyZWN0b3J5LCBiYXNlbmFtZShzb3VyY2UpKTtcbiAgICBjb3B5RmlsZVN5bmMoc291cmNlLCBleGVjdXRhYmxlKTtcbiAgICBhd2FpdCB2ZXJpZnkoKGFyZ3MpID0+IHtcbiAgICAgIGNvbnN0IHJlc3VsdCA9IHNwYXduU3luYyhleGVjdXRhYmxlLCBhcmdzLCB7IGN3ZDogZGlyZWN0b3J5LCBlbmNvZGluZzogXCJ1dGY4XCIgfSk7XG4gICAgICBpZiAocmVzdWx0LmVycm9yKSB0aHJvdyByZXN1bHQuZXJyb3I7XG4gICAgICBpZiAocmVzdWx0LnN0YXR1cyAhPT0gMCkge1xuICAgICAgICBjb25zdCByZWFzb24gPSByZXN1bHQuc2lnbmFsID8/IFwiZXhpdCBcIiArIFN0cmluZyhyZXN1bHQuc3RhdHVzKTtcbiAgICAgICAgdGhyb3cgbmV3IEVycm9yKGAke2Jhc2VuYW1lKHNvdXJjZSl9IHJlbGVhc2UgY2hlY2sgZmFpbGVkICgke3JlYXNvbn0pOiAke3Jlc3VsdC5zdGRlcnIudHJpbSgpfWApO1xuICAgICAgfVxuICAgICAgcmV0dXJuIHJlc3VsdC5zdGRvdXQ7XG4gICAgfSk7XG4gIH0gZmluYWxseSB7XG4gICAgcm1TeW5jKGRpcmVjdG9yeSwgeyByZWN1cnNpdmU6IHRydWUsIGZvcmNlOiB0cnVlIH0pO1xuICB9XG59XG4iXSwibWFwcGluZ3MiOiI7QUFBQSxTQUFTLGlCQUFpQjtBQUMxQixTQUFTLGNBQWMsYUFBYSxjQUFjO0FBQ2xELFNBQVMsY0FBYztBQUN2QixTQUFTLFVBQVUsWUFBWTtBQUkvQixlQUFzQix3QkFDcEIsUUFDQSxRQUNlO0FBQ2YsUUFBTSxZQUFZLFlBQVksS0FBSyxPQUFPLEdBQUcsMEJBQTBCLENBQUM7QUFDeEUsTUFBSTtBQUNGLFVBQU0sYUFBYSxLQUFLLFdBQVcsU0FBUyxNQUFNLENBQUM7QUFDbkQsaUJBQWEsUUFBUSxVQUFVO0FBQy9CLFVBQU0sT0FBTyxDQUFDLFNBQVM7QUFDckIsWUFBTSxTQUFTLFVBQVUsWUFBWSxNQUFNLEVBQUUsS0FBSyxXQUFXLFVBQVUsT0FBTyxDQUFDO0FBQy9FLFVBQUksT0FBTyxNQUFPLE9BQU0sT0FBTztBQUMvQixVQUFJLE9BQU8sV0FBVyxHQUFHO0FBQ3ZCLGNBQU0sU0FBUyxPQUFPLFVBQVUsVUFBVSxPQUFPLE9BQU8sTUFBTTtBQUM5RCxjQUFNLElBQUksTUFBTSxHQUFHLFNBQVMsTUFBTSxDQUFDLDBCQUEwQixNQUFNLE1BQU0sT0FBTyxPQUFPLEtBQUssQ0FBQyxFQUFFO0FBQUEsTUFDakc7QUFDQSxhQUFPLE9BQU87QUFBQSxJQUNoQixDQUFDO0FBQUEsRUFDSCxVQUFFO0FBQ0EsV0FBTyxXQUFXLEVBQUUsV0FBVyxNQUFNLE9BQU8sS0FBSyxDQUFDO0FBQUEsRUFDcEQ7QUFDRjsiLCJuYW1lcyI6W10sImZpbGUiOiJzY3JpcHRzL3ZlcmlmeS1yZWxlYXNlLWV4ZWN1dGFibGUubWpzIn0=
