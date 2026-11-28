@@ -96,6 +96,7 @@ __pycache__/
 !/scripts/executable-hardening.mjs
 !/app/src/core/runtime/file-publication.mjs
 !/scripts/guix-profile-command.mjs
+!/scripts/verify-release-executable.mjs
 !/scripts/cpu-budget.mjs
 !/scripts/check-helpers.mjs
 !/scripts/java-check.mjs
@@ -162,6 +163,7 @@ __pycache__/
 /app/src/core/toolchains/acquisition/network-retry.mjs
 /app/src/core/toolchains/acquisition/network-command.mjs
 /app/src/core/distribution/bundle-layout.mjs
+/app/src/core/distribution/bundle-receipt.mjs
 /app/src/core/artifacts/github-release.mjs
 /app/src/core/toolchains/acquisition/metadata-http.mjs
 /app/src/core/verification/document-fixtures.mjs
