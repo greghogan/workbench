@@ -13,11 +13,11 @@ try {
   const candidate = await serviceCandidate(cancellation.signal);
   const artifacts = dirname(candidate.path);
   const linux = ["user", "system"].map((scope) => ["bash", "scripts/check-linux-service.sh", scope, artifacts]);
-  const macos = ["check-macos-service.sh", "check-macos-system-service.sh"].map((script) => [
-    "bash",
-    `scripts/${script}`,
-    artifacts,
-  ]);
+  const macos = [
+    ["bash", "scripts/check-macos-service.sh", artifacts],
+    ["bash", "scripts/check-macos-system-service.sh", artifacts],
+    ["bash", "scripts/check-macos-system-service.sh", artifacts, "workers"],
+  ];
   const windows = [
     ["-ResumeWorker", "-IdleWorkers", "-Handoff"],
     ["-PrivateService"],
