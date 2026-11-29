@@ -190,9 +190,10 @@ test.skipIf(process.platform !== "linux")(
       "llvm-paths",
     );
     const workflow = readWorkflow(join(repository, ".github/workflows/native-platform.yml"));
-    for (const name of ["prepare", "operations"]) {
+    for (const name of ["prepare", "operations"] as const) {
       const job = executionJob(workflow, name);
-      expect(job.steps.find((step) => step.uses === "./.github/actions/ci-cache")?.if).toContain("container");
+      const cache = job.steps.find((step) => step.uses === "./.github/actions/ci-cache");
+      expect(cache?.if).toContain("container");
     }
   },
 );

@@ -31,7 +31,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { userDirectory } from "../storage/storage.js";
-import { extractFilteredArtifact, verifyFilteredInstallation } from "./filtered-artifacts.js";
+import { canStreamFilteredArtifact, extractFilteredArtifact, verifyFilteredInstallation } from "./filtered-artifacts.js";
 import type { ArchiveFilter } from "./acquisition/artifact-policy.js";
 import {
   authenticateChecksums,
@@ -361,17 +361,20 @@ async function installLockedAsset(directory: string, asset: ToolAsset): Promise<
   }
   if (existsSync(directory)) throw new Error(`${directory}: incomplete or foreign installation; refusing to overwrite`);
   if (asset.build) reportImageTool(asset.build, "acquire");
-  const archive = asset.filter ? undefined : await download(asset);
+  const archive = asset.filter && canStreamFilteredArtifact(asset) ? undefined : await download(asset);
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
   await withCacheInstallation(directory, asset.format !== "binary" || asset.build !== undefined, async (staging) => {
     let content = staging;
     if (asset.filter) {
       if (asset.format !== "tar" || ![0, 1].includes(asset.strip))
         throw new Error("streaming filters require a supported tar layout");
-      content = await extractFilteredArtifact({ ...asset, filter: asset.filter }, staging, {
-        ...artifactLimits,
-        windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog,
-      });
+      content = await extractFilteredArtifact(
+        { ...asset, filter: asset.filter },
+        staging,
+        { ...artifactLimits, windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog },
+        undefined,
+        archive,
+      );
     } else if (asset.format === "binary") {
       const name = archivePath(asset.executable ?? "");
       if (basename(name) !== name) throw new Error("binary tool name must be a filename");

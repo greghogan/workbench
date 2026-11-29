@@ -35,6 +35,7 @@ export interface OwnedChildOptions {
   inheritInput?: boolean;
   inheritOutput?: boolean;
   shutdown?: "cancel" | "drain";
+  inheritProcessGroup?: boolean;
   inheritWindowsJob?: InheritedWindowsJob;
   shareWindowsJob?: true;
   stopDescendantsOnExit?: boolean;
@@ -223,6 +224,8 @@ export async function runOwnedChild(
   if (options.input !== undefined && options.inheritInput)
     throw new Error("Child input must be supplied or inherited, not both");
   if (options.inheritOutput && options.output) throw new Error("Child output must be captured or inherited, not both");
+  if (options.inheritProcessGroup && (options.owner || options.shutdown !== "drain" || options.stopDescendantsOnExit))
+    throw new Error("Only a draining child without a separate owner can inherit its process group");
   if (
     options.inheritWindowsJob &&
     (!(options.inheritWindowsJob instanceof InheritedWindowsJob) ||
@@ -233,7 +236,7 @@ export async function runOwnedChild(
       options.shareWindowsJob)
   )
     throw new Error("An inherited Windows job owns descendant processes and admission");
-  const inherited = options.inheritWindowsJob !== undefined;
+  const inherited = options.inheritWindowsJob !== undefined || options.inheritProcessGroup === true;
   if (process.platform === "win32" && !options.inheritWindowsJob) {
     const input = typeof options.input === "string" ? undefined : options.input;
     // The supervisor starts asynchronously. The caller may destroy the stream before it connects.

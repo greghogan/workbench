@@ -145,8 +145,16 @@ jobs:
         with:
           artifact: ${{ needs.candidate.outputs.artifact }}
       - run: node bin/workbench.mjs project add .
+      - name: Authenticate for registry manifest resolution
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
       - id: plan
-        run: node scripts/ci-plan.mts
+        run: node scripts/ci-plan.mts --resolve-images
+      - name: Remove transient registry credentials
+        if: always()
+        run: docker logout ghcr.io
       - name: Retain the resolved matrix for publication verification
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -375,18 +383,7 @@ jobs:
   # A stable required status accepts only explicitly empty groups as skipped.
   status:
     name: Checks passed
-    needs:
-      [
-        plan,
-        validation,
-        candidate,
-        native,
-        environments,
-        devcontainer,
-        screen-reader,
-        security,
-        engineering,
-      ]
+    needs: [plan, validation, candidate, native, environments, devcontainer, screen-reader, security, engineering]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -401,22 +398,20 @@ jobs:
         env:
           WORKBENCH_CI_NEEDS: ${{ toJSON(needs) }}
         run: node scripts/ci-status.mts
-      - name: Fetch the tested native npm packages
+      - name: Fetch verified native release proofs
+        if: needs.plan.outputs.releases != '[]'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ needs.candidate.outputs.artifact }}-*
-          path: ${{ runner.temp }}/platform-packages
-      - name: Fetch the verified release archives
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-packages-workbench-app.*.native-${{ needs.candidate.outputs.artifact }}
-          path: ${{ runner.temp }}/release-packages
+          pattern: release-proof-workbench-app.*.native-${{ needs.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/release-proofs
       - name: Record the release-ready packages
+        if: needs.plan.outputs.releases != '[]'
         env:
           CANDIDATE_ARTIFACT: ${{ needs.candidate.outputs.artifact }}
           RELEASE_TARGETS: ${{ needs.plan.outputs.releases }}
         run: node scripts/ci-release-ready.mts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.plan.outputs.releases != '[]'
         with:
           name: release-ready-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-ready.json
