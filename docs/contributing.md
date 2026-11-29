@@ -464,6 +464,9 @@ independently:
 node bin/workbench.mjs check --role integration --path . --environment native
 ```
 
+The check shows scenario progress and long-running toolchain, preparation, and gate steps. The detailed command output
+is retained with the report.
+
 It creates independent projects for all ten bundled languages, including separate C/C++ and JavaScript/TypeScript cases.
 Each journey checks preview, initialization without SDK acquisition, nested application roots, paths containing spaces
 and Unicode, pinned tool installation, the commit gate, and an actual commit with hooks enabled. It introduces a
@@ -594,13 +597,31 @@ host prerequisites and revalidates restored artifacts. Cache misses use the same
 candidate artifacts identify their run attempts, so retries cannot replace an archive already tested by a successful
 job.
 
-After accepted stable `main` is committed and pushed and complete Checks succeeds, select **Publish tested Workbench
-release** with that Checks run ID (or `gh workflow run release.yml --ref main -f checks_run=RUN_ID`). Publication uses
-the package version as the `vVERSION` tag, downloads the successful run's release proof and exact candidate, verifies
-source and checksums, uploads a draft, and verifies downloaded assets before and after publication. Existing releases
-are preserved, and a retry can resume the same identified draft or confirm matching published bytes. The release
-contains `workbench.tar.gz`, its `SHA256SUMS`, and the ZIP archives verified on macOS ARM64 and Windows x64. All three
-archives require Node. Release notes and the release record contain the published archive digests. Publication reuses
-the tested archives from the selected run. The workflow retains the release record as the `workbench-release-record` run artifact.
+After complete Checks succeeds on accepted `main`, download the verified archives using the successful run ID.
+Run this on the maintainer's signing machine from an up-to-date checkout with prepared Workbench dependencies.
+
+```sh
+GITHUB_REPOSITORY=OWNER/REPOSITORY node scripts/publish-release.mts prepare RUN_ID /path/to/signing
+```
+
+Sign each archive's exact local file with the configured release subkey, using
+`gpg --local-user "RELEASE_SUBKEY_FINGERPRINT!" --detach-sign ARCHIVE`. Pass the detached signatures to **Publish tested
+Workbench release** as a JSON object whose keys are the complete `.sig` filenames and whose values are the
+base64-encoded signature bytes. Supply that object as the `archive_signatures` input alongside the Checks run ID.
+
+The workflow revalidates the same run's proof and verifies every signature against its archive before upload.
+Reuse the same signatures on retries. The release has a portable Node archive named `workbench-VERSION-any-any.tar.gz`
+and ZIP archives for macOS ARM64 and Windows x64. Each archive has its own detached signature. All three require Node.
+Release notes and the release record identify archive digests. The workflow retains the record as the
+`workbench-release-record` run artifact.
 Extract the run artifact at the repository root and run `workbench sync` to update the derived maps and index.
 Development image publication uses the separate image workflow.
+
+The normal application suite rehearses the release handoff with a test GitHub client and disposable signing keys.
+Install GnuPG with `gpg`, `gpgconf`, and `gpg-agent` on PATH before running the signing tests.
+Native macOS and Windows CI verify both signed ZIP modes by importing the pinned Go toolchain into fresh caches.
+On Linux, run `workbench check --extended --role oci-host-import` with Docker, verified ORAS 1.3 or newer, GnuPG, and
+bzip2 available. Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if the tools are installed outside standard
+system locations. The check starts a digest-pinned registry on loopback using the local Docker socket, retrieves
+signed manifest attachments, and verifies the transferred toolchain and development inputs. The live GitHub upload
+path is exercised by an authorized release.

@@ -1,5 +1,4 @@
 import { promised } from "../../../fixtures/promised.mjs";
-import { required } from "../../../../src/core/runtime/invariants.ts";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import { mkdtempSync, rmSync, writeFileSync, existsSync, watch } from "node:fs";
@@ -7,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { CILifecycle, executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
-import { runCIWorkers } from "../../../../src/core/execution/ci/local-ci-workers.ts";
+import { runCIWorkers, type CIWorker } from "../../../../src/core/execution/ci/local-ci-workers.ts";
 
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
@@ -38,7 +37,7 @@ test("one lifecycle observes signals during asynchronous preparation and drains 
     await expect(
       executeCI(process.execPath, ["-e", "console.error('meaningful failure');process.exit(2)"], { capture: true }),
     ).rejects.toThrow(/meaningful failure/);
-    await expect(executeCI(join(root, "missing-command"), [])).rejects.toThrow(/failed/);
+    await expect(executeCI(join(root, "missing-command"), [])).rejects.toThrow(/missing-command/);
   } finally {
     observer.close();
     lifecycle.close();
@@ -60,7 +59,7 @@ test("a failed job log drains verbose child output and records the failure after
     };
     return sink;
   });
-  let recorded: Error | undefined;
+  let recorded: string[] = [];
   try {
     await runCIWorkers(
       [
@@ -76,9 +75,11 @@ test("a failed job log drains verbose child output and records the failure after
                 `const fs=require('fs');for(let i=0;i<128;i++)process.stdout.write('x'.repeat(65536));fs.writeFileSync(${JSON.stringify(marker)},'finished');`,
               ],
             })),
-          finish: (error: Error | undefined) => {
+          finish: ({ error, logIssues, logRetentionFailed }) => {
             return promised(() => {
-              recorded = error;
+              expect(error).toBeUndefined();
+              expect(logRetentionFailed).toBe(true);
+              recorded = logIssues;
               expect(existsSync(marker)).toBe(true);
             });
           },
@@ -87,10 +88,7 @@ test("a failed job log drains verbose child output and records the failure after
       1,
       lifecycle,
     );
-    expect(required(recorded, "Expected fixture value: recorded")).toMatchObject({
-      processOutcome: { status: 0 },
-      cause: { message: "log disk full" },
-    });
+    expect(recorded).toContain("log disk full");
   } finally {
     vi.mocked(fs.createWriteStream).mockClear();
     lifecycle.close();
@@ -112,7 +110,7 @@ test("interruption stops job admission but drains admitted preparation, executio
       await Promise.resolve(undefined);
       return { command: process.execPath, args: ["-e", "console.log('completed mutation')"], env: process.env };
     },
-    finish: async (error: Error | undefined) => {
+    finish: async ({ error }: Parameters<CIWorker["finish"]>[0]) => {
       expect(error).toBeUndefined();
       await Promise.resolve(undefined);
       transitions.push("cleanup:" + id);

@@ -11,6 +11,8 @@ import { required } from "../runtime/invariants.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { readBoundedFileAsync } from "../runtime/file-reads.js";
 
+import { retainPnpmMetadata } from "./pnpm-metadata.js";
+
 /** Acquire test and analysis inputs through their locks without running the project checks. */
 export async function prepareNativeImageInputs(directory: string, distribution: string): Promise<void> {
   const cancellation = processCancellation();
@@ -26,6 +28,8 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
     if (failure) throw failure;
   };
   try {
+    if (existsSync(join(directory, "pnpm-lock.yaml")))
+      await retainPnpmMetadata(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "Cargo.lock"))) await run("cargo", ["fetch", "--locked"]);
     if (existsSync(join(directory, "go.mod"))) await run("go", ["mod", "download", "all"]);
     if (existsSync(join(directory, ".mvn/checksums/checksums.sha256"))) {

@@ -88,7 +88,7 @@ export function hashFile(
   path: string,
   maximum = Number.MAX_SAFE_INTEGER,
   kind = "file",
-  options: { algorithm: "sha1" | "sha256"; prefix?: (size: number) => string } = { algorithm: "sha256" },
+  options: { algorithm: "sha1" | "sha256" | "sha512"; prefix?: (size: number) => string } = { algorithm: "sha256" },
 ): string {
   validateLimit(maximum);
   return withReadDescriptor(path, (descriptor, leaf) => {
@@ -181,8 +181,8 @@ export async function readBoundedFileAsync(path: string, maximum: number, kind =
 }
 
 /** Stream one verified file without following a replacement symlink. */
-export function hashFileAsync(path: string): Promise<string> {
-  return streamFileDigest(path).then(({ digest }) => digest);
+export function hashFileAsync(path: string, signal?: AbortSignal): Promise<string> {
+  return streamFileDigest(path, undefined, undefined, signal).then(({ digest }) => digest);
 }
 
 /** Copy into an exclusive candidate while checking the source and hashing the copied bytes. */

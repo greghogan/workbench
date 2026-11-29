@@ -19,6 +19,11 @@ const run = await executeCITargets({
   reports,
   resultFile: join(reports, "guest-results.json"),
   ...(selected === undefined ? {} : { operation: readCIOperation(selected) }),
-  installPrerequisites: process.env.WORKBENCH_CI_INSTALL_PREREQUISITES === "1",
+  ...(process.env.WORKBENCH_CI_NAMED_CHECK ? { nativeCheck: process.env.WORKBENCH_CI_NAMED_CHECK } : {}),
+  setupOnly: process.env.WORKBENCH_CI_SETUP_ONLY === "1",
+  installPrerequisites:
+    process.env.WORKBENCH_CI_INSTALL_PREREQUISITES === "verified"
+      ? "verified"
+      : process.env.WORKBENCH_CI_INSTALL_PREREQUISITES === "1",
 });
 if (!runSucceeded(run)) process.exitCode = 1;

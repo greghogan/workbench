@@ -4,6 +4,7 @@ import type { Config } from "../../projects/project-model.js";
 import { toolProfiles } from "../../toolchains/tool-profiles.js";
 import { selectedValues as selection } from "../checks/check-targets.js";
 import { ciPlatforms } from "./ci-hosting.js";
+import { ciToolProfileApplies } from "./support/ci-platforms.mjs";
 
 const environments = ["guix", "nix", "nix-docker", "devcontainer"];
 
@@ -99,10 +100,8 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
       ...entry,
       platforms: entry.platforms.map((platform) => ({
         ...platform,
-        toolchains: enabledProfiles.filter(
-          (profile) =>
-            profile.paths.includes(entry.path) &&
-            (!profile.platforms || profile.platforms.includes(`${platform.os}-${platform.architecture}`)),
+        toolchains: enabledProfiles.filter((profile) =>
+          ciToolProfileApplies(profile, entry.path, `${platform.os}-${platform.architecture}`),
         ),
       })),
     })),

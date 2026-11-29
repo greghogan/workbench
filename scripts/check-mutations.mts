@@ -13,6 +13,49 @@ import { isPropertyID, propertyTitles, type PropertyID } from "./document-proper
 // Small, named faults in critical contracts; this is intentionally not a general source-mutation engine.
 const mutants = [
   {
+    name: "accept differently cased duplicate release assets",
+    property: "release-names",
+    path: "app/src/core/artifacts/release-assets.mts",
+    before: "const key = name.toLowerCase()",
+    after: "const key = name",
+  },
+  {
+    name: "reuse a partial check selection",
+    property: "cache-reuse",
+    path: "app/src/core/execution/checks/check-receipt.ts",
+    before: "saved.checks === count",
+    after: "true",
+  },
+  {
+    name: "reuse a report for different inputs",
+    property: "cache-reuse",
+    path: "app/src/core/execution/checks/check-receipt.ts",
+    before: "saved.key === key",
+    after: "true",
+  },
+  {
+    name: "apply another task's decision",
+    property: "task-decision",
+    path: "app/src/core/tasks/task-decision-state.ts",
+    start: "export function decodeState(",
+    before: "decisions.some((decision) => decision.reference !== reference)",
+    after: "false",
+  },
+  {
+    name: "treat stale acceptance as current",
+    property: "task-readiness",
+    path: "app/src/core/tasks/task-decision-state.ts",
+    before: "!task.acceptanceNeedsReview",
+    after: "true",
+  },
+  {
+    name: "trust proof for different artifact bytes",
+    property: "artifact-proof",
+    path: "app/src/core/artifacts/artifact-manifest.mts",
+    before: "proof.sha256 !== sha256",
+    after: "false",
+  },
+  {
     name: "accept parent-directory traversal",
     property: "relative-paths",
     path: "app/src/core/runtime/paths.ts",
@@ -70,7 +113,7 @@ await withEngineeringReport(report, save, async () => {
       const inject: Plugin = {
         name: "selected-contract-fault",
         setup(builder) {
-          builder.onLoad({ filter: /\.ts$/ }, (args) => {
+          builder.onLoad({ filter: /\.m?ts$/ }, (args) => {
             if (!mutant) return;
             if (relative(root, args.path).replaceAll("\\", "/") !== mutant.path) return;
             const original = readFileSync(args.path, "utf8");
@@ -94,7 +137,7 @@ await withEngineeringReport(report, save, async () => {
         absWorkingDir: root,
         stdin: {
           contents:
-            'import {writeFileSync} from "node:fs"; import {documentProperties} from "./scripts/document-properties.mts"; const [selected,evidence] = process.argv.slice(2); if(!evidence) throw new Error("Missing outcome destination"); const results = Object.entries(documentProperties).filter(([id])=>selected === "all" || id===selected).map(([,verify])=>verify({numRuns:100,seed:20261103})); writeFileSync(evidence, JSON.stringify(results));',
+            'import {writeFileSync} from "node:fs"; import {documentProperties} from "./scripts/document-properties.mts"; const [selected,evidence] = process.argv.slice(2); if(!evidence) throw new Error("Missing outcome destination"); const results = Object.entries(documentProperties).filter(([id])=>selected === "all" || id===selected).map(([,verify])=>verify({numRuns:100,seed:20261103})); writeFileSync(evidence, JSON.stringify(await Promise.all(results)));',
           resolveDir: root,
           loader: "ts",
         },

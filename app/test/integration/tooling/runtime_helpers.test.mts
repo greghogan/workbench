@@ -29,7 +29,6 @@ test("relocated managed-input helpers share their parser runtime without source 
       import {pnpmPackages} from './app/src/core/toolchains/pnpm-lock.mjs';
       import {rustInputs} from './scripts/managed-inputs.mjs';
       import './app/src/core/execution/environments/managed/managed-check-inputs.mjs';
-      import './scripts/pnpm-metadata.mjs';
       assert.deepEqual(Object.keys(pnpmPackages('lockfileVersion: "9.0"\\npackages:\\n  fixture@1.0.0: {}\\n')), ['fixture@1.0.0']);
       assert.match(rustInputs(process.cwd()), /rust-fixture-1.0.0/);
     `,
