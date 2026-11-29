@@ -17,13 +17,13 @@ export function allocateCPUs(
 ) {
   const availableCpus = positiveInteger(available, "available CPUs");
   positiveInteger(selectedJobs, "selected CI jobs");
-  const defaultCPUs = selectedJobs === 1 ? availableCpus : 4;
-  const requested = positiveInteger(override ?? settings.cpus_per_job ?? defaultCPUs, "execution.cpus_per_job");
+  const explicit = override ?? settings.cpus_per_job;
+  const requested = positiveInteger(explicit ?? availableCpus, "execution.cpus_per_job");
   const cpusPerJob = Math.min(availableCpus, requested);
   const maxJobs = Math.min(
     selectedJobs,
     positiveInteger(jobsOverride ?? settings.max_jobs ?? selectedJobs, "execution.max_jobs"),
-    Math.max(1, Math.floor(availableCpus / cpusPerJob)),
+    explicit === undefined ? availableCpus : Math.floor(availableCpus / cpusPerJob),
   );
   return { availableCpus, cpusPerJob, maxJobs };
 }
@@ -37,12 +37,16 @@ function executionSettings(root: string) {
   };
 }
 
-export function executionResources(root: string, selectedJobs = 1) {
-  const settings = executionSettings(root);
+export function executionResources(root: string) {
+  return localCIResources(root, 1);
+}
+
+/** A rehearsal admits target jobs separately from any explicit per-job worker ceiling. */
+export function localCIResources(root: string, selectedJobs: number) {
   return allocateCPUs(
     cpuCapacity(),
     selectedJobs,
-    settings,
+    executionSettings(root),
     process.env.WORKBENCH_CPUS,
     process.env.WORKBENCH_MAX_JOBS,
   );
@@ -91,13 +95,14 @@ export function checkExecutionEnvironment(root: string): Record<string, string> 
 
 /** The managed builder owns one dependency graph; its job limit is independent of each build's worker budget. */
 export function builderExecutionResources(root: string) {
-  const allocation = executionResources(root);
+  const settings = executionSettings(root);
+  const allocation = allocateCPUs(cpuCapacity(), 1, settings, process.env.WORKBENCH_CPUS);
   return {
     cores: allocation.cpusPerJob,
     maxJobs: Math.min(
       allocation.availableCpus,
       positiveInteger(
-        process.env.WORKBENCH_MAX_JOBS ?? executionSettings(root).max_jobs ?? allocation.availableCpus,
+        process.env.WORKBENCH_MAX_JOBS ?? settings.max_jobs ?? allocation.availableCpus,
         "execution.max_jobs",
       ),
     ),

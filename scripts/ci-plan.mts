@@ -1,10 +1,15 @@
 import { isMainScript } from "./script-entry.mjs";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import {
+  readPublishedCIImage,
+  type PublishedCIImage,
+} from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import { record, records, required } from "../app/src/core/runtime/values.mjs";
 import { readHostedPlan } from "./ci-plan-contract.mts";
 
-export function planCI(environment = process.env, root = process.cwd()) {
+export function planCI(environment = process.env, root = process.cwd(), resolveImages = false) {
   const matrix = readHostedPlan(
     JSON.parse(
       execFileSync(process.execPath, ["bin/workbench.mjs", "check", "matrix", "--grouped"], {
@@ -15,6 +20,19 @@ export function planCI(environment = process.env, root = process.cwd()) {
       }),
     ),
   );
+  if (resolveImages) {
+    const path = join(required(environment.RUNNER_TEMP, "Missing CI scratch"), "workbench-ci-images.json");
+    execFileSync(process.execPath, ["bin/workbench.mjs", "ci-image-plan", "--output", path], {
+      cwd: root,
+      env: environment,
+      stdio: "inherit",
+    });
+    const images = record(JSON.parse(readFileSync(path, "utf8")), "Invalid CI image plan");
+    const selected = (platform: string): PublishedCIImage[] =>
+      records(images[platform] ?? [], "Invalid CI platform images").map(readPublishedCIImage);
+    for (const row of matrix.native.include) row.images = selected(`${row.os}-${row.architecture}`);
+    for (const row of matrix.environments.include) row.images = selected(`linux-${row.architecture}`);
+  }
   const platforms = matrix.native.include.map((platform) => ({
     ...platform,
     packages:
@@ -45,4 +63,4 @@ export function planCI(environment = process.env, root = process.cwd()) {
   return matrix;
 }
 
-if (isMainScript(import.meta.url)) planCI();
+if (isMainScript(import.meta.url)) planCI(process.env, process.cwd(), process.argv.includes("--resolve-images"));

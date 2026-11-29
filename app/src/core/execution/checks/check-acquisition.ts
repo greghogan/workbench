@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { buildStorageSettings } from "../../artifacts/builds.js";
+import { cacheScratchRoot } from "../../storage/storage.js";
 import { materializeGitTree, readGitTree, stagedReviewTree, workingReviewTree } from "../../git/git-snapshot.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { languageRootsFromData, readConfig, readProjects } from "../../projects/project-configuration.js";
@@ -35,6 +37,10 @@ export type AcquisitionSelection = Pick<
 
 const acquisitionRoles = ["setup", "acquire"];
 
+interface ScopedAcquisition {
+  fingerprint: string;
+}
+
 /** Select from an immutable Git tree, including the control files the child uses to plan and verify the acquisition. */
 export function materializeAcquisitionSource(
   root: string,
@@ -42,6 +48,18 @@ export function materializeAcquisitionSource(
   source: string,
   selection: Omit<AcquisitionSelection, "staged">,
 ): void {
+  if (typeof materializeScopedAcquisitionSource(root, tree, source, selection) === "string")
+    materializeGitTree(root, tree, source);
+}
+
+/** Return an empty destination when the acquisition must use the complete tree. */
+export function materializeScopedAcquisitionSource(
+  root: string,
+  tree: string,
+  source: string,
+  selection: Omit<AcquisitionSelection, "staged">,
+  extraInputs: readonly string[] = [],
+): ScopedAcquisition | string {
   if (process.platform !== "win32" && (!selection.environment || selection.environment === "native")) {
     const files = readGitTree(root, tree);
     const declarations = [
@@ -52,12 +70,15 @@ export function materializeAcquisitionSource(
     ].filter((path) => files.has(path));
     if (declarations.every((path) => files.get(path)?.mode === "100644" || files.get(path)?.mode === "100755")) {
       materializeGitTree(root, tree, source, declarations);
-      if (tryMaterializeScopedAcquisition(root, tree, source, files, declarations, selection)) return;
+      const result = tryMaterializeScopedAcquisition(root, tree, source, files, declarations, selection, extraInputs);
+      if (typeof result !== "string") return result;
       rmSync(source, { recursive: true });
       mkdirSync(source);
+      return result;
     }
+    return "the captured configuration contains a non-file entry";
   }
-  materializeGitTree(root, tree, source);
+  return "the selected platform or environment uses the whole tree";
 }
 
 function tryMaterializeScopedAcquisition(
@@ -67,11 +88,12 @@ function tryMaterializeScopedAcquisition(
   files: ReturnType<typeof readGitTree>,
   declarations: string[],
   selection: Omit<AcquisitionSelection, "staged">,
-): boolean {
+  extraInputs: readonly string[],
+): ScopedAcquisition | string {
   const selectPaths = checkInputPaths(files.keys());
   try {
     const config = readConfig(source);
-    if (!Object.keys(config.input_groups ?? {}).length) return false;
+    if (!Object.keys(config.input_groups ?? {}).length) return "no input groups are declared";
     const projects = readProjects(source);
     const registry = join(source, projectPaths.projects);
     const roots = new Set([
@@ -82,12 +104,13 @@ function tryMaterializeScopedAcquisition(
     for (const path of roots) {
       registeredRootPath(path, "acquisition root");
       if (path === ".") continue;
-      if (files.has(path) || selectPaths([path])[Symbol.iterator]().next().done) return false;
+      if (files.has(path) || selectPaths([path])[Symbol.iterator]().next().done)
+        return `the registered root '${path}' is unavailable in the captured tree`;
       mkdirSync(join(source, path), { recursive: true });
     }
     const checks = readChecks(source);
     const role = acquisitionRoles.filter((candidate) => checks.some((check) => check.role === candidate));
-    if (!role.length) return false;
+    if (!role.length) return "no setup or acquisition is configured";
     const plan = withExecutionEnvironment(
       { ...currentExecutionEnvironment(), WORKBENCH_LOCAL_CONFIG_ROOT: root, WORKBENCH_PROJECT_ROOT: source },
       () =>
@@ -102,16 +125,26 @@ function tryMaterializeScopedAcquisition(
           selection.workspace,
         ),
     );
-    if (plan.sessions.some((session) => session.environment !== "native")) return false;
+    if (plan.sessions.some((session) => session.environment !== "native"))
+      return "managed setup requires the whole tree";
     const scope = checkScopes(
       plan.sessions.flatMap(({ checks }) => checks),
       config.checks?.inputs,
     );
-    if (scope.mode !== "scoped" || scope.paths.includes(".")) return false;
+    if (scope.mode !== "scoped") return scope.reason;
+    if (scope.paths.includes(".")) return "the acquisition selects the whole tree";
+    const controls = projects.flatMap(({ path }) => {
+      const directory = path === "." ? "workbench" : `${path}/workbench`;
+      return [...selectPaths([directory])].filter((entry) => {
+        const name = entry.slice(directory.length + 1);
+        return entry === `${directory}/CHARTER.md` || (!name.includes("/") && /\.(?:json|toml)$/.test(name));
+      });
+    });
     const selected = new Set(
       selectPaths([
         ...scope.paths,
-        ...projects.map(({ path }) => (path === "." ? "workbench" : `${path}/workbench`)),
+        ...extraInputs,
+        ...controls,
         ...[...roots].flatMap((path) =>
           [...nativeToolVersionFiles, ".gitattributes", "package.json"].map((name) =>
             path === "." ? name : `${path}/${name}`,
@@ -120,13 +153,13 @@ function tryMaterializeScopedAcquisition(
       ]),
     );
     if ([...selected].some((path) => files.get(path)?.mode !== "100644" && files.get(path)?.mode !== "100755"))
-      return false;
+      return "a selected input is a symbolic link or Git submodule";
     for (const path of declarations) selected.delete(path);
     materializeGitTree(root, tree, source, [...selected]);
-    return true;
-  } catch {
-    // Diagnose malformed or unsupported declarations against the complete snapshot in the ordinary child.
-    return false;
+    const inputs = [...declarations, ...selected].sort().map((path) => [path, files.get(path)]);
+    return { fingerprint: createHash("sha256").update(JSON.stringify(inputs)).digest("hex") };
+  } catch (error) {
+    return `scoped planning failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -137,7 +170,13 @@ export async function acquireCheckInputs(root: string, { staged, ...selection }:
   if (environment.WORKBENCH_EPHEMERAL_CHECKOUT !== "1" && existsSync(join(root, ".git"))) {
     const distribution = distributionRoot(root);
     const cancellation = processCancellation();
-    const snapshot = createOwnedScratch(tmpdir(), "workbench-prepare");
+    const storage = buildStorageSettings(root);
+    const location = relative(root, storage.root);
+    const outside = isAbsolute(location) || location === ".." || location.startsWith(`..${sep}`);
+    const snapshot = createOwnedScratch(
+      storage.external && outside ? join(storage.root, "scratch") : cacheScratchRoot(),
+      "workbench-prepare",
+    );
     try {
       const tree = staged ? stagedReviewTree(root) : workingReviewTree(root);
       const source = join(snapshot.directory, "source");

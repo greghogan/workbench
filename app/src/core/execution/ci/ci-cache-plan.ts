@@ -80,7 +80,7 @@ export function planCICache(
     ],
     filtered: ["app/src/core/toolchains/filtered-artifacts.ts"],
     vcpkg: ["app/src/core/toolchains/vcpkg.ts", "app/src/core/toolchains/msvc.ts"],
-    ruby: ["app/src/core/toolchains/ruby-manager.ts"],
+    ruby: ["app/src/core/toolchains/ruby-manager.ts", "app/src/core/toolchains/ruby-gem-proofs.ts"],
     packageManager: [
       "app/src/core/artifacts/package-manager.ts",
       "app/src/core/toolchains/toolchains.ts",

@@ -30,6 +30,8 @@ import {
   offlineCandidateReference,
   offlineReceiptPath,
   preparedOfflineProfile,
+  locallyQualifiedImage,
+  preparedProfileSharesHostIdentity,
   validateOfflineDefinition,
   prepareOfflineProfile,
   verifyOfflineProfile,
@@ -39,6 +41,7 @@ import {
   verifyStoreArchive,
 } from "../../../src/core/artifacts/offline-profiles.ts";
 import * as preparedImages from "../../../src/core/artifacts/prepared-images.ts";
+import { imageAcceptanceReceipt } from "../../../src/core/artifacts/image-contract.ts";
 import * as localImages from "../../../src/core/artifacts/local-images.ts";
 import { dockerQuery } from "../../../src/core/artifacts/docker-query.ts";
 import { exportPreparedImage, importPreparedImage } from "../../../src/core/artifacts/image-transfer.ts";
@@ -71,6 +74,8 @@ interface OfflineState {
   binfmtUnavailable: boolean;
   guestMachine: string | undefined;
   guestIdentity: string;
+  linkedGitDirectory?: string;
+  ciRunDirectory?: string;
 }
 const state = vi.hoisted((): OfflineState => ({
   tools: "",
@@ -151,7 +156,10 @@ vi.mock("../../../src/core/artifacts/container-startup.js", () => ({
       }),
   ),
 }));
-vi.mock("../../../src/core/execution/ci/ci-workspace.js", () => ({
+vi.mock("../../../src/core/execution/ci/ci-workspace.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/core/execution/ci/ci-workspace.js")>()),
+  linkedCIJobGitDirectory: () => state.linkedGitDirectory,
+  localCIJobDirectory: () => state.ciRunDirectory,
   snapshotCIProject: vi.fn<typeof import("../../../src/core/execution/ci/ci-workspace.js").snapshotCIProject>(
     (root, destination) =>
       promised(() => {
@@ -176,7 +184,11 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (import
       promised(() => {
         state.calls.push([command, ...args]);
         if (command === "assemble-managed") state.recipeEnvironment = options?.env;
-        if (state.fail && args.includes(state.fail)) {
+        if (
+          state.fail &&
+          (args.includes(state.fail) ||
+            (state.fail === "remove-push-tag" && args[0] === "image" && args[1] === "rm" && args[2] === state.target))
+        ) {
           const staged = args.find((arg) => arg.startsWith("workbench-offline:prepare-"));
           if (command === "assemble-managed" && staged) state.stagedAfterFailure = staged;
           throw new Error("selected failure");
@@ -207,6 +219,7 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (import
           );
           if (args.some((arg) => arg.startsWith("{{.Id}} {{index"))) return `${state.image} ${inputs}`;
           return JSON.stringify({
+            Id: state.image,
             Os: "linux",
             Architecture: state.platform,
             Config: {
@@ -240,6 +253,8 @@ beforeEach(() => {
   state.binfmtUnavailable = false;
   state.guestMachine = undefined;
   state.guestIdentity = `${String(process.getuid?.())}:${String(process.getgid?.())}`;
+  delete state.linkedGitDirectory;
+  delete state.ciRunDirectory;
   state.target = "ghcr.io/example/offline:test";
   state.digest = `ghcr.io/example/offline@sha256:${"b".repeat(64)}`;
   state.registryDigest = undefined;
@@ -832,6 +847,10 @@ linuxTest("publication is explicit, verifies a pulled registry digest, and clean
   expect(preparedOfflineProfile(root, profile).published).toBe(state.digest);
   expect(state.calls.filter((call) => call[1] === "exec" && call.includes("/workbench/verify.mjs"))).toHaveLength(1);
   expect(state.calls).toContainEqual(["docker", "image", "rm", state.target]);
+  state.calls = [];
+  await publishOfflineProfile(root, "offline", state.target);
+  expect(state.calls).toContainEqual(["docker", "pull", state.digest]);
+  expect(state.calls).not.toContainEqual(["docker", "push", state.target]);
 });
 
 linuxTest("immutable image delivery resumes matching uploads and preserves a conflicting registry tag", async () => {
@@ -850,6 +869,28 @@ linuxTest("immutable image delivery resumes matching uploads and preserves a con
   await expect(publishOfflineProfile(root, "offline", state.target)).rejects.toThrow(/points to a different image/);
   expect(state.calls).not.toContainEqual(["docker", "push", state.target]);
   expect(preparedOfflineProfile(root, profile).published).toBe(remote);
+});
+
+linuxTest("registry publication records the verified digest even if temporary tag cleanup fails", async () => {
+  await prepareOfflineProfile(root, "offline");
+  state.fail = "remove-push-tag";
+  await publishOfflineProfile(root, "offline", state.target);
+  expect(preparedOfflineProfile(root, profile).published).toBe(state.digest);
+  expect(state.calls).toContainEqual(["docker", "image", "rm", state.target]);
+});
+
+linuxTest("preparing an interrupted acceptance resumes the already qualified image", async () => {
+  await prepareOfflineProfile(root, "offline");
+  const path = offlineReceiptPath(root, "offline");
+  const pending = imageAcceptanceReceipt(path);
+  const original = preparedOfflineProfile(root, profile);
+  writeFileSync(pending, readFileSync(path));
+  expect(() => preparedOfflineProfile(root, profile)).toThrow(/unfinished image update/);
+  state.calls = [];
+  await prepareOfflineProfile(root, "offline");
+  expect(existsSync(pending)).toBe(false);
+  expect(preparedOfflineProfile(root, profile)).toEqual(original);
+  expect(state.calls.some((call) => call[1] === "exec")).toBe(false);
 });
 
 linuxTest(
@@ -1530,6 +1571,18 @@ linuxTest(
   },
 );
 
+linuxTest("a matching prepared guest binds the CI worktree and its shared Git directory", async () => {
+  const common = join(temporary, "source", ".git");
+  state.linkedGitDirectory = common;
+  expect(await preparedProfileSharesHostIdentity(root, profile, state.image)).toBe(true);
+  await withPreparedProfile(root, "offline", { image: state.image }, (run) => run(["git", "status"]));
+  const create = state.calls.find((call) => call[1] === "create");
+  expect(create).toContain(`type=bind,src=${root},dst=/workbench`);
+  expect(create).toContain(`type=bind,src=${root},dst=${root},readonly`);
+  expect(create).toContain(`type=bind,src=${common},dst=${common}`);
+  expect(state.calls.some((call) => call.includes("workbench-copy"))).toBe(false);
+});
+
 linuxTest("a CI operation restores only its selected toolchain inputs once for both network partitions", async () => {
   profile.offline.kind = "toolchain";
   profile.offline.paths = ["app", "unrelated"];
@@ -1560,6 +1613,7 @@ linuxTest("a CI operation restores only its selected toolchain inputs once for b
   expect(acquisitions).toHaveLength(1);
   expect(acquisitions[0]?.slice(-5)).toEqual(["--acquire-only", "--path", "app", "--toolchain", "alternate"]);
   const containers = state.calls.filter((call) => call[1] === "create");
+  expect(state.calls.filter((call) => call[1] === "image" && call[2] === "inspect")).toHaveLength(1);
   expect(containers.map((call) => call.find((arg) => typeof arg === "string" && arg.startsWith("--network=")))).toEqual(
     ["--network=host", "--network=none", "--network=host"],
   );
@@ -1577,10 +1631,61 @@ linuxTest("a CI operation restores only its selected toolchain inputs once for b
   expect(workspaces.slice(1)).toEqual(Array.from({ length: 2 }, () => `type=bind,src=${root},dst=/workbench`));
 });
 
+linuxTest("local CI reuses a qualified immutable image across source snapshots", async () => {
+  const checkout = join(temporary, "owner");
+  mkdirSync(checkout);
+  const verifier = join(root, "app/verifier.mjs");
+  writeFileSync(verifier, "// original verifier\n");
+  profile.offline.verify_inputs = ["app/verifier.mjs"];
+  const config = join(root, "workbench/config.toml");
+  writeFileSync(config, stringify({ ...parse(readFileSync(config, "utf8")), development: { profiles: [profile] } }));
+  await prepareOfflineProfile(root, "offline", { build: true, checkout });
+  expect(existsSync(offlineReceiptPath(root, "offline"))).toBe(false);
+  expect(existsSync(offlineReceiptPath(checkout, "offline"))).toBe(true);
+  writeFileSync(join(root, "app/source.go"), "package test\n");
+  state.calls = [];
+  await expect(locallyQualifiedImage(root, offlineProfile(root, "offline"), checkout)).resolves.toMatchObject({
+    image: state.image,
+  });
+  expect(state.calls.filter((call) => call.includes("pull") || call.includes("create"))).toEqual([]);
+  const inputs = offlineInputs(root, offlineProfile(root, "offline"));
+  writeFileSync(verifier, "// new verifier\n");
+  expect(offlineInputs(root, offlineProfile(root, "offline"))).toBe(inputs);
+  await expect(locallyQualifiedImage(root, offlineProfile(root, "offline"), checkout)).resolves.toBeUndefined();
+  writeFileSync(verifier, "// original verifier\n");
+  writeFileSync(join(root, "app/pin"), "new input");
+  await expect(locallyQualifiedImage(root, offlineProfile(root, "offline"), checkout)).resolves.toBeUndefined();
+});
+
+linuxTest("equivalent local CI jobs acquire once and each receives writable dependency caches", async () => {
+  const runDirectory = join(temporary, "run");
+  mkdirSync(runDirectory);
+  state.ciRunDirectory = runDirectory;
+  profile.offline.kind = "toolchain";
+  const config = join(root, "workbench/config.toml");
+  writeFileSync(config, stringify({ ...parse(readFileSync(config, "utf8")), development: { profiles: [profile] } }));
+  const options = { image: state.image, selections: [{ path: "app" }, { path: "app", toolchain: "alternate" }] };
+  vi.stubEnv("WORKBENCH_CI_REUSE_INPUTS", undefined);
+  await withPreparedProfile(root, "offline", options, (run) => run(["verify-single"]));
+  expect(existsSync(join(runDirectory, "prepared-inputs"))).toBe(false);
+  state.calls.length = 0;
+  vi.stubEnv("WORKBENCH_CI_REUSE_INPUTS", "1");
+  // Two exact toolchain selections exercise whole-tree acquisition and the shared run seed.
+  await withPreparedProfile(root, "offline", options, (run) => run(["verify-one"]));
+  await withPreparedProfile(root, "offline", options, (run) => run(["verify-two"]));
+  expect(state.calls.filter((call) => call[1] === "exec" && call.includes("--acquire-only"))).toHaveLength(2);
+  const inputs = state.calls
+    .filter((call) => call[1] === "create")
+    .flatMap((call) => call.filter((value) => typeof value === "string" && value.includes("/inputs/go-mod,")));
+  expect(inputs).toHaveLength(2);
+  expect(new Set(inputs).size).toBe(2);
+});
+
 linuxTest("a differently owned guest isolates host paths and exports reports even when its command fails", async () => {
   const reports = join(temporary, "reports");
   mkdirSync(reports);
   state.guestIdentity = "200001:200002";
+  expect(await preparedProfileSharesHostIdentity(root, profile, state.image)).toBe(false);
   state.fail = "failing-check";
   await expect(
     withPreparedProfile(root, "offline", { image: state.image }, (run) =>

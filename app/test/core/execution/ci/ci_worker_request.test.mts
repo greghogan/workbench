@@ -63,6 +63,21 @@ test("worker requests validate complete native, compatibility, and managed execu
   }
 });
 
+test("linked job requests bind only their own run's Git directory and runtime", () => {
+  const run = resolve(tmpdir(), "request-run");
+  const workspace = join(run, "checkout/jobs", "job");
+  const distribution = join(run, "runtime");
+  const gitDirectory = join(run, "checkout/linked/.git");
+  const value = { ...request(), workspace, distribution, gitDirectory };
+  expect(parseCIWorkerRequest(value)).toEqual(value);
+  expect(() => parseCIWorkerRequest({ ...value, distribution: resolve(run, "../other/runtime") })).toThrow(
+    /distribution/,
+  );
+  expect(() => parseCIWorkerRequest({ ...value, gitDirectory: join(run, "checkout/source/.git") })).toThrow(
+    /gitDirectory/,
+  );
+});
+
 test("malformed worker requests are rejected with a useful diagnostic before filesystem or subprocess effects", () => {
   for (const change of [
     (value: WorkerInput) => {

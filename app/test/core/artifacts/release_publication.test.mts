@@ -1,4 +1,3 @@
-import { fixtureExecutableEnvironment, fixtureToolTable } from "../../fixtures/project-pin-data.mts";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -18,6 +17,8 @@ import { expect, test } from "vitest";
 import { GitHubRelease, publishGitHubFiles } from "../../../src/core/artifacts/github-release.mts";
 import { parseRelease } from "../../../src/core/records/releases.ts";
 import { required } from "../../../src/core/runtime/values.mjs";
+import { publisherSigningFixture } from "../../fixtures/publisher-signing.mts";
+import { fixtureExecutableEnvironment, fixtureToolTable } from "../../fixtures/project-pin-data.mts";
 
 function releaseHost(root: string): NodeJS.ProcessEnv {
   const fixture = join(root, "fixture");
@@ -37,11 +38,12 @@ test.skipIf(process.platform === "win32")(
   "release promotion preserves the exact tested bytes, is repeatable, and rejects changed published assets",
   () => {
     const root = mkdtempSync(join(tmpdir(), "workbench-release-promotion-"));
+    let publisher: ReturnType<typeof publisherSigningFixture> | undefined;
     try {
       const repository = "owner/project";
       const source = join(root, "source");
       mkdirSync(source);
-      mkdirSync(join(source, "workbench"));
+      publisher = publisherSigningFixture(source);
       writeFileSync(join(source, "workbench/projects.toml"), '[[project]]\nid="workbench-app"\npath="."\n');
       writeFileSync(
         join(source, "workbench/config.toml"),
@@ -82,7 +84,6 @@ test.skipIf(process.platform === "win32")(
           join(candidate, "candidate.json"),
           JSON.stringify({ version: 1, repository, revision, release, target, sha256 }),
         );
-        cpSync(candidate, join(proof, "platform-packages", dir), { recursive: true });
         return { target, bytes, sha256, name: `workbench-${release}-${target}.tar.gz` };
       });
       const { bytes, name: portable } = required(npmPackages[0], "Linux npm package fixture");
@@ -97,7 +98,8 @@ test.skipIf(process.platform === "win32")(
           recipe,
           sha256,
           bytes: bytes.length,
-          verification: { platform: target, revision, sha256 },
+          inputs: "b".repeat(64),
+          verification: { platform: target, revision, sha256, verifier: "c".repeat(64), time: "2026-01-01T00:00:00Z" },
         });
         const manifestSha256 = createHash("sha256").update(manifest).digest("hex");
         const directory = `artifact-${manifestSha256}`;
@@ -129,28 +131,59 @@ test.skipIf(process.platform === "win32")(
       const zips = ["macos-arm64", "windows-x64"].map((target) =>
         writePackage(target, Buffer.from(`${target} archive from the native package job`)),
       );
-      mkdirSync(join(proof, "release-packages"));
-      for (const zip of [writePackage("linux-x64", bytes), ...zips])
-        cpSync(join(fixture, zip.artifactName), join(proof, "release-packages", zip.artifactName), { recursive: true });
-      const recorded = spawnSync(
-        process.execPath,
-        [resolve(import.meta.dirname, "../../../../scripts/ci-release-ready.mts")],
-        {
-          cwd: source,
-          encoding: "utf8",
-          env: {
-            ...host,
-            RUNNER_TEMP: proof,
-            GITHUB_REPOSITORY: repository,
-            GITHUB_SHA: revision,
-            RELEASE_TARGETS: JSON.stringify(targets),
-            CANDIDATE_ARTIFACT: artifact,
-            GITHUB_RUN_ID: "123",
-            GITHUB_RUN_ATTEMPT: "2",
+      mkdirSync(proof);
+      for (const { target, artifactName } of [writePackage("linux-x64", bytes), ...zips]) {
+        const job = join(root, `native-${target}`);
+        cpSync(join(fixture, artifactName), join(job, "release-packages"), { recursive: true });
+        cpSync(join(fixture, `${artifact}-${target}`), join(job, "runtime-candidate"), { recursive: true });
+        const recorded = spawnSync(
+          process.execPath,
+          [resolve(import.meta.dirname, "../../../../scripts/ci-release-ready.mts"), "--record-target", target],
+          {
+            cwd: source,
+            encoding: "utf8",
+            env: {
+              ...host,
+              RUNNER_TEMP: job,
+              GITHUB_REPOSITORY: repository,
+              GITHUB_SHA: revision,
+              CANDIDATE_ARTIFACT: artifact,
+              GITHUB_RUN_ID: "123",
+              GITHUB_RUN_ATTEMPT: "1",
+            },
           },
-        },
-      );
-      expect(recorded.status, recorded.stdout + recorded.stderr).toBe(0);
+        );
+        expect(recorded.status, recorded.stdout + recorded.stderr).toBe(0);
+        const retained = join(proof, "release-proofs", `release-proof-workbench-app.${target}.native-${artifact}`);
+        mkdirSync(retained, { recursive: true });
+        cpSync(join(job, "release-target.json"), join(retained, "release-target.json"));
+      }
+      const recordProof = (selectedTargets: readonly string[]) => {
+        const recorded = spawnSync(
+          process.execPath,
+          [resolve(import.meta.dirname, "../../../../scripts/ci-release-ready.mts")],
+          {
+            cwd: source,
+            encoding: "utf8",
+            env: {
+              ...host,
+              RUNNER_TEMP: proof,
+              GITHUB_REPOSITORY: repository,
+              GITHUB_SHA: revision,
+              RELEASE_TARGETS: JSON.stringify(selectedTargets),
+              CANDIDATE_ARTIFACT: artifact,
+              GITHUB_RUN_ID: "123",
+              GITHUB_RUN_ATTEMPT: "2",
+            },
+          },
+        );
+        expect(recorded.status, recorded.stdout + recorded.stderr).toBe(0);
+      };
+      recordProof(["linux-x64"]);
+      expect(JSON.parse(readFileSync(join(proof, "release-ready.json"), "utf8"))).toMatchObject({
+        packages: { "linux-x64": { sha256: npmPackages[0]?.sha256 } },
+      });
+      recordProof(targets);
       writeFileSync(
         join(fixture, "run.json"),
         JSON.stringify({
@@ -198,24 +231,57 @@ test.skipIf(process.platform === "win32")(
         zips.find(({ target }) => target === "windows-x64"),
         "Windows package fixture",
       );
+      const tagPath = join(fixture, "tag.json");
+      const matchingTag = JSON.stringify({ object: { type: "commit", sha: revision } });
+      writeFileSync(tagPath, matchingTag);
+      const missingSignatures = run("123", join(root, "missing-signatures"));
+      expect(missingSignatures.status).not.toBe(0);
+      expect(missingSignatures.stderr).toContain("Supply the detached archive signatures");
+      rmSync(tagPath);
       writeFileSync(windows.source, "changed CI package bytes");
-      const mismatched = run("123", join(root, "mismatched-package-publication"));
+      const mismatched = run("prepare", "123", join(root, "mismatched-package-publication"));
       expect(mismatched.status).not.toBe(0);
       expect(mismatched.stderr).toContain("windows-x64: release package differs from the verified bytes or source");
       expect(existsSync(join(fixture, "state.json"))).toBe(false);
       writePackage("windows-x64", Buffer.from("replacement verified by another attempt"));
-      const replaced = run("123", join(root, "replaced-package-publication"));
+      const replaced = run("prepare", "123", join(root, "replaced-package-publication"));
       expect(replaced.status).not.toBe(0);
       expect(replaced.stderr).toContain("windows-x64: release package differs from the successful Checks run proof");
       expect(existsSync(join(fixture, "state.json"))).toBe(false);
       writePackage("windows-x64", windows.bytes);
+      const preparedDirectory = join(root, "prepared-for-signing");
+      const prepared = run("prepare", "123", preparedDirectory);
+      expect(prepared.status, prepared.stdout + prepared.stderr).toBe(0);
+      expect(existsSync(join(fixture, "state.json"))).toBe(false);
       const zipName = (target: string) => `workbench-${release}-${target}.zip`;
-      const names = [...npmPackages.map((pkg) => pkg.name), ...zips.map(({ target }) => zipName(target))];
+      expect(readFileSync(join(preparedDirectory, portable))).toEqual(bytes);
+      const names = [...npmPackages.map((p) => p.name), ...zips.map(({ target }) => zipName(target))];
+      env.WORKBENCH_RELEASE_SIGNATURES = JSON.stringify(
+        Object.fromEntries(
+          names.map((filename) => {
+            const file = join(preparedDirectory, filename);
+            const signed = required(publisher, "Fixture publisher").sign(file, `${file}.sig`);
+            return [`${filename}.sig`, signed.toString("base64")];
+          }),
+        ),
+      );
+      const missingTag = run("123", join(root, "missing-tag-publication"));
+      expect(missingTag.stderr).toContain("Push the reviewed release tag");
+      expect(existsSync(join(fixture, "state.json"))).toBe(false);
+      writeFileSync(tagPath, JSON.stringify({ object: { type: "commit", sha: "b".repeat(40) } }));
+      const mismatchedTag = run("123", join(root, "mismatched-tag-publication"));
+      expect(mismatchedTag.stderr).toContain("Release tag already identifies different source");
+      expect(existsSync(join(fixture, "state.json"))).toBe(false);
+      writeFileSync(tagPath, matchingTag);
       writeFileSync(join(fixture, "outages.json"), JSON.stringify({ metadata: 1, download: 1 }));
       const first = run("123", join(root, "published"));
       expect(first.status, first.stdout + first.stderr).toBe(0);
       expect(readFileSync(join(fixture, "assets", portable))).toEqual(bytes);
       for (const zip of zips) expect(readFileSync(join(fixture, "assets", zipName(zip.target)))).toEqual(zip.bytes);
+      for (const name of names)
+        expect(readFileSync(join(fixture, "assets", `${name}.sig`))).toEqual(
+          readFileSync(join(preparedDirectory, `${name}.sig`)),
+        );
       const state = () => JSON.parse(readFileSync(join(fixture, "state.json"), "utf8")) as { draft: boolean };
       expect(state().draft).toBe(false);
       const retry = run("123", join(root, "retried-publication"));
@@ -254,7 +320,7 @@ test.skipIf(process.platform === "win32")(
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as string[]);
-      expect(events.filter((args) => args[0] === "release" && args[1] === "upload")).toHaveLength(names.length);
+      expect(events.filter((args) => args[0] === "release" && args[1] === "upload")).toHaveLength(2 * names.length);
       expect(events.filter((args) => args[0] === "release" && args[1] === "create")).toHaveLength(1);
       // A partial owned draft resumes only its missing asset, then verifies and publishes the same bytes.
       const draft = JSON.parse(readFileSync(join(fixture, "state.json"), "utf8")) as {
@@ -262,8 +328,8 @@ test.skipIf(process.platform === "win32")(
         assets: { name: string }[];
       };
       draft.draft = true;
-      draft.assets = draft.assets.filter((asset) => asset.name !== portable);
-      rmSync(join(fixture, "assets", portable));
+      draft.assets = draft.assets.filter((asset) => asset.name !== `${portable}.sig`);
+      rmSync(join(fixture, "assets", `${portable}.sig`));
       writeFileSync(join(fixture, "state.json"), JSON.stringify(draft));
       const resumed = run("123", join(root, "resumed-publication"));
       expect(resumed.status, resumed.stdout + resumed.stderr).toBe(0);
@@ -277,6 +343,7 @@ test.skipIf(process.platform === "win32")(
       expect(state().draft).toBe(false);
       expect(existsSync(join(root, "rejected-publication"))).toBe(false);
     } finally {
+      publisher?.finish();
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -288,11 +355,15 @@ test.skipIf(process.platform === "win32")(
     const root = mkdtempSync(join(tmpdir(), "workbench-project-release-"));
     try {
       const github = new GitHubRelease("owner/project", releaseHost(root), new AbortController().signal);
+      writeFileSync(
+        join(root, "fixture/tag.json"),
+        JSON.stringify({ object: { type: "commit", sha: "a".repeat(40) } }),
+      );
       const names = ["demo-linux-x64-archive.tar.gz", "demo-windows-x64-archive.zip"];
       const files = names.map((name) => {
         const path = join(root, name);
         writeFileSync(path, name);
-        return path;
+        return { path, bytes: Buffer.byteLength(name), sha256: createHash("sha256").update(name).digest("hex") };
       });
       const tag = "v1.2.3-rc.1";
       await publishGitHubFiles(github, tag, "a".repeat(40), `Release ${tag}`, files, root);

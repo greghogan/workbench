@@ -2,26 +2,28 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGzip } from "node:zlib";
 import tar, { type Header } from "tar-stream";
+import { archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath, unsafeArchiveText } from "../toolchains/acquisition/archive-paths.js";
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { required } from "../runtime/values.mjs";
-import { hashFile } from "../runtime/file-reads.js";
+import { hashFileAsync } from "../runtime/file-reads.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { extractArchive } from "../toolchains/tool-downloads.js";
 import type { ProcessLock } from "../storage/process-lock.js";
+import type { ArchiveSuffix } from "./artifact-catalog.js";
 
 type ReleaseHeader = Partial<Header> & Pick<Header, "name" | "type">;
-type ReleaseArchive = "tar.gz" | "zip";
 
 export async function packZipPaths(
   directory: string,
   archive: string,
   paths: string[],
+  format: "zip" | "uncompressed.zip",
   signal: AbortSignal,
   owner?: ProcessLock,
 ) {
@@ -33,7 +35,17 @@ export async function packZipPaths(
         : "bsdtar";
   const outcome = await captureOwnedChild(
     command,
-    ["--format", "zip", "--no-mac-metadata", "-cf", resolve(archive), "--", ...paths],
+    [
+      "--format",
+      "zip",
+      "--options",
+      format === "uncompressed.zip" ? "zip:compression=store" : "zip:compression=deflate",
+      "--no-mac-metadata",
+      "-cf",
+      resolve(archive),
+      "--",
+      ...paths,
+    ],
     { cwd: directory, env: process.env, signal, ...(owner ? { owner } : {}), stopDescendantsOnExit: true },
     1024 * 1024,
   );
@@ -81,19 +93,24 @@ async function* releaseEntries(root: string, signal: AbortSignal) {
 export async function packReleaseDirectory(
   directory: string,
   artifact: string,
-  format: ReleaseArchive,
+  format: ArchiveSuffix,
   signal: AbortSignal,
 ) {
   const root = await realpath(directory);
-  if (format === "zip") {
+  if (format === "zip" || format === "uncompressed.zip") {
     for await (const { header } of releaseEntries(root, signal)) {
       if (process.platform === "win32" && header.type === "symlink")
         throw new Error(`Windows release archive cannot preserve the symbolic link ${header.name}`);
     }
-    return packZipPaths(dirname(root), artifact, [basename(root)], signal);
+    return packZipPaths(dirname(root), artifact, [basename(root)], format, signal);
   }
   const pack = tar.pack();
-  const transfer = pipeline(pack, createGzip(), createWriteStream(artifact, { flags: "wx", mode: 0o600 }), { signal });
+  const transfer = transferArchive(
+    Readable.from(pack),
+    createWriteStream(artifact, { flags: "wx", mode: 0o600 }),
+    (operation) => archiveEncoder(`package.${format}`, operation),
+    signal,
+  );
   void transfer.catch(() => {
     // The writer below propagates the pipeline failure and drains the stream before cleanup.
   });
@@ -113,26 +130,40 @@ export async function packReleaseDirectory(
   } catch (error) {
     pack.destroy(error as Error);
     await Promise.allSettled([transfer]);
-    throw error;
+    signal.throwIfAborted();
+    throw new Error(`Could not write ${format} release archive`, { cause: error });
   }
 }
 
-export function unpackReleaseDirectory(archive: string, directory: string, format: ReleaseArchive, sha256: string) {
-  if (format === "zip") return extractZipArchive(archive, directory, 1, artifactLimits, "contained");
-  return extractArchive(archive, directory, {
-    url: pathToFileURL(archive).href,
-    sha256,
-    format: "tar",
-    strip: 1,
-    bin: "bin",
-  });
+export function unpackReleaseDirectory(
+  archive: string,
+  directory: string,
+  format: ArchiveSuffix,
+  sha256: string,
+  signal?: AbortSignal,
+) {
+  if (format.endsWith("zip"))
+    return extractZipArchive(archive, directory, 1, artifactLimits, "contained", undefined, signal);
+  return extractArchive(
+    archive,
+    directory,
+    {
+      url: pathToFileURL(archive).href,
+      sha256,
+      format: "tar",
+      strip: 1,
+      bin: "bin",
+    },
+    undefined,
+    signal,
+  );
 }
 
 /** Publish the archive to CI reports only after its extracted files pass the release verifier. */
 export async function verifyPackedRelease(
   source: string,
   destination: string,
-  format: ReleaseArchive,
+  format: ArchiveSuffix,
   signal: AbortSignal,
   verify: (directory: string) => void,
 ) {
@@ -142,12 +173,13 @@ export async function verifyPackedRelease(
     const extracted = join(scratch, "extracted");
     await mkdir(extracted);
     await packReleaseDirectory(source, archive, format, signal);
-    const digest = hashFile(archive);
-    const directory = await unpackReleaseDirectory(archive, extracted, format, digest);
+    const digest = await hashFileAsync(archive, signal);
+    const directory = await unpackReleaseDirectory(archive, extracted, format, digest, signal);
     signal.throwIfAborted();
     verify(directory);
     signal.throwIfAborted();
-    if (hashFile(archive) !== digest) throw new Error("Release archive changed during verification");
+    if ((await hashFileAsync(archive, signal)) !== digest)
+      throw new Error("Release archive changed during verification");
     await rename(archive, destination);
   } finally {
     await rm(scratch, { recursive: true, force: true });

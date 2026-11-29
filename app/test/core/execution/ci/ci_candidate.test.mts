@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import tar from "tar-stream";
+import { openPromise } from "yauzl";
 import { expect, test } from "vitest";
 import { hostTarget, activateCandidate, readCandidate } from "../../../../../scripts/ci-candidate.mts";
 import { bundleCacheFile, bundleInputDigest, saveBundleCache } from "../../../../../scripts/bundle-cache.mts";
@@ -197,15 +198,31 @@ test("catalog packaging reuses the same-run candidate from a clean checkout with
     const accepted = packageRelease(archive);
     expect(accepted.status, accepted.stderr).toBe(0);
     expect(readFileSync(archive)).toEqual(bytes);
-    if (process.platform !== "linux" || spawnSync("bsdtar", ["--version"], { stdio: "ignore" }).status === 0) {
-      const zip = join(temporary, "release.zip");
-      const archived = packageRelease(zip);
+    const verifyVariant = (suffix: string) => {
+      const path = join(temporary, "release." + suffix);
+      const archived = packageRelease(path);
       expect(archived.status, archived.stderr).toBe(0);
       const verifier = join(runtime, "scripts/workbench-release-archive.mjs");
-      const checked = spawnSync(process.execPath, [verifier, zip], { cwd: checkout, encoding: "utf8" });
+      const checked = spawnSync(process.execPath, [verifier, path], { cwd: checkout, encoding: "utf8" });
       expect(checked.status, checked.stderr).toBe(0);
-      expect(readFileSync(join(candidate, "workbench-artifacts/workbench.tar.gz"))).toEqual(bytes);
+      return path;
+    };
+    if (process.platform === "linux") {
+      for (const format of ["tar", "tar.zst", "tar.bz2"]) verifyVariant(format);
     }
+    if (process.platform !== "linux" || spawnSync("bsdtar", ["--version"], { stdio: "ignore" }).status === 0) {
+      for (const format of ["zip", "uncompressed.zip"]) {
+        const zip = await openPromise(verifyVariant(format), { autoClose: false });
+        try {
+          const methods = new Set<number>();
+          for await (const file of zip.eachEntry()) if (file.uncompressedSize > 0) methods.add(file.compressionMethod);
+          expect([...methods]).toEqual([format === "zip" ? 8 : 0]);
+        } finally {
+          zip.close();
+        }
+      }
+    }
+    expect(readFileSync(join(candidate, "workbench-artifacts/workbench.tar.gz"))).toEqual(bytes);
     writeFileSync(join(checkout, "uncommitted.md"), "different source");
     const rejected = join(temporary, "invalid.tar.gz");
     expect(packageRelease(rejected).stderr).toContain("clean selected revision");

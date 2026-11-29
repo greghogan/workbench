@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../storage/process-lock.js";
 
 const marker = ".workbench-scratch.json";
@@ -21,22 +22,33 @@ interface ScratchRecord {
   token: string;
 }
 
+const removal = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 };
+
+function enableOwnedTreeRemoval(directory: string, error: unknown): void {
+  if (!["EACCES", "EPERM", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  const info = lstatSync(directory, { throwIfNoEntry: false });
+  if (!info?.isDirectory()) return;
+  if ((info.mode & 0o700) !== 0o700) chmodSync(directory, info.mode | 0o700);
+  for (const entry of readdirSync(directory, { withFileTypes: true }))
+    if (entry.isDirectory()) enableOwnedTreeRemoval(join(directory, entry.name), error);
+}
+
 /** Clean an already-owned tree, including read-only package-manager directories. */
 export function removeOwnedTree(directory: string): void {
-  const options = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 };
   try {
-    rmSync(directory, options);
+    rmSync(directory, removal);
   } catch (error) {
-    if (!["EACCES", "EPERM", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    const allowRemoval = (path: string) => {
-      const info = lstatSync(path, { throwIfNoEntry: false });
-      if (!info?.isDirectory()) return;
-      if ((info.mode & 0o700) !== 0o700) chmodSync(path, info.mode | 0o700);
-      for (const entry of readdirSync(path, { withFileTypes: true }))
-        if (entry.isDirectory()) allowRemoval(join(path, entry.name));
-    };
-    allowRemoval(directory);
-    rmSync(directory, options);
+    enableOwnedTreeRemoval(directory, error);
+    rmSync(directory, removal);
+  }
+}
+
+export async function removeOwnedTreeAsync(directory: string): Promise<void> {
+  try {
+    await rm(directory, removal);
+  } catch (error) {
+    enableOwnedTreeRemoval(directory, error);
+    await rm(directory, removal);
   }
 }
 function record(directory: string): ScratchRecord | undefined {
