@@ -39,7 +39,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { acquireManagedArtifactInputs } from "../../../src/core/artifacts/managed-artifact-inputs.ts";
 import { publishArtifactFiles } from "../../../src/core/artifacts/artifact-release.ts";
 import { publishGitHubFiles } from "../../../src/core/artifacts/github-release.mts";
-import { parseRelease } from "../../../src/core/records/releases.ts";
+import { parseRelease, syncReleaseIndexes } from "../../../src/core/records/releases.ts";
 import { packageCIRelease, publishCIRelease } from "../../../src/core/execution/ci/ci-release.ts";
 import { plannedCIPackages, verifyCIPackages } from "../../../src/core/execution/ci/ci-packages.ts";
 import { editArtifactProfile } from "../../../src/core/artifacts/artifact-profile-edits.ts";
@@ -54,11 +54,14 @@ import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import { waitForCondition } from "../../fixtures/coordination.mjs";
 import tar from "tar-stream";
+import { publisherSigningFixture } from "../../fixtures/publisher-signing.mts";
 
 const scratch: string[] = [];
+const cleanup: (() => void)[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  for (const finish of cleanup.splice(0)) finish();
   for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
@@ -99,14 +102,36 @@ test("GitHub publication preserves drafts when downloaded bytes differ from the 
   scratch.push(root);
   const file = join(root, "verified.tar.gz");
   writeFileSync(file, "reviewed");
+  const selected = [{ path: file, bytes: 8, sha256: createHash("sha256").update("reviewed").digest("hex") }];
   let different = true;
-  const publish = vi.fn().mockResolvedValue(undefined);
+  let created = false;
+  let draft = true;
+  const assets: { name: string; id: number; size: number; digest: string; uploaded: true }[] = [];
+  const publish = vi.fn(() => {
+    draft = false;
+    return Promise.resolve();
+  });
   const release = {
     versions: vi.fn().mockResolvedValue([{ tag: "v2.0.0" }]),
-    release: vi.fn().mockResolvedValue(undefined),
+    release: vi.fn(() =>
+      Promise.resolve(created ? { draft, body: "Marker", target_commitish: "source", assets } : undefined),
+    ),
     verifyTag: vi.fn().mockResolvedValue(undefined),
-    create: vi.fn().mockResolvedValue(undefined),
-    upload: vi.fn().mockResolvedValue(undefined),
+    create: vi.fn(() => {
+      created = true;
+      return Promise.resolve();
+    }),
+    upload: vi.fn(() => {
+      const asset = required(selected[0], "Verified release asset");
+      assets.push({
+        name: "verified.tar.gz",
+        id: 1,
+        size: asset.bytes,
+        digest: `sha256:${asset.sha256}`,
+        uploaded: true,
+      });
+      return Promise.resolve();
+    }),
     download: vi.fn((_tag: string, directory: string) => {
       mkdirSync(directory);
       if (different) writeFileSync(join(directory, "verified.tar.gz"), "altered");
@@ -115,19 +140,17 @@ test("GitHub publication preserves drafts when downloaded bytes differ from the 
     }),
     publish,
   };
-  await expect(publishGitHubFiles(release, "v1.0.0", "source", "Marker", [file], root)).rejects.toThrow(/differs/);
+  await expect(publishGitHubFiles(release, "v1.0.0", "source", "Marker", selected, root)).rejects.toThrow(
+    /explicitly remove that asset/,
+  );
   expect(publish).not.toHaveBeenCalled();
-  release.release.mockResolvedValue({
-    draft: true,
-    body: "Marker",
-    target_commitish: "source",
-    assets: [{ name: "verified.tar.gz" }],
-  });
   rmSync(join(root, "draft-verification"), { recursive: true });
   different = false;
-  await publishGitHubFiles(release, "v1.0.0", "source", "Marker", [file], root);
-  expect(release.upload).toHaveBeenCalledTimes(1);
+  await publishGitHubFiles(release, "v1.0.0", "source", "Marker", selected, root);
   expect(publish).toHaveBeenCalledWith("v1.0.0", false);
+  expect(release.upload).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(release.download).toHaveBeenCalledTimes(2);
 });
 
 test("GitLab publishes authenticated imports and distinct profile builds in one exact tagged release", async () => {
@@ -138,12 +161,25 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   vi.stubEnv("WORKBENCH_CACHE_HOME", storage);
   vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
   vi.stubEnv("GITLAB_TOKEN", "test-token");
-  writeFileSync(join(root, "fixture.txt"), "payload");
+  const publisher = publisherSigningFixture(root);
+  cleanup.push(publisher.finish);
   const configPath = join(root, "workbench/config.toml");
-  writeFileSync(configPath, readFileSync(configPath, "utf8") + "\n[release.versioning]\nscheme = 'calver'\npattern = 'YYYY0M0D.MICRO'\n");
-  git(root, "add", "fixture.txt", "workbench/config.toml");
+  writeFileSync(
+    configPath,
+    readFileSync(configPath, "utf8") + "\n[release.versioning]\nscheme = 'calver'\npattern = 'YYYY0M0D.MICRO'\n",
+  );
+  writeFileSync(join(root, "fixture.txt"), "payload");
+  git(
+    root,
+    "add",
+    "fixture.txt",
+    "workbench/config.toml",
+    "workbench/publisher.asc",
+    "workbench/artifact-signing.toml",
+  );
   git(root, "commit", "-qm", "Add release source");
-  const tag = "v20261209.0-rc.1";
+  const version = "20261209.0-rc.1";
+  const tag = `v${version}`;
   git(root, "tag", tag);
   const revision = git(root, "rev-parse", "HEAD").trim();
   const host = artifactHost();
@@ -157,6 +193,7 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
         ...config.profiles,
         alternate: {
           ...config.profiles.standard,
+          filename_qualifier: "alternate",
           variants: [{ target: "workstation", kind: "release", recipe: "alternate", formats: ["archive"] }],
         },
       },
@@ -210,7 +247,7 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   );
 
   const destination = { kind: "gitlab" as const, host: "https://gitlab.example.test", project: "team/demo" };
-  const bytes = new Map<string, string>();
+  const bytes = new Map<string, ArrayBuffer>();
   let release: unknown;
   let tagReads = 0;
   const fetch = vi.fn(async (url: string | URL, options?: RequestInit): Promise<Response> => {
@@ -222,7 +259,7 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
     if (request.pathname.includes("/packages/generic/")) {
       if (options?.method === "PUT") {
         if (!(options.body instanceof Blob)) throw new Error("Expected streamed artifact");
-        bytes.set(request.pathname, await options.body.text());
+        bytes.set(request.pathname, await options.body.arrayBuffer());
         return new Response(null, { status: 201 });
       }
       const content = bytes.get(request.pathname);
@@ -241,40 +278,64 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   await expect(publishArtifactFiles(root, [row], { destination, tag })).rejects.toThrow(
     /verify this artifact.*reviewed source/,
   );
-  const selection = { destination, tag, generations: [imported.generation, remote.generation, alternate.generation] };
+  const signatures = join(storage, "signatures");
+  mkdirSync(signatures);
+  const selection = {
+    destination,
+    tag,
+    signatures,
+    generations: [imported.generation, remote.generation, alternate.generation],
+  };
   await expect(publishArtifactFiles(root, rows, selection)).rejects.toThrow(/verify this artifact.*reviewed source/);
   await expect(publishArtifactFiles(root, [row], selection)).rejects.toThrow(
-    /does not match a selected release recipe/,
+    /does not match a selected artifact recipe/,
   );
   expect(fetch).not.toHaveBeenCalled();
   const verified = await verifyFileArtifact(root, row, undefined, imported.generation);
   expect(verified.manifest.verification?.revision).toBe(revision);
+  const archive = required(row.archive, "Archive suffix");
+  const remoteArchive = required(other.archive, "Remote archive suffix");
+  const localName = `demo-${version}-${host}.${archive}`;
+  for (const [artifact, name] of [
+    [verified, localName],
+    [remote, `demo-${version}-${other.platform}.${remoteArchive}`],
+    [alternate, `demo-${version}-${host}-alternate.${archive}`],
+  ] as const)
+    publisher.sign(join(artifact.directory, artifact.manifest.file), join(signatures, `${name}.sig`));
   const run = (recordRelease = false) => publishArtifactFiles(root, rows, { ...selection, recordRelease });
   const first = await run();
   expect(release).toMatchObject({ name: `${tag} (prerelease)` });
-  expect(tagReads).toBe(2);
-  expect(first.artifacts.map(({ target }) => target)).toEqual([
-    "standard.workstation.archive",
-    "standard.linux.archive",
-    "alternate.workstation.archive",
-  ]);
+  expect(tagReads).toBe(4);
+  expect(first.artifacts.map(({ target }) => target)).toEqual(["workstation", "linux", "workstation"]);
   expect(first.artifacts.every(({ sha256 }) => sha256 === verified.manifest.sha256)).toBe(true);
   const changed = required(
-    [...bytes.keys()].find((key) => key.includes("/standard.workstation.archive.")),
+    [...bytes.keys()].find((key) => key.endsWith(`/${localName}`)),
     "Published package",
   );
-  bytes.set(changed, "tampered");
+  const original = required(bytes.get(changed), "Original package bytes");
+  bytes.set(changed, new TextEncoder().encode("tampered").buffer);
   await expect(run()).rejects.toThrow(/differs|larger/);
-  bytes.set(changed, "payload");
+  bytes.set(changed, original);
+  const recordedLinks = release;
+  const existingRelease = release as { assets: { links: unknown[] } };
+  release = {
+    ...existingRelease,
+    assets: { links: [...existingRelease.assets.links, { name: "unexpected", url: "https://example.test" }] },
+  };
+  await expect(run()).rejects.toThrow(/release links do not match/);
+  release = recordedLinks;
   const recorded = await run(true);
   expect(recorded.artifacts).toEqual(first.artifacts);
   const path = required(recorded.release, "Written release record");
   expect(parseRelease(readFileSync(path, "utf8"), path)).toMatchObject({
+    version,
     tag,
     revision,
     artifacts: first.artifacts.map(({ sha256, url, bytes: size }) => ({ sha256, url, bytes: size })),
   });
-  expect(fetch.mock.calls.filter(([, options]) => options?.method !== "GET")).toHaveLength(4);
+  syncReleaseIndexes(root);
+  expect(readFileSync(join(root, "workbench/release-index.tsv"), "utf8")).toContain(`-alternate.${archive}`);
+  expect(fetch.mock.calls.filter(([, options]) => options?.method !== "GET")).toHaveLength(7);
 });
 
 function configuration(platform: string) {
@@ -419,7 +480,7 @@ test("build and publish checks the tagged source before building and retains the
   git(root, "tag", tag);
   const revision = git(root, "rev-parse", "HEAD").trim();
   await expect(run()).rejects.toThrow("1 artifact operations failed");
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
   expect(inspectFileArtifact(root, release)?.manifest.verification).toMatchObject({ revision });
 });
 
@@ -477,7 +538,19 @@ test.skipIf(process.platform === "win32")(
     expect(registered.status, registered.stderr).toBe(0);
     const child = spawn(
       process.execPath,
-      [entry, "artifact", "build", "standard", "active", "queued", "--kind", "release", "--json"],
+      [
+        entry,
+        "artifact",
+        "build",
+        "standard",
+        "active",
+        "queued",
+        "--target",
+        "workstation",
+        "--kind",
+        "release",
+        "--json",
+      ],
       {
         cwd: root,
         env,
@@ -711,11 +784,130 @@ test("all profiles selects matching outputs while explicit profiles reject missi
   );
 });
 
+test("profiles expand configured compression variants and allow an exact selection", () => {
+  const settings = configuration("windows-x64");
+  const profile = settings.profiles.standard;
+  const catalog = decodeArtifactCatalog(
+    {
+      ...settings,
+      profiles: {
+        standard: {
+          ...profile,
+          filename_qualifier: "static",
+          variants: profile.variants.map((variant) => ({
+            ...variant,
+            compressions: variant.target === "linux" ? ["gzip", "bzip2", "zstd", "none"] : ["deflate", "none"],
+          })),
+        },
+      },
+    },
+    new Set(["demo"]),
+  );
+  const selection = { profiles: ["standard"], kinds: ["release"] };
+  expect(artifactPlan(catalog, selection, "windows-x64").map(({ archive }) => archive)).toEqual([
+    "zip",
+    "uncompressed.zip",
+  ]);
+  const rows = artifactPlan(catalog, { ...selection, target: "linux" });
+  expect(rows.map(({ archive }) => archive)).toEqual(["tar.gz", "tar.bz2", "tar.zst", "tar"]);
+  expect(artifactPlan(catalog, { ...selection, target: "linux", compression: "zstd" })).toMatchObject([
+    { archive: "tar.zst", filenameQualifier: "static" },
+  ]);
+});
+
+test("CI builds a format-independent package once and verifies each compression independently", async () => {
+  const root = webFixture();
+  const storage = mkdtempSync(join(tmpdir(), "workbench-compression-build-"));
+  scratch.push(root, storage);
+  vi.stubEnv("WORKBENCH_STORAGE_ROOT", storage);
+  vi.stubEnv("WORKBENCH_CACHE_HOME", storage);
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
+  const platform = artifactHost();
+  const fixture = join(root, "fixture.txt");
+  const built = join(storage, "builds.log");
+  const verified = join(storage, "verification.log");
+  writeFileSync(fixture, "payload");
+  const settings = configuration(platform);
+  const [first] = settings.profiles.standard.variants;
+  writeFileSync(
+    join(root, "workbench/profiles.toml"),
+    stringify({
+      ...settings,
+      recipes: {
+        sample: {
+          owner: "demo",
+          inputs: ["fixture.txt"],
+          package: {},
+          build: [
+            "{node}",
+            "-e",
+            "const fs=require('node:fs');fs.copyFileSync(process.argv[1], process.argv[2]+'/payload');fs.appendFileSync(process.argv[3], 'build\\n')",
+            "{source}/fixture.txt",
+            "{output}",
+            built,
+          ],
+          verify: [
+            "{node}",
+            "-e",
+            "const fs=require('node:fs');if(fs.readFileSync(process.argv[1]+'/payload','utf8')!=='payload')process.exit(3);fs.appendFileSync(process.argv[2], process.argv[3]+'\\n')",
+            "{artifact}",
+            verified,
+            "{format}",
+          ],
+        },
+      },
+      profiles: {
+        standard: {
+          ...settings.profiles.standard,
+          variants: [{ ...first, compressions: [platform.startsWith("linux-") ? "gzip" : "deflate", "none"] }],
+        },
+      },
+    }),
+  );
+  await verifyCIPackages(root, [], join(storage, "results"));
+  expect(readFileSync(built, "utf8").trim()).toBe("build");
+  expect(readFileSync(verified, "utf8").trim().split("\n")).toEqual(
+    platform.startsWith("linux-") ? ["tar.gz", "tar"] : ["zip", "uncompressed.zip"],
+  );
+});
+
 const archivePlatform = artifactPlatforms.find((platform) => platform === artifactHost());
 function archiveIdentity(kind: NativeArchiveIdentity["kind"], platform = archivePlatform): NativeArchiveIdentity {
   const target = required(platform, "Expected a supported archive host");
   return { platform: target, kind, profile: "native", inputs: "a".repeat(64), requirements: { platform: target } };
 }
+
+test.skipIf(process.platform !== "linux")(
+  "a missing compression tool identifies the unavailable executable",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-missing-compressor-"));
+    scratch.push(root);
+    const cache = join(root, "cache");
+    mkdirSync(join(cache, "downloads"), { recursive: true });
+    writeFileSync(join(cache, "downloads", "payload"), "verified bytes");
+    vi.stubEnv("PATH", root);
+    await expect(
+      writeNativeArchive(cache, join(root, "toolchain.tar.bz2"), archiveIdentity("toolchain")),
+    ).rejects.toThrow(/requires bzip2.*available on PATH/);
+  },
+);
+
+test.skipIf(process.platform !== "linux").each(["tar", "tar.gz", "tar.bz2", "tar.zst"])(
+  "native %s archive restores the verified cache bytes",
+  async (suffix) => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-native-compression-"));
+    scratch.push(root);
+    const cache = join(root, "source-cache");
+    const archive = join(root, `toolchain.${suffix}`);
+    const target = join(root, "restored");
+    const identity = archiveIdentity("toolchain");
+    mkdirSync(join(cache, "downloads"), { recursive: true });
+    writeFileSync(join(cache, "downloads/tool"), "original input");
+    await writeNativeArchive(cache, archive, identity);
+    await restoreNativeArchive(archive, target, identity, hashFile(archive));
+    expect(readFileSync(join(target, "downloads/tool"), "utf8")).toBe("original input");
+  },
+);
 
 test.skipIf(!archivePlatform)(
   "native archives authenticate before extraction and restore only the selected reusable inputs",

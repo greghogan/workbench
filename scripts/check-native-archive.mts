@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   copyFileSync,
   cpSync,
-  createReadStream,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,6 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { publisherSigningFixture } from "../app/test/fixtures/publisher-signing.mts";
+import { fixtureExecutableEnvironment, fixtureToolTable } from "../app/test/fixtures/project-pin-data.mts";
 
 const distribution = resolve(import.meta.dirname, "..");
 const linux = process.platform === "linux";
@@ -27,8 +27,12 @@ if (!["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"].includes(target)
 
 const temporary = realpathSync(mkdtempSync(join(tmpdir(), "workbench-archive-check-")));
 const builder = join(temporary, "builder");
-const receiver = join(temporary, "receiver");
-const transfers = join(temporary, "transfers");
+const formats: { compression: string; suffix: string; method?: number }[] = linux
+  ? [{ compression: "gzip", suffix: "tar.gz" }]
+  : [
+      { compression: "deflate", suffix: "zip", method: 8 },
+      { compression: "none", suffix: "uncompressed.zip", method: 0 },
+    ];
 const example = join(distribution, "examples/languages/go/.go-version");
 const version = readFileSync(example, "utf8").trim();
 const cli = join(distribution, "bin/workbench.mjs");
@@ -41,6 +45,7 @@ function run(project: string, args: string[], offline = false): string {
       ...process.env,
       WORKBENCH_PROJECT_ROOT: project,
       WORKBENCH_DISTRIBUTION_ROOT: distribution,
+      ...fixtureExecutableEnvironment,
       WORKBENCH_LOCAL_CONFIG_ROOT: project,
       WORKBENCH_STORAGE_ROOT: storage,
       WORKBENCH_STORAGE_EXTERNAL: "true",
@@ -56,13 +61,14 @@ function run(project: string, args: string[], offline = false): string {
   });
 }
 
+let signing: ReturnType<typeof publisherSigningFixture> | undefined;
 try {
   mkdirSync(join(builder, "workbench"), { recursive: true });
   copyFileSync(example, join(builder, ".go-version"));
   writeFileSync(join(builder, "go.mod"), "module workbench.example/archive\n\ngo 1.24\n");
   writeFileSync(
     join(builder, "workbench/config.toml"),
-    "schema_version=1\n[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n",
+    "schema_version=1\n[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n" + fixtureToolTable,
   );
   writeFileSync(join(builder, "workbench/CHARTER.md"), "# Charter\n\nNative archive qualification.\n");
   writeFileSync(
@@ -83,7 +89,7 @@ ${linux ? `bootstrap_image = ${JSON.stringify(bootstrap)}\n` : ""}
 [profiles.portable-go]
 builder = "native"
 projects = ["archive-check"]
-variants = [{ target = "host", kind = "toolchain", recipe = "tools", formats = ["archive"] }]
+variants = [{ target = "host", kind = "toolchain", recipe = "tools", formats = ["archive"], compressions = ${JSON.stringify(formats.map(({ compression }) => compression))} }]
 
 [[development.profiles]]
 name = "prepared-go"
@@ -92,13 +98,20 @@ workspace = "host"
 container_config = "container.json"
 [development.profiles.offline]
 kind = "toolchain"
-registry = "ghcr.io/workbench-test/archive-check"
 inputs = [".go-version"]
 `,
   );
   writeFileSync(join(builder, "container.json"), "{}\n");
-  cpSync(builder, receiver, { recursive: true });
-  for (const project of [builder, receiver]) {
+  const publisher = publisherSigningFixture(builder, (reason) => {
+    throw new Error(reason);
+  });
+  signing = publisher;
+  const receivers = formats.map(({ compression }) => {
+    const receiver = join(temporary, `receiver-${compression}`);
+    cpSync(builder, receiver, { recursive: true });
+    return receiver;
+  });
+  for (const project of [builder, ...receivers]) {
     execFileSync("git", ["init", "-q"], { cwd: project });
     execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: project });
     execFileSync("git", ["config", "core.longpaths", "true"], { cwd: project });
@@ -122,30 +135,49 @@ inputs = [".go-version"]
     );
     run(project, ["project", "add", project]);
   }
-  const selection = ["--kind", "toolchain", "--format", "archive"];
-  console.log("Build and export the pinned Go toolchain.");
-  run(builder, ["artifact", "build", "portable-go", ...selection, "--export", transfers]);
-  const [generation] = readdirSync(transfers);
-  assert(generation, "Missing exported native archive");
-  const archive = join(transfers, generation, `artifact.${linux ? "tar.gz" : "zip"}`);
-  const digest = createHash("sha256");
-  for await (const chunk of createReadStream(archive)) digest.update(chunk as Buffer);
-  console.log("Verify the standalone archive in a separate empty cache.");
-  run(receiver, ["artifact", "import", "portable-go", archive, ...selection, "--sha256", digest.digest("hex")], true);
-  console.log("Run the restored Go toolchain in an offline shell.");
-  const output = run(
-    receiver,
-    ["shell", "--artifact", "portable-go", "--kind", "toolchain", "--", "go", "env", "-json", "GOVERSION", "GOROOT"],
-    true,
-  );
-  const result = JSON.parse(output.slice(output.indexOf("{"))) as { GOVERSION: string; GOROOT: string };
-  assert.equal(result.GOVERSION, `go${version}`);
-  const installed = relative(realpathSync.native(`${receiver}-cache`), realpathSync.native(result.GOROOT));
-  assert(
-    installed && !isAbsolute(installed) && !installed.startsWith(".."),
-    "Go was installed from the receiving cache",
-  );
-  console.log(`Verified standalone ${target} toolchain import and offline Go activation in a fresh cache.`);
+  for (const [index, { compression, suffix, method }] of formats.entries()) {
+    const receiver = receivers[index];
+    assert(receiver);
+    const transfers = join(temporary, `transfers-${compression}`);
+    const selection = ["--kind", "toolchain", "--format", "archive", "--compression", compression];
+    console.log(`Build and sign the ${compression} Go toolchain archive.`);
+    run(builder, ["artifact", "build", "portable-go", ...selection, "--export", transfers]);
+    const [generation] = readdirSync(transfers);
+    assert(generation, "Missing exported native archive");
+    const archive = join(transfers, generation, `artifact.${suffix}`);
+    if (method !== undefined) {
+      const observed = execFileSync(
+        process.platform === "win32" ? "python" : "python3",
+        [
+          "-c",
+          "import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).getinfo('workbench-installation.json').compress_type)",
+          archive,
+        ],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(Number(observed.trim()), method);
+    }
+    publisher.sign(archive, `${archive}.sig`, "toolchain");
+    const imported = JSON.parse(
+      run(receiver, ["artifact", "import", "portable-go", archive, ...selection, "--json"], true),
+    ) as { generation: string };
+    assert.match(imported.generation, /^[a-f0-9]{64}$/);
+    const shell = ["shell", "--artifact", "portable-go", "--kind", "toolchain"];
+    if (index > 0) shell.push("--generation", imported.generation);
+    const output = run(receiver, [...shell, "--", "go", "env", "-json", "GOVERSION", "GOROOT"], true);
+    const result = JSON.parse(output.slice(output.indexOf("{"))) as { GOVERSION: string; GOROOT: string };
+    assert.equal(result.GOVERSION, `go${version}`);
+    const installed = relative(realpathSync.native(`${receiver}-cache`), realpathSync.native(result.GOROOT));
+    assert(
+      installed && !isAbsolute(installed) && !installed.startsWith(".."),
+      "Go was installed in the receiving cache",
+    );
+    console.log(`Verified signed ${target} ${compression} archive and offline Go activation in a fresh cache.`);
+  }
 } finally {
-  rmSync(temporary, { recursive: true, force: true });
+  try {
+    signing?.finish();
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
 }
