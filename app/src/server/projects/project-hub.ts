@@ -1,3 +1,4 @@
+import { cacheSpaceLines } from "../../core/storage/cache-prune-space.js";
 import { routeURL } from "../routes/locations.js";
 import { projectMount, demonstrationBase } from "./project-mounts.js";
 import {
@@ -22,6 +23,8 @@ import {
 } from "../../core/diagnostics/diagnostics.mjs";
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { registeredProjects, projectRegistrySnapshot } from "../../core/projects/project-registry.js";
+import { imageHash } from "../../core/artifacts/image-contract.js";
+import { activeImageBuilds } from "../../core/artifacts/image-build-progress.js";
 import { serveAsset } from "../http/asset-response.js";
 import type { CacheProgress } from "../cache/cache-inventory.js";
 import { CacheTasks, type CacheTask } from "../cache/cache-worker.js";
@@ -51,6 +54,7 @@ interface Pending {
   task: CacheTask;
   title: string;
   items: string[];
+  space?: string[];
   bytes: number | undefined;
 }
 /** A multi-project service resolves checkout preferences for each selected project, not its launcher's build session. */
@@ -99,10 +103,10 @@ export async function startProjectHub(
   const csrf = randomBytes(32).toString("hex");
   const metrics = new WebMetrics();
   const generation = new WorkerGeneration(distribution);
-  const tasks = new CacheTasks(distribution, undefined, generation.path);
+  const tasks = new CacheTasks(distribution, undefined, generation.workerPath);
   const views = new ProjectViews(
       16,
-      generation.path,
+      generation,
       (project, index) => {
         reviews.observe(project, index);
       },
@@ -113,7 +117,7 @@ export async function startProjectHub(
   const pending = new Map<string, Pending>();
   const inventories = new InventoryService(() => tasks, metrics);
   const inventory = (fresh = false) => inventories.read(fresh);
-  const directory = new ProjectDirectory(generation.path);
+  const directory = new ProjectDirectory(generation.workerPath);
   const currentProjects = async (data: InventoryView): Promise<ProjectDirectoryView> => {
     const started = performance.now();
     try {
@@ -176,7 +180,7 @@ export async function startProjectHub(
   };
   const unsubscribe = inventories.onChange(broadcast);
   const reviews = new ProjectReviews(
-    generation.path,
+    generation.workerPath,
     (id, value) => {
       emit(
         `event: reviews\ndata: ${JSON.stringify({ id, count: value.count, problem: value.problem, revision: value.revision ?? 0 })}\n\n`,
@@ -185,6 +189,38 @@ export async function startProjectHub(
     undefined,
     metrics,
   );
+  // Workspace/Reviews clients do not subscribe; scoped cache pages inspect only their checkout.
+  const buildClients = new Map<ServerResponse, { scope: string; last?: string }>();
+  const buildReads = new Map<string, Promise<string[]>>();
+  function imageBuilds(scope = "all"): Promise<string[]> {
+    const existing = buildReads.get(scope);
+    if (existing) return existing;
+    const read = activeImageBuilds(scope === "all" ? undefined : scope)
+      .catch((error: unknown) => {
+        diagnostic(
+          LogLevel.Warn,
+          DiagnosticOperation.WorkspaceRefresh,
+          DiagnosticOutcome.Failed,
+          { operation: "inspect active image builds" },
+          error,
+        );
+        return [];
+      })
+      .finally(() => {
+        buildReads.delete(scope);
+      });
+    buildReads.set(scope, read);
+    return read;
+  }
+  async function sendBuilds(response: ServerResponse) {
+    const client = buildClients.get(response);
+    if (!client) return;
+    const current = JSON.stringify(await imageBuilds(client.scope));
+    if (!response.destroyed && current !== client.last) {
+      response.write(`event: image-builds\ndata: ${current}\n\n`);
+      client.last = current;
+    }
+  }
   const heartbeat = setInterval(() => {
     for (const response of clients) {
       if (response.writableLength > 65536) {
@@ -194,6 +230,7 @@ export async function startProjectHub(
       } else response.write(": heartbeat\n\n");
     }
     if (clients.size && !lifecycle.closing) {
+      for (const client of buildClients.keys()) void sendBuilds(client);
       void inventory().catch(() => undefined);
       void directory
         .read()
@@ -225,7 +262,7 @@ export async function startProjectHub(
       if (!demo.available) await demo.restart();
       return demo;
     }
-    demoStarting ??= startDemonstrationService(distribution, demoCancellation.signal, generation.path);
+    demoStarting ??= startDemonstrationService(distribution, demoCancellation.signal, generation);
     try {
       demo = await demoStarting;
       return demo;
@@ -337,8 +374,16 @@ export async function startProjectHub(
           "x-accel-buffering": "no",
         });
         clients.add(response);
-        response.once("close", () => clients.delete(response));
+        response.once("close", () => {
+          clients.delete(response);
+          buildClients.delete(response);
+        });
         response.write(`event: inventory\ndata: ${String(revision)}\n\n`);
+        const scope = url.searchParams.get("scope");
+        if (scope && (scope === "all" || /^[a-f0-9]{64}$/.test(scope))) {
+          buildClients.set(response, { scope });
+          await sendBuilds(response);
+        }
         void inventory();
         return;
       }
@@ -433,6 +478,12 @@ export async function startProjectHub(
             task: { kind: "apply", plan, remove },
             title: remove ? `Remove ${project?.name ?? path}` : "Clear project caches",
             bytes: plan.bytes,
+            space: [
+              ...(remove && plan.blocked.length
+                ? ["Project removal is blocked. The estimates below apply to clearing eligible caches separately."]
+                : []),
+              ...cacheSpaceLines(plan.space),
+            ],
             items: [
               ...plan.reports.flatMap((report) =>
                 report.entries.map(
@@ -535,7 +586,15 @@ export async function startProjectHub(
           response,
           200,
           "text/html",
-          projectDashboard(data, projects, csrf, reviews.read(availableProjects(metadata)), metadata, !!options.worker),
+          projectDashboard(
+            data,
+            projects,
+            csrf,
+            reviews.read(availableProjects(metadata)),
+            metadata,
+            !!options.worker,
+            await imageBuilds(),
+          ),
         );
         return;
       }
@@ -556,6 +615,8 @@ export async function startProjectHub(
             ),
             {
               active: "caches",
+              ...(owner ? { buildOwner: owner } : {}),
+              builds: await imageBuilds(owner ? imageHash(owner) : undefined),
             },
           ),
         );

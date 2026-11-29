@@ -129,8 +129,11 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
   };
   const bundleInputs = { destinationInputs };
   if (values["build-only"] || lifecycle) {
-    if (reuseBundles(root, root, bundleInputs)) return;
-    if (provider && reuseBundles(provider, root, bundleInputs)) return;
+    if (reuseBundles(root, root, bundleInputs) || (provider && reuseBundles(provider, root, bundleInputs))) {
+      const { buildTooling } = await import("./build-tooling.mts");
+      await buildTooling({ root, operation: "prepare-development" });
+      return;
+    }
   }
   const cancellation = processCancellation();
   const { npmCommand, npmRuntimeEnvironment } = await import("../app/src/core/toolchains/npm-command.ts");
@@ -357,7 +360,7 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
       const { buildTooling, collectToolingArtifacts } = await import("./build-tooling.mts");
       const sourceInputs = destinationInputs();
       cancellation.signal.throwIfAborted();
-      await buildTooling({ root, operation: "prepare-development", sourceInputs, signal: cancellation.signal });
+      await buildTooling({ root, operation: "prepare-development", signal: cancellation.signal });
       cancellation.signal.throwIfAborted();
       if (!reuseBundles(root, root, bundleInputs)) {
         const { compileBundles, publishBundles } = await import("./bundle-build.mjs");

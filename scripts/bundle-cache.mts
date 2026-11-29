@@ -1,15 +1,23 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
 import { InvalidInput } from "../app/src/core/runtime/input-errors.ts";
-import { isRecord } from "../app/src/core/runtime/values.mjs";
-import { bundleEntries, bundles } from "../app/src/core/distribution/bundle-layout.mts";
+import { toolingAdditionalSources } from "../app/src/core/distribution/tooling-artifacts.mts";
+import { bundleBuildReceipt, bundleEntries } from "../app/src/core/distribution/bundle-layout.mts";
 
-export const bundleCacheFile = "bundle/.workbench-build.json";
+import {
+  maximumBundleBytes,
+  parseBundleReceipt,
+  type BundleReceipt,
+} from "../app/src/core/distribution/bundle-receipt.mts";
+
+export { bundleBuildReceipt as bundleCacheFile };
+const bundleCacheFile = bundleBuildReceipt;
 export const developmentToolingReceipt = "bundle/.workbench-tooling.json";
-const bundleIgnore = ".workbench-build.json\n.workbench-tooling.json\n";
+// Git-installed npm packages ship sources and the server verifies their bundles at startup.
+const bundleIgnore = ".workbench-tooling.json\n";
 const roots = ["app/src", "app/test/integration/consumers", "scripts", "bin"];
 const configuration = [
   "package.json",
@@ -25,6 +33,19 @@ const configuration = [
 
 /** Canonical sources and build inputs identify disposable bundles; emitted helpers do not. */
 export function bundleInputDigest(root: string): string {
+  return sourceDigest(root, roots);
+}
+
+export function toolingInputDigest(root: string): string {
+  return sourceDigest(root, [
+    ...roots,
+    "app/test/integration/browser",
+    "app/test/fixtures",
+    ...toolingAdditionalSources,
+  ]);
+}
+
+function sourceDigest(root: string, sources: readonly string[]): string {
   const files = new Set(configuration);
   const visit = (path: string) => {
     if (!existsSync(join(root, path))) return;
@@ -39,7 +60,7 @@ export function bundleInputDigest(root: string): string {
         if (!["node_modules", "build", "dist", ".git"].includes(entry)) visit(`${path}/${entry}`);
     } else if (metadata.isFile()) files.add(path);
   };
-  for (const path of roots) visit(path);
+  for (const path of sources) visit(path);
   const hash = createHash("sha256").update("workbench-portable-bundles-v2\0");
   for (const path of [...files].sort()) {
     hash.update(path + "\0");
@@ -54,12 +75,6 @@ export function bundleInputDigest(root: string): string {
 }
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-interface BundleCache {
-  version: 1;
-  inputs: string;
-  outputs: Record<string, string>;
-}
-
 export function saveBundleCache(
   root: string,
   inputs: string,
@@ -67,7 +82,7 @@ export function saveBundleCache(
 ): void {
   if (bundleInputDigest(root) !== inputs)
     throw new Error("Source changed during bundle construction; rebuild with stable inputs");
-  const receipt: BundleCache = {
+  const receipt: BundleReceipt = {
     version: 1,
     inputs,
     outputs: Object.fromEntries(outputs.map((file) => [file.path, digest(file.contents)])),
@@ -76,12 +91,12 @@ export function saveBundleCache(
   writeAtomic(join(root, "bundle/.npmignore"), bundleIgnore);
 }
 
-/** Reuse only complete, intact outputs for identical source and build inputs. */
-export function reuseBundles(
+/** Read complete, verified bundle bytes for the requested checkout. */
+export function readPreparedBundles(
   source: string,
-  destination = source,
-  { receiptFile = bundleCacheFile, destinationInputs = () => bundleInputDigest(destination) } = {},
-): boolean {
+  receiptFile = bundleCacheFile,
+  destinationInputs = () => bundleInputDigest(source),
+) {
   let value: unknown;
   try {
     const path = join(source, receiptFile);
@@ -92,59 +107,52 @@ export function reuseBundles(
       error instanceof InvalidInput ||
       (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code)))
     )
-      return false;
+      return undefined;
     throw error;
   }
-  if (!isRecord(value) || value.version !== 1 || typeof value.inputs !== "string" || !isRecord(value.outputs))
-    return false;
-  const entries = Object.entries(value.outputs);
-  const outputs = value.outputs;
-  if (
-    !bundleEntries.every((name) => {
-      if (!Object.hasOwn(outputs, `bundle/${name}.cjs`)) return false;
-      const payloads = ["br", "gz", "zst"].filter((suffix) => Object.hasOwn(outputs, `bundle/${name}.cjs.${suffix}`));
-      return bundles[name].compression === "none"
-        ? payloads.length === 0
-        : payloads.length === 1 && (bundles[name].compression !== "brotli" || payloads[0] === "br");
-    }) ||
-    !Object.hasOwn(outputs, "bundle/THIRD_PARTY_NOTICES.txt") ||
-    entries.length !==
-      bundleEntries.length + bundleEntries.filter((name) => bundles[name].compression !== "none").length + 1
-  )
-    return false;
+  const receipt = parseBundleReceipt(value);
+  if (!receipt) return undefined;
+  const entries = Object.entries(receipt.outputs);
   const files: { path: string; bytes: Buffer }[] = [];
   let total = 0;
   for (const [path, expected] of entries) {
-    if (
-      !/^bundle\/[A-Za-z0-9_.-]+$/.test(path) ||
-      posix.normalize(path) !== path ||
-      path === bundleCacheFile ||
-      typeof expected !== "string" ||
-      !/^[a-f0-9]{64}$/.test(expected)
-    )
-      return false;
     try {
       const metadata = lstatSync(join(source, path));
       total += metadata.size;
       if (
         !metadata.isFile() ||
         metadata.isSymbolicLink() ||
-        metadata.size > 16 * 1024 * 1024 ||
+        metadata.size > maximumBundleBytes ||
         total > 64 * 1024 * 1024
       )
-        return false;
+        return undefined;
       const bytes = readFileSync(join(source, path));
-      if (digest(bytes) !== expected) return false;
+      if (digest(bytes) !== expected) return undefined;
       files.push({ path, bytes });
     } catch (error) {
-      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code))) return false;
+      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code)))
+        return undefined;
       throw error;
     }
   }
-  if (destinationInputs() !== value.inputs) return false;
+  if (destinationInputs() !== receipt.inputs) return undefined;
   const obsolete = bundleEntries.flatMap((name) =>
-    ["br", "gz", "zst"].map((suffix) => `bundle/${name}.cjs.${suffix}`).filter((path) => !Object.hasOwn(outputs, path)),
+    ["br", "gz", "zst"]
+      .map((suffix) => `bundle/${name}.cjs.${suffix}`)
+      .filter((path) => !Object.hasOwn(receipt.outputs, path)),
   );
+  return { value: receipt, files, obsolete };
+}
+
+/** Reuse only complete, intact outputs for identical source and build inputs. */
+export function reuseBundles(
+  source: string,
+  destination = source,
+  { receiptFile = bundleCacheFile, destinationInputs = () => bundleInputDigest(destination) } = {},
+): boolean {
+  const prepared = readPreparedBundles(source, receiptFile, destinationInputs);
+  if (!prepared) return false;
+  const { value, files, obsolete } = prepared;
   if (destination === source && obsolete.some((path) => existsSync(join(destination, path)))) return false;
   if (destination !== source) {
     for (const { path, bytes } of files) writeAtomic(join(destination, path), bytes);

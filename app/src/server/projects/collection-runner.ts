@@ -1,4 +1,5 @@
 import { captureOwnedChild } from "../../core/runtime/owned-child.mjs";
+import type { ProcessLock } from "../../core/storage/process-lock.js";
 import { join } from "node:path";
 import { processFailure } from "../../core/runtime/process-outcome.mjs";
 import { distributionRoot } from "../../core/projects/project-context.js";
@@ -22,6 +23,7 @@ export async function runCollectionWorker(
   request: CollectionRequest,
   expected: string | undefined,
   bundle?: string,
+  owner?: ProcessLock,
 ): Promise<CollectionPreview | CollectionApplication | undefined> {
   const outcome = await captureOwnedChild(
     process.execPath,
@@ -31,6 +33,7 @@ export async function runCollectionWorker(
       env: { ...process.env, WORKBENCH_PROJECT_ROOT: root, WORKBENCH_LOG_FORMAT: "json" },
       signal: new AbortController().signal,
       shutdown: "drain",
+      ...(owner ? { owner } : {}),
       input: JSON.stringify({ request, expected }),
     },
     16 * 1024 * 1024,
