@@ -3,8 +3,10 @@ import { isAbsolute } from "node:path";
 import type { CacheSize } from "../../core/storage/cache-size.js";
 import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { decodeProjectRegistry } from "../../core/projects/project-registry.js";
-import type { CacheInventory, CacheProgress } from "./cache-inventory.js";
-import type { CacheResults, CacheTask } from "./cache-worker.js";
+import type { CacheInventory } from "./cache-inventory.js";
+import type { CacheResults, CacheTask, CacheWorkerProgress } from "./cache-worker.js";
+import type { ProjectCacheOverview } from "./project-cache-overview.js";
+import { decodeProjectCacheSize } from "./inventory-protocol.js";
 import { decodeCacheSize } from "./size-protocol.js";
 
 type ObjectValue = Record<string, unknown>;
@@ -63,6 +65,36 @@ function operations(value: unknown): void {
     if (entry.measurement !== undefined) size(entry.measurement);
   });
 }
+function toolEntries(value: unknown, detailed = false): void {
+  list(value, (value) => {
+    const entry = object(value);
+    check(
+      text(entry.id) &&
+        text(entry.tool) &&
+        text(entry.version) &&
+        text(entry.platform) &&
+        path(entry.directory) &&
+        text(entry.identity) &&
+        optionalBytes(entry.bytes),
+    );
+    if (entry.measurement !== undefined) size(entry.measurement, { currentRead: true });
+    check(member(entry.provider, ["workbench", "rustup", "uv"]));
+    if (detailed) {
+      strings(entry.protected);
+      strings(entry.pinnedBy);
+    }
+    list(entry.protections, (value) => {
+      const protection = object(value);
+      check(
+        member(protection.kind, ["result", "project", "unavailable-project", "keep", "active", "lock", "references"]) &&
+          text(protection.reason),
+      );
+      if (detailed && protection.kind === "result") check(path(protection.directory));
+      if (protection.kind === "project" || protection.kind === "unavailable-project") check(path(protection.project));
+    });
+  });
+}
+
 function report(value: unknown): void {
   const data = object(value);
   check(text(data.storageRoot) && (data.checkout === null || text(data.checkout)));
@@ -83,50 +115,7 @@ function report(value: unknown): void {
     const tools = object(data.tools);
     strings(tools.issues);
     if (tools.operations !== undefined) operations(tools.operations);
-    const refs = object(tools.references);
-    strings(refs.issues);
-    list(refs.results, (value) => {
-      const entry = object(value);
-      check(path(entry.directory) && path(entry.storageRoot));
-      if (entry.measurement !== undefined) size(entry.measurement, { currentRead: true });
-      identity(entry.identity);
-      list(entry.tools, (tool) => {
-        const t = object(tool);
-        check(text(t.tool) && text(t.version) && (t.directory === undefined || path(t.directory)));
-      });
-    });
-    list(tools.entries, (value) => {
-      const entry = object(value);
-      check(
-        text(entry.id) &&
-          text(entry.tool) &&
-          text(entry.version) &&
-          text(entry.platform) &&
-          path(entry.directory) &&
-          text(entry.identity) &&
-          optionalBytes(entry.bytes),
-      );
-      if (entry.measurement !== undefined) size(entry.measurement, { currentRead: true });
-      check(member(entry.provider, ["workbench", "rustup", "uv"]));
-      strings(entry.protected);
-      strings(entry.pinnedBy);
-      list(entry.protections, (value) => {
-        const protection = object(value);
-        check(
-          member(protection.kind, [
-            "result",
-            "project",
-            "unavailable-project",
-            "keep",
-            "active",
-            "lock",
-            "references",
-          ]) && text(protection.reason),
-        );
-        if (protection.kind === "result") check(path(protection.directory));
-        if (protection.kind === "project" || protection.kind === "unavailable-project") check(path(protection.project));
-      });
-    });
+    toolEntries(tools.entries);
   }
   for (const field of ["builders", "images"] as const)
     if (data[field] !== undefined) {
@@ -206,7 +195,11 @@ function inventory(value: unknown): CacheInventory {
   strings(data.uncertainConsumers);
   for (const values of Object.values(object(data.consumers))) strings(values);
   list(data.sizes, size);
-  list(data.issues, (value) => {
+  issues(data.issues);
+  return data as unknown as CacheInventory;
+}
+function issues(value: unknown): void {
+  list(value, (value) => {
     const issue = object(value);
     check(
       member(issue.component, [
@@ -224,7 +217,27 @@ function inventory(value: unknown): CacheInventory {
         (issue.path === undefined || text(issue.path)),
     );
   });
-  return data as unknown as CacheInventory;
+}
+function overview(value: unknown): ProjectCacheOverview {
+  const data = object(value);
+  decodeProjectRegistry({ version: 1, projects: data.projects, kept: [] });
+  issues(data.issues);
+  for (const [id, value] of Object.entries(object(data.totals))) {
+    check(/^project-[a-f0-9]{24}$/.test(id));
+    const total = object(value);
+    check(text(total.images));
+    const quantities = object(total.quantities);
+    for (const key of ["owned", "eligible", "retained", "tools", "shared"]) {
+      const quantity = object(quantities[key]);
+      check(
+        text(quantity.text) &&
+          text(quantity.title) &&
+          typeof quantity.pending === "boolean" &&
+          typeof quantity.uncertain === "boolean",
+      );
+    }
+  }
+  return data as unknown as ProjectCacheOverview;
 }
 export function decodeCacheTask(value: unknown): CacheTask {
   const data = object(value);
@@ -235,6 +248,8 @@ export function decodeCacheTask(value: unknown): CacheTask {
     case "inventory":
       check(data.force === undefined || typeof data.force === "boolean");
       check(data.priority === undefined || path(data.priority));
+      break;
+    case "overview":
       break;
     case "register":
       check(text(data.path));
@@ -269,6 +284,9 @@ export function decodeCacheResult<T extends keyof CacheResults>(kind: T, value: 
     case "inventory":
       inventory(data);
       break;
+    case "overview":
+      overview(data);
+      break;
     case "project":
       projectPlan(data);
       break;
@@ -286,20 +304,20 @@ export function decodeCacheResult<T extends keyof CacheResults>(kind: T, value: 
     case "assets":
       check(hash(data.digest) && optionalBytes(data.bytes));
       strings(data.issues);
-      report({
-        storageRoot: "",
-        checkout: null,
-        entries: [],
-        tools: { entries: data.entries, issues: [], references: { results: [], issues: [] } },
-      });
+      toolEntries(data.entries, true);
       break;
   }
   return data as unknown as CacheResults[T];
 }
-export function decodeCacheProgress(value: unknown): CacheProgress {
+export function decodeCacheProgress(value: unknown): CacheWorkerProgress {
   const data = object(value);
   if (data.kind === "metadata") return { kind: "metadata", value: inventory(data.value) };
   if (data.kind === "size") return { kind: "size", size: size(data.size) };
+  if (data.kind === "overview") return { kind: "overview", value: overview(data.value) };
+  if (data.kind === "project-size") {
+    const { cell, text, title } = decodeProjectCacheSize({ ...object(data.size), revision: 0 });
+    return { kind: "project-size", size: { cell, text, title } };
+  }
   throw new InvalidInput("Unknown cache inventory progress");
 }
 export const decodeCacheError = decodeWorkerFailure;
