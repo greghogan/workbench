@@ -4,14 +4,13 @@ import { basename } from "node:path";
 import { record, records, string } from "../runtime/values.mjs";
 import type { ArtifactDestination } from "./artifact-catalog.js";
 import { networkResponse, retryNetwork } from "../toolchains/acquisition/network-retry.mts";
-
-import { releaseDisposition, requireReleaseVersion, type HostedReleaseVersion, type ReleaseVersioning } from "./release-version.mjs";
-
-export interface ReleaseFile {
-  path: string;
-  sha256: string;
-  bytes: number;
-}
+import { sameReleaseAssets, type ReleaseFile } from "./release-assets.mjs";
+import {
+  releaseDisposition,
+  requireReleaseVersion,
+  type HostedReleaseVersion,
+  type ReleaseVersioning,
+} from "./release-version.mjs";
 
 /** GitLab stores immutable package bytes and exposes them through release asset links. */
 export async function publishGitLabFiles(
@@ -69,6 +68,14 @@ export async function publishGitLabFiles(
     };
     return method === "GET" ? retryNetwork("Read GitLab release evidence", attempt, { signal: deadline }) : attempt();
   };
+  const verifyTag = async () => {
+    const remoteTag = await request(`/repository/tags/${encodedTag}`);
+    if (
+      !remoteTag ||
+      record(record(await remoteTag.json(), "Invalid tag").commit, "Missing tag commit").id !== revision
+    )
+      throw new Error("The remote GitLab tag must identify the reviewed release commit");
+  };
   const verifyVersions = async () => {
     const versions: HostedReleaseVersion[] = [];
     for (let page = 1; ; page++) {
@@ -80,9 +87,7 @@ export async function publishGitLabFiles(
     }
     releaseDisposition(version, versions, versioning);
   };
-  const remoteTag = await request(`/repository/tags/${encodedTag}`);
-  if (!remoteTag || record(record(await remoteTag.json(), "Invalid tag").commit, "Missing tag commit").id !== revision)
-    throw new Error("The remote GitLab tag must identify the reviewed release commit");
+  await verifyTag();
   const existing = await request(`/releases/${encodedTag}`);
   const release = existing ? record(await existing.json(), "Invalid GitLab release") : undefined;
   if (release && (release.description !== description || (version.prerelease && release.name !== title)))
@@ -120,6 +125,7 @@ export async function publishGitLabFiles(
     links.push({ name, url, link_type: "package", direct_asset_path: "/" + name });
   }
   if (!release) {
+    await verifyTag();
     await verifyVersions();
     const response = await request(
       "/releases",
@@ -138,10 +144,9 @@ export async function publishGitLabFiles(
   if (!confirmed) throw new Error("GitLab did not confirm the release");
   const data = record(await confirmed.json(), "Invalid GitLab release");
   const published = records(record(data.assets, "Missing release assets").links, "Missing release links");
-  if (
-    data.description !== description ||
-    links.some(({ name, url }) => !published.some((entry) => entry.name === name && entry.url === url))
-  )
+  const asset = ({ name, url }: { name?: unknown; url?: unknown }) => JSON.stringify([name, url]);
+  if (data.description !== description || !sameReleaseAssets(links.map(asset), published.map(asset)))
     throw new Error("GitLab release links do not match the verified publication");
+  await verifyTag();
   return links.map(({ url }) => url);
 }

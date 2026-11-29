@@ -8,7 +8,7 @@ import {
   withArtifactTag,
   type ArtifactPlanEntry,
 } from "../../artifacts/artifact-catalog.js";
-import { artifactSourceRevision, buildFileArtifact, exportFileArtifact } from "../../artifacts/artifact-files.js";
+import { artifactSourceRevision, FileArtifactBuilds, exportFileArtifact } from "../../artifacts/artifact-files.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { required } from "../../runtime/invariants.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
@@ -16,6 +16,11 @@ import { record, records, string } from "../../runtime/values.mjs";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { readConfig, readProjects } from "../../projects/project-configuration.js";
 import { parseReleaseVersion } from "../../artifacts/release-version.mjs";
+import { acquireCIImage, ciPackageImageProfiles, restoreCIImage } from "./ci-images.js";
+import { offlineInputs, offlineProfile } from "../../artifacts/offline-profiles.js";
+import type { PreparedCIImage, HostedCIImage } from "./support/ci-image-contract.mjs";
+import type { CIDestination } from "./ci-hosting.js";
+import { installContainerTools } from "../../toolchains/native/native-tools.js";
 import { errorMessage } from "./support/ci-results.mjs";
 import { CILifecycle } from "./support/ci-lifecycle.mjs";
 
@@ -32,6 +37,7 @@ export function readCIPackageEvidence(directory: string, revision: string): Map<
     "Invalid CI package results",
   );
   if (report.version !== 1) throw new InvalidInput("Unsupported CI package results");
+  if (report.rehearsal === true) throw new StateConflict("Local CI rehearsal results cannot be used for publication");
   if (report.revision !== revision) return new Map();
   const evidence = new Map<string, PackageEvidence>();
   for (const entry of records(report.packages, "Invalid CI package evidence")) {
@@ -51,8 +57,9 @@ export function readCIPackageEvidence(directory: string, revision: string): Map<
   return evidence;
 }
 
-function packageID({ profile, target, format, recipe }: ArtifactPlanEntry): string {
-  return `${profile}.${target}.${format}.${recipe}`;
+function packageID({ profile, target, format, recipe, archive }: ArtifactPlanEntry): string {
+  const suffix = archive && archive !== "tar.gz" && archive !== "zip" ? `.${archive}` : "";
+  return `${profile}.${target}.${format}.${recipe}${suffix}`;
 }
 
 interface NativePackagePlatform {
@@ -118,12 +125,50 @@ export function ciPackageMatrix(root: string, native: readonly NativePackagePlat
   return { include: [...jobs.values()], excluded };
 }
 
+export async function prepareCIPackageImages(
+  root: string,
+  rows: readonly ArtifactPlanEntry[],
+  supplied: readonly (PreparedCIImage | HostedCIImage)[] = [],
+  destination?: CIDestination,
+  requirePublished = false,
+) {
+  const profiles = ciPackageImageProfiles(root, rows);
+  const images = new Map<ArtifactPlanEntry["builder"], PreparedCIImage>();
+  const platform = artifactHost();
+  for (const [builder, profile] of profiles) {
+    const matches = supplied.filter((image) => image.profile === profile);
+    const image = matches[0];
+    if (image && "failure" in image)
+      throw new StateConflict(`CI image ${image.profile} (${image.platform}): ${image.failure}`);
+    if (
+      matches.length > 1 ||
+      (image && (image.platform !== platform || image.inputs !== offlineInputs(root, offlineProfile(root, profile))))
+    )
+      throw new StateConflict(`Prepared ${builder} package image does not match this source and target`);
+    if (requirePublished && !image?.published)
+      throw new StateConflict(`CI pipeline has no published image handoff for '${profile}' on ${platform}`);
+    const acquired = image
+      ? requirePublished || !("image" in image)
+        ? await restoreCIImage(root, profile, image, destination)
+        : image
+      : await acquireCIImage(root, profile, destination);
+    images.set(builder, acquired);
+  }
+  if (images.size) await installContainerTools(root);
+  return images;
+}
+
 /** Run packaging on the target host using the normal artifact builder and verifier. */
 export async function verifyCIPackages(
   root: string,
   ids: readonly string[],
   reports: string,
   tag?: string,
+  options: {
+    images?: (PreparedCIImage | HostedCIImage)[] | undefined;
+    rehearsal?: boolean | undefined;
+    destination?: CIDestination | undefined;
+  } = {},
 ): Promise<void> {
   if (new Set(ids).size !== ids.length) throw new InvalidInput("Select distinct configured CI release packages");
   const { selected } = plannedCIPackages(root);
@@ -144,18 +189,43 @@ export async function verifyCIPackages(
   const result = join(directory, resultName);
   const outcomes = packages.map(({ id }) => ({ id, status: "pending" }));
   const save = () => {
-    writeAtomic(result, JSON.stringify({ version: 1, revision, tag: releaseTag, packages: outcomes }, null, 2) + "\n");
+    writeAtomic(
+      result,
+      JSON.stringify(
+        {
+          version: 1,
+          revision,
+          tag: releaseTag,
+          ...(options.rehearsal ? { rehearsal: true } : {}),
+          packages: outcomes,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
   };
   const failures: Error[] = [];
+  const taggedPackages = packages.map(({ id, row }) => ({ id, row: withArtifactTag(row, releaseTag) }));
+  const rows = taggedPackages.map(({ row }) => row);
+  const images = await prepareCIPackageImages(
+    root,
+    rows,
+    options.images,
+    options.destination,
+    !!options.images && !options.rehearsal,
+  );
+  const builds = new FileArtifactBuilds(root, rows, undefined, images);
   const lifecycle = new CILifecycle();
   try {
     save();
-    for (const [index, { id, row }] of packages.entries()) {
+    for (const [builder, image] of images)
+      writeAtomic(join(directory, `${builder}-image.json`), JSON.stringify(image, null, 2) + "\n");
+    for (const [index, { id, row }] of taggedPackages.entries()) {
       await lifecycle.checkpoint();
       const outcome = required(outcomes[index], "CI package outcome");
       console.log(`Verify package ${id}`);
       try {
-        const artifact = await buildFileArtifact(root, withArtifactTag(row, releaseTag));
+        const artifact = await builds.build(row);
         await lifecycle.checkpoint();
         if (
           revision &&
@@ -179,7 +249,11 @@ export async function verifyCIPackages(
       }
     }
   } finally {
-    lifecycle.close();
+    try {
+      builds.close();
+    } finally {
+      lifecycle.close();
+    }
   }
   if (failures.length) throw new AggregateError(failures, `CI release packages failed. Results at ${result}`);
 }

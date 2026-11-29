@@ -1,19 +1,11 @@
-import { requireReleaseVersion } from "../app/src/core/artifacts/release-version.mts";
+import { hashFile, readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
+import { withCIScratch } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
 import { processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { runCIEntry } from "./ci-errors.mts";
 import { isMainScript } from "./script-entry.mjs";
 import { execFileSync } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { readCandidate } from "./ci-candidate.mts";
 import { record, required, string } from "../app/src/core/runtime/values.mjs";
 import {
@@ -24,72 +16,144 @@ import {
   verifyReleaseCandidate,
 } from "./release-contract.mts";
 import { GitHubRelease, publishGitHubFiles } from "../app/src/core/artifacts/github-release.mts";
+import {
+  releaseAssetName,
+  releaseAssetRecords,
+  releaseSignatureName,
+  type VerifiedReleaseAsset,
+} from "../app/src/core/artifacts/release-assets.mts";
+import { stagePublisherSignatures } from "../app/src/core/artifacts/publisher-signatures.mts";
+import { requireReleaseVersion } from "../app/src/core/artifacts/release-version.mts";
+
+type ReleaseClient = Pick<
+  GitHubRelease,
+  | "api"
+  | "downloadRun"
+  | "versions"
+  | "release"
+  | "verifyTag"
+  | "create"
+  | "upload"
+  | "download"
+  | "publish"
+  | "assetURL"
+>;
 
 /** Promote verified candidate bytes; the privileged path never executes downloaded code. */
-export async function publishRelease(id: string, output: string, env = process.env): Promise<void> {
+export async function publishRelease(
+  id: string,
+  output: string,
+  {
+    env = process.env,
+    prepare = false,
+    checkout = process.cwd(),
+    connect = (repository, environment, signal) => new GitHubRelease(repository, environment, signal),
+  }: {
+    env?: NodeJS.ProcessEnv;
+    prepare?: boolean;
+    checkout?: string;
+    connect?: (repository: string, env: NodeJS.ProcessEnv, signal: AbortSignal) => ReleaseClient;
+  } = {},
+): Promise<void> {
   if (!/^[1-9][0-9]*$/.test(id)) throw new Error("Select a Checks run ID");
-  if (env.GITHUB_REF !== "refs/heads/main") throw new Error("Release publication must run from main");
+  if (!prepare && env.GITHUB_REF !== "refs/heads/main") throw new Error("Release publication must run from main");
   if (existsSync(output)) throw new Error("Release record inputs need a new output directory");
   const cancellation = processCancellation();
   try {
     const repository = required(env.GITHUB_REPOSITORY, "Missing repository");
-    const github = new GitHubRelease(repository, env, cancellation.signal);
+    const github = connect(repository, env, cancellation.signal);
     const selected = successfulReleaseRun(await github.api(`/actions/runs/${id}`), repository, id);
-    execFileSync("git", ["merge-base", "--is-ancestor", selected.revision, "HEAD"]);
-    const root = mkdtempSync(join(required(env.RUNNER_TEMP, "Missing runner directory"), "workbench-publication-"));
-    try {
+    execFileSync("git", ["merge-base", "--is-ancestor", selected.revision, "HEAD"], { cwd: checkout });
+    await withCIScratch(dirname(resolve(output)), "workbench-publication", async (root) => {
       const evidence = join(root, "evidence");
       await github.downloadRun(id, `release-ready-${id}-${selected.attempt}`, evidence);
       const proof = readReleaseProof(
-        JSON.parse(readFileSync(join(evidence, "release-ready.json"), "utf8")),
+        JSON.parse(
+          readBoundedFile(join(evidence, "release-ready.json"), 256 * 1024, "release evidence").toString("utf8"),
+        ),
         repository,
         id,
         selected,
       );
       const sourceManifest: unknown = JSON.parse(
-        execFileSync("git", ["show", `${selected.revision}:package.json`], { encoding: "utf8" }),
+        execFileSync("git", ["show", `${selected.revision}:package.json`], { cwd: checkout, encoding: "utf8" }),
       );
       const tag = `v${proof.release}`;
       requireReleaseVersion(tag);
+      if (record(sourceManifest, "Invalid source metadata").version !== proof.release)
+        throw new Error("Release version differs from tested source");
+      const proofs = join(root, "signatures");
+      if (!prepare) await github.verifyTag(tag, selected.revision);
       const assetDirectory = join(root, "assets");
       mkdirSync(assetDirectory);
-      const assets: { target: string; file: string }[] = [];
-      const digests: string[] = [];
+      const assets: VerifiedReleaseAsset[] = [];
       for (const entry of proof.packages) {
         const { target } = entry;
         const directory = join(root, "npm-" + target);
         await github.downloadRun(id, `${proof.artifact}-${target}`, directory);
         const candidate = readCandidate(directory, repository, selected.revision, target);
         verifyReleaseCandidate({ release: proof.release, sha256: entry.sha256 }, candidate, sourceManifest);
-        const npm = `workbench-${proof.release}-${target}.tar.gz`;
-        renameSync(join(directory, "workbench-artifacts/workbench.tar.gz"), join(assetDirectory, npm));
-        assets.push({ target, file: npm });
-        digests.push(`${candidate.sha256}  ${npm}`);
+        const npmName = releaseAssetName("workbench", proof.release, target, "tar.gz");
+        const npmPath = join(assetDirectory, npmName);
+        renameSync(join(directory, "workbench-artifacts/workbench.tar.gz"), npmPath);
+        assets.push({ target, name: npmName, path: npmPath, sha256: candidate.sha256, bytes: statSync(npmPath).size });
         if (!entry.zip) continue;
         const packageDirectory = join(root, target);
         await github.downloadRun(id, checkedWorkbenchArchiveArtifact(target, proof.artifact), packageDirectory);
-        const { file, sha256 } = checkedWorkbenchArchive(packageDirectory, target, selected.revision);
+        const { file, sha256, format, bytes } = checkedWorkbenchArchive(packageDirectory, target, selected.revision);
         if (entry.zip !== sha256)
           throw new Error(`${target}: release package differs from the successful Checks run proof`);
-        const name = `workbench-${proof.release}-${target}.zip`;
-        writeFileSync(join(assetDirectory, name), file, { flag: "wx" });
-        assets.push({ target, file: name });
-        digests.push(`${sha256}  ${name}`);
+        const name = releaseAssetName("workbench", proof.release, target, format);
+        const path = join(assetDirectory, name);
+        renameSync(file, path);
+        assets.push({ target, name, path, sha256, bytes });
       }
+      if (prepare) {
+        renameSync(assetDirectory, output);
+        console.log(`Verified release archives for signing: ${output}`);
+        return;
+      }
+
+      const source = required(env.WORKBENCH_RELEASE_SIGNATURES, "Supply the detached archive signatures");
+      if (Buffer.byteLength(source) > 65535) throw new Error("Release signatures exceed the workflow input limit");
+      const signatures = record(JSON.parse(source) as unknown, "Expected an object of base64 release signatures");
+      if (Object.keys(signatures).length !== assets.length)
+        throw new Error("Supply one detached signature for each verified archive");
+      mkdirSync(proofs, { mode: 0o700 });
+      for (const { name: file } of assets) {
+        const name = releaseSignatureName(file);
+        const encoded = string(signatures[name], `Missing signature for ${file}`);
+        const decoded = Buffer.from(encoded, "base64");
+        if (!decoded.length || decoded.toString("base64") !== encoded)
+          throw new Error(`Invalid base64 signature for ${file}`);
+        writeFileSync(join(proofs, name), decoded, { flag: "wx", mode: 0o600 });
+      }
+      const signed = await stagePublisherSignatures(
+        checkout,
+        assets.map(({ path }) => path),
+        proofs,
+        cancellation.signal,
+      );
+      const digests = assets.map(({ sha256, name }) => `${sha256}  ${name}`);
       const marker = `Workbench ${tag}\n\nVerified Checks: https://github.com/${repository}/actions/runs/${id}\nSource: ${selected.revision}\n\nSHA-256\n\n\`\`\`\n${digests.join("\n")}\n\`\`\``;
-      await publishGitHubFiles(
+      const published = await publishGitHubFiles(
         github,
         tag,
         selected.revision,
         marker,
-        assets.map(({ file }) => join(assetDirectory, file)),
+        [
+          ...assets,
+          ...signed.map(({ signature }) => ({
+            path: signature,
+            bytes: statSync(signature).size,
+            sha256: hashFile(signature),
+          })),
+        ],
         root,
+        { retainVerifiedFiles: true },
       );
-      await github.verifyTag(tag, selected.revision, true);
-      const published = await github.release(tag);
-      const released = Date.parse(published?.published_at ?? "");
-      if (published?.draft !== false || published.body !== marker || !Number.isFinite(released))
-        throw new Error("GitHub did not confirm the published release identity and date");
+      const released = Date.parse(published.published_at ?? "");
+      if (!Number.isFinite(released)) throw new Error("GitHub did not confirm the published release identity and date");
       const verified = join(root, "published-verification");
       writeFileSync(
         join(verified, "release.json"),
@@ -99,15 +163,17 @@ export async function publishRelease(id: string, output: string, env = process.e
           revision: selected.revision,
           released: new Date(released).toISOString().slice(0, 10),
           notes: { summary: `Workbench ${tag}`, changes: [] },
-          artifacts: assets.map(({ target, file }) => ({ target, path: file, url: github.assetURL(tag, file) })),
+          artifacts: releaseAssetRecords(
+            assets,
+            ({ name }) => github.assetURL(tag, name),
+            ({ name }) => name,
+          ),
         }) + "\n",
         { flag: "wx" },
       );
       renameSync(verified, output);
       console.log(`Published verified Workbench ${tag}: https://github.com/${repository}/releases/tag/${tag}`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   } finally {
     cancellation.close();
   }
@@ -144,6 +210,14 @@ if (isMainScript(import.meta.url)) {
         required(output, "Missing record output"),
       );
     });
+  else if (operation === "prepare")
+    await runCIEntry("Prepare verified release archives", () =>
+      publishRelease(
+        required(inputs, "Missing successful Checks run ID"),
+        required(output, "Missing signing directory"),
+        { prepare: true },
+      ),
+    );
   else
     await runCIEntry("Publish verified release", () =>
       publishRelease(

@@ -5,7 +5,12 @@ import { readHostedPlan } from "../../../../../scripts/ci-plan-contract.mts";
 import { aggregateCI } from "../../../../../scripts/ci-status.mts";
 import { ciMatrix } from "../../../../src/core/execution/ci/ci.ts";
 import { groupedCIMatrix, ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
-import { ciPackageMatrix, plannedCIPackages } from "../../../../src/core/execution/ci/ci-packages.ts";
+import { ciPackageImageProfiles } from "../../../../src/core/execution/ci/ci-images.ts";
+import {
+  ciPackageMatrix,
+  plannedCIPackages,
+  prepareCIPackageImages,
+} from "../../../../src/core/execution/ci/ci-packages.ts";
 import { ciJobGroups } from "../../../../src/core/execution/ci/ci-job-plan.ts";
 import { offlineProfile } from "../../../../src/core/artifacts/offline-profiles.ts";
 
@@ -135,6 +140,30 @@ test("reference package jobs include each catalog variant once on its native tar
     ),
   ).not.toContain("screen-reader: skipped (expected success)");
 });
+
+test.for(["nix", "guix"] as const)(
+  "%s CI packaging requires its toolchain image and rejects stale handoffs",
+  async (builder) => {
+    const rows = plannedCIPackages(root)
+      .selected.filter(({ row }) => row.builder === builder)
+      .map(({ row }) => row);
+    expect(rows.length).toBeGreaterThan(0);
+    const profile = `${builder}-toolchain`;
+    expect([...ciPackageImageProfiles(root, rows)]).toEqual([[builder, profile]]);
+    await expect(
+      prepareCIPackageImages(root, rows, [
+        {
+          version: 1,
+          profile,
+          platform: "linux-x64",
+          image: `sha256:${"f".repeat(64)}`,
+          inputs: "0".repeat(64),
+          reference: `prepared/${builder}:stale`,
+        },
+      ]),
+    ).rejects.toThrow(`Prepared ${builder} package image does not match this source and target`);
+  },
+);
 
 test("hosted plans reject missing platform data, duplicate roots, and invalid environments before expansion", () => {
   const plan = groupedCIMatrix(ciMatrix(root));

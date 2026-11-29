@@ -190,10 +190,19 @@ test.skipIf(process.platform !== "linux")(
       "llvm-paths",
     );
     const workflow = readWorkflow(join(repository, ".github/workflows/native-platform.yml"));
-    for (const name of ["prepare", "operations"]) {
+    for (const [name, actionName] of [
+      ["prepare", "ci-cache"],
+      ["operations", "prepare-native-checks"],
+    ] as const) {
       const job = executionJob(workflow, name);
-      expect(job.steps.find((step) => step.uses === "./.github/actions/ci-cache")?.if).toContain("container");
+      expect(job.steps.find((step) => step.uses === `./.github/actions/${actionName}`)?.if).toContain("container");
     }
+    const native = parse(
+      readFileSync(join(repository, ".github/actions/prepare-native-checks/action.yml"), "utf8"),
+    ) as {
+      runs: { steps: import("../../../fixtures/workflow.mjs").WorkflowStep[] };
+    };
+    expect(native.runs.steps.some((step) => step.uses === "./.github/actions/ci-cache")).toBe(true);
   },
 );
 

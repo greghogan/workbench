@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { emitCheckProgress } from "../../../src/core/execution/checks/check-progress-event.mjs";
 import { join } from "node:path";
 import { describeError, writeDiagnosticText } from "../../../src/core/diagnostics/diagnostics.mjs";
 import type { CheckCancellation } from "../../../src/core/execution/checks/check-cancellation.js";
@@ -29,12 +30,12 @@ export class ConsumerScenarios {
       entry.blockedBy = blockedBy;
       entry.finished = new Date().toISOString();
       this.recorder.save();
-      console.log(`Consumer integration (${this.label}): ${name} blocked by ${blockedBy.join(", ")}`);
+      emitCheckProgress(`Consumer integration (${this.label}): ${name} blocked by ${blockedBy.join(", ")}`);
       return undefined;
     }
     this.recorder.save();
     const started = performance.now();
-    console.log(`Consumer integration (${this.label}): ${name}`);
+    emitCheckProgress(`Consumer integration (${this.label}): ${name}`);
     try {
       const value = await action();
       entry.status = "passed";

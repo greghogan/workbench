@@ -26,6 +26,7 @@ interface Artifact {
   sha256: string;
   extensions?: Record<string, unknown>;
 }
+type ReleaseDetails = Pick<Release, "version" | "revision" | "tag" | "released" | "notes" | "extensions">;
 interface Release {
   id: string;
   version: string;
@@ -177,7 +178,18 @@ export async function addRelease(root: string, specificationPath: string, projec
       ...(input.extensions ? { extensions: input.extensions } : {}),
     };
   });
-  validateArtifacts(artifacts, specificationPath);
+  return recordRelease(root, specification, artifacts, projectId);
+}
+
+export async function recordRelease(
+  root: string,
+  specification: ReleaseDetails,
+  artifacts: Artifact[],
+  projectId?: string,
+): Promise<string> {
+  const path = `release ${specification.tag}`;
+  identity({ ...specification, id: "draft-REL-0", yanked: false }, path);
+  validateArtifacts(artifacts, path);
   const project = selectProject(root, projectId);
   return withCacheLock(join(root, "workbench", "release-publication"), async () => {
     for (const candidate of scan(rootOf(root, project), "REL")) {

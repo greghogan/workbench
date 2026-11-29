@@ -63,6 +63,7 @@ __pycache__/
 !/scripts/check-pgo.mjs
 !/scripts/check-python.mjs
 !/scripts/check-rust.mjs
+!/scripts/rust-doctests.mjs
 !/app/src/core/execution/ci/support/ci-contract.mjs
 !/app/src/core/execution/ci/support/ci-execution.mjs
 !/scripts/ci-guix-bootstrap.mjs
@@ -78,6 +79,7 @@ __pycache__/
 !/app/src/core/execution/ci/support/ci-browser-timings.mjs
 !/scripts/ci-run.mjs
 !/app/src/core/execution/ci/support/ci-worker-request.mjs
+!/app/src/core/execution/ci/support/ci-worker-results.mjs
 !/scripts/clean.mjs
 !/app/src/core/toolchains/compiler-catalog.mjs
 !/app/src/core/execution/checks/coverage-summary.mjs
@@ -122,7 +124,6 @@ __pycache__/
 !/scripts/package-managed.mjs
 !/scripts/package-output.mjs
 !/app/src/core/toolchains/pnpm-lock.mjs
-!/scripts/pnpm-metadata.mjs
 !/scripts/prepare-development.mjs
 !/scripts/prepare-image-tools.mjs
 !/scripts/prepare-guix-profiles.mjs

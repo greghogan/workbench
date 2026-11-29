@@ -23,7 +23,10 @@ import {
 } from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import type { AcquiredCIImage } from "../../../../src/core/execution/ci/support/ci-image-contract.mjs";
-vi.mock("../../../../src/core/execution/ci/ci-targets.ts", () => ({ ciTargets: vi.fn() }));
+vi.mock("../../../../src/core/execution/ci/ci-targets.ts", async (original) => ({
+  ...(await original<typeof import("../../../../src/core/execution/ci/ci-targets.ts")>()),
+  ciTargets: vi.fn(),
+}));
 vi.mock("../../../../src/core/execution/ci/ci-destinations.ts", () => ({ ciDestination: vi.fn() }));
 vi.mock("../../../../src/core/projects/project-configuration.ts", () => ({ readConfig: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/ci-images.ts", () => ({ acquireCIImage: vi.fn() }));
@@ -202,7 +205,11 @@ test.each([CIOperation.Checks, CIOperation.Release])(
     expect(withPreparedProfile).toHaveBeenCalledExactlyOnceWith(
       root,
       "native",
-      { image: image.image, selections: [{ path: "selected-root", toolchain: "alternate" }] },
+      {
+        image: image.image,
+        selections: [{ path: "selected-root", toolchain: "alternate" }],
+        timings: expect.any(Array) as unknown[],
+      },
       expect.any(Function),
     );
     expect(
@@ -221,44 +228,93 @@ test.each([CIOperation.Checks, CIOperation.Release])(
   },
 );
 
-test("an online failure fails the combined target and retains both partition reports", async () => {
-  target.checks = [
-    { name: "Unit tests", role: "test", command: [], source: undefined, ciNetwork: "offline" },
-    { name: "Locked advisory scan", role: "advisory", command: [], source: undefined, ciNetwork: "online" },
-  ];
+test.each(["offline", "online"])(
+  "a failure in %s retains independent outcomes from both partitions",
+  async (failed) => {
+    target.checks = [
+      { name: "Unit tests", role: "test", command: [], source: undefined, ciNetwork: "offline" },
+      { name: "Locked advisory scan", role: "advisory", command: [], source: undefined, ciNetwork: "online" },
+    ];
+    const reports = join(root, "local-rehearsal");
+    const began = new Date("2026-01-01T00:00:00Z").toISOString();
+    const online = new Date("2026-01-01T00:01:00Z").toISOString();
+    executePreparedProfile.mockImplementation((_command, options) => {
+      const directory = required(options?.reports, "Expected guest reports");
+      const result = createRunReport([target.id], directory);
+      const outcome = required(result.targets[0], "Expected a target result");
+      const network = options?.network === "none" ? "offline" : "online";
+      outcome.success = network !== failed;
+      outcome.started = network === "offline" ? began : online;
+      outcome.finished = online;
+      if (outcome.success) delete outcome.error;
+      else outcome.error = `${failed} check failed`;
+      writeRunReport(join(directory, "guest-results.json"), result);
+      return outcome.success ? Promise.resolve() : Promise.reject(new Error("Container exited with status 1"));
+    });
+    const run = await executePreparedCISelection(root, [target], reports, {
+      profile: image.profile,
+      image: image.image,
+      operation: CIOperation.Checks,
+    });
+    const result = required(run.targets[0], "Expected one combined target");
+    expect(run.errors).toEqual([]);
+    expect(result).toMatchObject({
+      success: false,
+      started: began,
+      finished: online,
+      error: `${failed} check failed`,
+      partitions: [
+        { network: "offline", success: failed !== "offline", checks: ["Unit tests"], started: began, finished: online },
+        {
+          network: "online",
+          success: failed !== "online",
+          checks: ["Locked advisory scan"],
+          started: online,
+          finished: online,
+        },
+      ],
+    });
+    for (const partition of ["offline", "online"])
+      expect(existsSync(join(result.report, partition, "guest-results.json"))).toBe(true);
+    expect(parseRunReport(JSON.parse(JSON.stringify(run)) as unknown, [target.id], reports)).toEqual(run);
+  },
+);
+
+test("an online-only plan skips the empty offline container and retains phase timings", async () => {
+  target.checks = [{ name: "Advisory scan", role: "advisory", command: [], source: undefined, ciNetwork: "online" }];
   const reports = join(root, "local-rehearsal");
-  const began = new Date("2026-01-01T00:00:00Z").toISOString();
-  const online = new Date("2026-01-01T00:01:00Z").toISOString();
   executePreparedProfile.mockImplementation((_command, options) => {
     const directory = required(options?.reports, "Expected guest reports");
-    const result = createRunReport([target.id], directory);
-    const outcome = required(result.targets[0], "Expected a target result");
-    outcome.success = options?.network === "none";
-    outcome.started = outcome.success ? began : online;
-    outcome.finished = online;
-    if (outcome.success) delete outcome.error;
-    else outcome.error = "Locked dependency advisory failed";
-    writeRunReport(join(directory, "guest-results.json"), result);
-    return outcome.success ? Promise.resolve() : Promise.reject(new Error("Container exited with status 1"));
+    const report = createRunReport([target.id], directory);
+    const result = required(report.targets[0], "Expected a target result");
+    result.success = true;
+    result.started = result.finished = new Date().toISOString();
+    delete result.error;
+    writeRunReport(join(directory, "guest-results.json"), report);
+    return Promise.resolve();
   });
   const run = await executePreparedCISelection(root, [target], reports, {
     profile: image.profile,
     image: image.image,
     operation: CIOperation.Checks,
   });
-  const result = required(run.targets[0], "Expected one combined target");
-  expect(run.errors).toEqual([]);
-  expect(result).toMatchObject({
-    success: false,
-    started: began,
-    finished: online,
-    error: "Locked dependency advisory failed",
-    partitions: [
-      { network: "offline", success: true, checks: ["Unit tests"], started: began, finished: online },
-      { network: "online", success: false, checks: ["Locked advisory scan"], started: online, finished: online },
-    ],
-  });
-  for (const partition of ["offline", "online"])
-    expect(existsSync(join(result.report, partition, "guest-results.json"))).toBe(true);
+  expect(executePreparedProfile).toHaveBeenCalledTimes(1);
+  expect(executePreparedProfile.mock.calls[0]?.[1]?.network).toBe("host");
+  expect(run.targets[0]?.partitions).toMatchObject([{ network: "online", checks: ["Advisory scan"] }]);
+  expect(run.timings?.map(({ phase }) => phase)).toEqual(["dependency preparation", "online"]);
   expect(parseRunReport(JSON.parse(JSON.stringify(run)) as unknown, [target.id], reports)).toEqual(run);
+});
+
+test("failed dependency preparation retains its own timing and failure before any check starts", async () => {
+  vi.mocked(withPreparedProfile).mockRejectedValueOnce(new Error("dependency archive unavailable"));
+  const run = await executePreparedCISelection(root, [target], join(root, "reports"), {
+    profile: image.profile,
+    image: image.image,
+    operation: CIOperation.Checks,
+  });
+  expect(run.errors).toEqual([{ phase: "dependency preparation", message: "dependency archive unavailable" }]);
+  expect(run.timings?.map(({ phase }) => phase)).toEqual(["dependency preparation"]);
+  expect(run.timings?.[0]?.milliseconds).toBeGreaterThanOrEqual(0);
+  expect(run.targets[0]).toMatchObject({ success: false, error: "dependency archive unavailable" });
+  expect(executePreparedProfile).not.toHaveBeenCalled();
 });
