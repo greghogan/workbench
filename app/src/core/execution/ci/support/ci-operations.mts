@@ -84,11 +84,12 @@ export function assertOperationCoverage(targets: CITarget[], jobs: CIJob[]): voi
       operationPhases(target, job.operation).map((phase) => JSON.stringify([target.id, phase])),
     ),
   );
+  const phases = new Set(expected);
   if (
-    new Set(expected).size !== expected.length ||
+    phases.size !== expected.length ||
     actual.length !== expected.length ||
     new Set(actual).size !== actual.length ||
-    actual.some((unit) => !expected.includes(unit))
+    actual.some((unit) => !phases.has(unit))
   )
     throw new Error("CI operations do not cover every configured target phase exactly once");
 }

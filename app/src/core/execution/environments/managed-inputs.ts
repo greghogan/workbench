@@ -35,7 +35,18 @@ export function managedInputRepository(directory: string): ManagedInputRepositor
 
 /** Managers receive declared local artifacts; a missing source never authorizes a network fallback. */
 export function managedInputSource(repository: ManagedInputRepository, url: string, integrity?: string): string {
-  return readManagedInput(repository, url, integrity).file;
+  const { file, algorithm, digest, destination } = managedSource(repository, url, integrity);
+  return verifyManagedFile(file, algorithm, digest, destination);
+}
+
+/** Fixed-output store links and restored host files must satisfy the same archive pin. */
+export function verifyManagedFile(file: string, algorithm: "sha256" | "sha512", digest: string, destination: string) {
+  if (
+    Buffer.from(hashFile(file, managedArtifactLimit, "managed input", { algorithm }), "hex").toString("base64") !==
+    digest
+  )
+    throw new Error(`Managed input integrity verification failed: ${destination}`);
+  return file;
 }
 
 export function readManagedInput(repository: ManagedInputRepository, url: string, integrity?: string) {

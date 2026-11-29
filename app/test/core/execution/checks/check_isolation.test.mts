@@ -69,6 +69,8 @@ test.skipIf(process.platform === "win32")(
     const { directory, project, source } = workspace();
     vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
     mkdirSync(join(project, "workbench"));
+    mkdirSync(join(project, "workbench/decisions"));
+    writeFileSync(join(project, "workbench/decisions/ADR-00.md"), "# ADR-0: Acquisition policy\n");
     writeFileSync(join(project, "workbench/projects.toml"), '[[project]]\nid="fixture"\npath="."\n');
     writeFileSync(join(project, "workbench/CHARTER.md"), "# Charter\n\nExact policy.\n");
     const config = join(project, "workbench/config.toml");
@@ -94,6 +96,7 @@ test.skipIf(process.platform === "win32")(
     materializeAcquisitionSource(project, tree, source, { environment: "native" });
     expect(readFileSync(join(source, "input.txt"), "utf8")).toBe("declared");
     expect(readFileSync(join(source, "workbench/CHARTER.md"), "utf8")).toContain("Exact policy");
+    expect(readFileSync(join(source, "workbench/decisions/ADR-00.md"), "utf8")).toContain("Acquisition policy");
     expect(existsSync(join(source, "omitted.txt"))).toBe(false);
     expect(() => readToolPin(source)).toThrow(/consuming projects require \[tool\]/);
     const launch = (runtime: string, ...args: string[]) =>

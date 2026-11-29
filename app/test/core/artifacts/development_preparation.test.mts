@@ -1,5 +1,4 @@
 import { copyScriptClosure } from "../../fixtures/script-closure.mjs";
-import { linkDependencies } from "../../../../scripts/link-dependencies.mjs";
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -15,7 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { packageManagerInstallationPlan } from "../../../src/core/artifacts/package-manager.ts";
-import { retainPnpmMetadata } from "../../../../scripts/pnpm-metadata.mjs";
+import { prepareNativeImageInputs } from "../../../src/core/artifacts/native-image-inputs.ts";
 
 const repository = resolve(import.meta.dirname, "../../../..");
 const temporary: string[] = [];
@@ -24,7 +23,7 @@ afterEach(() => {
   for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("a cold package-manager bootstrap leaves metadata query stdout as JSON", async () => {
+test("native acquisition retains registry metadata for locked packages using the owning project configuration", async () => {
   const { root } = await fixture();
   mkdirSync(join(root, "languages"));
   writeFileSync(join(root, "languages/index.toml"), "");
@@ -32,7 +31,11 @@ test("a cold package-manager bootstrap leaves metadata query stdout as JSON", as
   for (const file of ["package.json", "package-lock.json"])
     copyFileSync(join(repository, "scripts/package-manager", file), join(root, "scripts/package-manager", file));
   writeFileSync(join(root, "package.json"), readFileSync(join(repository, "package.json")));
-  writeFileSync(join(root, "pnpm-lock.yaml"), 'packages:\n  "transitive@1.2.3": {}\n');
+  writeFileSync(join(root, ".npmrc"), "@scope:registry=https://example.invalid/\n");
+  writeFileSync(join(root, "pnpm-workspace.yaml"), "engineStrict: true\n");
+  const lock =
+    'packages:\n  direct@1.0.0: {}\n  "private@file:local": {resolution: {type: directory, directory: local}}\n---\npackages:\n  "@scope/transitive@1.2.3": {}\n';
+  writeFileSync(join(root, "pnpm-lock.yaml"), lock);
   vi.stubEnv("WORKBENCH_CACHE_HOME", join(root, "private-cache"));
   vi.stubEnv("WORKBENCH_CHECK_SCOPED", undefined);
   const plan = packageManagerInstallationPlan(root, root);
@@ -53,20 +56,26 @@ if (operation === 'ci') {
   mkdirSync('node_modules/pnpm/bin', { recursive: true });
   writeFileSync('node_modules/pnpm/bin/pnpm.mjs', ${JSON.stringify(`
 import { writeFileSync, readFileSync } from 'node:fs';
+if (process.env.FAIL_METADATA && process.argv[2] === 'outdated') { console.log(JSON.stringify({error: {code: 'ERR_PNPM_FETCH', message: 'registry unavailable'}})); process.exit(1); }
 if (process.argv[2] === '--version') { console.log(${JSON.stringify(plan.version)}); process.exit(0); }
-writeFileSync(${JSON.stringify(join(root, "manager-args.json"))}, JSON.stringify({args: process.argv.slice(2), dependencies: JSON.parse(readFileSync('package.json', 'utf8')).dependencies}));
+writeFileSync(${JSON.stringify(join(root, "manager-args.json"))}, JSON.stringify({args: process.argv.slice(2), dependencies: JSON.parse(readFileSync('package.json', 'utf8')).dependencies, npmrc:readFileSync('.npmrc', 'utf8'), workspace:readFileSync('pnpm-workspace.yaml', 'utf8')}));
 console.log('{}'); process.exitCode = 1;
 `)});
 }
 `,
   );
-  await retainPnpmMetadata(root, join(repository, "bundle/main.cjs"), ["."]);
+  await prepareNativeImageInputs(root, root);
+  expect(readFileSync(join(root, "pnpm-lock.yaml"), "utf8")).toBe(lock);
   expect(readFileSync(join(root, "bootstrap.log"), "utf8")).toBe("ci\naudit\n");
   expect(readFileSync(join(plan.directory, ".workbench-bootstrap"), "utf8")).toBe(plan.identity);
   expect(JSON.parse(readFileSync(join(root, "manager-args.json"), "utf8"))).toEqual({
     args: ["outdated", "--long", "--json"],
-    dependencies: { transitive: "1.2.3" },
+    dependencies: { direct: "1.0.0", "@scope/transitive": "1.2.3" },
+    npmrc: "@scope:registry=https://example.invalid/\n",
+    workspace: "engineStrict: true\n",
   });
+  vi.stubEnv("FAIL_METADATA", "1");
+  await expect(prepareNativeImageInputs(root, root)).rejects.toThrow(/registry unavailable/);
 });
 
 async function fixture() {
@@ -85,7 +94,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 const args = process.argv.slice(2);
 const distribution = resolve(import.meta.dirname, '..');
 const root = resolve(process.env.WORKBENCH_PROJECT_ROOT);
-if(process.env.WORKBENCH_DISTRIBUTION_ROOT !== distribution || (args[0] !== 'package-manager-exec' && process.cwd() !== root)) throw Error('project and distribution must remain separate');
+if(process.env.WORKBENCH_DISTRIBUTION_ROOT !== distribution || process.cwd() !== root) throw Error('project and distribution must remain separate');
 const record = (event) => appendFileSync(join(root, 'events.jsonl'), JSON.stringify(event) + '\\n');
 if (args[0] === 'project' && args[1] === 'add') process.exit(0);
 record({ args, offline: process.env.WORKBENCH_OFFLINE === '1' });
@@ -94,13 +103,6 @@ if (args[0] === 'image-roots') {
   const paths = selected.length ? selected : ['.', 'app'];
   if(new Set(paths).size !== paths.length || paths.some(path => !['.','app'].includes(path))) throw Error('Select distinct registered roots');
   console.log(JSON.stringify(paths)); process.exit(0);
-}
-if (args[0] === 'package-manager-exec') {
-  const query = JSON.parse(readFileSync('package.json', 'utf8'));
-  record({ metadata: query.dependencies });
-  if (process.env.FAIL_METADATA === '1') { console.error('metadata registry unavailable'); process.exit(17); }
-  console.log('{}');
-  process.exit(1); // Newer releases are a successful metadata query.
 }
 if (args[0] === 'tools' && process.env.FAIL_TOOLS === '1') {
   console.error('fixture native installation failed');
@@ -175,7 +177,6 @@ if (args[0] === 'check' && args[1] === 'matrix') {
             args?: string[];
             download?: string;
             offline?: boolean;
-            metadata?: Record<string, string>;
           },
       );
   return { root, distribution, run, events };
@@ -279,36 +280,4 @@ test("failed tool installation reports its cause and cleans private platform tem
   expect(result.stdout + result.stderr).toContain("status=17");
   expect(readdirSync(join(f.root, "temporary logs"))).toEqual([]);
   expect(f.events()).toHaveLength(2);
-});
-
-test("native preparation retains transitive policy metadata without changing project locks or querying offline", async () => {
-  const f = await fixture();
-  linkDependencies(join(repository, "node_modules"), join(f.distribution, "node_modules"), ["yaml"]);
-  writeFileSync(join(f.root, "package.json"), '{"packageManager":"pnpm@12.15.0"}');
-  const lock =
-    'lockfileVersion: "9.0"\npackages:\n  direct@1.0.0: {}\n---\nlockfileVersion: "9.0"\npackages:\n  "@scope/transitive@2.0.0": {}\n';
-  writeFileSync(join(f.root, "pnpm-lock.yaml"), lock);
-  const result = f.run("native");
-  expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(
-    f
-      .events()
-      .filter((event) => event.metadata)
-      .map((event) => event.metadata),
-  ).toEqual([{ direct: "1.0.0", "@scope/transitive": "2.0.0" }]);
-  expect(f.events().find((event) => event.args?.[0] === "package-manager-exec")?.args).toEqual([
-    "package-manager-exec",
-    "--",
-    "outdated",
-    "--long",
-    "--json",
-  ]);
-  expect(readFileSync(join(f.root, "pnpm-lock.yaml"), "utf8")).toBe(lock);
-  expect(readdirSync(join(f.root, "temporary logs"))).toEqual([]);
-  expect(f.run("native", true).status).toBe(0);
-  expect(f.events().filter((event) => event.metadata)).toHaveLength(1);
-  const failed = f.run("native", false, { FAIL_METADATA: "1" });
-  expect(failed.status).not.toBe(0);
-  expect(failed.stderr).toContain("metadata registry unavailable");
-  expect(readdirSync(join(f.root, "temporary logs"))).toEqual([]);
 });

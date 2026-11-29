@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { workingReviewTree } from "../../git/git-snapshot.js";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ciJobGroups, type CIJobGroup } from "./ci-job-plan.js";
+import { ciJobGroups, operationImageProfile, type CIJobGroup } from "./ci-job-plan.js";
 import { ciDestination } from "./ci-destinations.js";
 import { distributionRoot } from "../../projects/project-context.js";
-import { acquireCIImage, restoreCIImage } from "./ci-images.js";
+import { resolveCIImage, restoreCIImage } from "./ci-images.js";
+import type { HostedCIImage } from "./support/ci-image-contract.mjs";
 import { executeHostedCISelection } from "./ci-hosted-target.js";
 import { CILifecycle, executeCI } from "./support/ci-lifecycle.mjs";
 import { targetEnvironment } from "./support/ci-contract.mjs";
-import { CIOperation } from "./support/ci-operations.mjs";
 
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { record } from "../../runtime/values.mjs";
@@ -31,7 +31,13 @@ function fingerprint(root: string, group: CIJobGroup, remote: string): string {
 }
 
 /** Preparation never runs project tests; immutable image metadata or verified cache inputs feed operation jobs. */
-export async function prepareHostedCI(root: string, id: string, remote: string, output: string): Promise<void> {
+export async function prepareHostedCI(
+  root: string,
+  id: string,
+  remote: string,
+  output: string,
+  images?: readonly HostedCIImage[],
+): Promise<void> {
   const group = groupFor(root, id),
     destination = ciDestination(root, remote),
     identity = fingerprint(root, group, remote);
@@ -42,7 +48,14 @@ export async function prepareHostedCI(root: string, id: string, remote: string, 
     rmSync(join(directory, "prepared.json"), { force: true });
     let image;
     if (group.profile) {
-      image = await acquireCIImage(root, group.profile, destination);
+      image =
+        images === undefined
+          ? await resolveCIImage(root, group.profile, group.architecture, destination, lifecycle.signal)
+          : images.find(
+              ({ profile, platform }) => profile === group.profile && platform === `linux-${group.architecture}`,
+            );
+      if (!image) throw new Error(`CI pipeline did not resolve the image for '${group.profile}'`);
+      if ("failure" in image) throw new Error(`CI image ${image.profile} (${image.platform}): ${image.failure}`);
     } else {
       for (const target of group.targets) {
         if (target.kind !== "native") continue;
@@ -56,6 +69,7 @@ export async function prepareHostedCI(root: string, id: string, remote: string, 
     await lifecycle.checkpoint();
     if (fingerprint(root, groupFor(root, id), remote) !== identity)
       throw new Error("CI preparation inputs changed during execution");
+    if (images !== undefined) writeAtomic(join(directory, "package-images.json"), JSON.stringify(images) + "\n");
     writeAtomic(
       join(directory, "prepared.json"),
       JSON.stringify({ version: 1, group: id, identity, ...(image ? { image } : {}) }) + "\n",
@@ -82,10 +96,9 @@ export async function runHostedCIJob(
     throw new Error("CI preparation receipt belongs to different source, configuration, or destination");
   if (!group.profile && receipt.image !== undefined)
     throw new Error("Native CI preparation unexpectedly contains an image");
+  const profile = operationImageProfile(job.operation, group.profile);
   await executeHostedCISelection(root, job.targets, reports, {
     operation: job.operation,
-    ...(group.profile && job.operation !== CIOperation.Integration
-      ? { profile: group.profile, image: await restoreCIImage(root, group.profile, receipt.image, destination) }
-      : {}),
+    ...(profile ? { profile, image: await restoreCIImage(root, profile, receipt.image, destination) } : {}),
   });
 }

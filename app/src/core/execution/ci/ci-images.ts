@@ -6,15 +6,15 @@ import { record, string, strings } from "../../runtime/values.mjs";
 import { imageDigest, RegistryAvailability } from "../../artifacts/image-contract.js";
 import { readArtifactCatalog, releasePackageRows, type ArtifactPlanEntry } from "../../artifacts/artifact-catalog.js";
 import { executeCI, CILifecycle } from "./support/ci-lifecycle.mjs";
-import { offlineProfile, offlineInputs, offlineImageReference } from "../../artifacts/offline-profiles.js";
+import { offlineProfile, offlineInputs, imageReferenceForInputs } from "../../artifacts/offline-profiles.js";
 import { readConfig } from "../../projects/project-configuration.js";
 import { InvalidInput } from "../../runtime/input-errors.js";
 import { ciTargets } from "./ci-targets.js";
-import { registryImageStatus } from "../../artifacts/registry-images.js";
+import { registryImageDigest, registryImageStatus } from "../../artifacts/registry-images.js";
 import { pushCIDestinations } from "./ci-destinations.js";
 import type { CIDestination } from "./ci-hosting.js";
 
-import { readAcquiredCIImage, type AcquiredCIImage } from "./support/ci-image-contract.mjs";
+import { readAcquiredCIImage, readPublishedCIImage, type AcquiredCIImage } from "./support/ci-image-contract.mjs";
 
 /** Check the actual image before it can execute, independently of a mutable registry tag. */
 export function checkedCIImage(
@@ -55,7 +55,11 @@ export function ciImageReference(
   destination?: CIDestination,
 ): string {
   const profile = offlineProfile(root, name);
-  return destinationReference(offlineImageReference(root, name, architecture), profile.builder, destination);
+  return destinationReference(
+    imageReferenceForInputs(root, profile, offlineInputs(root, profile, architecture), architecture),
+    profile.builder,
+    destination,
+  );
 }
 function destinationReference(
   reference: string,
@@ -70,6 +74,7 @@ export async function acquireCIImage(
   root: string,
   name: string,
   destination?: CIDestination,
+  preserveLocalTag = false,
 ): Promise<AcquiredCIImage> {
   if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch))
     throw new Error("Prepared CI images require native Linux x64 or ARM64");
@@ -77,21 +82,30 @@ export async function acquireCIImage(
   try {
     const profile = offlineProfile(root, name),
       inputs = offlineInputs(root, profile),
-      reference = ciImageReference(root, name, process.arch, destination);
+      reference = destinationReference(imageReferenceForInputs(root, profile, inputs), profile.builder, destination);
     await lifecycle.checkpoint();
     if (!profile.offline.registry && !destination?.registries[profile.builder])
       throw new Error("CI requires a configured image registry");
-    await acquireRegistryImage(reference, {
+    const published = preserveLocalTag ? await registryImageDigest(reference) : undefined;
+    if (preserveLocalTag && !published) throw new Error(`Required CI image is not published: ${reference}`);
+    const source = published ?? reference;
+    await acquireRegistryImage(source, {
       platform: `linux/${process.arch === "x64" ? "amd64" : "arm64"}`,
       profile: name,
     });
     await lifecycle.checkpoint();
     const inspected: unknown = JSON.parse(
-      await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", reference], { capture: true }),
+      await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", source], { capture: true }),
     );
     const result = checkedCIImage(
       inspected,
-      { profile: name, platform: process.arch === "x64" ? "linux-x64" : "linux-arm64", inputs, reference },
+      {
+        profile: name,
+        platform: process.arch === "x64" ? "linux-x64" : "linux-arm64",
+        inputs,
+        reference,
+        ...(published ? { published } : {}),
+      },
       profile.builder,
     );
     if (offlineInputs(root, offlineProfile(root, name)) !== inputs)
@@ -101,6 +115,36 @@ export async function acquireCIImage(
   } finally {
     lifecycle.close();
   }
+}
+
+/** Prepare the immutable registry handoff. The executing runner checks the platform and labels after pulling. */
+export async function resolveCIImage(
+  root: string,
+  name: string,
+  architecture: string,
+  destination: CIDestination | undefined,
+  signal: AbortSignal,
+) {
+  if (architecture !== "x64" && architecture !== "arm64") throw new Error("Unsupported CI image architecture");
+  const profile = offlineProfile(root, name);
+  if (!profile.offline.registry && !destination?.registries[profile.builder])
+    throw new Error(`CI profile '${name}' requires a configured registry`);
+  const inputs = offlineInputs(root, profile, architecture);
+  const reference = destinationReference(
+    imageReferenceForInputs(root, profile, inputs, architecture),
+    profile.builder,
+    destination,
+  );
+  const published = await registryImageDigest(reference, signal);
+  if (!published) throw new Error(`Required CI image is not published: ${reference}`);
+  return readPublishedCIImage({
+    version: 1,
+    profile: name,
+    platform: `linux-${architecture}`,
+    inputs,
+    reference,
+    published,
+  });
 }
 
 export function ciPackageImageProfiles(root: string, rows: readonly ArtifactPlanEntry[]) {
@@ -148,7 +192,7 @@ export async function verifyCIImages(root: string, remote?: string, url?: string
   const destinations = pushCIDestinations(root, remote, url);
   for (const { name, architecture } of selections.values()) {
     const profile = offlineProfile(root, name);
-    const base = offlineImageReference(root, name, architecture);
+    const base = imageReferenceForInputs(root, profile, offlineInputs(root, profile, architecture), architecture);
     for (const destination of destinations) {
       if (!profile.offline.registry && !destination?.registries[profile.builder])
         throw new Error(`Prepared CI profile '${name}' requires a published registry image`);
@@ -215,16 +259,19 @@ export async function restoreCIImage(
   const lifecycle = new CILifecycle();
   try {
     await lifecycle.checkpoint();
-    const expected = readAcquiredCIImage(value);
+    const expected = readPublishedCIImage(value);
     const profile = offlineProfile(root, name),
       inputs = offlineInputs(root, profile);
-    const reference = ciImageReference(root, name, process.arch, destination);
+    const reference = destinationReference(
+      imageReferenceForInputs(root, profile, inputs),
+      profile.builder,
+      destination,
+    );
     if (
       expected.profile !== name ||
       expected.inputs !== inputs ||
       expected.reference !== reference ||
-      expected.platform !== `linux-${process.arch}` ||
-      !expected.published
+      expected.platform !== `linux-${process.arch}`
     )
       throw new Error("Prepared CI image handoff does not match current inputs");
     await acquireRegistryImage(expected.published, { profile: name });
@@ -233,12 +280,8 @@ export async function restoreCIImage(
       await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", expected.published], { capture: true }),
     );
     const actual = checkedCIImage(inspected, expected, profile.builder);
-    if (
-      actual.image !== expected.image ||
-      actual.published !== expected.published ||
-      offlineInputs(root, offlineProfile(root, name)) !== inputs
-    )
-      throw new Error("Transferred CI image differs from verified preparation");
+    if (offlineInputs(root, offlineProfile(root, name)) !== inputs)
+      throw new Error("Prepared-image inputs changed during CI acquisition");
     await lifecycle.checkpoint();
     return actual;
   } finally {
