@@ -255,9 +255,7 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
             format: builder === "nix" || builder === "guix" ? `${builder}-export` : "archive",
             ...(options.target ? { target: options.target } : {}),
           });
-          const [row] = rows;
-          if (!row || rows.length !== 1) throw new Error("Select one archive target with --target");
-          process.exitCode = await useDevelopmentArchive(root, row, command, options);
+          process.exitCode = await useDevelopmentArchive(root, rows, command, options);
           return;
         }
         if (options.generation || options.kind || options.target)

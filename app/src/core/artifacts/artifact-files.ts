@@ -11,7 +11,14 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import {
+  artifactDigest as digest,
+  artifactManifestValue as manifestValue,
+  decodeArtifactManifest,
+  type FileArtifactManifest,
+} from "./artifact-manifest.mjs";
+export type { FileArtifactManifest } from "./artifact-manifest.mjs";
 import { imageHash } from "./image-contract.js";
 import {
   artifactHost,
@@ -25,6 +32,7 @@ import {
   offlineProfile,
   openStoreArchiveShell,
   prepareStoreArchive,
+  runPreparedManagedPackage,
   verifyStoreArchive,
 } from "./offline-profiles.js";
 import {
@@ -48,7 +56,7 @@ import { distributionRoot, rootOf } from "../projects/project-context.js";
 import { readConfig, readLanguageRoots, selectProject } from "../projects/project-configuration.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
-import { isRecord, record, string } from "../runtime/values.mjs";
+import { isRecord } from "../runtime/values.mjs";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { CacheBusy, CacheLockState, inspectCacheMetadataLock, withCacheLock } from "../storage/cache-lock.js";
@@ -73,14 +81,17 @@ import { snapshotCIProject } from "../execution/ci/ci-workspace.js";
 import { CILifecycle, withCIProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
-import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createOwnedScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { required } from "../runtime/invariants.js";
 import { ciCacheEnvironment } from "../execution/ci/support/ci-layout.mjs";
 import { userDirectory } from "../storage/storage.js";
 import { packReleaseDirectory, unpackReleaseDirectory } from "./release-directory.js";
+import { hasPublisherSigningPolicy, publisherSigningPolicy, verifyPublisherFiles } from "./publisher-signatures.mts";
+import { isOciHostImport, withOciHostInputs } from "./oci-host-import.js";
 import { withExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { executionEnvironment } from "../execution/environments/execution-resources.js";
+import type { PreparedCIImage } from "../execution/ci/support/ci-image-contract.mjs";
 
 const manifestName = "workbench-artifact.json";
 const manifestLimit = 256 * 1024;
@@ -191,6 +202,7 @@ export function recipeKey(row: ArtifactPlanEntry, toolchain?: string) {
       row.target,
       row.kind,
       row.format,
+      row.archive,
       row.requirements,
       row.recipe,
       recipe.owner,
@@ -281,90 +293,17 @@ function matchesNativeArchiveSeed(cache: string, sha256: string): boolean {
   return existsSync(receipt) && readBoundedFile(receipt, 64, "native archive seed").toString() === sha256;
 }
 
-export interface FileArtifactManifest {
-  version: 1;
-  recipe: string;
-  inputs: string;
-  revision: string | null;
-  releaseTag?: string;
-  file: string;
-  sha256: string;
-  bytes: number;
-  verification?: {
-    platform: string;
-    sha256: string;
-    verifier: string;
-    time: string;
-    revision: string | null;
-    source?: "transfer";
-  };
-}
-
-function digest(input: unknown, field: string) {
-  const value = string(input, `Missing artifact ${field}`);
-  if (!digestPattern.test(value)) throw new InvalidInput(`Invalid artifact ${field}`);
-  return value;
-}
-
-function decodedRevision(value: unknown): string | null {
-  if (value === null || (typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value))) return value;
-  throw new InvalidInput("Invalid artifact source revision");
-}
-
-function manifestValue(contents: Buffer) {
-  return record(JSON.parse(contents.toString("utf8")), "Invalid artifact manifest");
-}
-
 function decodeManifest(
   value: Record<string, unknown>,
   row: ArtifactPlanEntry,
   toolchain?: string,
 ): FileArtifactManifest {
-  if (
-    value.version !== 1 ||
-    value.recipe !== recipeKey(row, toolchain) ||
-    value.file !== artifactFileName(row) ||
-    value.releaseTag !== row.releaseTag
-  )
-    throw new InvalidInput("Artifact manifest does not match the selected recipe, target, kind, and format");
-  const bytes = value.bytes;
-  if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1)
-    throw new InvalidInput("Invalid artifact size");
-  const revision = decodedRevision(value.revision);
-  const sha256 = digest(value.sha256, "digest");
-  const proof =
-    value.verification === undefined ? undefined : record(value.verification, "Invalid artifact verification");
-  const time = proof ? string(proof.time, "Missing verification time") : undefined;
-  if (
-    proof &&
-    (proof.platform !== row.platform ||
-      proof.sha256 !== sha256 ||
-      (proof.source !== undefined && proof.source !== "transfer") ||
-      !Number.isFinite(Date.parse(time ?? "")))
-  )
-    throw new InvalidInput("Invalid artifact verification");
-  return {
-    version: 1,
-    recipe: value.recipe,
-    inputs: digest(value.inputs, "input digest"),
-    revision,
+  return decodeArtifactManifest(value, {
+    recipe: recipeKey(row, toolchain),
+    file: artifactFileName(row),
+    platform: row.platform,
     ...(row.releaseTag ? { releaseTag: row.releaseTag } : {}),
-    file: value.file,
-    sha256,
-    bytes,
-    ...(time && proof
-      ? {
-          verification: {
-            platform: row.platform,
-            sha256,
-            time,
-            verifier: digest(proof.verifier, "verifier"),
-            revision: decodedRevision(proof.revision ?? null),
-            ...(proof.source === "transfer" ? { source: "transfer" } : {}),
-          },
-        }
-      : {}),
-  };
+  });
 }
 
 function manifestBytes(directory: string): Buffer {
@@ -420,10 +359,16 @@ async function runRecipe(
   row: ArtifactPlanEntry,
   phase: "build" | "verify",
   output: string,
-  toolchain?: string,
-  expectedInputs?: string,
-  verifiedSha256?: string,
+  options: {
+    toolchain?: string | undefined;
+    expectedInputs?: string;
+    verifiedSha256?: string;
+    preparedCache?: string | undefined;
+    sharedPackage?: string | undefined;
+    preparedImage?: PreparedCIImage | undefined;
+  },
 ) {
+  const { toolchain, expectedInputs, verifiedSha256, preparedCache, sharedPackage } = options;
   const recipe = fileRecipe(row);
   const artifact = join(output, artifactFileName(row));
   if ("nativeProfile" in recipe) {
@@ -438,15 +383,17 @@ async function runRecipe(
         if (inputKey(source, row, toolchain) !== inputs)
           throw new StateConflict("Native profile inputs changed while preparing the checkout");
         const identity = nativeArchiveIdentity(row, recipe, kind, inputs);
-        const cache = join(temporary.directory, "cache");
-        if (phase === "verify")
-          await restoreNativeArchive(
-            artifact,
-            cache,
-            identity,
-            required(verifiedSha256, "Native archive verification needs its authenticated digest"),
-          );
-        else mkdirSync(cache, { mode: 0o700 });
+        const cache = preparedCache ?? join(temporary.directory, "cache");
+        if (preparedCache === undefined) {
+          if (phase === "verify")
+            await restoreNativeArchive(
+              artifact,
+              cache,
+              identity,
+              required(verifiedSha256, "Native archive verification needs its authenticated digest"),
+            );
+          else mkdirSync(cache, { mode: 0o700 });
+        }
         await lifecycle.checkpoint();
         await runNativeArchivePreparation(root, source, cache, profile, recipe.bootstrapImage, kind, phase);
         await lifecycle.checkpoint();
@@ -494,9 +441,10 @@ async function runRecipe(
     .sort((a, b) => b.path.length - a.path.length)[0];
   const directory = candidate ? ownedPath(commandRoot, candidate.path) : source;
   const packaging = "package" in recipe ? recipe.package : undefined;
+  const packageReady = sharedPackage !== undefined && existsSync(sharedPackage);
   let packageDirectory;
-  if (packaging) {
-    packageDirectory = join(output, "package");
+  if (packaging && !packageReady) {
+    packageDirectory = sharedPackage ?? join(output, "package");
     mkdirSync(packageDirectory, { mode: 0o700 });
     if (phase === "build") {
       env.WORKBENCH_PROJECT_ROOT = root;
@@ -516,7 +464,7 @@ async function runRecipe(
         required(verifiedSha256, "Expected the authenticated release archive digest"),
       );
     }
-  }
+  } else if (packageReady) packageDirectory = sharedPackage;
   const args = phase === "verify" ? recipe.verify : "build" in recipe ? recipe.build : [];
   const variables: Record<string, string> = {
     ci_image_profile: recipeImageProfile(root, row, args)?.name ?? "",
@@ -542,75 +490,97 @@ async function runRecipe(
   const command = expand(variables);
   const cancellation = new CheckCancellation("Artifact operation", process.stderr);
   try {
-    if ("storeProfile" in recipe) {
-      const [executable, ...arguments_] = command;
-      const selected = required(executable, "Managed artifact verification needs a command");
-      const outcome = await runOwnedChild(selected, arguments_, {
-        cwd: output,
-        env,
-        signal: cancellation.signal,
-        stopDescendantsOnExit: true,
-        output(stdout, stderr) {
-          stdout.pipe(process.stderr, { end: false });
-          stderr.pipe(process.stderr, { end: false });
-        },
-      });
-      const failure = processFailure(selected, outcome);
-      if (failure) throw failure;
-      cancellation.checkpoint();
-    } else if (phase === "verify") await cancellation.execute(command, output, env, true);
-    else if (packaging && (row.builder === "nix" || row.builder === "guix")) {
-      const store = await selectPreparationStore(row.builder, root);
-      if (store === PreparationStore.Managed) {
-        const guestRoot = "/preparation";
-        const guest = expand({
-          ...variables,
-          root: guestRoot,
-          source: join(guestRoot, relative(root, source)),
-          output: "/output",
-          artifact: "/output",
-          workbench: "/workbench",
-          node: "node",
+    if (!packageReady) {
+      if ("storeProfile" in recipe) {
+        const [executable, ...arguments_] = command;
+        const selected = required(executable, "Managed artifact verification needs a command");
+        const outcome = await runOwnedChild(selected, arguments_, {
+          cwd: output,
+          env,
+          signal: cancellation.signal,
+          stopDescendantsOnExit: true,
+          output(stdout, stderr) {
+            stdout.pipe(process.stderr, { end: false });
+            stderr.pipe(process.stderr, { end: false });
+          },
         });
-        const output = required(packageDirectory, "Missing package output directory");
-        const cache = userDirectory("cache");
-        await withPreparationActivity(
-          managedStoreDirectory(cache, row.builder),
-          managedReleaseActivity(cache, row.builder),
-          (owner) =>
-            cancellation.execute(
-              [
-                process.execPath,
-                join(distribution, "scripts/prepare-managed-release.mjs"),
-                row.builder,
-                root,
-                relative(root, directory) || ".",
-                output,
-                ...guest,
-              ],
-              root,
-              env,
-              true,
-              owner,
-            ),
-          cancellation.signal,
-        );
-      } else {
-        if (row.builder === "nix") env.NIX_REMOTE = "daemon";
-        await cancellation.execute(command, directory, env, true);
-      }
-    } else
-      await withExecutionEnvironment(env, () =>
-        runCommandAsync(
-          cancellation,
-          directory,
-          `artifact ${row.recipe}`,
-          command,
-          row.builder,
+        const failure = processFailure(selected, outcome);
+        if (failure) throw failure;
+        cancellation.checkpoint();
+      } else if (phase === "verify") await cancellation.execute(command, output, env, true);
+      else if (row.builder !== "native" && options.preparedImage) {
+        const { profile, image } = options.preparedImage;
+        await runPreparedManagedPackage(
           root,
-          toolchain === undefined ? {} : { toolchain },
-        ),
-      );
+          row.builder,
+          profile,
+          image,
+          directory,
+          packageDirectory ?? output,
+          (workspace) =>
+            expand({
+              ...variables,
+              root: workspace,
+              source: posix.join(workspace, relative(root, source)),
+              output: "/reports",
+              artifact: packaging ? "/reports" : posix.join("/reports", artifactFileName(row)),
+              workbench: "{workbench}",
+              node: "node",
+            }),
+        );
+      } else if (packaging && (row.builder === "nix" || row.builder === "guix")) {
+        const store = await selectPreparationStore(row.builder, root);
+        if (store === PreparationStore.Managed) {
+          const guestRoot = "/preparation";
+          const guest = expand({
+            ...variables,
+            root: guestRoot,
+            source: join(guestRoot, relative(root, source)),
+            output: "/output",
+            artifact: "/output",
+            workbench: "/workbench",
+            node: "node",
+          });
+          const output = required(packageDirectory, "Missing package output directory");
+          const cache = userDirectory("cache");
+          await withPreparationActivity(
+            managedStoreDirectory(cache, row.builder),
+            managedReleaseActivity(cache, row.builder),
+            (owner) =>
+              cancellation.execute(
+                [
+                  process.execPath,
+                  join(distribution, "scripts/prepare-managed-release.mjs"),
+                  row.builder,
+                  root,
+                  relative(root, directory) || ".",
+                  output,
+                  ...guest,
+                ],
+                root,
+                env,
+                true,
+                owner,
+              ),
+            cancellation.signal,
+          );
+        } else {
+          if (row.builder === "nix") env.NIX_REMOTE = "daemon";
+          await cancellation.execute(command, directory, env, true);
+        }
+      } else
+        await withExecutionEnvironment(env, () =>
+          runCommandAsync(
+            cancellation,
+            directory,
+            `artifact ${row.recipe}`,
+            command,
+            row.builder,
+            root,
+            toolchain === undefined ? {} : { toolchain },
+          ),
+        );
+    }
     if (phase === "build" && packaging && packageDirectory) {
       if (packaging.file) {
         const result = ownedPath(packageDirectory, packaging.file);
@@ -625,7 +595,7 @@ async function runRecipe(
           required(row.archive, "Expected the release archive format"),
           cancellation.signal,
         );
-      rmSync(packageDirectory, { recursive: true });
+      if (!sharedPackage) rmSync(packageDirectory, { recursive: true });
     }
   } finally {
     cancellation.close();
@@ -695,6 +665,7 @@ async function verifyPayload(
   directory: string,
   data: FileArtifactManifest,
   toolchain?: string,
+  preparedCache?: string,
 ) {
   requireLocalHost(row);
   if (preparedInputArchive(row) && inputKey(root, row, toolchain) !== data.inputs)
@@ -703,20 +674,27 @@ async function verifyPayload(
   if (!native) validatePayload(directory, data);
   const revision = artifactSourceRevision(root);
   const verifier = verifierKey(root, row);
-  const nativeScratch = native ? nativeArchiveScratch(root, "verify") : undefined;
-  const scratch = nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-"));
+  const nativeScratch = native && !preparedCache ? nativeArchiveScratch(root, "verify") : undefined;
+  const scratch = preparedCache ? directory : (nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-")));
   try {
     // Give the verifier its own path, outside the checkout and separate from the retained candidate.
     // Native restore authenticates this private copy before extraction and checks its complete inventory.
-    if (native) copyArtifactPayload(directory, data, scratch);
-    else stageArtifactPayload(directory, data, scratch);
-    await runRecipe(root, row, "verify", scratch, toolchain, data.inputs, data.sha256);
+    if (!preparedCache) {
+      if (native) copyArtifactPayload(directory, data, scratch);
+      else stageArtifactPayload(directory, data, scratch);
+    }
+    await runRecipe(root, row, "verify", scratch, {
+      toolchain,
+      expectedInputs: data.inputs,
+      verifiedSha256: data.sha256,
+      preparedCache,
+    });
     if (artifactSourceRevision(root) !== revision) throw new StateConflict("Artifact verification source changed");
     if (verifierKey(root, row) !== verifier)
       throw new StateConflict("Artifact verifier inputs changed during verification");
     if (preparedInputArchive(row) && inputKey(root, row, toolchain) !== data.inputs)
       throw new StateConflict("Prepared profile inputs changed during verification");
-    if (!nativeScratch) validatePayload(scratch, data);
+    if (!native) validatePayload(scratch, data);
     validatePayload(directory, data);
     const verified = {
       ...data,
@@ -732,7 +710,7 @@ async function verifyPayload(
     return verified;
   } finally {
     if (nativeScratch) nativeScratch.release();
-    else rmSync(scratch, { recursive: true, force: true });
+    else if (!preparedCache) rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -817,16 +795,19 @@ export function inspectFileArtifactStates(
   const current = new Map<string, Map<string, FileArtifactState>>();
   const measuredAt = new Date().toISOString();
   for (const name of names.sort()) {
+    let matches: ArtifactPlanEntry[] | undefined;
     try {
       const directory = ownedPath(parent, name);
       const data = manifestValue(manifestBytes(directory));
-      const matches = typeof data.recipe === "string" ? recipes.get(data.recipe) : undefined;
+      matches = typeof data.recipe === "string" ? recipes.get(data.recipe) : undefined;
       const first = matches?.[0];
       if (!matches || !first) continue;
       const manifest = decodeManifest(data, first, toolchain);
-      if (manifest.inputs !== name && transferGeneration(manifest) !== name) continue;
+      if (manifest.inputs !== name && transferGeneration(manifest) !== name)
+        throw new Error("generation identity differs from its manifest");
       const payload = lstatSync(ownedPath(directory, manifest.file));
-      if (!payload.isFile() || payload.size !== manifest.bytes) continue;
+      if (!payload.isFile() || payload.size !== manifest.bytes)
+        throw new Error("payload type or size differs from its manifest");
       if (manifest.verification && manifest.verification.verifier !== observed.verifier(first))
         delete manifest.verification;
       let inputs = inputsByRecipe.get(manifest.recipe);
@@ -876,8 +857,18 @@ export function inspectFileArtifactStates(
         choices.set(manifest.sha256, result);
       current.set(manifest.recipe, choices);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      // A damaged or unrelated entry supplies no positive readiness evidence.
+      for (const row of matches ?? [])
+        if (states.get(row)?.state === "missing")
+          states.set(row, {
+            state: "unavailable",
+            detail: `Artifact ${name.slice(0, 12)}: ${
+              (error as NodeJS.ErrnoException).code === "ENOENT"
+                ? "a required file is missing"
+                : error instanceof Error
+                  ? error.message
+                  : String(error)
+            }`,
+          });
     }
   }
   for (const [recipe, candidates] of current) {
@@ -926,8 +917,17 @@ export async function stagePublishedFileArtifact(artifact: FileArtifact, destina
   await withCacheLock(
     artifact.directory,
     async () => {
-      const file = validatePayload(artifact.directory, artifact.manifest);
+      const { manifest } = artifact;
+      const file = ownedPath(artifact.directory, manifest.file);
+      const entry = lstatSync(file);
+      if (!entry.isFile() || entry.size !== manifest.bytes)
+        throw new StateConflict("Artifact payload does not match its manifest");
       await copyFile(file, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      if (
+        hashFile(destination, manifest.bytes, "publication asset") !== manifest.sha256 ||
+        statSync(destination).size !== manifest.bytes
+      )
+        throw new StateConflict("Artifact payload does not match its manifest");
     },
     undefined,
     undefined,
@@ -967,7 +967,7 @@ export function inspectFileArtifactGenerations(
     if (!existsSync(directory)) throw new InvalidInput(`Artifact generation ${generation} is unavailable`);
     const value = manifestValue(manifestBytes(directory));
     const row = recipes.get(digest(value.recipe, "recipe"));
-    if (!row) throw new InvalidInput(`Artifact generation ${generation} does not match a selected release recipe`);
+    if (!row) throw new InvalidInput(`Artifact generation ${generation} does not match a selected artifact recipe`);
     const manifest = decodeManifest(value, row, toolchain);
     if (manifest.inputs !== generation && transferGeneration(manifest) !== generation)
       throw new StateConflict("Artifact cache belongs to a different generation");
@@ -976,7 +976,7 @@ export function inspectFileArtifactGenerations(
   });
   const profiles = new Set(matched.map(({ row }) => row.profile));
   for (const { profile } of rows)
-    if (!profiles.has(profile)) throw new InvalidInput(`${profile}: select a release generation for this profile`);
+    if (!profiles.has(profile)) throw new InvalidInput(`${profile}: select an artifact generation for this profile`);
   return matched;
 }
 
@@ -1007,10 +1007,25 @@ export async function verifyFileArtifact(
 /** Keep the selected generation in use while its verified inputs supply the local session. */
 export async function useDevelopmentArchive(
   root: string,
-  row: ArtifactPlanEntry,
+  rows: ArtifactPlanEntry[],
   command: string[],
   options: { path?: string; generation?: string; toolchain?: string },
 ): Promise<number> {
+  const { generation, toolchain } = options;
+  if (!generation && new Set(rows.map(({ target }) => target)).size > 1)
+    throw new InvalidInput("Select one archive target with --target");
+  const matches = generation
+    ? inspectFileArtifactGenerations(root, rows, [generation], toolchain)
+    : selectFileArtifacts(root, rows, toolchain).flatMap(({ row, artifact }) => (artifact ? [{ row, artifact }] : []));
+  const verified = matches.filter(({ artifact }) => artifact.manifest.verification);
+  const available = verified.length ? verified : matches;
+  const [match] = available;
+  if (!match) throw new InvalidInput("Build or import the selected archive before using it");
+  if (available.length > 1)
+    throw new InvalidInput(
+      `Several archives are available. Select --generation from:\n${available.map(({ artifact }) => artifact.generation).join("\n")}`,
+    );
+  const { row, artifact: selected } = match;
   requireLocalHost(row);
   const recipe = row.definition;
   const native = "nativeProfile" in recipe ? nativeSelection(root, row, recipe) : undefined;
@@ -1024,9 +1039,6 @@ export async function useDevelopmentArchive(
   const path = options.path ?? (roots.length === 1 ? roots[0] : roots.includes(".") ? "." : undefined);
   if (path === undefined || !roots.includes(path))
     throw new InvalidInput(`Select a language root covered by this archive with --path (${roots.join(", ")})`);
-  const { generation: requested, toolchain } = options;
-  const selected = inspectFileArtifact(root, row, toolchain, requested);
-  if (!selected) throw new InvalidInput("Build or import the selected archive before using it");
   const cancellation = processCancellation();
   try {
     return await withCacheLock(
@@ -1206,17 +1218,97 @@ async function maintainFileArtifactCache(
   }
 }
 
+function sharedReleaseRecipe(row: ArtifactPlanEntry, toolchain: string | undefined) {
+  const recipe = row.definition;
+  if (
+    row.kind === "release" &&
+    row.archive &&
+    "package" in recipe &&
+    !recipe.package.file &&
+    !recipe.build.some((argument) => argument.includes("{format}"))
+  )
+    return recipeKey({ ...row, archive: undefined }, toolchain);
+  return undefined;
+}
+
+/** Share a prepared package only within one build request and only across encodings of the same inputs. */
+export class FileArtifactBuilds {
+  private readonly packages = new Map<string, { remaining: number; cached?: { key: string; scratch: OwnedScratch } }>();
+
+  constructor(
+    private readonly root: string,
+    rows: readonly ArtifactPlanEntry[],
+    private readonly toolchain?: string,
+    private readonly preparedImages?: ReadonlyMap<ArtifactPlanEntry["builder"], PreparedCIImage>,
+  ) {
+    const recipes = new Map<string, { formats: Set<ArtifactPlanEntry["archive"]>; count: number }>();
+    for (const row of rows) {
+      const key = sharedReleaseRecipe(row, toolchain);
+      if (key === undefined) continue;
+      const recipe = recipes.get(key) ?? { formats: new Set(), count: 0 };
+      recipe.formats.add(row.archive);
+      recipe.count++;
+      recipes.set(key, recipe);
+    }
+    for (const [key, recipe] of recipes)
+      if (recipe.formats.size > 1) this.packages.set(key, { remaining: recipe.count });
+  }
+
+  async build(row: ArtifactPlanEntry, beforeVerification = false): Promise<FileArtifact> {
+    const recipe = sharedReleaseRecipe(row, this.toolchain);
+    const group = recipe === undefined ? undefined : this.packages.get(recipe);
+    const clear = () => {
+      group?.cached?.scratch.release();
+      if (group) delete group.cached;
+    };
+    try {
+      return await buildFileArtifact(
+        this.root,
+        row,
+        this.toolchain,
+        beforeVerification,
+        (revision) => {
+          if (!group) return undefined;
+          const key = inputKey(this.root, { ...row, archive: undefined }, this.toolchain, revision);
+          if (group.cached?.key !== key) {
+            clear();
+            group.cached = { key, scratch: createOwnedScratch(artifactStorage(this.root), "release-build") };
+          }
+          return join(group.cached.scratch.directory, "package");
+        },
+        this.preparedImages?.get(row.builder),
+      );
+    } catch (error) {
+      clear();
+      throw error;
+    } finally {
+      if (group && --group.remaining === 0) {
+        clear();
+        if (recipe !== undefined) this.packages.delete(recipe);
+      }
+    }
+  }
+
+  close(): void {
+    for (const group of this.packages.values()) group.cached?.scratch.release();
+    this.packages.clear();
+  }
+}
+
 export async function buildFileArtifact(
   root: string,
   row: ArtifactPlanEntry,
   toolchain?: string,
   beforeVerification = false,
+  sharedDirectory?: (revision: string | null) => string | undefined,
+  preparedImage?: PreparedCIImage,
 ): Promise<FileArtifact> {
   requireLocalHost(row);
   if (row.workspace !== "host") throw new InvalidInput(`${row.profile}: file recipes require a host workspace`);
   artifactFileName(row);
   const revision = artifactSourceRevision(root);
-  const inputs = inputKey(root, row, toolchain, revision);
+  const sourceInputs = inputKey(root, row, toolchain, revision);
+  const inputs = preparedImage ? imageHash(JSON.stringify([sourceInputs, preparedImage.image])) : sourceInputs;
   const directory = cachePath(root, inputs);
   mkdirSync(resolve(directory, ".."), { recursive: true, mode: 0o700 });
   return withCacheLock(directory, async () => {
@@ -1242,8 +1334,12 @@ export async function buildFileArtifact(
     }
     let manifest: FileArtifactManifest | undefined;
     await withCacheInstallation(directory, true, async (stage) => {
-      await runRecipe(root, row, "build", stage, toolchain);
-      if (inputKey(root, row, toolchain) !== inputs)
+      await runRecipe(root, row, "build", stage, {
+        toolchain,
+        sharedPackage: sharedDirectory?.(revision),
+        preparedImage,
+      });
+      if (inputKey(root, row, toolchain) !== sourceInputs)
         throw new StateConflict("Artifact inputs changed during the build");
       manifest = payloadManifest(stage, row, inputs, revision, toolchain);
       if (!beforeVerification) manifest = await verifyPayload(root, row, stage, manifest, toolchain);
@@ -1315,20 +1411,54 @@ export async function importFileArtifact(
   root: string,
   row: ArtifactPlanEntry,
   source: string,
-  expected: string,
+  expected: string | undefined,
   options: { toolchain?: string; verifiedOnTarget?: boolean } = {},
+) {
+  if (isOciHostImport(source)) {
+    requireLocalHost(row);
+    if (!("nativeProfile" in row.definition) || !row.platform.startsWith("linux-") || options.verifiedOnTarget)
+      throw new InvalidInput("Select a native Linux input archive profile for OCI host import");
+    if (expected !== undefined) throw new InvalidInput("OCI host import uses the publisher signature");
+    const recipe = row.definition;
+    const { profile, kind, architecture } = nativeSelection(root, row, recipe);
+    return withOciHostInputs(root, source, profile.name, architecture, kind, async (cache) => {
+      const inputs = inputKey(root, row, options.toolchain);
+      const identity = nativeArchiveIdentity(row, recipe, kind, inputs);
+      const archive = join(dirname(cache), artifactFileName(row));
+      // Retain the authenticated bytes before qualification can add files to the private cache.
+      await writeNativeArchive(cache, archive, identity);
+      return retainImportedFileArtifact(root, row, archive, nativeArchiveDigest(archive), options, cache);
+    });
+  }
+  return retainImportedFileArtifact(root, row, source, expected, options);
+}
+
+async function retainImportedFileArtifact(
+  root: string,
+  row: ArtifactPlanEntry,
+  source: string,
+  expected: string | undefined,
+  options: { toolchain?: string; verifiedOnTarget?: boolean } = {},
+  preparedCache?: string,
 ) {
   const { toolchain, verifiedOnTarget = false } = options;
   if (!verifiedOnTarget) requireLocalHost(row);
-  digest(expected, "transfer SHA-256");
   const from = realpathSync(source);
   const sourceInfo = lstatSync(from);
   const standalone = sourceInfo.isFile();
+  const native = "nativeProfile" in row.definition;
+  const signaturePath = `${standalone ? from : ownedPath(from, artifactFileName(row))}.sig`;
+  const signing =
+    native && !preparedCache && (hasPublisherSigningPolicy(root) || existsSync(signaturePath))
+      ? publisherSigningPolicy(root)
+      : undefined;
+  if (expected !== undefined || !signing) digest(expected, "transfer SHA-256");
   let manifest: FileArtifactManifest;
   if (standalone) {
-    if (!("nativeProfile" in row.definition) || verifiedOnTarget)
+    if (!native || verifiedOnTarget)
       throw new InvalidInput("Only native input archives support importing a standalone file");
-    if (nativeArchiveDigest(from) !== expected)
+    const sha256 = nativeArchiveDigest(from);
+    if (expected !== undefined && sha256 !== expected)
       throw new StateConflict("Native archive does not match the supplied SHA-256");
     manifest = {
       version: 1,
@@ -1336,12 +1466,12 @@ export async function importFileArtifact(
       inputs: inputKey(root, row, toolchain),
       revision: null,
       file: artifactFileName(row),
-      sha256: expected,
+      sha256,
       bytes: sourceInfo.size,
     };
   } else {
     const contents = manifestBytes(from);
-    if (createHash("sha256").update(contents).digest("hex") !== expected)
+    if (expected !== undefined && createHash("sha256").update(contents).digest("hex") !== expected)
       throw new StateConflict("Artifact manifest does not match the supplied SHA-256");
     manifest = decodeManifest(manifestValue(contents), row, toolchain);
   }
@@ -1361,7 +1491,16 @@ export async function importFileArtifact(
       "A verified release transfer requires target verification from this exact clean source revision",
     );
   const retainVerification = async (directory: string, candidate: FileArtifactManifest) => {
-    if (!verifiedOnTarget || !proof) return verifyPayload(root, row, directory, candidate, toolchain);
+    if (signing) {
+      const file = validatePayload(directory, candidate);
+      const cancellation = processCancellation();
+      try {
+        await verifyPublisherFiles(signing, "toolchain", [{ file, signature: signaturePath }], cancellation.signal);
+      } finally {
+        cancellation.close();
+      }
+    }
+    if (!verifiedOnTarget || !proof) return verifyPayload(root, row, directory, candidate, toolchain, preparedCache);
     validatePayload(directory, candidate);
     if (artifactSourceRevision(root) !== revision) throw new StateConflict("Artifact import source changed");
     const verified: FileArtifactManifest = { ...candidate, verification: { ...proof, source: "transfer" } };

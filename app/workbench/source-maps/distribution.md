@@ -31,8 +31,8 @@
   and installation.
 - `src/core/distribution/installed-release.ts`: Retains verified archives by digest and switches or restores the
   release selected by the stable CLI and service entry point.
-- `src/core/distribution/release-transition.ts`: Persists the previous release and affected service before an update
-  so the launcher can recover from interruption.
+- `src/core/distribution/release-transition.ts`: Persists the previous release and shares the restart and rollback
+  sequence across native service managers.
 - `src/core/distribution/update.ts`, `src/core/distribution/update-git.ts`, `src/core/distribution/update-prepare.ts`:
   Prepare and apply executable-pin updates in isolated checkouts.
 - `src/core/records/sync.ts`: Coordinates derived project context.
@@ -55,12 +55,20 @@
 
 - `src/core/artifacts/artifact-catalog.ts`, `src/core/artifacts/artifact-files.ts`: Resolve project artifact profiles, bind
   output and verification identities, and transfer authenticated file artifacts.
+- `src/core/artifacts/artifact-manifest.mts`: Validates artifact manifests for local transfers and hosted promotion.
 
 - `src/core/artifacts/release-directory.ts`: Packs and extracts Linux tarballs and macOS and Windows ZIPs. CI verifies
   extracted files before retaining the archive.
 
 - `src/core/artifacts/image-transfer.ts`, `src/core/artifacts/image-transfer-archive.ts`: Transfer authenticated
   untagged Docker archives and qualify the image on the receiving host before activation.
+
+- `src/core/artifacts/oci-archive-layout.ts`, `src/core/artifacts/oci-host-inputs.ts`, and
+  `src/core/artifacts/oci-host-import.ts`: Verify signed OCI transfers and stage the selected host inputs for native
+  qualification.
+
+- `src/core/artifacts/publisher-signatures.mts`: Verify release and offline transfer bytes against their authorized
+  publisher signing subkeys.
 
 - `src/core/artifacts/artifact-release.ts`, `src/core/artifacts/github-release.mts`, `src/core/artifacts/gitlab-release.ts`:
   Deliver verified artifacts and record hosted release outputs.

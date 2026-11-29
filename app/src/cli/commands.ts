@@ -43,6 +43,8 @@ const commands: Record<string, Admission> = {
 
   "ci-checks": { internal: true, policy: true },
 
+  "ci-image-plan": { internal: true, policy: true },
+
   "ci-image-acquire": { internal: true, policy: true },
 
   "ci-image-job": { internal: true, policy: true },

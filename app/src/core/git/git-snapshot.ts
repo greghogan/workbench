@@ -1,5 +1,5 @@
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
+import { copyFileSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { combineFailures, settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { required } from "../runtime/invariants.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -324,8 +324,8 @@ export function readCommitDeltas(
   }
   return result;
 }
-function headAt(root: string): string {
-  const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], { encoding: "utf8" });
+export function headAt(root: string, env = process.env): string {
+  const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], { encoding: "utf8", env });
   if (result.error || (result.status !== 0 && result.status !== 1)) throw new Error("cannot inspect committed records");
   return result.stdout.trim();
 }
@@ -377,10 +377,24 @@ export function readGitTree(
   if (key) trees.set(key, result, retainedBytes(entries, 16 * 1024 * 1024) + key.length * 2);
   return result;
 }
-export function readGitPaths(root: string, tree: string, paths: readonly string[]): ReadonlyMap<string, GitEntry> {
+export function readGitPaths(
+  root: string,
+  tree: string,
+  paths: readonly string[],
+  recursive = false,
+): ReadonlyMap<string, GitEntry> {
   if (!paths.length) return new Map();
   return treeEntries(
-    gitBytes(root, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", tree, "--", ...paths]).toString(),
+    gitBytes(root, [
+      "--literal-pathspecs",
+      "ls-tree",
+      "-z",
+      "--full-tree",
+      ...(recursive ? ["-r"] : []),
+      tree,
+      "--",
+      ...paths,
+    ]).toString(),
   );
 }
 function treeEntries(output: string): Map<string, GitEntry> {
@@ -605,28 +619,89 @@ export function refreshedReviewEntries(root: string, tree: string, paths: readon
     return entries;
   });
 }
-/** Write a tree using a private copy of the selected index, preserving the live index and lock. */
-export function stagedReviewTree(root: string): string {
+function copyReviewIndex(root: string, index: string): void {
   const selected = required(gitPaths(root, ["index"])[0], "Missing Git index path");
+  try {
+    const { atime, mtime } = statSync(selected);
+    copyFileSync(selected, index);
+    // Git uses the index timestamp to detect worktree edits whose stat data can still match.
+    utimesSync(index, atime, mtime);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+function withCopiedIndex<T>(root: string, action: (env: NodeJS.ProcessEnv) => T): T {
   return withReviewScratch((directory) => {
     const index = join(directory, "index");
-    try {
-      copyFileSync(selected, index);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    const env = { GIT_INDEX_FILE: index };
-    const tree = runGit(root, ["write-tree"], undefined, env);
-    if (!tree.error && tree.status !== 0) {
-      const unmerged = runGit(root, ["ls-files", "--unmerged", "-z"], undefined, env);
-      if (!unmerged.error && unmerged.status === 0) {
-        const first = unmerged.stdout.toString().split("\0", 1)[0] ?? "";
-        const separator = first.indexOf("\t");
-        if (separator !== -1) throw new Error(`resolve the conflicted index entry: ${first.slice(separator + 1)}`);
-      }
-    }
-    return gitOutput(tree).toString().trim();
+    copyReviewIndex(root, index);
+    return action({ GIT_INDEX_FILE: index });
   });
+}
+
+function writeCopiedIndexTree(root: string, env: NodeJS.ProcessEnv): string {
+  const tree = runGit(root, ["write-tree"], undefined, env);
+  if (!tree.error && tree.status !== 0) {
+    const unmerged = runGit(root, ["ls-files", "--unmerged", "-z"], undefined, env);
+    if (!unmerged.error && unmerged.status === 0) {
+      const first = unmerged.stdout.toString().split("\0", 1)[0] ?? "";
+      const separator = first.indexOf("\t");
+      if (separator !== -1) throw new Error(`resolve the conflicted index entry: ${first.slice(separator + 1)}`);
+    }
+  }
+  return gitOutput(tree).toString().trim();
+}
+
+/** Write a tree using a private copy of the selected index, preserving the live index and lock. */
+export function stagedReviewTree(root: string): string {
+  return withCopiedIndex(root, (env) => writeCopiedIndexTree(root, env));
+}
+
+/** Reuse the live index's stat data without changing the index or accepting unresolved conflicts. */
+export async function captureWorkingGitTree(
+  root: string,
+  execute: (args: string[], env: NodeJS.ProcessEnv) => Promise<string>,
+): Promise<string> {
+  const directory = mkdtempSync(join(tmpdir(), "workbench-review-index-"));
+  const index = join(directory, "index");
+  const env = { GIT_INDEX_FILE: index, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
+  const run = (args: string[]) => execute(args, env);
+  let failure: unknown;
+  try {
+    copyReviewIndex(root, index);
+    const entries = (await run(["ls-files", "-v", "--stage", "-z"])).split("\0");
+    const split = (await run(["rev-parse", "--shared-index-path"])).trim();
+    if (split || entries.some((entry) => /^[a-zS] /.test(entry) || /^. \d+ \w+ [123]\t/.test(entry))) {
+      const base = writeCopiedIndexTree(root, env);
+      rmSync(index, { force: true });
+      await run(["-c", "core.splitIndex=false", "read-tree", base]);
+    }
+    await run([
+      "-c",
+      "core.splitIndex=false",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "advice.addEmbeddedRepo=false",
+      "add",
+      "-A",
+      "--",
+      ".",
+    ]);
+    return (await run(["write-tree"])).trim();
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await settleCleanup(
+      [
+        () => {
+          rmSync(directory, { recursive: true, force: true });
+        },
+      ],
+      failure,
+    );
+  }
 }
 export function reviewEntry(identity: string): GitEntry {
   const [mode, oid] = identity.split(":");

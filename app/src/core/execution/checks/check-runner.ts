@@ -16,6 +16,7 @@ import {
   settleCleanup,
   secretValues,
   routeDiagnostics,
+  redact,
 } from "../../diagnostics/diagnostics.mjs";
 import { startLogRun, finishLogRun, logRetention } from "../../storage/logs/log-storage.js";
 import { processFailure } from "../../runtime/process-outcome.mjs";
@@ -32,6 +33,7 @@ import { once } from "node:events";
 import { randomUUID, randomBytes } from "node:crypto";
 import { relative, join } from "node:path";
 import { checkFailureExcerpt, checkDetailLines } from "./check-output.js";
+import { checkProgressLimit, checkProgressPrefix, ciProgressPrefix } from "./check-progress-event.mjs";
 import { distributionRoot } from "../../projects/project-context.js";
 import {
   buildCheckout,
@@ -270,6 +272,15 @@ export async function runCheckGroups(
       }
       // Public progress from nested tools is cosmetic and cannot satisfy this session's milestones.
       if (text.startsWith(checkEventPrefix)) return;
+      if (text.startsWith(checkProgressPrefix)) {
+        const message = text.slice(checkProgressPrefix.length);
+        if (message.length > 0 && message.length <= checkProgressLimit && !cancellation.cancelled) {
+          const display = safeOutput(redact(message));
+          if (process.env.WORKBENCH_CI_PROGRESS === "1") console.log(ciProgressPrefix + display);
+          else progress.message(`${label}: ${display}`);
+        }
+        return;
+      }
       if (verbose && text.length > 0) progress.message(`[${path}] ${text}`);
     };
     const longLine = (text: string) => {

@@ -1,14 +1,15 @@
+import { sameReleaseAssets, type ReleaseFile } from "./release-assets.mjs";
 import { acquireCommand, acquisitionAttempt } from "../toolchains/acquisition/network-command.mts";
 import {
   AcquisitionReason,
   acquisitionReason,
   retryNetwork,
-  settleNetworkCleanup,
   AcquisitionRejected,
 } from "../toolchains/acquisition/network-retry.mts";
+import { ciProcessOwner, withCIScratch } from "../execution/ci/support/ci-lifecycle.mjs";
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
-import { createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, mkdirSync, renameSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { record, required, string } from "../runtime/values.mjs";
@@ -17,7 +18,7 @@ export interface PublishedRelease {
   body: string;
   draft: boolean;
   published_at?: string;
-  assets: { name: string }[];
+  assets: { name: string; id?: number; size?: number; digest?: string; uploaded?: true }[];
 }
 function readPublishedRelease(value: unknown): PublishedRelease {
   const data = record(value, "Invalid release");
@@ -27,9 +28,18 @@ function readPublishedRelease(value: unknown): PublishedRelease {
     body: string(data.body, "Missing release identity"),
     draft: data.draft,
     ...(typeof data.published_at === "string" ? { published_at: data.published_at } : {}),
-    assets: data.assets.map((asset: unknown) => ({
-      name: string(record(asset, "Invalid release asset").name, "Missing release asset name"),
-    })),
+    assets: data.assets.map((asset: unknown) => {
+      const entry = record(asset, "Invalid release asset");
+      return {
+        name: string(entry.name, "Missing release asset name"),
+        ...(typeof entry.id === "number" && Number.isSafeInteger(entry.id) && entry.id > 0 ? { id: entry.id } : {}),
+        ...(typeof entry.size === "number" && Number.isSafeInteger(entry.size) && entry.size >= 0
+          ? { size: entry.size }
+          : {}),
+        ...(typeof entry.digest === "string" ? { digest: entry.digest } : {}),
+        ...(entry.state === "uploaded" ? { uploaded: true as const } : {}),
+      };
+    }),
   };
 }
 
@@ -46,6 +56,7 @@ export class GitHubRelease {
   /** Mutations run once and drain before cancellation returns, so a retry must first reconcile server state. */
   private async command(...args: string[]): Promise<void> {
     this.signal.throwIfAborted();
+    const owner = ciProcessOwner();
     const result = await captureOwnedChild(
       "gh",
       args,
@@ -54,6 +65,7 @@ export class GitHubRelease {
         env: this.env,
         signal: this.signal,
         shutdown: "drain",
+        ...(owner ? { owner } : {}),
       },
       16 * 1024 * 1024,
     );
@@ -86,15 +98,15 @@ export class GitHubRelease {
     const signal = this.signal;
     await retryNetwork(
       "Download verified release inputs",
-      async () => {
-        const staging = mkdtempSync(join(dirname(directory), ".release-acquisition-"));
-        let failure: unknown;
-        try {
+      () =>
+        withCIScratch(dirname(directory), "workbench-release-download", async (staging) => {
           const incoming = join(staging, "incoming");
+          const owner = ciProcessOwner();
           await acquisitionAttempt("Download verified release inputs", "gh", [...args, "--dir", incoming], {
             env: this.env,
-            signal: signal,
+            signal,
             quiet: true,
+            ...(owner ? { owner } : {}),
           });
           signal.throwIfAborted();
           try {
@@ -102,18 +114,7 @@ export class GitHubRelease {
           } catch (cause) {
             throw new AcquisitionRejected("Could not publish complete release inputs locally", { cause });
           }
-        } catch (error) {
-          failure = error;
-        }
-        await settleNetworkCleanup(
-          [
-            () => {
-              rmSync(staging, { recursive: true, force: true });
-            },
-          ],
-          failure,
-        );
-      },
+        }),
       { signal: signal },
     );
   }
@@ -145,12 +146,9 @@ export class GitHubRelease {
     if (!Number.isSafeInteger(id) || Number(id) < 1) throw new Error("Invalid release database identity");
     return readPublishedRelease(await this.api(`/releases/${String(id)}`));
   }
-  async verifyTag(tag: string, revision: string, requireExisting = false): Promise<void> {
+  async verifyTag(tag: string, revision: string): Promise<void> {
     const value = await this.optional(`/git/ref/tags/${encodeURIComponent(tag)}`);
-    if (value === undefined) {
-      if (requireExisting) throw new Error("Push the reviewed release tag before publishing its assets");
-      return;
-    }
+    if (value === undefined) throw new Error("Push the reviewed release tag before publishing its assets");
     let target = record(record(value, "Invalid tag").object, "Invalid tag target");
     for (let depth = 0; target.type === "tag" && depth < 8; depth++) {
       const oid = string(target.sha, "Invalid annotated tag");
@@ -172,6 +170,7 @@ export class GitHubRelease {
       "--repo",
       this.repository,
       "--draft",
+      "--verify-tag",
       "--target",
       revision,
       "--title",
@@ -207,11 +206,11 @@ export async function publishGitHubFiles(
   tag: string,
   revision: string,
   marker: string,
-  files: readonly string[],
+  files: readonly ReleaseFile[],
   scratch: string,
-  requireTag = false,
-): Promise<void> {
-  const names = files.map((path) => basename(path));
+  retainVerifiedFiles = false,
+): Promise<PublishedRelease> {
+  const names = files.map(({ path }) => basename(path));
   if (!names.length || names.some((name) => !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(name)))
     throw new Error("Select release files with portable asset names");
   const unique = new Set(names);
@@ -222,17 +221,10 @@ export async function publishGitHubFiles(
     for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
     return hash.digest("hex");
   };
-  const expected = await Promise.all(
-    files.map(async (path) => ({ path, name: basename(path), sha256: await sha256(path) })),
-  );
+  const expected = files.map((file) => ({ ...file, name: basename(file.path) }));
+  await github.verifyTag(tag, revision);
   const existing = await github.release(tag);
-  await github.verifyTag(tag, revision, requireTag);
-  if (
-    existing &&
-    ((!requireTag && existing.target_commitish !== revision) ||
-      existing.body !== marker ||
-      existing.assets.some(({ name }) => !unique.has(name)))
-  )
+  if (existing && (existing.body !== marker || existing.assets.some(({ name }) => !unique.has(name))))
     throw new Error("Existing release differs from the selected immutable publication");
   if (!existing) await github.create(tag, revision, marker);
   for (const entry of expected) {
@@ -240,15 +232,61 @@ export async function publishGitHubFiles(
     if (existing && !existing.draft) throw new Error("Published release is missing required assets; refusing mutation");
     await github.upload(tag, entry.path);
   }
-  const verify = async (destination: string) => {
-    await github.download(tag, destination, names);
-    for (const entry of expected)
+  const verify = async (destination: string, draft: boolean, proven?: PublishedRelease) => {
+    const release = await github.release(tag);
+    if (
+      release?.draft !== draft ||
+      release.body !== marker ||
+      !sameReleaseAssets(
+        names,
+        release.assets.map(({ name }) => name),
+      )
+    )
+      throw new Error(`Release ${tag} has an unexpected ${draft ? "draft" : "published"} identity or asset list`);
+    const prior = new Map(proven?.assets.map((asset) => [asset.name, asset]));
+    const current = new Map(release.assets.map((asset) => [asset.name, asset]));
+    const needsDownload = expected.filter(({ name, sha256, bytes }) => {
+      const before = prior.get(name),
+        after = current.get(name);
+      return !(
+        before?.id &&
+        before.id === after?.id &&
+        before.uploaded &&
+        after.uploaded &&
+        before.size === bytes &&
+        after.size === bytes &&
+        before.digest === `sha256:${sha256}` &&
+        after.digest === before.digest
+      );
+    });
+    if (needsDownload.length)
+      await github.download(
+        tag,
+        destination,
+        needsDownload.map(({ name }) => name),
+      );
+    for (const entry of needsDownload)
       if ((await sha256(join(destination, entry.name))) !== entry.sha256)
-        throw new Error(`Published ${entry.name} differs from the tested artifact; preserving release for inspection`);
+        throw new Error(
+          draft
+            ? `Draft ${tag} has incorrect bytes for ${entry.name}. Inspect the draft and explicitly remove that asset before retrying.`
+            : `Published ${entry.name} differs from the tested artifact; preserving release for inspection`,
+        );
+    if (proven && retainVerifiedFiles) {
+      mkdirSync(destination, { recursive: true });
+      const downloaded = new Set(needsDownload.map(({ name }) => name));
+      for (const name of names)
+        if (!downloaded.has(name)) renameSync(join(scratch, "draft-verification", name), join(destination, name));
+    }
+    return release;
   };
+  let draft: PublishedRelease | undefined;
   if (!existing || existing.draft) {
-    await verify(join(scratch, "draft-verification"));
+    draft = await verify(join(scratch, "draft-verification"), true);
+    await github.verifyTag(tag, revision);
     await github.publish(tag);
   }
-  await verify(join(scratch, "published-verification"));
+  const published = await verify(join(scratch, "published-verification"), false, draft);
+  await github.verifyTag(tag, revision);
+  return published;
 }

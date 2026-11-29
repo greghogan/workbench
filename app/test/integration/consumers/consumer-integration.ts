@@ -1,13 +1,15 @@
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { verifyWorkbenchPackage } from "../../../src/core/artifacts/package-verify.js";
 import { runOwnedChild } from "../../../src/core/runtime/owned-child.mjs";
 import { processFailure } from "../../../src/core/runtime/process-outcome.mjs";
 import { describeError, writeDiagnosticText } from "../../../src/core/diagnostics/diagnostics.mjs";
+import { hashFile } from "../../../src/core/runtime/file-reads.js";
+import { readDistributionSource } from "../../../src/core/distribution/distribution-identity.js";
 import { readDistributionManifest } from "../../../src/core/distribution/distribution-source-manifest.js";
 import { CheckCancellation } from "../../../src/core/execution/checks/check-cancellation.js";
 import { createOwnedScratch, type OwnedScratch } from "../../../src/core/runtime/owned-scratch.mjs";
+import { createSourceSnapshot } from "../../../src/core/execution/snapshots/source-snapshot.mjs";
 import { userDirectory } from "../../../src/core/storage/storage.js";
 import type { CompilerFamily } from "../../../src/core/toolchains/compiler-catalog.mjs";
 import { exerciseCIHosting } from "./consumer-ci.js";
@@ -54,27 +56,58 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
       builds: scope.directory,
     };
     let artifacts = options.artifacts;
-    if (!artifacts) {
-      const result = await runOwnedChild(process.execPath, [join(source, "scripts/package-workbench.mjs")], {
-        cwd: source,
-        env: { ...process.env, WORKBENCH_RELEASE_OUTPUT: scratch.directory },
-        signal: cancellation.signal,
-        owner: scope.owner,
-      });
-      const failure = processFailure("consumer release preparation", result);
-      if (failure) throw failure;
-      artifacts = scratch.directory;
+    const hostedRevision = artifacts ? process.env.GITHUB_SHA : undefined;
+    const snapshot =
+      hostedRevision || !artifacts || !options.hostingOnly
+        ? await createSourceSnapshot({
+            source,
+            destination: join(scope.directory, "consumer-source"),
+            environment: process.env,
+            signal: cancellation.signal,
+            owner: scope.owner,
+            ...(hostedRevision ? { revision: hostedRevision } : {}),
+          })
+        : undefined;
+    if (!artifacts && snapshot) {
+      const directory = join(scope.directory, "package-source");
+      cpSync(snapshot.directory, directory, { recursive: true, verbatimSymlinks: true });
+      artifacts = join(scope.directory, "package");
+      const environment = {
+        ...process.env,
+        WORKBENCH_CHECK_SCOPED: undefined,
+        WORKBENCH_PROJECT_ROOT: directory,
+        WORKBENCH_DISTRIBUTION_ROOT: directory,
+        WORKBENCH_LOCAL_CONFIG_ROOT: source,
+        WORKBENCH_RELEASE_OUTPUT: artifacts,
+      };
+      for (const [name, args] of [
+        [
+          "Prepare consumer package sources",
+          ["scripts/setup-development.mjs", "--build-only", "--dependencies", source],
+        ],
+        ["Build consumer package", ["scripts/package-workbench.mjs", "--prepared-bundles"]],
+      ] as const) {
+        const result = await runOwnedChild(process.execPath, [...args], {
+          cwd: directory,
+          env: environment,
+          signal: cancellation.signal,
+          owner: scope.owner,
+        });
+        const failure = processFailure(name, result);
+        if (failure) throw failure;
+      }
     }
     cancellation.checkpoint();
-    report.artifactSha256 = createHash("sha256")
-      .update(readFileSync(join(artifacts, "workbench-artifacts/workbench.tar.gz")))
-      .digest("hex");
+    if (!artifacts) throw new Error("Missing consumer package");
+    report.artifactSha256 = hashFile(join(artifacts, "workbench-artifacts/workbench.tar.gz"));
     report.phase = "verifying";
     recorder.save();
     await verifyWorkbenchPackage(
       artifacts,
       source,
       async (installed) => {
+        if (hostedRevision && readDistributionSource(installed.directory)?.revision !== hostedRevision)
+          throw new Error("The hosted consumer package differs from the candidate revision");
         const manifest = readDistributionManifest(installed.directory);
         report.sourceManifestSha256 = manifest.sha256;
         report.phase = "installations";
@@ -94,17 +127,22 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
             const fixture = { ...installed, temporary };
             if (!options.hostingOnly) {
               await exerciseConsumerInstallations(fixture, consumerEnvironment(fixture, cache), commands, scenarios);
+              if (!snapshot) throw new Error("Missing consumer source snapshot");
               await exerciseSourceCheckout({
-                source,
+                source: snapshot.directory,
                 temporary,
                 environment: consumerEnvironment(fixture, cache),
                 commands,
                 scenarios,
-                signal: cancellation.signal,
-                owner: scope.owner,
               });
             }
-            await exerciseCIHosting(fixture, source, consumerEnvironment(fixture, cache), commands, scenarios);
+            await exerciseCIHosting(
+              fixture,
+              snapshot?.directory ?? source,
+              consumerEnvironment(fixture, cache),
+              commands,
+              scenarios,
+            );
           },
         );
         report.phase = "profiles";

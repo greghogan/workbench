@@ -131,6 +131,7 @@ export async function exerciseCIHosting(
       const group = groups.find((group) => group.os === os && group.architecture === process.arch);
       assert.ok(group, "The host must have a native configured group");
       const id = string(group.id, "group");
+      commands.progress("CI", "Preparing inputs");
       await cli("prepare", ["ci", "prepare", id, "--destination", "origin", "--output", ".workbench-ci/prepared"]);
       assert.equal(existsSync(join(root, language, "check-ran")), false, "Preparation must not execute project tests");
       await cli("operations", [

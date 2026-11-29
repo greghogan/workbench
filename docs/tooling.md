@@ -61,10 +61,13 @@ explicitly forward its caller's `PATH` through `checks.pass_environment = ["PATH
 participates in cache identity.
 
 For read-only SDK inspection, `workbench tools --path ROOT --json` reports native pins, installation-receipt state, bin
-directories, and available executable paths, including SDK utilities such as `javap`. It does not execute tools, install
+directories, and available executable paths, including SDK utilities such as `javap`. An alias such as `clang++`
+also reports its `invocationPath`. Invoke that path to select the alias's driver mode. Inspection does not execute tools, install
 packages, or acquire the source build lock. An installed receipt records prior acquisition verification; inspection does
 not rerun version probes or rehash every executable. These are native-host paths; managed/container shells have their
-own package-selected paths. Manager-owned installations are identified separately rather than guessed.
+own package-selected paths. An unavailable artifact reports the retained metadata path under the active
+`WORKBENCH_STATE_HOME`. To share a previously verified installation with an isolated state directory, copy its
+matching provenance record from your trusted state directory to that path. The tool pin and host must match.
 
 Package-manager bootstrap uses each ecosystem's verified installer. Maven's reference pins dependencies and plugins in
 the POM and commits an artifact checksum allowlist; Maven verifies resolved bytes, including cached artifacts, against
@@ -203,16 +206,15 @@ declarations.
 
 ### Ruby gem publishers
 
-During frozen installation Workbench reads the RubyGems attestation for each public registry archive in the lock.
-For a signed gem, `workbench/gem-publishers.json` records the full archive name, expected publisher workflow URI,
-and SHA-256 of the registry proof. Review the workflow in the upstream repository before adding its identity.
-A new or changed publisher requires a new decision. The lock supplies the archive digest. An empty attestation
-array records that RubyGems has no Sigstore proof for that version.
+During frozen installation Workbench checks the publisher evidence for each public registry archive in the lock.
+For a signed gem, `workbench/gem-publishers.json` records the full archive name, the expected publisher workflow URI,
+and the selected Sigstore bundle. `proof_sha256` identifies the UTF-8 bytes of that bundle in compact JSON form.
+Review the upstream workflow and the selected bundle before adding the pin. The lock supplies the archive digest.
+For a public archive without a publisher pin, an empty registry response records the absence of a Sigstore proof.
 
 Workbench verifies the signature over the archive before Bundler installs it. The prepared bundle's
 `.workbench-gem-authentication.json` reports the verified Sigstore publisher and the presence of an embedded
-RubyGems signature independently. Nix and Guix realize the proof files alongside the locked gem archives for offline
-verification.
+RubyGems signature independently. Native, Nix, and Guix preparation use the retained bundle for signed gems.
 
 ### CMake target selection
 
@@ -225,7 +227,6 @@ Projects with several shipped executables can select one by target name in `work
 The project's `scripts/release-verify.mjs` receives the directory containing the executable and checks its behavior.
 Set `cmake.release_verifier` to use a different project verification script.
 Projects using a different build system can configure their own check commands.
-
 
 ## Terminal presentation
 
@@ -619,6 +620,13 @@ location for builds, dependency installations, and the shared pnpm package store
 caches are separate. The root must be outside the checkout. Ignored local storage overrides take precedence over global
 settings. Separate namespaces identify canonical checkouts (including worktrees), language roots, environments,
 toolchain/lock inputs, and build modes.
+
+Local CI puts its source snapshot and job checkouts in `local-ci/` under the resolved external storage root.
+When external storage is disabled, local CI uses the Workbench cache. The local CI plan prints the scratch
+location. Container check jobs can use detached Git worktrees of the disposable snapshot. Prepared images use
+this layout when the guest and host user and group IDs match. Jobs that require a private runtime, submodule
+metadata, or a container-side copy use independent checkouts. Shared image preparation scratch follows
+`WORKBENCH_CACHE_HOME`. Docker and system package-manager stores follow their own storage configuration.
 
 Workbench's own Vitest configuration uses the selected build directory for its transform caches, including when
 invoked directly outside a Workbench shell. Coverage keeps its modules in run-owned scratch. Source setup uses a

@@ -142,32 +142,38 @@ export function registerToolInternals(program: Command, root: string): void {
     .addArgument(new Argument("<builder>").choices(["native", "nix", "guix"]))
     .option("--path <path>", "Select registered language roots", collect, [])
     .option("--toolchain <name>")
-    .action((builder: "native" | "nix" | "guix", options: { path: string[]; toolchain?: string }) => {
-      const config = readConfig(root);
-      const platform = `linux-${process.arch}`;
-      const profiles = builder === "native" && !options.toolchain ? (config.toolchains?.profiles ?? []) : [];
-      for (const path of imageRoots(root, options.path.length ? options.path : undefined)) {
-        const alternate = profiles.filter(
-          ({ name, paths, platforms }) =>
-            config.ci?.toolchains?.includes(name) &&
-            paths.includes(path) &&
-            (!platforms || platforms.includes(platform)),
-        );
-        for (const toolchain of [options.toolchain, ...alternate.map(({ name }) => name)])
-          runCommand(
-            resolve(root, path),
-            `verify tools for ${path}`,
-            ["node", "--version"],
-            builder,
-            root,
-            undefined,
-            true,
-            false,
-            { ...(toolchain ? { toolchain } : {}), verbose: true },
-            { toolProbesOnly: true },
+    .option("--selected-only")
+    .action(
+      (builder: "native" | "nix" | "guix", options: { path: string[]; toolchain?: string; selectedOnly?: boolean }) => {
+        const config = readConfig(root);
+        const platform = `linux-${process.arch}`;
+        const profiles =
+          builder === "native" && !options.toolchain && !options.selectedOnly
+            ? (config.toolchains?.profiles ?? [])
+            : [];
+        for (const path of imageRoots(root, options.path.length ? options.path : undefined)) {
+          const alternate = profiles.filter(
+            ({ name, paths, platforms }) =>
+              config.ci?.toolchains?.includes(name) &&
+              paths.includes(path) &&
+              (!platforms || platforms.includes(platform)),
           );
-      }
-    });
+          for (const toolchain of [options.toolchain, ...alternate.map(({ name }) => name)])
+            runCommand(
+              resolve(root, path),
+              `verify tools for ${path}`,
+              ["node", "--version"],
+              builder,
+              root,
+              undefined,
+              true,
+              false,
+              { ...(toolchain ? { toolchain } : {}), verbose: true },
+              { toolProbesOnly: true },
+            );
+        }
+      },
+    );
 
   registerCommand(program, "php-package-manager-exec", { hidden: true })
     .option("--bootstrap-path", "Verify and print the Composer PHAR used for API analysis")

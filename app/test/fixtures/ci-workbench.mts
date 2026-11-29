@@ -3,7 +3,12 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 const args = process.argv.slice(2);
 if (args[0] === "project" && args[1] === "add") process.exit(0);
-const event = { target: process.env.WORKBENCH_CI_TARGET, command: args[0], environment: process.env.CHECK_ENVIRONMENT };
+const event = {
+  target: process.env.WORKBENCH_CI_TARGET,
+  command: args[0],
+  environment: process.env.CHECK_ENVIRONMENT,
+  virtualStore: process.env.PNPM_CONFIG_VIRTUAL_STORE_DIR,
+};
 appendFileSync(
   required(process.env.FIXTURE_EVENTS, "Fixture value process.env.FIXTURE_EVENTS"),
   JSON.stringify(event) + "\n",
