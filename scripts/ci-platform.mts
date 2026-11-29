@@ -12,7 +12,8 @@ import {
 import { readCandidate } from "./ci-candidate.mts";
 import { runSucceeded } from "../app/src/core/execution/ci/support/ci-results.mjs";
 import { executeCITargets } from "../app/src/core/execution/ci/support/ci-execution.mjs";
-import { record, required, string, stringRecord } from "../app/src/core/runtime/values.mjs";
+import { record, required, records, string, stringRecord } from "../app/src/core/runtime/values.mjs";
+import { readPublishedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { runCIEntry } from "./ci-errors.mts";
 
 const lifecycle = new CILifecycle();
@@ -60,9 +61,16 @@ await runCIEntry("Native platform operation", async () => {
       const directory = join(temporary, "platform-inputs");
       mkdirSync(directory, { recursive: true });
       if (profile) {
-        await run([cli, "tools", "install", "--devcontainer"]);
         const metadata = join(directory, "image.json");
-        await run([cli, "ci-image-acquire", profile, "--output", metadata]);
+        if (raw.images === undefined)
+          await run([cli, "ci-image-acquire", profile, "--manifest-only", "--output", metadata]);
+        else {
+          const image = records(raw.images, "Invalid CI image handoff")
+            .map(readPublishedCIImage)
+            .find((image) => image.profile === profile && image.platform === `linux-${architecture}`);
+          if (!image) throw new Error(`CI pipeline did not resolve the image for '${profile}'`);
+          writeFileSync(metadata, JSON.stringify(image) + "\n");
+        }
       } else {
         // Prepare reusable installations first; operation jobs reacquire tools omitted by cache retention.
         const installations = new Map<string, { path: string; toolchain?: string }>();

@@ -3,15 +3,20 @@ import { promised } from "../../../fixtures/promised.mjs";
 import { AcquisitionRejected, AcquisitionReason } from "../../../../src/core/toolchains/acquisition/network-retry.mts";
 import { acquireCommand } from "../../../../src/core/toolchains/acquisition/network-command.mts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { acquireCIImage, restoreCIImage, verifyCIImages } from "../../../../src/core/execution/ci/ci-images.ts";
+import {
+  acquireCIImage,
+  resolveCIImage,
+  restoreCIImage,
+  verifyCIImages,
+} from "../../../../src/core/execution/ci/ci-images.ts";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
 import {
   offlineProfile,
   offlineInputs,
-  offlineImageReference,
+  imageReferenceForInputs,
 } from "../../../../src/core/artifacts/offline-profiles.ts";
-import { registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
+import { registryImageDigest, registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
 import * as artifactCatalog from "../../../../src/core/artifacts/artifact-catalog.ts";
 import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 
@@ -21,9 +26,12 @@ vi.mock("../../../../src/core/execution/ci/ci-targets.ts", () => ({ ciTargets: v
 vi.mock("../../../../src/core/artifacts/offline-profiles.ts", () => ({
   offlineProfile: vi.fn(),
   offlineInputs: vi.fn(),
-  offlineImageReference: vi.fn(),
+  imageReferenceForInputs: vi.fn(),
 }));
-vi.mock("../../../../src/core/artifacts/registry-images.ts", () => ({ registryImageStatus: vi.fn() }));
+vi.mock("../../../../src/core/artifacts/registry-images.ts", () => ({
+  registryImageStatus: vi.fn(),
+  registryImageDigest: vi.fn(),
+}));
 vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({
   ...(await original<typeof import("../../../../src/core/execution/ci/support/ci-lifecycle.mjs")>()),
   executeCI: vi.fn(),
@@ -39,8 +47,8 @@ beforeEach(() => {
     offline: { inputs: [], verify: [], registry: `ghcr.io/fixture/${name}` },
   }));
   vi.mocked(offlineInputs).mockReturnValue("a".repeat(64));
-  vi.mocked(offlineImageReference).mockImplementation(
-    (_root, name, architecture = process.arch) => `ghcr.io/fixture/${name}:linux-${architecture}-inputs`,
+  vi.mocked(imageReferenceForInputs).mockImplementation(
+    (_root, { name }, _inputs, architecture = process.arch) => `ghcr.io/fixture/${name}:linux-${architecture}-inputs`,
   );
   vi.mocked(registryImageStatus).mockResolvedValue({ state: "available" });
   const target = (
@@ -157,6 +165,27 @@ test("projects without prepared CI images need no registry client", async () => 
   expect(registryImageStatus).not.toHaveBeenCalled();
 });
 
+test("hosted planning selects an immutable native image from registry metadata alone", async () => {
+  const registry = await vi.importActual<typeof import("../../../../src/core/artifacts/registry-images.ts")>(
+    "../../../../src/core/artifacts/registry-images.ts",
+  );
+  vi.mocked(registryImageDigest).mockImplementation(registry.registryImageDigest);
+  const digest = `sha256:${"b".repeat(64)}`;
+  vi.mocked(acquireCommand).mockResolvedValueOnce(JSON.stringify(digest));
+  await expect(resolveCIImage("/fixture", "native", "arm64", undefined, new AbortController().signal)).resolves.toEqual(
+    {
+      version: 1,
+      profile: "native",
+      platform: "linux-arm64",
+      reference: "ghcr.io/fixture/native:linux-arm64-inputs",
+      inputs: "a".repeat(64),
+      published: `ghcr.io/fixture/native@${digest}`,
+    },
+  );
+  expect(acquireCommand).toHaveBeenCalledOnce();
+  expect(executeCI).not.toHaveBeenCalled();
+});
+
 test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.arch))(
   "CI image acquisition fails on missing publication without running preparation",
   async () => {
@@ -170,7 +199,7 @@ test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.a
 );
 
 test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.arch))(
-  "transferred images restore the exact published digest and reject stale inputs or changed image identities",
+  "transferred images restore the exact published digest across Docker image stores and reject invalid handoffs",
   async () => {
     const published = `ghcr.io/fixture/native@sha256:${"c".repeat(64)}`;
     const handoff = {
@@ -179,11 +208,10 @@ test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.a
       platform: process.arch === "x64" ? ("linux-x64" as const) : ("linux-arm64" as const),
       inputs: "a".repeat(64),
       reference: `ghcr.io/fixture/native:linux-${process.arch}-inputs`,
-      image: `sha256:${"b".repeat(64)}`,
       published,
     };
     const inspected = {
-      Id: handoff.image,
+      Id: `sha256:${"b".repeat(64)}`,
       Os: "linux",
       Architecture: process.arch === "x64" ? "amd64" : "arm64",
       RepoDigests: [`ghcr.io/fixture/native@sha256:${"d".repeat(64)}`, published],
@@ -200,7 +228,15 @@ test.skipIf(process.platform !== "linux" || !["x64", "arm64"].includes(process.a
       /current inputs/,
     );
     expect(executeCI).not.toHaveBeenCalled();
-    inspected.Id = `sha256:${"f".repeat(64)}`;
-    await expect(restoreCIImage("/fixture", "native", handoff)).rejects.toThrow(/differs from verified preparation/);
+    inspected.Id = published.slice(published.indexOf("@") + 1);
+    await expect(restoreCIImage("/fixture", "native", handoff)).resolves.toMatchObject({ image: inspected.Id });
+    inspected.Architecture = process.arch === "x64" ? "arm64" : "amd64";
+    await expect(restoreCIImage("/fixture", "native", handoff)).rejects.toThrow(/native platform/);
+    inspected.Architecture = process.arch === "x64" ? "amd64" : "arm64";
+    inspected.Config.Labels["org.workbench.inputs"] = "d".repeat(64);
+    await expect(restoreCIImage("/fixture", "native", handoff)).rejects.toThrow(/declared inputs/);
+    inspected.Config.Labels["org.workbench.inputs"] = handoff.inputs;
+    inspected.RepoDigests = [`ghcr.io/fixture/native@sha256:${"d".repeat(64)}`];
+    await expect(restoreCIImage("/fixture", "native", handoff)).rejects.toThrow(/no immutable registry identity/);
   },
 );

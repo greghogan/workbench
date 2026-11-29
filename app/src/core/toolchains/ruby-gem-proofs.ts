@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { artifactProof } from "./acquisition/artifact-proofs.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
 import { readBoundedFile, hashFile } from "../runtime/file-reads.js";
-import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
+import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
 import {
   gemAttestationUrl,
   gemPublisherFile,
@@ -49,12 +49,12 @@ export async function verifyRubyGems(root: string, distribution: string, stagedA
         if (pin && (!bundles.length || createHash("sha256").update(proof.bytes).digest("hex") !== pin.proof_sha256))
           throw new Error(`RubyGems signature changed or is missing for ${archive}`);
       }
-      const path = repository
-        ? managedInputSource(repository, url, `sha256-${Buffer.from(checksum, "hex").toString("base64")}`)
-        : stagedArchives
-          ? join(stagedArchives, archive)
-          : await download({ url, sha256: checksum });
-      if (stagedArchives && hashFile(path) !== checksum)
+      const managed = repository
+        ? readManagedInput(repository, url, `sha256-${Buffer.from(checksum, "hex").toString("base64")}`)
+        : undefined;
+      const path =
+        managed?.file ?? (stagedArchives ? join(stagedArchives, archive) : await download({ url, sha256: checksum }));
+      if (!managed && stagedArchives && hashFile(path) !== checksum)
         throw new Error(`Prepared gem checksum mismatch for ${archive}`);
       if (pin) {
         verifyAttestation(
@@ -62,7 +62,7 @@ export async function verifyRubyGems(root: string, distribution: string, stagedA
           checksum,
           { signer: pin.publisher, subject: archive, roots, format: "message-signature" },
           "sha256",
-          readBoundedFile(path, 256 * 1024 ** 2, "signed gem"),
+          managed?.bytes ?? readBoundedFile(path, 256 * 1024 ** 2, "signed gem"),
         );
       }
       proof?.accept();

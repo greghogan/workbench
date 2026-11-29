@@ -1,5 +1,5 @@
 import { required } from "../runtime/invariants.js";
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { readText } from "../runtime/files.js";
@@ -7,6 +7,11 @@ import { assertBuildOutput } from "../artifacts/builds.js";
 import { execute } from "./tool-execution.js";
 import { userDirectory } from "../storage/storage.js";
 import { type CompilerFamily } from "./compilers.js";
+import { acquisitionAttempt, acquireNetworkOperation } from "./acquisition/network-command.mts";
+import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
+import { ChildDrainUnconfirmed, processCancellation } from "../runtime/owned-child.mjs";
+import { removeOwnedTree } from "../runtime/owned-scratch.mjs";
+import { withCacheWriter } from "../storage/cache-operations.js";
 
 function cmake(value: string): string {
   if (/[\r\n;]/.test(value) || value.includes("]=]"))
@@ -40,8 +45,73 @@ export function vcpkgInstallation(directory: string): { revision: string; instal
   };
 }
 
+async function acquireVcpkg(installation: string, revision: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  mkdirSync(dirname(installation), { recursive: true, mode: 0o700 });
+  const staging = await acquireNetworkOperation(
+    "Acquire pinned vcpkg checkout",
+    async (signal) => {
+      const candidate = `${installation}.${randomUUID()}.partial`;
+      const options = { signal, attemptTimeoutMs: 75_000 };
+      // A blobless checkout may fetch objects, too. Retry from a fresh directory after either step fails.
+      const git = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30", "-c", "core.longpaths=true"];
+      try {
+        await acquisitionAttempt(
+          "Clone vcpkg",
+          "git",
+          [...git, "clone", "--filter=blob:none", "--no-checkout", "https://github.com/microsoft/vcpkg.git", candidate],
+          options,
+        );
+        await acquisitionAttempt("Check out pinned vcpkg", "git", [...git, "checkout", "--detach", revision], {
+          ...options,
+          cwd: candidate,
+        });
+        return candidate;
+      } catch (error) {
+        if (error instanceof ChildDrainUnconfirmed) throw error;
+        await settleNetworkCleanup(
+          [
+            () => {
+              removeOwnedTree(candidate);
+            },
+          ],
+          error,
+        );
+        throw error;
+      }
+    },
+    { signal, timeoutMs: 240_000, attempts: 3 },
+  );
+  let failure: unknown;
+  try {
+    const options = { signal, cwd: staging, env };
+    if (process.platform === "win32")
+      await acquisitionAttempt(
+        "Bootstrap vcpkg",
+        "cmd.exe",
+        ["/d", "/c", "bootstrap-vcpkg.bat", "-disableMetrics"],
+        options,
+      );
+    else await acquisitionAttempt("Bootstrap vcpkg", "sh", ["bootstrap-vcpkg.sh", "-disableMetrics"], options);
+    signal.throwIfAborted();
+    renameSync(staging, installation);
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    if (!(failure instanceof ChildDrainUnconfirmed))
+      await settleNetworkCleanup(
+        [
+          () => {
+            removeOwnedTree(staging);
+          },
+        ],
+        failure,
+      );
+  }
+}
+
 /** The checkout pins the bootstrap and recipes; manifests independently pin registry resolution. */
-export function prepareVcpkg(
+export async function prepareVcpkg(
   directory: string,
   build: string,
   family: CompilerFamily = process.env.WORKBENCH_COMPILER === "msvc"
@@ -50,7 +120,7 @@ export function prepareVcpkg(
       ? "gcc"
       : "clang",
   sanitizers = false,
-): void {
+): Promise<void> {
   directory = resolve(directory);
   build = resolve(build);
   assertBuildOutput(build);
@@ -77,27 +147,17 @@ export function prepareVcpkg(
   if (!existsSync(installation)) {
     if (process.env.WORKBENCH_OFFLINE === "1")
       throw new Error("The pinned vcpkg installation is missing. Run 'workbench prepare' for this language root.");
-    mkdirSync(dirname(installation), { recursive: true, mode: 0o700 });
-    const staging = `${installation}.${randomUUID()}.partial`;
+    const owner = processCancellation();
     try {
-      execute("git", [
-        "clone",
-        "--filter=blob:none",
-        "--no-checkout",
-        "https://github.com/microsoft/vcpkg.git",
-        staging,
-      ]);
-      execute("git", ["-c", "core.longpaths=true", "checkout", "--detach", revision], { cwd: staging });
-      if (process.platform === "win32")
-        execute("cmd.exe", ["/d", "/c", "bootstrap-vcpkg.bat", "-disableMetrics"], { cwd: staging, env });
-      else execute("sh", ["bootstrap-vcpkg.sh", "-disableMetrics"], { cwd: staging, env });
-      try {
-        renameSync(staging, installation);
-      } catch (error) {
-        if (!existsSync(executable)) throw error;
-      }
+      await withCacheWriter(
+        installation,
+        async () => {
+          if (!existsSync(installation)) await acquireVcpkg(installation, revision, env, owner.signal);
+        },
+        { signal: owner.signal },
+      );
     } finally {
-      rmSync(staging, { recursive: true, force: true });
+      owner.close();
     }
   }
   const head = execute("git", ["rev-parse", "HEAD"], { cwd: installation, capture: true }).trim();

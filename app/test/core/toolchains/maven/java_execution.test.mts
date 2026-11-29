@@ -1,3 +1,4 @@
+import { onUnix, onWindows } from "../../../fixtures/prerequisite.mts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import {
@@ -96,8 +97,22 @@ appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify(['docs',...process.argv
   return { root, run };
 }
 
-test.skipIf(process.platform === "win32").each([false, true])(
+test("Java can replace build output in a deep Windows directory", onWindows, async () => {
+  const f = await fixture();
+  const build = join(f.root, ...Array<string>(11).fill("long-windows-build-directory"));
+  expect(build.length).toBeGreaterThan(260);
+  const output = join(build, "java/target/classes/Count.class");
+  for (const source of ["class Count {}\n", "class Count { int changed; }\n"]) {
+    writeFileSync(join(f.root, "src/Count.java"), source);
+    const result = f.run("docs", { WORKBENCH_BUILD_DIR: build });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe(source);
+  }
+});
+
+test.each([false, true])(
   "Java documentation compiles current sources before verification; compiler failure: %s",
+  onUnix,
   async (fail) => {
     const f = await fixture();
     const result = f.run("docs", { FIXTURE_EXIT: fail ? "7" : "0" });
@@ -119,8 +134,9 @@ test.skipIf(process.platform === "win32").each([false, true])(
   },
 );
 
-test.skipIf(process.platform === "win32").each(["same", "other"])(
+test.each(["same", "other"])(
   "formatter writeback preserves a concurrent edit to the %s file",
+  onUnix,
   async (edited) => {
     const f = await fixture();
     const result = f.run("format-write", { FIXTURE_EDIT: edited });
@@ -138,7 +154,7 @@ test.skipIf(process.platform === "win32").each(["same", "other"])(
   },
 );
 
-test.skipIf(process.platform === "win32")("a failed formatter leaves its staged changes unpublished", async () => {
+test("a failed formatter leaves its staged changes unpublished", onUnix, async () => {
   const f = await fixture();
   const result = f.run("format-write", { FIXTURE_EXIT: "7" });
   expect(result.status).not.toBe(0);
@@ -146,28 +162,25 @@ test.skipIf(process.platform === "win32")("a failed formatter leaves its staged 
   expect(readFileSync(join(f.root, "src/Count.java"), "utf8")).toBe("class Count {}\n");
 });
 
-test.skipIf(process.platform === "win32")(
-  "test and qualification invocations replace reports even after failure",
-  async () => {
-    const f = await fixture();
-    const first = f.run("test", { FIXTURE_REPORT: "OldTest.xml" });
-    expect(first.status, first.stdout + first.stderr).toBe(0);
-    const reports = join(f.root, "coverage/surefire");
-    expect(readdirSync(reports).filter((name) => name.endsWith(".xml"))).toEqual(["OldTest.xml"]);
-    const failed = f.run("test", { FIXTURE_REPORT: "RenamedTest.xml", FIXTURE_EXIT: "7" });
-    expect(failed.status).not.toBe(0);
-    expect(failed.stderr).toMatch(/Maven test failed.*status=7/);
-    expect(readdirSync(reports).filter((name) => name.endsWith(".xml"))).toEqual(["RenamedTest.xml"]);
-    expect(JSON.parse(readFileSync(join(reports, ".workbench-run.json"), "utf8"))).toMatchObject({
-      outcome: "failed",
-      status: 7,
-    });
-    const missing = f.run("dependency-verify", { FIXTURE_EXIT: "7" });
-    expect(missing.status).not.toBe(0);
-    expect(readdirSync(reports)).toEqual([".workbench-run.json"]);
-    expect(JSON.parse(readFileSync(join(reports, ".workbench-run.json"), "utf8"))).toMatchObject({
-      outcome: "missing",
-      role: "dependency-verify",
-    });
-  },
-);
+test("test and qualification invocations replace reports even after failure", onUnix, async () => {
+  const f = await fixture();
+  const first = f.run("test", { FIXTURE_REPORT: "OldTest.xml" });
+  expect(first.status, first.stdout + first.stderr).toBe(0);
+  const reports = join(f.root, "coverage/surefire");
+  expect(readdirSync(reports).filter((name) => name.endsWith(".xml"))).toEqual(["OldTest.xml"]);
+  const failed = f.run("test", { FIXTURE_REPORT: "RenamedTest.xml", FIXTURE_EXIT: "7" });
+  expect(failed.status).not.toBe(0);
+  expect(failed.stderr).toMatch(/Maven test failed.*status=7/);
+  expect(readdirSync(reports).filter((name) => name.endsWith(".xml"))).toEqual(["RenamedTest.xml"]);
+  expect(JSON.parse(readFileSync(join(reports, ".workbench-run.json"), "utf8"))).toMatchObject({
+    outcome: "failed",
+    status: 7,
+  });
+  const missing = f.run("dependency-verify", { FIXTURE_EXIT: "7" });
+  expect(missing.status).not.toBe(0);
+  expect(readdirSync(reports)).toEqual([".workbench-run.json"]);
+  expect(JSON.parse(readFileSync(join(reports, ".workbench-run.json"), "utf8"))).toMatchObject({
+    outcome: "missing",
+    role: "dependency-verify",
+  });
+});

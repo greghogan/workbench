@@ -1,3 +1,4 @@
+import { readWorkerReport } from "../../../../src/core/execution/ci/support/ci-worker-results.mjs";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +34,25 @@ function fixture() {
   temporary.push(path);
   return path;
 }
+
+test("worker reconciliation retains completed outcomes and reports an interrupted sibling", () => {
+  const directory = fixture();
+  const file = join(directory, "worker.json");
+  const ids = ["finished", "interrupted"];
+  const report = createRunReport(ids, directory);
+  const first = required(report.targets[0], "Missing target");
+  first.success = true;
+  delete first.error;
+  first.started = first.finished = new Date().toISOString();
+  writeRunReport(file, report);
+  const partial = readWorkerReport(file, ids, directory, "offline", new Error("worker died"));
+  expect(partial.targets).toEqual(report.targets);
+  expect(partial.errors).toEqual([{ phase: "offline", message: "worker died" }]);
+  writeFileSync(file, "{");
+  expect(readWorkerReport(file, ids, directory, "offline", new Error("worker died")).errors[0]?.message).toContain(
+    "worker died",
+  );
+});
 
 test("result protocol accepts exactly the selected targets and normalizes guest report paths", () => {
   const run = createRunReport(["one", "two"], "/guest");

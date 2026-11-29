@@ -801,6 +801,7 @@ verify = [
   'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native',
   "verify-native-tools", "{workbench}",
 ]
+verify_inputs = ["app/src/cli/tool-internals.ts", "app/src/core/toolchains/native/native-tools.ts"]
 inputs = [
   ".devcontainer/Dockerfile",
   ".node-version",

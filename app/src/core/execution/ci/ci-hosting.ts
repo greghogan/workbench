@@ -1,5 +1,7 @@
 import { record, records, string, strings } from "../../runtime/values.mjs";
 import { imageRepository } from "../../artifacts/container-references.js";
+import { ciPlatform, ciPlatforms, type CIPlatform } from "./support/ci-platforms.mjs";
+export { ciPlatform, ciPlatforms, type CIPlatform };
 
 export enum CIProvider {
   GitHub = "github",
@@ -13,18 +15,6 @@ export interface CIDestination {
   transports?: string[];
   registries: Partial<Record<ImageBuilder, string>>;
   runners?: Record<string, string[]>;
-}
-export const ciPlatforms = {
-  "linux-x64": { os: "linux", architecture: "x64", github: "ubuntu-26.04" },
-  "linux-arm64": { os: "linux", architecture: "arm64", github: "ubuntu-26.04-arm" },
-  "macos-arm64": { os: "macos", architecture: "arm64", github: "macos-26" },
-  "windows-x64": { os: "windows", architecture: "x64", github: "windows-2025" },
-} as const;
-export type CIPlatform = keyof typeof ciPlatforms;
-export function ciPlatform(os: string, architecture: string) {
-  const key = `${os}-${architecture}`;
-  if (!Object.hasOwn(ciPlatforms, key)) throw new Error(`Unsupported CI platform: ${key}`);
-  return ciPlatforms[key as CIPlatform];
 }
 export const githubRunner = (os: string, architecture: string) => ciPlatform(os, architecture).github;
 

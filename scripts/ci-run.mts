@@ -1,13 +1,17 @@
 import { isStringArray, required, record, string, capturedText, errorFrom } from "../app/src/core/runtime/values.mjs";
 import { errorMessage } from "../app/src/core/execution/ci/support/ci-results.mjs";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { compilerCompatibilityRoles } from "../app/src/core/execution/ci/support/ci-contract.mjs";
-import { collectReports, reportState } from "../app/src/core/execution/ci/support/ci-reports.mjs";
+import {
+  collectReports,
+  reportState,
+  verifyDiagnosticCheck,
+} from "../app/src/core/execution/ci/support/ci-reports.mjs";
 
 const roots: unknown = JSON.parse(process.env.CHECK_ROOTS ?? "[]");
 if (!isStringArray(roots) || !roots.length || roots.some((root) => typeof root !== "string" || !root))
@@ -41,15 +45,38 @@ const successful = [];
 for (const [index, root] of roots.entries()) {
   console.log(`::group::${mode}: ${root}`);
   try {
-    if (["native", "native-install", "native-check"].includes(mode)) {
+    if (mode === "native-verify") {
+      try {
+        cli("image-tool-probe", "native", "--path", root, "--selected-only", ...toolchain);
+      } catch {
+        // A preceding container may have used a tool absent from the fresh image.
+        cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
+      }
+    } else if (["native", "native-install", "native-check"].includes(mode)) {
       // Miri is an explicitly selected manual check, not part of the ordinary CI stage.
       if (mode !== "native-check") {
         cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
         if (process.env.WORKBENCH_PREPARED !== "1" && process.env.WORKBENCH_OFFLINE !== "1")
           cli("prepare", "--path", root, "--environment", "native", ...toolchain);
       }
-      if (mode !== "native-install")
-        cli("ci-checks", root, "--network", process.env.WORKBENCH_CI_CHECK_NETWORK ?? "all", ...toolchain);
+      if (mode !== "native-install") {
+        const name = process.env.WORKBENCH_CI_NAMED_CHECK;
+        const network = process.env.WORKBENCH_CI_CHECK_NETWORK ?? "all";
+        const report =
+          process.env.RUNNER_TEMP && (name || process.platform !== "linux" || network !== "all")
+            ? join(process.env.RUNNER_TEMP, name ? "check.json" : `check-${String(index)}.json`)
+            : undefined;
+        cli(
+          "ci-checks",
+          root,
+          "--network",
+          network,
+          ...toolchain,
+          ...(name ? ["--check", name] : []),
+          ...(report ? ["--report", report] : []),
+        );
+        if (report && name) verifyDiagnosticCheck(JSON.parse(readFileSync(report, "utf8")), name);
+      }
     } else if (mode === "integration") {
       const source = join(workspace, root, "build", "consumer-integration");
       const before = reportState(source);

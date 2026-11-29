@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cacheScratchRoot } from "../storage/storage.js";
 import { join } from "node:path";
 import { policyExecutionEnvironment } from "../collections/policy-compatibility.js";
 import { setConfiguration } from "../configuration/config-command.js";
@@ -30,7 +30,7 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
     const previousDistribution = executing && sameToolPin(executing, previous) ? distribution : undefined;
     const beforeSkills = skillCatalog(distribution);
     const original = git(root, ["rev-parse", "HEAD"]).trim();
-    const temporary = mkdtempSync(join(tmpdir(), "workbench-update-"));
+    const temporary = mkdtempSync(join(cacheScratchRoot(), "workbench-update-"));
     try {
       const prepared = join(temporary, "project");
       cloneTree(root, prepared, original);

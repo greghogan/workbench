@@ -1,3 +1,6 @@
+import { processCancellation } from "../core/runtime/owned-child.mjs";
+import { resolveHostedPipelineImages } from "../core/execution/ci/ci-workflows.js";
+import { withCIJobOwner } from "../core/execution/ci/ci-workspace.js";
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
 import { buildEnvironment, buildPaths, cleanBuilds, prepareBuild } from "../core/artifacts/builds.js";
@@ -5,7 +8,7 @@ import { imageDigest } from "../core/artifacts/image-contract.js";
 import { CheckNetwork } from "../core/execution/checks/check-network.mjs";
 import { runCIChecks } from "../core/execution/ci/ci-checks.js";
 import { ciDestination } from "../core/execution/ci/ci-destinations.js";
-import { acquireCIImage, restoreCIImage } from "../core/execution/ci/ci-images.js";
+import { acquireCIImage, resolveCIImage, restoreCIImage } from "../core/execution/ci/ci-images.js";
 import { executeHostedCISelection, executePreparedCISelection } from "../core/execution/ci/ci-hosted-target.js";
 import { readCITargets } from "../core/execution/ci/support/ci-contract.mjs";
 import { operationPhases, readCIOperation } from "../core/execution/ci/support/ci-operations.mjs";
@@ -65,17 +68,28 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
     .action(async (requested: string | undefined) => {
       await autoPrune(requested ? resolve(requested) : root);
     });
+  registerCommand(program, "ci-image-plan", { hidden: true })
+    .requiredOption("--output <path>")
+    .action(async ({ output }: { output: string }) => {
+      const images = await resolveHostedPipelineImages(root);
+      writeAtomic(resolve(output), JSON.stringify(Object.fromEntries(images)) + "\n");
+    });
   registerCommand(program, "ci-image-acquire", { hidden: true })
     .argument("<profile>")
     .requiredOption("--output <path>")
     .option("--destination <remote>")
-    .action(async (profile: string, options: { output: string; destination?: string }) => {
-      const result = await acquireCIImage(
-        root,
-        profile,
-        options.destination ? ciDestination(root, options.destination) : undefined,
-      );
-      writeAtomic(resolve(options.output), JSON.stringify(result) + "\n");
+    .option("--manifest-only", "Resolve the image handoff without pulling layers")
+    .action(async (profile: string, options: { output: string; destination?: string; manifestOnly?: boolean }) => {
+      const destination = options.destination ? ciDestination(root, options.destination) : undefined;
+      const owner = processCancellation();
+      try {
+        const result = options.manifestOnly
+          ? await resolveCIImage(root, profile, process.arch, destination, owner.signal)
+          : await acquireCIImage(root, profile, destination);
+        writeAtomic(resolve(options.output), JSON.stringify(result) + "\n");
+      } finally {
+        owner.close();
+      }
     });
   registerCommand(program, "ci-checks", { hidden: true })
     .argument("<path>")
@@ -122,18 +136,18 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
         )
           throw new Error("Select unique, applicable CI targets for this native Linux operation");
         if (options.localImage !== undefined) {
-          if (
-            options.prepared !== undefined ||
-            options.candidate !== undefined ||
-            !imageDigest.test(options.localImage)
-          )
+          if (options.prepared !== undefined || !imageDigest.test(options.localImage))
             throw new Error("Select a local image by its immutable ID independently of a hosted CI handoff");
           const reports = resolve(options.reports);
-          const run = await executePreparedCISelection(root, targets, reports, {
-            profile,
-            image: options.localImage,
-            ...(operation === undefined ? {} : { operation }),
-          });
+          const localImage = options.localImage;
+          const run = await withCIJobOwner(root, () =>
+            executePreparedCISelection(root, targets, reports, {
+              profile,
+              image: localImage,
+              ...(operation === undefined ? {} : { operation }),
+              ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+            }),
+          );
           writeRunReport(resolve(reports, "job-results.json"), run);
           if (!runSucceeded(run)) process.exitCode = 1;
           return;
