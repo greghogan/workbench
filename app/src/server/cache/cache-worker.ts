@@ -5,12 +5,18 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Worker, parentPort } from "node:worker_threads";
 import { distributionRoot } from "../../core/projects/project-context.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js";
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
 import { keepCacheAsset, withProjectRegistryWrite } from "../../core/projects/project-registry.js";
 import { inspectToolCache, prunableTools, pruneToolCache } from "../../core/toolchains/tool-cache.js";
 import { collectCacheInventory, type CacheInventory, type CacheProgress } from "./cache-inventory.js";
+import {
+  collectProjectCacheOverview,
+  type ProjectCacheOverview,
+  type ProjectCacheProgress,
+} from "./project-cache-overview.js";
 import { decodeCacheError, decodeCacheProgress, decodeCacheResult, decodeCacheTask } from "./cache-protocol.js";
 import { WebError } from "../http/errors.js";
 import { savedSize, measureCacheSize, type CacheSize } from "../../core/storage/cache-size.js";
@@ -19,6 +25,7 @@ import type { CacheOperation } from "../../core/storage/cache-operation-contract
 
 export type CacheTask =
   | { kind: "inventory"; force?: boolean; priority?: string }
+  | { kind: "overview" }
   | { kind: "measure"; directory: string }
   | { kind: "register"; path: string }
   | { kind: "project"; path: string; root?: string }
@@ -47,6 +54,7 @@ export function assetPlan() {
 }
 export interface CacheResults {
   inventory: CacheInventory;
+  overview: ProjectCacheOverview;
   measure: { size: CacheSize };
   register: { registered: true };
   project: ProjectCachePlan;
@@ -55,14 +63,15 @@ export interface CacheResults {
   keep: { applied: true };
   recover: { entry: CacheOperation; applied: boolean };
 }
+export type CacheWorkerProgress = CacheProgress | ProjectCacheProgress;
 export function cacheTask<T extends CacheTask>(
   task: T,
-  progress?: (event: CacheProgress) => void,
+  progress?: (event: CacheWorkerProgress) => void,
   signal?: AbortSignal,
 ): Promise<CacheResults[T["kind"]]>;
 export async function cacheTask(
   task: CacheTask,
-  progress?: (event: CacheProgress) => void,
+  progress?: (event: CacheWorkerProgress) => void,
   signal?: AbortSignal,
 ): Promise<CacheResults[keyof CacheResults]> {
   switch (task.kind) {
@@ -74,6 +83,8 @@ export async function cacheTask(
     }
     case "inventory":
       return collectCacheInventory(progress, task.force, task.priority, signal);
+    case "overview":
+      return collectProjectCacheOverview(progress, signal);
     case "measure":
       return { size: await measureCacheSize(savedSize(task.directory), false, signal) };
     case "register":
@@ -131,8 +142,6 @@ export function serveCacheWorker(input: unknown): void {
       ),
     )
     .then((value) => {
-      if (Buffer.byteLength(JSON.stringify(value)) > 16 * 1024 * 1024)
-        throw new Error("Cache inventory exceeds the browser limit; use the cache CLI");
       post({ value });
     })
     .catch((error: unknown) => {
@@ -154,17 +163,17 @@ export class CacheTasks {
   constructor(
     distribution: string,
     private readonly createWorker: (task: CacheTask) => Worker = (task) =>
-      new Worker(bundle ?? join(distributionRoot(distribution), "bundle/main.cjs"), {
+      new Worker(bundle ?? join(distributionRoot(distribution), "bundle", applicationWorkerFile), {
         workerData: { workbenchCache: task },
       }),
     bundle?: string,
   ) {}
   run<T extends CacheTask>(
     task: T,
-    progress?: (event: CacheProgress) => void,
+    progress?: (event: CacheWorkerProgress) => void,
     signal?: AbortSignal,
   ): Promise<CacheResults[T["kind"]]> {
-    const measuring = task.kind === "inventory" || task.kind === "measure";
+    const measuring = task.kind === "inventory" || task.kind === "overview" || task.kind === "measure";
     const readOnly =
       measuring ||
       task.kind === "project" ||
@@ -192,8 +201,9 @@ export class CacheTasks {
         try {
           if (!input || typeof input !== "object") throw new Error("Invalid cache worker message");
           if ("progress" in input) {
-            if (task.kind !== "inventory") throw new Error("Unexpected cache worker progress");
             const event = decodeCacheProgress(input.progress);
+            const expected = event.kind === "metadata" || event.kind === "size" ? "inventory" : "overview";
+            if (task.kind !== expected) throw new Error("Unexpected cache worker progress");
             if (!signal?.aborted && !this.stopping) progress?.(event);
           } else if ("error" in input) failure = decodeCacheError(input);
           else if ("value" in input && message === undefined)

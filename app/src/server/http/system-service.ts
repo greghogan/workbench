@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { launchdSocketsActivated } from "../../core/distribution/distribution-identity.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import {
   systemRuntimeDirectory as runtimePath,
   verifySystemPath as protectedPath,
@@ -20,6 +21,7 @@ import {
 } from "../../core/diagnostics/diagnostics.mjs";
 import { readBoundedFile } from "../../core/runtime/file-reads.js";
 import { writeAtomic } from "../../core/runtime/file-publication.mjs";
+import { shutdownPhase } from "./service-shutdown.js";
 import { processCancellation } from "../../core/runtime/owned-child.mjs";
 import { errorFrom, isRecord } from "../../core/runtime/values.mjs";
 import {
@@ -228,6 +230,7 @@ export async function startSystemService(distribution: string, options: { host?:
   }
   protectedPath(distribution);
   protectedPath(join(distribution, "bundle/main.cjs"));
+  protectedPath(join(distribution, "bundle", applicationWorkerFile));
   protectedPath(process.execPath);
   const runtime = runtimePath();
   const state = process.env.WORKBENCH_SYSTEM_STATE_DIRECTORY ?? "/var/lib/workbench";
@@ -390,31 +393,27 @@ export async function startSystemService(distribution: string, options: { host?:
           listening = false;
           diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopping);
           await settleCleanup([
-            () => jobserver?.close(),
-            async () => {
-              for (const socket of controlClients) socket.destroy();
-              await new Promise<void>((resolve, reject) => {
-                if (!signIn.listening) {
-                  resolve();
-                  return;
-                }
-                signIn.close((error) => {
-                  if (error) reject(error);
-                  else resolve();
+            () => shutdownPhase("jobserver", () => jobserver?.close()),
+            () =>
+              shutdownPhase("control listener", async () => {
+                for (const socket of controlClients) socket.destroy();
+                await new Promise<void>((resolve, reject) => {
+                  if (!signIn.listening) {
+                    resolve();
+                    return;
+                  }
+                  signIn.close((error) => {
+                    if (error) reject(error);
+                    else resolve();
+                  });
                 });
-              });
-              diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopped, {
-                component: "control listener",
-              });
-            },
-            async () => {
-              await workers.close();
-              diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopped, {
-                component: "account workers",
-              });
-            },
-            () => closeLocalServer(browser),
-            () => (additionalBrowser ? closeLocalServer(additionalBrowser) : undefined),
+              }),
+            () => shutdownPhase("account workers", () => workers.close()),
+            () => shutdownPhase("browser listener", () => closeLocalServer(browser)),
+            () =>
+              additionalBrowser
+                ? shutdownPhase("additional browser listener", () => closeLocalServer(additionalBrowser))
+                : undefined,
             () => {
               if (launchd) return;
               try {
