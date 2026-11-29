@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 import { distributionRoot } from "../../core/projects/project-context.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import { WorkspaceIndex } from "./workspace-service.js";
 import { WebMetrics } from "../http/observability.js";
@@ -36,7 +37,7 @@ export class WorkspaceMonitor extends EventEmitter {
     interval = 3000,
     readonly metrics = new WebMetrics(),
     private readonly createWorker: (root: string) => Worker = (root) =>
-      new Worker(bundle ?? join(distributionRoot(root), "bundle/main.cjs"), {
+      new Worker(bundle ?? join(distributionRoot(root), "bundle", applicationWorkerFile), {
         workerData: { workbenchWorkspace: root },
       }),
     bundle?: string,

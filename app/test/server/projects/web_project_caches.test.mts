@@ -134,7 +134,7 @@ test("inventory updates preserve current project navigation while cache discover
   const first = await project(),
     second = await project();
   const scan = vi.spyOn(CacheTasks.prototype, "run").mockImplementation((task, _progress, signal) => {
-    if (task.kind !== "inventory") throw new Error("Unexpected cache mutation in navigation fixture");
+    if (task.kind !== "overview") throw new Error("Unexpected cache inspection in Projects");
     return new Promise<never>((_resolve, reject) => {
       signal?.addEventListener(
         "abort",
@@ -221,7 +221,7 @@ test("project review counts load independently of cache sizes, group supporting 
   writeFileSync(join(first, "workbench/environments/ENV-00.md"), "---\n{}\n---\n\n# ENV-0: Review environment\n");
   await formatPendingReviews(first);
   vi.spyOn(CacheTasks.prototype, "run").mockImplementation((task, _progress, signal) => {
-    if (task.kind !== "inventory") throw new Error("Unexpected cache mutation in review-count fixture");
+    if (task.kind !== "overview") throw new Error("Unexpected cache inspection in Projects");
     return new Promise<never>((_resolve, reject) => {
       signal?.addEventListener(
         "abort",

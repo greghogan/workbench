@@ -136,7 +136,7 @@ export interface RouteQueries {
   [Route.Style]: { v?: string };
   [Route.Client]: { v?: string };
   [Route.Diagrams]: { v?: string };
-  [Route.Events]: SourceQuery & { workflow?: "plans" | "work" | "reviews" };
+  [Route.Events]: SourceQuery & { workflow?: "plans" | "work" | "reviews"; view?: "projects" | "caches" };
   [Route.Plans]: WorkflowQuery;
   [Route.Work]: WorkflowQuery;
   [Route.Reviews]: WorkflowQuery & { collection_applied?: string };
@@ -635,6 +635,7 @@ export const routeContracts: RouteContracts = {
       collection: bounded(1024),
       all: oneOf(["1"]),
       workflow: oneOf(["plans", "work", "reviews"]),
+      view: oneOf(["projects", "caches"]),
     },
   },
   [Route.Style]: { scope: "global", methods: ["GET", "HEAD"], query: { v: bounded(64) } },

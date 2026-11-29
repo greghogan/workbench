@@ -7,9 +7,14 @@ import { inspectPreparedImages } from "../../core/artifacts/prepared-images.js";
 import { registeredProjectName } from "../../core/projects/project-registration.js";
 import { projectRegistrySnapshot, type RegisteredProject } from "../../core/projects/project-registry.js";
 import { projectRequirementSnapshot } from "../../core/projects/project-requirements.js";
-import { inspectToolCache, prunableTools } from "../../core/toolchains/tool-cache.js";
+import {
+  inspectToolCache,
+  prunableTools,
+  type ToolCacheEntry,
+  type ToolCacheReport,
+  type ToolProtection,
+} from "../../core/toolchains/tool-cache.js";
 import { inspectToolReferences } from "../../core/toolchains/tool-references.js";
-import { matchesToolRequirement } from "../../core/toolchains/tool-requirements.js";
 import { measureSizes } from "./cache-measurements.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -21,10 +26,15 @@ export interface InventoryIssue {
   message: string;
   path?: string;
 }
+export type InventoryTool = Omit<ToolCacheEntry, "protected" | "pinnedBy" | "protections"> & {
+  protections: (Exclude<ToolProtection, { kind: "result" }> | { kind: "result"; reason: string })[];
+};
+type InventoryTools = Pick<ToolCacheReport, "issues" | "operations"> & { entries: InventoryTool[] };
+
 export interface CacheInventory {
   pendingComponents?: InventoryIssue["component"][];
   pendingBuildkitOwners?: string[];
-  inventory: CacheReport;
+  inventory: Omit<CacheReport, "tools"> & { tools?: InventoryTools };
   projects: RegisteredProject[];
   prunable: string[];
   kept: string[];
@@ -34,6 +44,40 @@ export interface CacheInventory {
   issues: InventoryIssue[];
 }
 export type CacheProgress = { kind: "metadata"; value: CacheInventory } | { kind: "size"; size: CacheSize };
+
+/** Show retention without transferring the detailed result references used for pruning. */
+export function summarizeToolInventory(report: ToolCacheReport): InventoryTools {
+  const { issues, operations } = report;
+  const entries = report.entries.map(
+    ({ id, provider, tool, version, platform, directory, identity, bytes, measurement, protections }) => {
+      const reasons: InventoryTool["protections"] = [];
+      let retainedResults = 0;
+      for (const protection of protections) {
+        if (protection.kind === "result") retainedResults++;
+        else reasons.push(protection);
+      }
+      if (retainedResults)
+        reasons.push({
+          kind: "result",
+          reason: `Retained by ${String(retainedResults)} ${retainedResults === 1 ? "result" : "results"}`,
+        });
+      return {
+        id,
+        provider,
+        tool,
+        version,
+        platform,
+        directory,
+        identity,
+        bytes,
+        ...(measurement ? { measurement } : {}),
+        protections: reasons,
+      };
+    },
+  );
+  return { entries, issues, ...(operations ? { operations } : {}) };
+}
+
 export function emptyInventory(): CacheInventory {
   return {
     inventory: { storageRoot: "", checkout: null, entries: [] },
@@ -98,6 +142,7 @@ export async function collectCacheInventory(
   force = false,
   priority?: string,
   parentSignal?: AbortSignal,
+  overview = false,
 ): Promise<CacheInventory> {
   parentSignal?.throwIfAborted();
   const cancellation = new AbortController(),
@@ -171,18 +216,24 @@ export async function collectCacheInventory(
         }
       }
       if (registry) {
-        const tools = component("tools", () => inspectToolCache(undefined, [], { registry, requirements, references }));
+        const tools = component("tools", () =>
+          inspectToolCache(undefined, [], { registry, requirements, references, overview }),
+        );
         if (tools) {
-          result.inventory.tools = tools;
-          result.prunable = prunableTools(tools).map((entry) => entry.id);
+          result.inventory.tools = summarizeToolInventory(tools);
+          if (!overview) result.prunable = prunableTools(tools).map((entry) => entry.id);
+          const checkoutByResult = new Map(
+            references.results.map((entry) => [entry.directory, entry.identity.checkout]),
+          );
           const actual = new Map<string, Set<string>>();
           for (const tool of tools.entries) {
             const consumers = new Set(
               tool.protections.flatMap((entry) => (entry.kind === "project" ? [entry.project] : [])),
             );
-            for (const ref of references.results)
-              if (ref.tools.some((required) => matchesToolRequirement(required, tool)))
-                consumers.add(ref.identity.checkout);
+            for (const directory of tool.pinnedBy) {
+              const checkout = checkoutByResult.get(directory);
+              if (checkout) consumers.add(checkout);
+            }
             actual.set(tool.id, consumers);
           }
           result.consumers = Object.fromEntries([...actual].map(([key, value]) => [key, [...value]]));
@@ -202,9 +253,20 @@ export async function collectCacheInventory(
     const preferred = new Set(
       result.inventory.entries.filter((entry) => entry.identity.checkout === priority).map((entry) => entry.directory),
     );
-    const pending = [...sizes].sort(
-      (left, right) => Number(preferred.has(right.directory)) - Number(preferred.has(left.directory)),
-    );
+    const registered = new Set(result.projects.map((project) => project.path));
+    const displaySizes = overview
+      ? new Set([
+          ...result.inventory.entries
+            .filter((entry) => registered.has(entry.identity.checkout))
+            .map(({ directory }) => directory),
+          ...(result.inventory.tools?.entries ?? [])
+            .filter(({ id }) => result.consumers[id]?.some((path) => registered.has(path)))
+            .map(({ directory }) => directory),
+        ])
+      : undefined;
+    const pending = sizes
+      .filter(({ directory }) => !displaySizes || displaySizes.has(directory))
+      .sort((left, right) => Number(preferred.has(right.directory)) - Number(preferred.has(left.directory)));
     const measure = async (size: CacheSize) => {
       signal.throwIfAborted();
       const measured = await measureCacheSize(size, force, signal);
