@@ -63,6 +63,8 @@
 - `src/core/execution/ci/support/ci-worker-request.mts`: validate and type private worker requests.
 - `src/core/execution/ci/ci-workspace.ts`: owns snapshot isolation, workspace locking, disposable resources, and cleanup
   recovery.
+- `src/core/artifacts/prepared-ci-inputs.ts`: owns writable native CI dependency mounts, matching acquisition seeds,
+  and temporary Docker volumes.
 - `src/core/toolchains/compilers.ts`: validates C/C++ standards, compiler families, support minima, and compiler
   selections.
 - `src/core/toolchains/msvc.ts`: selects pinned Microsoft toolsets and Windows SDKs for MSVC and Clang, constructs
@@ -149,8 +151,9 @@
   provenance.
 - `src/core/execution/checks/compatibility-checks.ts`: selects and describes project-owned compatibility commands from
   the selected language definition.
-- `src/core/artifacts/offline-profiles.ts`: prepares, verifies, and explicitly publishes offline development images and
+- `src/core/artifacts/offline-profiles.ts`: prepares and verifies offline development images and
   tracks input identities in user-cache receipts.
+- `src/core/artifacts/image-publication.ts`: adopts verified local tags and verifies published registry digests.
 - `src/core/artifacts/native-archive.ts`: transfers native tool downloads and package caches, then verifies
   restoration and installation with fresh paths and no network access.
 - `src/core/execution/ci/support/ci-image.mts`: share the authenticated native CI image recipe and platform checks.

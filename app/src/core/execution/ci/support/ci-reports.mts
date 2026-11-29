@@ -1,5 +1,16 @@
 import { cpSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+export function ciCoverageEnvironment(root: string, report: string): Record<string, string> {
+  return { WORKBENCH_CI_COVERAGE_ROOT: resolve(root), WORKBENCH_CI_COVERAGE_OUTPUT: join(report, "coverage") };
+}
+
+/** Nested checks on other roots keep their own outputs. */
+export function ciCoverageOutput(root: string): string | undefined {
+  const directory = process.env.WORKBENCH_CI_COVERAGE_OUTPUT;
+  const selected = process.env.WORKBENCH_CI_COVERAGE_ROOT;
+  return directory && isAbsolute(directory) && selected === resolve(root) ? directory : undefined;
+}
 
 /** Compare filesystem revisions, including identical content freshly written by a target. */
 export function reportState(directory: string): Record<string, string> {
@@ -21,11 +32,16 @@ export function reportState(directory: string): Record<string, string> {
 }
 
 /** Previous targets' reports and saved baselines are not evidence from this execution. */
-export function collectReports(directory: string, destination: string, before: Record<string, string>): void {
+export function collectReports(
+  directory: string,
+  destination: string,
+  before: Record<string, string>,
+  preserveRetained = false,
+): void {
   for (const [name, revision] of Object.entries(reportState(directory))) {
     if (before[name] === revision) continue;
     const output = join(destination, name);
     mkdirSync(dirname(output), { recursive: true });
-    cpSync(join(directory, name), output);
+    cpSync(join(directory, name), output, { force: !preserveRetained });
   }
 }

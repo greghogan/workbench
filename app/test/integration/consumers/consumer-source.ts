@@ -1,9 +1,7 @@
 import { join } from "node:path";
-import { existsSync } from "node:fs";
-import { createSourceSnapshot } from "../../../src/core/execution/snapshots/source-snapshot.mjs";
+import { existsSync, cpSync } from "node:fs";
 import type { ConsumerCommands } from "./consumer-integration-runner.js";
 import type { ConsumerScenarios } from "./consumer-integration-scenarios.js";
-import type { ProcessLock } from "../../../src/core/storage/process-lock.js";
 
 /** Developer installation is checked from source without borrowing the checkout's generated helpers. */
 export async function exerciseSourceCheckout(options: {
@@ -12,25 +10,17 @@ export async function exerciseSourceCheckout(options: {
   environment: NodeJS.ProcessEnv;
   commands: ConsumerCommands;
   scenarios: ConsumerScenarios;
-  signal: AbortSignal;
-  owner: ProcessLock;
 }): Promise<void> {
   await options.scenarios.run("source-only-development-checkout", async () => {
-    const snapshot = await createSourceSnapshot({
-      source: options.source,
-      destination: join(options.temporary, "development-source"),
-      environment: options.environment,
-      signal: options.signal,
-      owner: options.owner,
-    });
+    const root = join(options.temporary, "development-source");
+    cpSync(options.source, root, { recursive: true, verbatimSymlinks: true });
     const env = {
       ...options.environment,
       PNPM_CONFIG_STORE_DIR: join(options.environment.WORKBENCH_CACHE_HOME ?? options.temporary, "downloads/pnpm"),
       PNPM_CONFIG_VIRTUAL_STORE_DIR: join(options.temporary, "development-dependencies/pnpm"),
-      WORKBENCH_STORAGE_PROJECT: snapshot.directory,
+      WORKBENCH_STORAGE_PROJECT: root,
     };
-    const root = snapshot.directory,
-      cli = join(root, "bin/workbench.mjs");
+    const cli = join(root, "bin/workbench.mjs");
     const run = (name: string, args: string[]) =>
       options.commands.run(`source-${name}`, [process.execPath, ...args], root, env);
     for (const file of [

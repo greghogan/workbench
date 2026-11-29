@@ -2,6 +2,7 @@ import { quote } from "../../toolchains/toolchains.js";
 import { failureExcerpt } from "../../diagnostics/failure-excerpt.js";
 import { validateCheckControl } from "./check-control.js";
 import { checkDetailPrefix, type CheckDetail } from "./check-detail-data.mjs";
+import { checkProgressPrefix } from "./check-progress-event.mjs";
 import { coverageMetrics } from "./coverage-summary.mjs";
 import { safeOutput } from "../../diagnostics/terminal-output.js";
 export { checkLogDirectory } from "../../artifacts/builds.js";
@@ -64,14 +65,15 @@ workbench_check_failed() {
   exec 1>&3 2>&4
   if [ "$workbench_check_events" = 1 ]; then workbench_check_event fail
   else printf '[%s/%s completed] Failed %s\n' "$((workbench_check_step - 1))" "$workbench_check_total" "$workbench_check_label"; fi
-  if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_replay" != 0 ]; then workbench_check_show_log < "$workbench_check_log"; fi
+  if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ] && [ "$workbench_check_replay" != 0 ]; then workbench_check_show_log < "$workbench_check_log"; fi
   exit "$workbench_check_status"
 }
 workbench_check_start() {
   workbench_check_step=$1 workbench_check_label=$2 workbench_check_replay=1
+  workbench_check_stream=$3
   if [ "$workbench_check_events" = 1 ]; then workbench_check_event start
   else printf '[%s/%s completed] Running %s\n' "$((workbench_check_step - 1))" "$workbench_check_total" "$workbench_check_label"; fi
-  if [ "$workbench_check_verbose" = 0 ]; then
+  if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ]; then
     workbench_check_log_dir="$workbench_check_build_dir/check-logs/$workbench_check_run"
     mkdir -p "$workbench_check_log_dir"
     workbench_check_log=$(mktemp "$workbench_check_log_dir/step-$workbench_check_step.XXXXXX")
@@ -80,7 +82,7 @@ workbench_check_start() {
 }
 workbench_check_done() {
   trap - 0
-  if [ "$workbench_check_verbose" = 0 ]; then
+  if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ]; then
     if [ "$workbench_check_tag_details" = 1 ]; then
       grep '^WORKBENCH_CHECK_DETAIL' "$workbench_check_log" | workbench_check_show_log
     else grep '^WORKBENCH_CHECK_DETAIL' "$workbench_check_log" || :; fi
@@ -132,11 +134,12 @@ export function checkOutput(
   step: number,
   verbose: boolean,
   after: string[] = [],
+  stream = false,
 ): string[] {
   const body = commands.join("\n");
   return [
-    `workbench_check_start ${String(step)} ${quote(label)}`,
-    verbose ? body : `{\n${body}\n} >"$workbench_check_log" 2>&1`,
+    `workbench_check_start ${String(step)} ${quote(label)} ${stream ? "1" : "0"}`,
+    verbose || stream ? body : `{\n${body}\n} >"$workbench_check_log" 2>&1`,
     ...after,
     "workbench_check_done",
   ];
@@ -161,6 +164,7 @@ export async function checkFailureExcerpt(path: string, signal?: AbortSignal): P
     path,
     (line) =>
       line.startsWith(checkDetailPrefix) ||
+      line.startsWith(checkProgressPrefix) ||
       line.startsWith("WORKBENCH_CHECK_CONTROL\t") ||
       /^WORKBENCH_CHECK_EVENT\t(?:start|pass|fail)\t[0-9]+$/.test(line),
     signal,

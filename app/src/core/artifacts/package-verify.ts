@@ -1,19 +1,10 @@
 import { projectPaths } from "../projects/project-paths.js";
 import { verificationCharterPath } from "../distribution/verification-resources.js";
-import { createOwnedScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createOwnedScratch, removeOwnedTreeAsync, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { captureOwnedChild, processCancellation } from "../runtime/owned-child.mjs";
 import { settleCleanup } from "../diagnostics/diagnostics.mjs";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cacheScratchRoot } from "../storage/storage.js";
 import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { npmCommand } from "../toolchains/npm-command.js";
@@ -48,7 +39,7 @@ export async function verifyWorkbenchPackage(
   const packaged = options.packageDirectory
     ? resolve(options.packageDirectory)
     : join(resolve(artifacts ?? process.env.WORKBENCH_DIST_DIR ?? join(root, "dist")), "workbench-artifacts");
-  const scratch = options.scope ?? createOwnedScratch(tmpdir(), "workbench-release-check");
+  const scratch = options.scope ?? createOwnedScratch(cacheScratchRoot(), "workbench-release-check");
   const temporary = options.scope ? mkdtempSync(join(scratch.directory, "verification-")) : scratch.directory;
   const owner = scratch.owner;
   // The archived executable must discover its consumer, independently of the invoking project's runner context.
@@ -217,10 +208,10 @@ export async function verifyWorkbenchPackage(
         () => {
           cancellation.close();
         },
-        () => {
+        async () => {
           try {
             owner.assertIdle();
-            if (options.scope) rmSync(temporary, { recursive: true, force: true });
+            if (options.scope) await removeOwnedTreeAsync(temporary);
             else scratch.release();
           } catch (error) {
             options.onCleanupIssue?.(error);

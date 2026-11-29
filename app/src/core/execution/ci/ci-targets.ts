@@ -24,6 +24,13 @@ export type CITarget = TargetSelection & {
   }[];
 };
 
+export function preparedTargetInputs(target: CITarget): { path: string; toolchain?: string } {
+  return {
+    path: target.path,
+    ...(target.kind === "native" && target.toolchain ? { toolchain: target.toolchain } : {}),
+  };
+}
+
 /** One configured target catalog serves hosted matrices and local selection. */
 export function ciTargets(root: string): CITarget[] {
   return withConfigurationSnapshot(() => configuredTargets(root));
