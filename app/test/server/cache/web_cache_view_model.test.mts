@@ -1,14 +1,44 @@
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 import { InventoryIndex, projectCacheViews, projectQuantities } from "../../../src/server/cache/cache-view-model.js";
-import { emptyInventory } from "../../../src/server/cache/cache-inventory.js";
+import { emptyInventory, summarizeToolInventory } from "../../../src/server/cache/cache-inventory.js";
 import type { InventoryView } from "../../../src/server/cache/inventory-service.js";
-import type { ToolCacheEntry } from "../../../src/core/toolchains/tool-cache.js";
+import { prunableTools, type ToolCacheEntry, type ToolCacheReport } from "../../../src/core/toolchains/tool-cache.js";
 import type { RegisteredProject } from "../../../src/core/projects/project-registry.js";
 import { inventoryPresentation, inventoryPatch } from "../../../src/server/views/hub-pages.tsx";
 import { decodeInventoryPatch } from "../../../src/server/cache/inventory-protocol.js";
 import { parseDOM } from "../../fixtures/dom.mjs";
 import { formatBytes } from "../../../src/core/runtime/byte-size.js";
+
+test("browser tool inventory summarizes retained results while pruning keeps their full identities", () => {
+  const pinnedBy = [resolve("fixture/results/one"), resolve("fixture/results/two")];
+  const protections = pinnedBy.map((directory) => ({ kind: "result" as const, directory, reason: directory }));
+  const report: ToolCacheReport = {
+    entries: [
+      {
+        id: "rust",
+        tool: "rust",
+        version: "1.91.0",
+        platform: "linux-x64",
+        provider: "rustup",
+        directory: resolve("fixture/tools/rust"),
+        identity: "verified-rust",
+        bytes: 1,
+        protected: pinnedBy,
+        pinnedBy,
+        protections,
+      },
+    ],
+    issues: [],
+    references: { results: [], issues: [] },
+  };
+  const summary = summarizeToolInventory(report);
+  expect(summary.entries[0]?.protections).toEqual([{ kind: "result", reason: "Retained by 2 results" }]);
+  expect(summary.entries[0]).not.toHaveProperty("pinnedBy");
+  expect(summary).not.toHaveProperty("references");
+  expect(prunableTools(report, pinnedBy.slice(0, 1))).toEqual([]);
+  expect(prunableTools(report, pinnedBy)).toHaveLength(1);
+});
 
 test.each(["projects", "caches"] as const)(
   "%s orders display names without regard to case, with paths breaking ties and registry order preserved",
@@ -79,7 +109,7 @@ test("indexed ownership and version families agree with independent catalog scan
         bytes: 1,
         identity: { checkout, root: ".", environment: "native", fingerprint: "fixture" },
       })),
-      tools: { entries, issues: [], references: { results: [], issues: [] } },
+      tools: { entries, issues: [] },
       builders: {
         entries: [
           { key: "owned", checkout: first, builder: "buildkit", volumes: [], bytes: 1 },

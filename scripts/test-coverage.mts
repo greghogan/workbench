@@ -5,6 +5,14 @@ import { testFailureSummary } from "./test-failures.mjs";
 import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { ciCoverageOutput } from "../app/src/core/execution/ci/support/ci-reports.mjs";
+import {
+  applicationSource,
+  coverageArea,
+  coverageTarget,
+  lineEvidence,
+  publishCoverageEvidence,
+} from "./coverage-evidence.mjs";
+import { fileURLToPath } from "node:url";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { linkDependencies } from "./link-dependencies.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
@@ -21,15 +29,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import coverage from "istanbul-lib-coverage";
 import report from "istanbul-lib-report";
 import reports from "istanbul-reports";
 import { build } from "esbuild";
 import { copySourceCheckout } from "../app/src/core/execution/snapshots/source-checkout.mjs";
 import { bundleOptions } from "./bundle-options.mjs";
-import { readInlineSourceMap, sourceMatchesMap } from "./authored-source-map.mts";
 import { bundleEntries } from "./bundle-build.mjs";
+import { bundleBuildReceipt } from "../app/src/core/distribution/bundle-layout.mts";
 import {
   drainNodeCoverageReports,
   InvalidNodeCoverageReport,
@@ -50,11 +57,11 @@ import { required } from "../app/src/core/runtime/values.mjs";
 import {
   CoverageAccumulator,
   collectedScriptCoverage,
-  coverageMapReference,
   coverageMapReferencePrefix,
   type MeasuredScript,
   type ScannedCoverage,
 } from "./coverage-processing.mjs";
+import { coverageScripts } from "./coverage-sources.mjs";
 import { coverageReaders } from "./coverage-workers.mjs";
 import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
 import { availableParallelism, loadavg } from "node:os";
@@ -114,6 +121,7 @@ export async function coverageWorkspace(root: string, temporary: string, reuseSo
     linkDependencies(join(root, "node_modules"), join(workspace, "node_modules"));
   }
   mkdirSync(join(workspace, "bundle"), { recursive: true });
+  const outputs: Record<string, string> = {};
   for (const name of bundleEntries) {
     if (!existsSync(join(workspace, bundleSource(name)))) continue;
     const options = bundleOptions(workspace, name, true);
@@ -139,68 +147,16 @@ export async function coverageWorkspace(root: string, temporary: string, reuseSo
     // Node repeats an inline map in each report. Keep the full map in the collector and carry only its build identity.
     const marker = { version: 3, file: reference, sources: [], names: [], mappings: "" };
     const encoded = Buffer.from(JSON.stringify(marker)).toString("base64");
-    writeFileSync(
-      executable.path,
-      executable.text + "//# sourceMappingURL=data:application/json;base64," + encoded + "\n",
-    );
+    const contents = executable.text + "//# sourceMappingURL=data:application/json;base64," + encoded + "\n";
+    writeFileSync(executable.path, contents);
+    outputs[`bundle/${name}.cjs`] = createHash("sha256").update(contents).digest("hex");
   }
+  writeFileSync(join(workspace, bundleBuildReceipt), JSON.stringify({ version: 1, outputs }) + "\n");
   return { root: workspace, maps };
 }
 
 export function coverageConcurrency(cpus: number, availableBytes: number): number {
   return Math.max(1, Math.min(cpus, Math.floor(availableBytes / (2 * 1024 ** 3))));
-}
-
-function coverageScripts(root: string, maps?: CoverageWorkspace["maps"]): MeasuredScript[] {
-  const candidates: MeasuredScript[] = [];
-  const verifiedSources = new Map<string, string | undefined>();
-  const sources = (directory: string): string[] => {
-    if (!existsSync(directory)) return [];
-    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) return sources(path);
-      return entry.isFile() && /\.(?:mjs|cjs|js)$/.test(entry.name) ? [path] : [];
-    });
-  };
-  for (const path of ["bundle", "scripts", "bin", "app/src"].flatMap((name) => sources(join(root, name)))) {
-    const code = readFileSync(path, "utf8");
-    const inline = readInlineSourceMap(code);
-    if (!inline) {
-      if (dirname(path) === join(root, "bundle") && path.endsWith(".cjs"))
-        throw new Error(`${path}: bundle needs an inline source map`);
-      continue;
-    }
-    const reference = coverageMapReference(inline);
-    const map = reference ? required(maps?.get(reference), `${path}: missing captured coverage map`) : inline;
-    const url = pathToFileURL(path).href;
-    const included = new Set<string>();
-    const mapped = {
-      ...map,
-      sources: map.sources.map((source, index) => {
-        const sourcePath = resolve(dirname(path), map.sourceRoot ?? "", source ?? "");
-        if (
-          ["src", "app/src", "app/test/integration/consumers", "app/test/integration/browser", "scripts", "bin"].some(
-            (name) => sourcePath.startsWith(join(root, name) + sep),
-          )
-        ) {
-          if (!sourceMatchesMap(sourcePath, map.sourcesContent?.[index], verifiedSources))
-            throw new Error(`${sourcePath}: emitted source differs from the checkout`);
-          included.add(sourcePath);
-        }
-        // Same-drive paths remain relative; conversion uses file URLs only across Windows drives.
-        return relative(dirname(path), sourcePath).split(sep).join("/");
-      }),
-    };
-    candidates.push({
-      code,
-      map: mapped,
-      ...(reference ? { mapReference: reference } : {}),
-      included,
-      url,
-      sourceType: path.endsWith(".cjs") ? "script" : "module",
-    });
-  }
-  return candidates;
 }
 
 export async function subprocessCoverage(
@@ -376,9 +332,16 @@ export async function runCoverage(
   const output = published && existsSync(dirname(published)) ? published : localOutput;
   if (existsSync(output) && lstatSync(output).isSymbolicLink()) throw new Error("coverage must be a real directory");
   mkdirSync(output, { recursive: true });
-  // Preserve the tracked baseline if test collection fails before a replacement exists.
-  for (const name of readdirSync(output))
-    if (name !== "coverage-summary.json") rmSync(join(output, name), { recursive: true, force: true });
+  // Other CI workflows publish alongside these reports. The summary is replaced only after coverage passes.
+  for (const name of [
+    "application-line-coverage.json",
+    "collection-error.json",
+    "coverage-final.json",
+    "tests.json",
+    "skipped-tests.json",
+    "timings.json",
+  ])
+    rmSync(join(output, name), { force: true });
   const summaryPath = join(output, "coverage-summary.json");
   if (existsSync(summaryPath) && lstatSync(summaryPath).isSymbolicLink())
     throw new Error("coverage summary must be a regular file");
@@ -414,7 +377,10 @@ export async function runCoverage(
     );
     drain = drainNodeCoverageReports(raw, readers.readers, { signal: cancellation.signal });
     const source = spawnSync("git", ["rev-parse", "HEAD"], { cwd: coverageRepository(root), encoding: "utf8" });
-    const revision = process.env.WORKBENCH_SOURCE_REVISION ?? (source.status === 0 ? source.stdout.trim() : undefined);
+    const revision =
+      process.env.WORKBENCH_CI_COVERAGE_REVISION ??
+      process.env.WORKBENCH_SOURCE_REVISION ??
+      (source.status === 0 ? source.stdout.trim() : undefined);
     const unit = join(temporary, "unit");
     const resultsPath = join(output, "tests.json");
     let writeFailure: Error | undefined;
@@ -490,6 +456,18 @@ export async function runCoverage(
     }
     if (existsSync(resultsPath)) {
       const results = JSON.parse(readFileSync(resultsPath, "utf8")) as Record<string, unknown>;
+      const suites = results.testResults as { name: string; assertionResults: { status: string; title: string }[] }[];
+      const skipped = suites.flatMap((file) =>
+        file.assertionResults
+          .filter((test) => test.status === "skipped" || test.status === "pending")
+          .map((test) => ({ file: relative(workspace, file.name), test: test.title })),
+      );
+      writeAtomic(join(output, "skipped-tests.json"), JSON.stringify(skipped, null, 2) + "\n");
+      if (skipped.length)
+        console.error(
+          String(skipped.length) +
+            " skipped tests. See skipped-tests.json for cases and docs/checks.md for platform requirements.",
+        );
       const summary = testFailureSummary(results);
       if (testFailure && summary) {
         console.error(summary);
@@ -530,10 +508,22 @@ export async function runCoverage(
       resolve(root),
       (map: coverage.CoverageMap) =>
         reportCoverageChange(map, resolve(root), join(output, "coverage-summary.json"), {
-          group: (path) =>
-            path.startsWith("app/test/integration/") ? "Integration runners" : "Application and tooling",
+          group: coverageArea,
+          headlineGroup: applicationSource,
         }),
     );
+    // A scoped check can write to its local coverage path while the host publishes that mounted directory.
+    if (revision && published) {
+      publishCoverageEvidence(
+        join(output, "application-line-coverage.json"),
+        lineEvidence(map, root, {
+          revision,
+          target: coverageTarget(),
+          workflow: "application-gate",
+          collector: `vitest-v8/node-v8:${process.versions.node}`,
+        }),
+      );
+    }
     if (output !== localOutput) {
       if (existsSync(localOutput) && lstatSync(localOutput).isSymbolicLink())
         throw new Error("coverage must be a real directory");

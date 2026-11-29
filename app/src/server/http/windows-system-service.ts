@@ -23,7 +23,7 @@ import { secureResponse, send, useSystemBrowserOrigin } from "./http.js";
 import { WebMetrics } from "./observability.js";
 import { startWindowsJobserver } from "./windows-jobserver.js";
 import { serviceRelease } from "./system-service.js";
-import { forwardAccountRequest } from "./system-workers.js";
+import { forwardAccountRequest } from "./worker-forwarding.js";
 import {
   createWindowsAccountTransport,
   createWindowsAccountStop,

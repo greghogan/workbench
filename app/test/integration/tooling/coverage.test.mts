@@ -338,6 +338,7 @@ export default async (context) => {
             "coverage-final.json",
             "coverage-summary.json",
             "tests.json",
+            "skipped-tests.json",
             "timings.json",
             ...(collectionFailed ? ["collection-error.json"] : []),
           ].includes(name),
