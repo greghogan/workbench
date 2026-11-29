@@ -4,6 +4,7 @@ import { terminal } from "../../fixtures/terminal.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import { opendir, rm } from "node:fs/promises";
+import { setImmediate } from "node:timers";
 import { Command } from "commander";
 import * as fs from "node:fs";
 import {
@@ -24,6 +25,7 @@ import { chooseCachePrune, printCacheReport, registerCacheCommands } from "../..
 import {
   groupCacheEntries,
   inspectBuildCache,
+  inspectBuildCacheAsync,
   pruneBuildCache,
   cachePruneCandidates,
   pruneCache,
@@ -129,6 +131,48 @@ function fixture() {
   };
   return { base, cache, projects, populate, run, json };
 }
+
+test("build cache inventory can cancel between metadata reads", async () => {
+  const { cache, populate } = fixture();
+  populate();
+  const expected = inspectBuildCache(undefined, true, undefined, cache);
+  expect(expected.entries.length).toBeGreaterThan(0);
+  await expect(
+    inspectBuildCacheAsync(new AbortController().signal, undefined, true, undefined, cache),
+  ).resolves.toEqual(expected);
+
+  const cancellation = new AbortController();
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+    now += 26;
+    return now;
+  });
+  try {
+    setImmediate(() => {
+      cancellation.abort();
+    });
+    await expect(inspectBuildCacheAsync(cancellation.signal, undefined, true, undefined, cache)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("an inventory checks an owner's shared leases once across builds and dependencies", async () => {
+  const { cache, projects, populate } = fixture();
+  populate();
+  const { root, paths } = required(projects[0], "First cache owner");
+  const ownerLock = buildLockDirectory(paths.identity);
+  const leaseDirectory = join(cache, "build-users", basename(dirname(ownerLock)), basename(ownerLock));
+  mkdirSync(leaseDirectory, { recursive: true });
+  const lease = join(leaseDirectory, "unknown");
+  writeFileSync(lease, "A lease with uncertain ownership must protect its build");
+  vi.mocked(fs.readdirSync).mockClear();
+  const report = await inspectBuildCacheAsync(new AbortController().signal, root, false, undefined, cache);
+  expect(report.entries.map((entry) => entry.blockedBy)).toEqual([lease, lease]);
+  expect(vi.mocked(fs.readdirSync).mock.calls.filter(([path]) => path === leaseDirectory)).toHaveLength(1);
+});
 
 test("pruning removes empty ownership groups while preserving other projects and cache class directories", async () => {
   const { cache, projects, populate } = fixture();

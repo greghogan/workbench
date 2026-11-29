@@ -1,3 +1,4 @@
+import { applicationWorkerFile } from "./bundle-layout.mts";
 import { projectPaths } from "../projects/project-paths.js";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, opendirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
@@ -132,7 +133,13 @@ export function inspectDistribution(
     Object.keys(manifest.files).length > 16384
   )
     throw new InvalidInput("invalid Workbench distribution inventory");
-  for (const required of ["bin/workbench.mjs", "bundle/main.cjs", "languages/index.toml", projectPaths.projects])
+  for (const required of [
+    "bin/workbench.mjs",
+    "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
+    "languages/index.toml",
+    projectPaths.projects,
+  ])
     if (!Object.hasOwn(manifest.files, required)) throw new InvalidInput(`distribution is missing ${required}`);
   const directories = new Set<string>();
   for (const name of Object.keys(manifest.files)) {

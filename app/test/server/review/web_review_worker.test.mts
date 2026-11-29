@@ -1,10 +1,39 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { WebActions } from "../../../src/server/projects/actions.ts";
 import { Route } from "../../../src/server/routes/routes.ts";
 import { presentedReviewDigest } from "../../../src/core/review/review-service.ts";
 import { createHash } from "node:crypto";
 import { WebAction } from "../../../src/core/diagnostics/diagnostics.mjs";
 import { decodeReviewRequest } from "../../../src/server/review/review-protocol.ts";
+import { queueFinalization } from "../../../src/core/git/finalization-requests.ts";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { webServers } from "../../fixtures/web.mjs";
+
+const fixtures = webServers();
+
+test("browser finalization runs the captured CLI after its distribution is replaced", async () => {
+  const root = fixtures.project();
+  for (const directory of ["bundle", "languages"]) mkdirSync(join(root, directory));
+  writeFileSync(join(root, "languages/index.toml"), "");
+  writeFileSync(join(root, "bundle/main.cjs"), "throw new Error('replacement CLI')");
+  const cli = join(root, "captured.cjs");
+  writeFileSync(
+    cli,
+    "require('node:fs').writeFileSync('finalizer-ran', process.argv[2]); process.send(process.argv[2]);",
+  );
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const actions = new WebActions(root, undefined, undefined, cli);
+  try {
+    queueFinalization(root);
+    await actions.resumeFinalization();
+    await actions.close();
+    expect(readFileSync(join(root, "finalizer-ran"), "utf8")).toBe("finalization-run");
+  } finally {
+    vi.unstubAllEnvs();
+    await actions.close();
+  }
+});
 
 function presented(actions: WebActions): URLSearchParams {
   const change = {
