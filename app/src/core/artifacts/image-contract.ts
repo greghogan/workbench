@@ -50,6 +50,7 @@ export function imageProfileReceipt(root: string, profile: string, architecture:
   const lock = imageProfileMaintenanceLock(root, profile);
   return architecture === process.arch ? lock : join(dirname(lock), `${profile}.${architecture}.json`);
 }
+export const imageAcceptanceReceipt = (receipt: string): string => `${receipt}.accepting`;
 export function parsePreparedTag(tag: string) {
   const match = /^linux-(x64|arm64)-([a-f0-9]{64})$/.exec(tag);
   return match ? { architecture: match[1] ?? "", inputs: match[2] ?? "" } : undefined;

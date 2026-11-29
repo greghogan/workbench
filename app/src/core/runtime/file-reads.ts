@@ -197,8 +197,8 @@ export async function readBoundedFileAsync(path: string, maximum: number, kind =
 }
 
 /** Stream one verified file without following a replacement symlink. */
-export function hashFileAsync(path: string): Promise<string> {
-  return streamFileDigest(path).then(({ digest }) => digest);
+export function hashFileAsync(path: string, signal?: AbortSignal): Promise<string> {
+  return streamFileDigest(path, undefined, undefined, signal).then(({ digest }) => digest);
 }
 
 /** Copy into an exclusive candidate while checking the source and hashing the copied bytes. */

@@ -1,3 +1,4 @@
+import { defaultCIArchitectures } from "../execution/ci/support/ci-platforms.mjs";
 import { compilerCatalog, compilerFamilies, managedCompilerFamilies } from "../toolchains/compiler-catalog.mjs";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { validateProjectCollections } from "../collections/collection-schema.js";
@@ -286,7 +287,7 @@ export const projectOptionDefaults = {
   "ci.destinations": value([]),
   "ci.cache": value({}),
   "ci.operating_systems": behavior("Required to enable CI coverage"),
-  "ci.architectures": value({ linux: ["x64"], macos: ["arm64"], windows: ["x64"] }),
+  "ci.architectures": value(defaultCIArchitectures),
   "ci.environments": value([]),
   "ci.toolchains": value([]),
   "ci.images": value({}),
