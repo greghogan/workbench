@@ -2,9 +2,10 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGzip } from "node:zlib";
 import tar, { type Header } from "tar-stream";
+import { archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath, unsafeArchiveText } from "../toolchains/acquisition/archive-paths.js";
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
@@ -14,9 +15,9 @@ import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { extractArchive } from "../toolchains/tool-downloads.js";
 import type { ProcessLock } from "../storage/process-lock.js";
+import type { ArchiveSuffix } from "./artifact-catalog.js";
 
 type ReleaseHeader = Partial<Header> & Pick<Header, "name" | "type">;
-type ReleaseArchive = "tar.gz" | "zip";
 
 export async function packZipPaths(
   directory: string,
@@ -33,7 +34,17 @@ export async function packZipPaths(
         : "bsdtar";
   const outcome = await captureOwnedChild(
     command,
-    ["--format", "zip", "--no-mac-metadata", "-cf", resolve(archive), "--", ...paths],
+    [
+      "--format",
+      "zip",
+      "--options",
+      archive.endsWith(".uncompressed.zip") ? "zip:compression=store" : "zip:compression=deflate",
+      "--no-mac-metadata",
+      "-cf",
+      resolve(archive),
+      "--",
+      ...paths,
+    ],
     { cwd: directory, env: process.env, signal, ...(owner ? { owner } : {}), stopDescendantsOnExit: true },
     1024 * 1024,
   );
@@ -81,11 +92,11 @@ async function* releaseEntries(root: string, signal: AbortSignal) {
 export async function packReleaseDirectory(
   directory: string,
   artifact: string,
-  format: ReleaseArchive,
+  format: ArchiveSuffix,
   signal: AbortSignal,
 ) {
   const root = await realpath(directory);
-  if (format === "zip") {
+  if (format.endsWith("zip")) {
     for await (const { header } of releaseEntries(root, signal)) {
       if (process.platform === "win32" && header.type === "symlink")
         throw new Error(`Windows release archive cannot preserve the symbolic link ${header.name}`);
@@ -93,7 +104,12 @@ export async function packReleaseDirectory(
     return packZipPaths(dirname(root), artifact, [basename(root)], signal);
   }
   const pack = tar.pack();
-  const transfer = pipeline(pack, createGzip(), createWriteStream(artifact, { flags: "wx", mode: 0o600 }), { signal });
+  const transfer = transferArchive(
+    Readable.from(pack),
+    createWriteStream(artifact, { flags: "wx", mode: 0o600 }),
+    (operation) => archiveEncoder(`package.${format}`, operation),
+    signal,
+  );
   void transfer.catch(() => {
     // The writer below propagates the pipeline failure and drains the stream before cleanup.
   });
@@ -117,8 +133,8 @@ export async function packReleaseDirectory(
   }
 }
 
-export function unpackReleaseDirectory(archive: string, directory: string, format: ReleaseArchive, sha256: string) {
-  if (format === "zip") return extractZipArchive(archive, directory, 1, artifactLimits, "contained");
+export function unpackReleaseDirectory(archive: string, directory: string, format: ArchiveSuffix, sha256: string) {
+  if (format.endsWith("zip")) return extractZipArchive(archive, directory, 1, artifactLimits, "contained");
   return extractArchive(archive, directory, {
     url: pathToFileURL(archive).href,
     sha256,
@@ -132,7 +148,7 @@ export function unpackReleaseDirectory(archive: string, directory: string, forma
 export async function verifyPackedRelease(
   source: string,
   destination: string,
-  format: ReleaseArchive,
+  format: ArchiveSuffix,
   signal: AbortSignal,
   verify: (directory: string) => void,
 ) {

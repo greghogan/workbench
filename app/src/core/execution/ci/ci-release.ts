@@ -7,7 +7,7 @@ import {
   withArtifactTag,
 } from "../../artifacts/artifact-catalog.js";
 import {
-  buildFileArtifact,
+  FileArtifactBuilds,
   exportFileArtifact,
   importFileArtifact,
   recipeKey,
@@ -62,6 +62,7 @@ export async function packageCIRelease(
   return withCacheLock(output, async () => {
     if (existsSync(output)) throw new StateConflict(`Release transfer already exists at ${output}`);
     const stage = mkdtempSync(join(dirname(output), ".release-package-"));
+    const builds = new FileArtifactBuilds(root, selected.rows);
     try {
       const files = [];
       for (const row of selected.rows) {
@@ -77,7 +78,7 @@ export async function packageCIRelease(
                   verifiedOnTarget: true,
                 },
               )
-            : await buildFileArtifact(root, row);
+            : await builds.build(row);
         if (artifact.manifest.revision !== revision || artifact.manifest.verification?.revision !== revision)
           throw new StateConflict(`${row.profile}: release evidence does not match ${tag}`);
         const exported = await exportFileArtifact(artifact, stage);
@@ -91,12 +92,21 @@ export async function packageCIRelease(
       renameSync(stage, output);
       return output;
     } finally {
-      rmSync(stage, { recursive: true, force: true });
+      try {
+        builds.close();
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
     }
   });
 }
 
-export async function publishCIRelease(root: string, tag: string, input: string) {
+export async function publishCIRelease(
+  root: string,
+  tag: string,
+  input: string,
+  signatures = process.env.WORKBENCH_RELEASE_SIGNATURES_DIRECTORY,
+) {
   const { revision, destination, targets } = configuredRelease(root, tag);
   const directory = realpathSync(resolve(root, input));
   const generations = [];
@@ -133,6 +143,7 @@ export async function publishCIRelease(root: string, tag: string, input: string)
       tag,
       generations,
       recordRelease: true,
+      ...(signatures ? { signatures } : {}),
     },
   );
 }

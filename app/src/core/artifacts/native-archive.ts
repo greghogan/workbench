@@ -1,9 +1,10 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip, createGzip } from "node:zlib";
 import tar from "tar-stream";
+import { archiveDecoder, archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath } from "../toolchains/acquisition/archive-paths.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
 import { ByteLimit, DigestStream, TarGuard, artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
@@ -37,7 +38,7 @@ export interface NativeArchiveIdentity {
   bootstrapImage?: string;
 }
 
-function inputs(kind: NativeArchiveIdentity["kind"]) {
+export function nativeArchiveRoots(kind: NativeArchiveIdentity["kind"]) {
   return kind === "toolchain" ? sdkInputs : [...sdkInputs, ...dependencyInputs];
 }
 
@@ -112,7 +113,7 @@ function settle(promise: Promise<void>) {
 /** Keep original distributions and upstream proof files from the private acquisition cache. */
 export async function writeNativeArchive(cache: string, archive: string, identity: NativeArchiveIdentity) {
   const signal = AbortSignal.timeout(limits.milliseconds);
-  const allowed = new Set(inputs(identity.kind));
+  const allowed = new Set(nativeArchiveRoots(identity.kind));
   const roots = (await readdir(cache)).filter((name) => allowed.has(name)).sort();
   const linux = identity.platform.startsWith("linux-");
   const entries = await inventory(cache, roots, signal, linux ? () => undefined : hashFileAsync);
@@ -135,13 +136,13 @@ export async function writeNativeArchive(cache: string, archive: string, identit
 
   const pack = tar.pack();
   const transfer = settle(
-    pipeline(
-      pack,
-      new ByteLimit(limits.decompressed, "native archive input"),
-      createGzip({ level: 1 }),
-      new ByteLimit(limits.compressed, "native archive"),
+    transferArchive(
+      Readable.from(pack),
       createWriteStream(archive, { flags: "wx", mode: 0o600 }),
-      { signal },
+      (operation) => archiveEncoder(archive, operation, 1),
+      signal,
+      [new ByteLimit(limits.decompressed, "native archive input")],
+      [new ByteLimit(limits.compressed, "native archive")],
     ),
   );
   try {
@@ -186,13 +187,13 @@ async function extractNativeTar(
   const extract = tar.extract();
   const paths = new Map<string, "directory" | "file">();
   const transfer = settle(
-    pipeline(
+    transferArchive(
       createReadStream(archive),
-      new ByteLimit(limits.compressed, "native archive"),
-      createGunzip(),
-      new TarGuard(limits),
       extract,
-      { signal },
+      (operation) => archiveDecoder(archive, operation, limits.windowLog),
+      signal,
+      [new ByteLimit(limits.compressed, "native archive")],
+      [new TarGuard(limits)],
     ),
   );
   let bytes = 0;
@@ -256,7 +257,7 @@ export async function restoreNativeArchive(
   if (nativeArchiveDigest(archive) !== sha256)
     throw new StateConflict("Native archive does not match the supplied SHA-256");
   const signal = AbortSignal.timeout(limits.milliseconds);
-  const allowed = new Set(inputs(identity.kind));
+  const allowed = new Set(nativeArchiveRoots(identity.kind));
   await mkdir(cache, { mode: 0o700 });
   const fileDigests = new Map<string, string>();
   if (identity.platform.startsWith("linux-")) await extractNativeTar(archive, cache, allowed, signal, fileDigests);

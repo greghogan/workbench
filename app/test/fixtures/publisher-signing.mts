@@ -1,0 +1,65 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export function publisherSigningFixture(root: string, unavailable: (reason: string) => never) {
+  const home = mkdtempSync(join(tmpdir(), "workbench-test-publisher-"));
+  const finish = () => {
+    spawnSync("gpgconf", ["--homedir", home, "--kill", "gpg-agent"], { timeout: 5_000 });
+    rmSync(home, { recursive: true, force: true });
+  };
+  const gpg = (...args: string[]) =>
+    execFileSync("gpg", ["--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "", ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+    });
+  try {
+    const agent = spawnSync("gpgconf", ["--homedir", home, "--launch", "gpg-agent"], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    if (
+      (agent.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ||
+      (spawnSync("gpg", ["--version"]).error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+    )
+      unavailable("GnuPG signing tools are unavailable");
+    if (agent.status !== 0) throw new Error(agent.stderr || "Could not start the test GnuPG agent");
+    const identity = "Local release test <test@example.invalid>";
+    gpg("--quick-generate-key", identity, "ed25519", "cert", "0");
+    const fingerprints = () =>
+      gpg("--with-colons", "--list-keys", identity)
+        .toString()
+        .split("\n")
+        .flatMap((line) => (line.startsWith("fpr:") ? [line.split(":")[9]] : []));
+    const [primary] = fingerprints();
+    if (!primary) throw new Error("Fixture primary fingerprint is missing");
+    for (let index = 0; index < 2; index++) gpg("--quick-add-key", primary, "ed25519", "sign", "0");
+    const [, release, toolchain] = fingerprints();
+    if (!release || !toolchain) throw new Error("Fixture signing subkeys are missing");
+    mkdirSync(join(root, "workbench"), { recursive: true });
+    writeFileSync(join(root, "workbench/publisher.asc"), gpg("--armor", "--export", primary));
+    writeFileSync(
+      join(root, "workbench/artifact-signing.toml"),
+      `certificate = "workbench/publisher.asc"\nprimary = "${primary}"\nrelease = "${release}"\ntoolchain = "${toolchain}"\n`,
+    );
+    return {
+      home,
+      finish,
+      sign(file: string, signature: string, role: "release" | "toolchain" = "release") {
+        gpg(
+          "--local-user",
+          `${role === "release" ? release : toolchain}!`,
+          "--output",
+          signature,
+          "--detach-sign",
+          file,
+        );
+        return readFileSync(signature);
+      },
+    };
+  } catch (error) {
+    finish();
+    throw error;
+  }
+}

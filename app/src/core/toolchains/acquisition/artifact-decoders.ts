@@ -1,21 +1,21 @@
 import { spawn } from "node:child_process";
-import { PassThrough, type Readable, type Writable } from "node:stream";
-import { constants, createGunzip, createZstdDecompress } from "node:zlib";
+import { PassThrough, type Readable, type Transform, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { constants, createGunzip, createGzip, createZstdCompress, createZstdDecompress } from "node:zlib";
 
-/** Keep decompressor memory and cancellation independent of retained archive contents. */
-export function archiveDecoder(path: string, signal: AbortSignal, windowLog: number) {
-  if (!path.endsWith(".xz")) {
-    const stream = path.endsWith(".zst")
-      ? createZstdDecompress({ params: { [constants.ZSTD_d_windowLogMax]: windowLog } })
-      : path.endsWith(".gz") || path.endsWith(".tgz") || path.endsWith(".crate")
-        ? createGunzip()
-        : new PassThrough();
-    return { input: stream as Writable, output: stream as Readable, completed: Promise.resolve() };
-  }
+interface ArchiveFilter {
+  input: Writable;
+  output: Readable;
+  completed: Promise<void>;
+}
+
+function streamFilter(stream: Transform): ArchiveFilter {
+  return { input: stream, output: stream, completed: Promise.resolve() };
+}
+
+function externalFilter(command: string, args: string[], signal: AbortSignal): ArchiveFilter {
   signal.throwIfAborted();
-  const child = spawn("xz", ["--decompress", "--stdout", "--memlimit-decompress=128MiB"], {
-    stdio: ["pipe", "pipe", "ignore"],
-  });
+  const child = spawn(command, args, { stdio: ["pipe", "pipe", "ignore"] });
   const abort = () => {
     child.kill();
   };
@@ -25,8 +25,53 @@ export function archiveDecoder(path: string, signal: AbortSignal, windowLog: num
     child.on("close", (code) => {
       signal.removeEventListener("abort", abort);
       if (code === 0) resolve();
-      else reject(new Error("XZ decompression failed"));
+      else reject(new Error(`${command} archive filter failed`));
     });
   });
   return { input: child.stdin, output: child.stdout, completed };
+}
+
+/** Keep decompressor memory and cancellation independent of retained archive contents. */
+export function archiveDecoder(path: string, signal: AbortSignal, windowLog: number): ArchiveFilter {
+  if (path.endsWith(".xz"))
+    return externalFilter("xz", ["--decompress", "--stdout", "--memlimit-decompress=128MiB"], signal);
+  if (path.endsWith(".bz2")) return externalFilter("bzip2", ["--decompress", "--stdout"], signal);
+  if (path.endsWith(".zst"))
+    return streamFilter(createZstdDecompress({ params: { [constants.ZSTD_d_windowLogMax]: windowLog } }));
+  if (path.endsWith(".gz") || path.endsWith(".tgz") || path.endsWith(".crate")) return streamFilter(createGunzip());
+  return streamFilter(new PassThrough());
+}
+
+export function archiveEncoder(path: string, signal: AbortSignal, gzipLevel?: number): ArchiveFilter {
+  if (path.endsWith(".tar")) return streamFilter(new PassThrough());
+  if (path.endsWith(".tar.gz")) return streamFilter(createGzip(gzipLevel === undefined ? {} : { level: gzipLevel }));
+  if (path.endsWith(".tar.zst")) return streamFilter(createZstdCompress());
+  if (path.endsWith(".tar.bz2")) return externalFilter("bzip2", ["--compress", "--stdout"], signal);
+  throw new Error("Unsupported TAR archive filename");
+}
+
+/** Own both sides of the filter until its output and producer status have been checked. */
+export async function transferArchive(
+  source: NodeJS.ReadableStream,
+  destination: NodeJS.WritableStream,
+  filter: (signal: AbortSignal) => ArchiveFilter,
+  signal: AbortSignal,
+  before: Transform[] = [],
+  after: Transform[] = [],
+): Promise<void> {
+  const cancellation = new AbortController();
+  signal = AbortSignal.any([signal, cancellation.signal]);
+  const { input, output, completed } = filter(signal);
+  const transfers = [
+    pipeline([source, ...before, input], { signal }),
+    pipeline([output, ...after, destination], { signal }),
+    completed,
+  ];
+  try {
+    await Promise.all(transfers);
+  } catch (error) {
+    cancellation.abort(error);
+    await Promise.allSettled(transfers);
+    throw error;
+  }
 }

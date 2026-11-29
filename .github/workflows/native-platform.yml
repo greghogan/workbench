@@ -113,9 +113,9 @@ jobs:
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -PrivateService
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -Recovery
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -DesktopTask
-      - name: Qualify offline native toolchain ZIP import
+      - name: Qualify signed native toolchain ZIP imports
         if: (runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64') || (runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64')
-        timeout-minutes: 8
+        timeout-minutes: 12
         env:
           GH_TOKEN: ""
         run: node scripts/check-native-archive.mts

@@ -9,7 +9,7 @@ import {
   withArtifactTag,
   type ArtifactPlanEntry,
 } from "../../artifacts/artifact-catalog.js";
-import { artifactSourceRevision, buildFileArtifact, exportFileArtifact } from "../../artifacts/artifact-files.js";
+import { artifactSourceRevision, FileArtifactBuilds, exportFileArtifact } from "../../artifacts/artifact-files.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { required } from "../../runtime/invariants.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
@@ -51,8 +51,9 @@ export function readCIPackageEvidence(directory: string, revision: string): Map<
   return evidence;
 }
 
-function packageID({ profile, target, format, recipe }: ArtifactPlanEntry): string {
-  return `${profile}.${target}.${format}.${recipe}`;
+function packageID({ profile, target, format, recipe, archive }: ArtifactPlanEntry): string {
+  const suffix = archive && archive !== "tar.gz" && archive !== "zip" ? `.${archive}` : "";
+  return `${profile}.${target}.${format}.${recipe}${suffix}`;
 }
 
 interface NativePackagePlatform {
@@ -148,14 +149,19 @@ export async function verifyCIPackages(
   };
   const failures: Error[] = [];
   const lifecycle = new CILifecycle();
+  const taggedPackages = packages.map(({ id, row }) => ({ id, row: withArtifactTag(row, releaseTag) }));
+  const builds = new FileArtifactBuilds(
+    root,
+    taggedPackages.map(({ row }) => row),
+  );
   try {
     save();
-    for (const [index, { id, row }] of packages.entries()) {
+    for (const [index, { id, row }] of taggedPackages.entries()) {
       await lifecycle.checkpoint();
       const outcome = required(outcomes[index], "CI package outcome");
       console.log(`Verify package ${id}`);
       try {
-        const artifact = await buildFileArtifact(root, withArtifactTag(row, releaseTag));
+        const artifact = await builds.build(row);
         await lifecycle.checkpoint();
         if (
           revision &&
@@ -179,7 +185,11 @@ export async function verifyCIPackages(
       }
     }
   } finally {
-    lifecycle.close();
+    try {
+      builds.close();
+    } finally {
+      lifecycle.close();
+    }
   }
   if (failures.length) throw new AggregateError(failures, `CI release packages failed. Results at ${result}`);
 }

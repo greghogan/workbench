@@ -68,33 +68,25 @@ revision that executable runs; it does not require a separate executable copy in
 
 ## Install a release package
 
-Install a supported Node.js runtime and npm, then verify `workbench.tar.gz` against the supplied `SHA256SUMS` using your
-platform's SHA-256 tool, from the directory containing both downloads:
+Install a supported Node.js runtime and npm. Download the portable archive and its adjacent `.sig` file. Provision
+the authenticated publisher certificate and full release subkey fingerprint from a trusted source. Import the public
+certificate into your local GnuPG keyring and verify the archive before installing:
 
 ```sh
-# Linux
-sha256sum --check SHA256SUMS
-# macOS
-shasum -a 256 --check SHA256SUMS
+gpg --import publisher.asc
+gpg --status-fd 1 --verify workbench-VERSION-any-any.tar.gz.sig workbench-VERSION-any-any.tar.gz
 ```
 
-In Windows PowerShell:
-
-```powershell
-$expected = ((Get-Content .\SHA256SUMS -Raw).Trim() -split '\s+')[0]
-$actual = (Get-FileHash .\workbench.tar.gz -Algorithm SHA256).Hash
-if ($actual -ne $expected) { throw "Workbench archive checksum mismatch" }
-```
-
-The checksum checks agreement with the selected release's manifest; obtain both through the trusted provider's release
-page. Install the verified local archive:
+Verify that GnuPG succeeds and reports the expected signing subkey and primary certificate fingerprints. Install the
+verified local archive:
 
 ```sh
-npm install --global --ignore-scripts ./workbench.tar.gz
+npm install --global --ignore-scripts ./workbench-VERSION-any-any.tar.gz
 workbench --help
 ```
 
-In Windows PowerShell use `npm.cmd install --global --ignore-scripts .\workbench.tar.gz`, then `workbench.cmd --help`.
+In Windows PowerShell use `npm.cmd install --global --ignore-scripts .\workbench-VERSION-any-any.tar.gz`, then
+`workbench.cmd --help`.
 Ensure npm's executable directory is on `PATH`: the configured prefix on Windows, or its `bin` subdirectory on Linux and
 macOS. `npm config get prefix` reports that prefix. npm's `--global` means installation outside the current project;
 whether its prefix belongs to the user or the system depends on the Node/npm installation. See
@@ -112,23 +104,25 @@ For direct use, extract the archive and run `node workbench/bin/workbench.mjs`. 
 `workbench/bin` directory to `PATH` also exposes the `workbench` command. Keep the extracted distribution together so
 its runtime and reference assets remain available.
 
-To create an archive-managed installation, run the extracted launcher with the archive and its expected checksum.
+For an archive-managed installation, calculate the SHA-256 digest of the same archive whose signature you verified.
+Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS, or `(Get-FileHash FILE -Algorithm SHA256).Hash.ToLowerInvariant()`
+in PowerShell. Supply that digest to the extracted launcher:
 
 ```sh
-node workbench/bin/workbench.mjs install --archive ./workbench.tar.gz --sha256 SHA256
+node workbench/bin/workbench.mjs install --archive ./workbench-VERSION-any-any.tar.gz --sha256 SHA256
 ```
 
-Use the SHA-256 value from the trusted release manifest. The installer verifies the archive and starts its CLI before
+The installer checks those bytes again and starts the packaged CLI before
 publishing the launcher. The launcher and a native service registered through it select the same installed release. This
 installation keeps the application release independent of project collection pins. To set up a shared installation, run
 the installer as an administrator and set `--directory` to a protected executable directory accessible to users.
 
 ## Update or roll back an archive-managed release
 
-Run the installed command with the new archive and the checksum from its release manifest.
+Verify the new archive’s detached signature and calculate its digest as above. Then run the installed command:
 
 ```sh
-workbench update --archive ./workbench.tar.gz --sha256 SHA256
+workbench update --archive ./workbench-VERSION-any-any.tar.gz --sha256 SHA256
 workbench update --rollback
 ```
 
@@ -146,7 +140,7 @@ Repair a missing or damaged launcher from a separately extracted copy of the ver
 
 ```sh
 node workbench/bin/workbench.mjs install --repair --directory /path/to/bin \
-  --archive ./workbench.tar.gz --sha256 SHA256
+  --archive ./workbench-VERSION-any-any.tar.gz --sha256 SHA256
 ```
 
 Use the active archive, or the previous archive during an interrupted update. The installer restores a missing
