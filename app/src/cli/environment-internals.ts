@@ -1,3 +1,4 @@
+import { withCIJobOwner } from "../core/execution/ci/ci-workspace.js";
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
 import { buildEnvironment, buildPaths, cleanBuilds, prepareBuild } from "../core/artifacts/builds.js";
@@ -122,18 +123,18 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
         )
           throw new Error("Select unique, applicable CI targets for this native Linux operation");
         if (options.localImage !== undefined) {
-          if (
-            options.prepared !== undefined ||
-            options.candidate !== undefined ||
-            !imageDigest.test(options.localImage)
-          )
+          if (options.prepared !== undefined || !imageDigest.test(options.localImage))
             throw new Error("Select a local image by its immutable ID independently of a hosted CI handoff");
           const reports = resolve(options.reports);
-          const run = await executePreparedCISelection(root, targets, reports, {
-            profile,
-            image: options.localImage,
-            ...(operation === undefined ? {} : { operation }),
-          });
+          const localImage = options.localImage;
+          const run = await withCIJobOwner(root, () =>
+            executePreparedCISelection(root, targets, reports, {
+              profile,
+              image: localImage,
+              ...(operation === undefined ? {} : { operation }),
+              ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+            }),
+          );
           writeRunReport(resolve(reports, "job-results.json"), run);
           if (!runSucceeded(run)) process.exitCode = 1;
           return;

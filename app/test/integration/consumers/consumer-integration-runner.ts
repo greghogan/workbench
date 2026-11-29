@@ -1,4 +1,5 @@
 import { readBoundedFile } from "../../../src/core/runtime/file-reads.js";
+import { emitCheckProgress } from "../../../src/core/execution/checks/check-progress-event.mjs";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { processFailure } from "../../../src/core/runtime/process-outcome.mjs";
@@ -56,6 +57,9 @@ export class ConsumerCommands {
     private readonly signal: AbortSignal,
     private readonly options: { owner?: ProcessLock; observe?: (result: ConsumerCommandResult) => void } = {},
   ) {}
+  progress(context: string, action: string): void {
+    emitCheckProgress(`${context}: ${action}`);
+  }
   async run(
     name: string,
     command: string[] | ConsumerInvocation,

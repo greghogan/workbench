@@ -85,15 +85,15 @@ function identity(document: Partial<Release>, path: string): void {
 }
 function validateArtifacts(artifacts: Partial<Artifact>[] | undefined, path: string): void {
   if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error(`${path}: 'artifacts' must be nonempty`);
-  const targets = new Set<string>();
+  const filenames = new Set<string>();
   for (const artifact of artifacts) {
     fields(artifact, ["target", "file", "url", "bytes", "sha256"], `${path}: artifact`);
     token(artifact.target, "artifacts.target", path);
     token(artifact.file, "artifacts.file", path);
     if (/[/\\]/.test(artifact.file) || artifact.file === "." || artifact.file === "..")
       throw new Error(`${path}: artifact 'file' must be a filename without directory components`);
-    if (targets.has(artifact.target)) throw new Error(`${path}: duplicate artifact target '${artifact.target}'`);
-    targets.add(artifact.target);
+    if (filenames.has(artifact.file)) throw new Error(`${path}: duplicate artifact filename '${artifact.file}'`);
+    filenames.add(artifact.file);
     if (
       typeof artifact.url !== "string" ||
       !URL.canParse(artifact.url) ||
@@ -225,8 +225,8 @@ export function renderReleaseIndex(root: string, project: Project): string {
     const document = parseRelease(readText(record.path), record.path, record.number, project.id);
     if (document.yanked) continue;
     for (const artifact of document.artifacts) {
-      const identity = `${document.version}\u0000${artifact.target}`;
-      if (seen.has(identity)) throw new Error(`${record.path}: duplicate release version and target`);
+      const identity = `${document.version}\u0000${artifact.target}\u0000${artifact.file}`;
+      if (seen.has(identity)) throw new Error(`${record.path}: duplicate release archive for version and target`);
       seen.add(identity);
       output +=
         `${document.version}\t${artifact.target}\t${artifact.url}\t${String(artifact.bytes)}\t${artifact.sha256}\t` +

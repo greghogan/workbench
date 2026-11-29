@@ -2,7 +2,7 @@ import { Writable } from "node:stream";
 import { readLog } from "../../../../src/core/storage/logs/log-reader.ts";
 import { promised } from "../../../fixtures/promised.mjs";
 import { required } from "../../../../src/core/runtime/invariants.ts";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, availableParallelism } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -17,7 +17,7 @@ import { cpuBudget, cpuEnvironment, builderCPUArguments } from "../../../../src/
 import { builderCPUArguments as exampleBuilderCPUArguments } from "../../../../../examples/languages/go/scripts/resources.mjs";
 import { CILifecycle } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import { withCacheLock, withCacheLockSync } from "../../../../src/core/storage/cache-lock.ts";
-import { runCIWorkers } from "../../../../src/core/execution/ci/local-ci-workers.ts";
+import { runCIWorkers, type CIWorker } from "../../../../src/core/execution/ci/local-ci-workers.ts";
 import { setUserOption } from "../../../../src/core/configuration/user-config.ts";
 import { waitForCondition } from "../../../fixtures/coordination.mjs";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
@@ -198,10 +198,10 @@ try {
 } finally { event('end'); }
 `,
   );
-  const finished: { index: number; failed: boolean }[] = [];
+  const finished = new Map<number, Parameters<CIWorker["finish"]>[0]>();
   let admitted = 0,
     admissionPeak = 0;
-  const workers = Array.from({ length: 5 }, (_, index) => ({
+  const workers = Array.from({ length: 5 }, (_, index): CIWorker => ({
     id: String(index),
     log: join(root, `${String(index)}.log`),
     start: () => {
@@ -215,10 +215,10 @@ try {
         };
       });
     },
-    finish: (error: unknown) => {
+    finish: (outcome) => {
       return promised(() => {
         admitted--;
-        finished.push({ index, failed: !!error });
+        finished.set(index, outcome);
       });
     },
   }));
@@ -240,7 +240,6 @@ try {
   }
   expect(admissionPeak).toBe(2);
   expect(admitted).toBe(0);
-  expect(finished.filter((entry) => entry.failed)).toEqual([{ index: 1, failed: true }]);
   let active = 0;
   let peak = 0;
   for (const event of readFileSync(events, "utf8")
@@ -253,12 +252,13 @@ try {
   }
   expect(peak).toBe(2);
   expect(active).toBe(0);
-  expect(finished).toHaveLength(5);
-  expect(finished.filter((entry) => entry.failed)).toEqual([{ index: 1, failed: true }]);
-  for (const [index, worker] of workers.entries()) {
+  expect(finished.size).toBe(workers.length);
+  expect([...finished].filter(([, outcome]) => outcome.error).map(([index]) => index)).toEqual([1]);
+  for (const [index, { logs }] of finished) {
     const chunks: Buffer[] = [];
+    expect(existsSync(logs.stderr)).toBe(true);
     await readLog(
-      worker.log,
+      logs.stdout,
       new Writable({
         write(bytes: Buffer, _encoding, callback) {
           chunks.push(bytes);
@@ -268,9 +268,6 @@ try {
     );
     expect(Buffer.concat(chunks).toString()).toContain(`job ${String(index)}`);
   }
-  expect(() => {
-    appendFileSync(join(root, "0.log.zst"), "retained");
-  }).not.toThrow();
   await expect(runCIWorkers([], 0, lifecycle)).rejects.toThrow(/positive integer/);
 });
 

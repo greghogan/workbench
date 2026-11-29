@@ -11,7 +11,10 @@ import { acquireCIImage, restoreCIImage } from "../../../../src/core/execution/c
 import { executeHostedCISelection } from "../../../../src/core/execution/ci/ci-hosted-target.ts";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { CIProvider } from "../../../../src/core/execution/ci/ci-hosting.ts";
-vi.mock("../../../../src/core/execution/ci/ci-job-plan.ts", () => ({ ciJobGroups: vi.fn() }));
+vi.mock(import("../../../../src/core/execution/ci/ci-job-plan.ts"), async (original) => ({
+  ...(await original()),
+  ciJobGroups: vi.fn(),
+}));
 vi.mock("../../../../src/core/execution/ci/ci-destinations.ts", () => ({ ciDestination: vi.fn() }));
 vi.mock("../../../../src/core/git/git-snapshot.ts", () => ({ workingReviewTree: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({

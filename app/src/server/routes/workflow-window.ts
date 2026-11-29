@@ -82,6 +82,7 @@ export function workflowWindows(
         );
     return {
       key,
+      start,
       visible,
       through: last === undefined ? undefined : id(last),
       previous: start > 0 && first !== undefined ? url({ before: id(first) }) : undefined,

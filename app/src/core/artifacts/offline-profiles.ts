@@ -488,7 +488,7 @@ async function runImage(
     nativeDependencyMounts?: NativeDependencyMount[];
     executionIdentity?: string;
     managedPreparation?: { image: string; builder: "nix" | "guix" };
-    guixPackageRoot?: string;
+    packageRoot?: { path: string; builder: "nix" | "guix" };
     stderr?: boolean;
     storeArchive?: StoreVerification;
     session?: { user: string; gitDirectories: string[]; signal: AbortSignal };
@@ -498,12 +498,12 @@ async function runImage(
   const store = options.storeArchive;
   const session = options.session;
   const preparation = options.managedPreparation;
-  const guixPackageRoot = options.guixPackageRoot;
+  const packageRoot = options.packageRoot;
   await verifyExecutionImage(root, profile, image, architecture, store !== undefined);
   const workspace = config.workspaceFolder ?? "/workbench";
   const user = session?.user ?? config.remoteUser ?? config.containerUser;
-  if (guixPackageRoot !== undefined && (!user || ["0", "root"].includes(user.split(":")[0] ?? "")))
-    throw new Error("Prepared Guix packaging requires a non-root container user");
+  if (packageRoot && (!user || ["0", "root"].includes(user.split(":")[0] ?? "")))
+    throw new Error("Prepared release packaging requires a non-root container user");
   const identity =
     session || preparation
       ? undefined
@@ -550,8 +550,15 @@ async function runImage(
       ...(architecture === process.arch ? [] : ["--platform", `linux/${architecture === "x64" ? "amd64" : "arm64"}`]),
       "--name",
       container,
+      ...(process.env.WORKBENCH_LOCAL_CI_WORKSPACE
+        ? ["--label", `workbench.ci.workspace=${process.env.WORKBENCH_LOCAL_CI_WORKSPACE}`]
+        : []),
       `--network=${preparation ? "bridge" : store ? "none" : (options.network ?? "none")}`,
-      ...(preparation?.builder === "guix" || guixPackageRoot !== undefined ? managedBuilderPermissions("guix") : []),
+      ...(packageRoot
+        ? managedBuilderPermissions(packageRoot.builder)
+        : preparation?.builder === "guix"
+          ? managedBuilderPermissions("guix")
+          : []),
       ...(config.runArgs ?? []),
       ...(config.containerUser ? ["--user", config.containerUser] : []),
       ...Object.entries(config.containerEnv ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
@@ -560,7 +567,7 @@ async function runImage(
         "type=bind",
         `src=${source}`,
         `dst=${sourceMount}`,
-        ...(preparation || copyWorkspace || guixPackageRoot !== undefined ? ["readonly"] : []),
+        ...(preparation || copyWorkspace || packageRoot ? ["readonly"] : []),
       ),
       ...(session?.gitDirectories ?? []).flatMap((directory) => [
         "--mount",
@@ -674,9 +681,7 @@ async function runImage(
       WORKBENCH_PROJECT_ROOT: workspace,
       WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
       ...(process.env.CI ? { CI: process.env.CI } : {}),
-      ...(!store && !preparation && guixPackageRoot === undefined && process.env.GH_TOKEN
-        ? { GH_TOKEN: process.env.GH_TOKEN }
-        : {}),
+      ...(!store && !preparation && !packageRoot && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
       ...(dependencies.length
         ? {
             WORKBENCH_CI_MANAGED_INPUTS: JSON.stringify(
@@ -686,22 +691,27 @@ async function runImage(
         : {}),
       ...options.env,
     };
-    if (guixPackageRoot !== undefined) {
-      const environments = config.containerEnv?.WORKBENCH_ENVIRONMENTS ?? "/opt/workbench-environments";
-      const roots = strings(
-        JSON.parse(await docker(["exec", container, "cat", posix.join(environments, "roots.json")], { capture: true })),
-        "Invalid prepared Guix roots",
-      );
-      const index = roots.indexOf(guixPackageRoot);
-      if (index < 0) throw new Error(`Prepared Guix image does not cover '${guixPackageRoot}'`);
-      environment.WORKBENCH_RELEASE_GUIX = posix.join(environments, "runtimes", String(index), "bin/guix");
+    if (packageRoot) {
       environment.WORKBENCH_RELEASE_OUTPUT = "/reports";
+      if (packageRoot.builder === "nix") environment.NIX_REMOTE = "daemon";
+      else {
+        const environments = config.containerEnv?.WORKBENCH_ENVIRONMENTS ?? "/opt/workbench-environments";
+        const roots = strings(
+          JSON.parse(
+            await docker(["exec", container, "cat", posix.join(environments, "roots.json")], { capture: true }),
+          ),
+          "Invalid prepared Guix roots",
+        );
+        const index = roots.indexOf(packageRoot.path);
+        if (index < 0) throw new Error(`Prepared Guix image does not cover '${packageRoot.path}'`);
+        environment.WORKBENCH_RELEASE_GUIX = posix.join(environments, "runtimes", String(index), "bin/guix");
+      }
     }
     await lifecycle.checkpoint();
     const execution = [
       ...(user ? ["--user", user] : []),
       "--workdir",
-      guixPackageRoot === undefined ? workspace : posix.join(workspace, guixPackageRoot),
+      packageRoot ? posix.join(workspace, packageRoot.path) : workspace,
       // Inherit the GitHub token from Docker's process environment to keep its value out of argv.
       ...Object.entries(environment).flatMap(([key, value]) => ["--env", key === "GH_TOKEN" ? key : `${key}=${value}`]),
       container,
@@ -759,8 +769,9 @@ async function runImage(
 }
 
 /** Build in the prepared store. Package verification still runs independently on the host. */
-export async function runPreparedGuixPackage(
+export async function runPreparedManagedPackage(
   root: string,
+  builder: "nix" | "guix",
   name: string,
   image: string,
   directory: string,
@@ -768,13 +779,16 @@ export async function runPreparedGuixPackage(
   command: (workspace: string) => string[],
 ): Promise<void> {
   const profile = offlineProfile(root, name);
-  if (profile.builder !== "guix") throw new Error("Guix release packaging requires a Guix image");
+  if (profile.builder !== builder) throw new Error(`${builder} release packaging requires a matching toolchain image`);
+  const path = relative(root, directory) || ".";
+  if (!imageRootsForProfile(root, profile).includes(path))
+    throw new Error(`Prepared profile '${name}' does not cover '${path}'`);
   const config = await definition(root, profile, root);
-  console.log(`Build Guix release with prepared image ${image} (${name}).`);
+  console.log(`Build ${builder} release with prepared image ${image} (${name}).`);
   await runImage(root, profile, config, image, root, {
     command: command(config.workspaceFolder ?? "/workbench"),
     distributionMount: distributionRoot(root),
-    guixPackageRoot: relative(root, directory) || ".",
+    packageRoot: { path, builder },
     network: "bridge",
     reports: output,
     stderr: true,
@@ -1895,6 +1909,7 @@ export async function withPreparedProfile(
         nativeDependencyMounts,
         executionIdentity,
         network: "host",
+        env: { WORKBENCH_EPHEMERAL_CHECKOUT: "1" },
         command: [
           "node",
           "{workbench}/scripts/prepare-development.mjs",

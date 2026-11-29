@@ -35,9 +35,9 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     }
     expect(readFileSync(join(f.root, ".git/index"))).toEqual(before);
     expect(readFileSync(join(f.root, "draft"), "utf8")).toBe("pending input");
-    expect(existsSync(join(f.slot, "workspace"))).toBe(false);
     expect(existsSync(join(f.slot, "active"))).toBe(false);
     const reports = f.reports();
+    expect(existsSync(resolve(reports, "../checkout"))).toBe(false);
     const run = JSON.parse(
       readFileSync(join(reports, "results.json"), "utf8"),
     ) as import("../../../../src/core/execution/ci/support/ci-results.mjs").RunReport;
@@ -104,7 +104,7 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       expect(readFileSync(input, "utf8")).toBe("shared input");
       writeFileSync(input, id);
       expect(readFileSync(join(this.workspace, "job-input"), "utf8")).toBe("shared input");
-      const jobs = join(f.slot, "jobs");
+      const jobs = resolve(directory, "..");
       const { readdirSync } = await import("node:fs");
       expect(readdirSync(jobs)).toHaveLength(1);
       seen.push(directory);
@@ -131,7 +131,9 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64").each([false,
     const f = await fixture();
     const base = required(targets.ciTargets(f.root)[0], "Fixture native target");
     const foreignCandidate = join(f.root, "unrelated-hosted-candidate");
+    const foreignStore = join(f.root, "unrelated-pnpm-store");
     vi.stubEnv("WORKBENCH_CI_CANDIDATE", foreignCandidate);
+    vi.stubEnv("PNPM_CONFIG_VIRTUAL_STORE_DIR", foreignStore);
     if (base.kind !== "native") throw new Error("Expected native fixture");
     const target = { ...base, release: true, integration: true };
     if (failChecks) vi.stubEnv("FIXTURE_BEHAVIOR", "checks-failure");
@@ -157,7 +159,9 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64").each([false,
     };
     expect(plan.operations.map((job) => job.operation).sort()).toEqual(["checks", "integration", "release"]);
     expect(process.env.WORKBENCH_CI_CANDIDATE).toBe(foreignCandidate);
-    expect(existsSync(join(f.slot, "workspace"))).toBe(false);
+    expect(process.env.PNPM_CONFIG_VIRTUAL_STORE_DIR).toBe(foreignStore);
+    expect(f.events()).not.toContainEqual(expect.objectContaining({ virtualStore: foreignStore }));
+    expect(existsSync(resolve(reports, "../checkout"))).toBe(false);
     expect(
       f
         .events()

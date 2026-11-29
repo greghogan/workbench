@@ -9,9 +9,10 @@ interface CIImageIdentity {
   image: string;
 }
 export type AcquiredCIImage = CIImageIdentity & { published: string };
+export type PreparedCIImage = CIImageIdentity & { published?: string };
 
 /** One checked handoff contract is shared by acquisition and every worker. */
-export function readAcquiredCIImage(value: unknown): AcquiredCIImage {
+export function readPreparedCIImage(value: unknown): PreparedCIImage {
   const entry = record(value, "Invalid acquired CI image");
   if (
     entry.version !== 1 ||
@@ -40,6 +41,11 @@ export function readAcquiredCIImage(value: unknown): AcquiredCIImage {
     entry.published === undefined
       ? undefined
       : verifiedRegistryReference(identity.reference, string(entry.published, "Invalid registry identity"));
-  if (published === undefined) throw new Error("Registry acquisition requires an immutable published identity");
-  return { ...identity, published };
+  return { ...identity, ...(published === undefined ? {} : { published }) };
+}
+
+export function readAcquiredCIImage(value: unknown): AcquiredCIImage {
+  const image = readPreparedCIImage(value);
+  if (image.published === undefined) throw new Error("Registry acquisition requires an immutable published identity");
+  return { ...image, published: image.published };
 }

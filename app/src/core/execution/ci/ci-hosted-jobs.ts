@@ -2,14 +2,13 @@ import { createHash } from "node:crypto";
 import { workingReviewTree } from "../../git/git-snapshot.js";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ciJobGroups, type CIJobGroup } from "./ci-job-plan.js";
+import { ciJobGroups, operationImageProfile, type CIJobGroup } from "./ci-job-plan.js";
 import { ciDestination } from "./ci-destinations.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { acquireCIImage, restoreCIImage } from "./ci-images.js";
 import { executeHostedCISelection } from "./ci-hosted-target.js";
 import { CILifecycle, executeCI } from "./support/ci-lifecycle.mjs";
 import { targetEnvironment } from "./support/ci-contract.mjs";
-import { CIOperation } from "./support/ci-operations.mjs";
 
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { record } from "../../runtime/values.mjs";
@@ -82,10 +81,9 @@ export async function runHostedCIJob(
     throw new Error("CI preparation receipt belongs to different source, configuration, or destination");
   if (!group.profile && receipt.image !== undefined)
     throw new Error("Native CI preparation unexpectedly contains an image");
+  const profile = operationImageProfile(job.operation, group.profile);
   await executeHostedCISelection(root, job.targets, reports, {
     operation: job.operation,
-    ...(group.profile && job.operation !== CIOperation.Integration
-      ? { profile: group.profile, image: await restoreCIImage(root, group.profile, receipt.image, destination) }
-      : {}),
+    ...(profile ? { profile, image: await restoreCIImage(root, profile, receipt.image, destination) } : {}),
   });
 }

@@ -65,12 +65,13 @@ export function localCIFixture() {
     vi.stubEnv("RUSTUP_HOME", join(root, "private-rustup"));
     vi.spyOn(context, "distributionRoot").mockReturnValue(root);
     vi.spyOn(configuration, "readLanguageRoots").mockReturnValue([{ language: "typescript", path: "." }]);
-    const slot = join(
+    const projectSlot = join(
       tmpdir(),
       `workbench-ci-${String(process.getuid?.() ?? 0)}`,
       createHash("sha256").update(root).digest("hex").slice(0, 24),
     );
-    temporary.push(slot);
+    const slot = join(projectSlot, "owned");
+    temporary.push(projectSlot);
     const target = (id: string, kind: "native" | "environment", environment: CITarget["environment"] = "native") => {
       const selection = {
         id,
@@ -118,7 +119,8 @@ export function localCIFixture() {
     const f = await fixture();
     vi.stubEnv("FIXTURE_BEHAVIOR", behavior);
     await expect(runLocalCI(f.root)).rejects.toThrow(/Local CI/);
-    const run = JSON.parse(readFileSync(join(f.reports(), "results.json"), "utf8")) as RunReport;
+    const reports = f.reports();
+    const run = JSON.parse(readFileSync(join(reports, "results.json"), "utf8")) as RunReport;
     expect(run.targets.map(({ id }) => id)).toEqual(["native", "guix", "devcontainer"]);
     expect(
       required(
@@ -147,7 +149,7 @@ export function localCIFixture() {
     if (behavior === "target-failure") expect(run.errors).toEqual([]);
     if (behavior === "incomplete-results")
       expect(run.errors).toEqual([expect.objectContaining({ phase: "target execution or results" })]);
-    expect(existsSync(join(f.slot, "workspace"))).toBe(behavior === "cleanup-failure");
+    expect(existsSync(resolve(reports, "../checkout"))).toBe(behavior === "cleanup-failure");
     expect(existsSync(join(f.slot, "active"))).toBe(behavior === "cleanup-failure");
   }
   return { fixture, verifyFailure };

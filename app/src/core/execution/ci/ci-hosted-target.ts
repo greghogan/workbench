@@ -69,15 +69,19 @@ export async function executePreparedCISelection(
         ? options.candidate
         : undefined;
     const partitionRoot = ids.length === 1 && ids[0] !== undefined ? reportDirectory(directory, ids[0]) : directory;
+    const candidateRepository = candidate ? process.env.WORKBENCH_CI_REPOSITORY : undefined;
     const env = {
       RUNNER_TEMP: "/reports",
       WORKBENCH_CI_TARGETS: "/reports/targets.json",
       ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/reports/candidate" } : {}),
+      ...(candidateRepository ? { WORKBENCH_CI_REPOSITORY: candidateRepository } : {}),
       ...Object.fromEntries(
-        ["WORKBENCH_COVERAGE_BASE", "WORKBENCH_CPU_BUDGET", "WORKBENCH_CPUS"].flatMap((key) => {
-          const value = process.env[key];
-          return value === undefined ? [] : [[key, value]];
-        }),
+        ["WORKBENCH_COVERAGE_BASE", "WORKBENCH_CPU_BUDGET", "WORKBENCH_CPUS", "WORKBENCH_CI_PROGRESS"].flatMap(
+          (key) => {
+            const value = process.env[key];
+            return value === undefined ? [] : [[key, value]];
+          },
+        ),
       ),
       ...(options.operation === undefined
         ? {}

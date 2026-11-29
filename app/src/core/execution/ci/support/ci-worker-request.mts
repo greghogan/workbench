@@ -1,6 +1,6 @@
 import { linuxCompilerFamilies } from "../../../toolchains/compiler-catalog.mjs";
 import type { CITarget } from "../ci-targets.js";
-import { readCIOperation, operationPhases, type CIOperation } from "./ci-operations.mjs";
+import { readCIOperation, operationPhases, CIOperation } from "./ci-operations.mjs";
 export interface CIWorkerRequest {
   operation?: CIOperation;
   version: 1;
@@ -9,6 +9,7 @@ export interface CIWorkerRequest {
   target: CITarget;
   reports: string;
   image?: string;
+  candidate?: string;
   profile?: string;
   cache: string;
   shared: Record<string, string>;
@@ -56,6 +57,7 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
     "target",
     "reports",
     "image",
+    "candidate",
     "profile",
     "cache",
     "shared",
@@ -147,7 +149,17 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
   )
     fail("operation", "an operation declared for this target");
   if (value.profile !== undefined) text(value.profile, "profile");
-  if (target.kind !== "environment" || value.profile) text(value.image, "image");
+  if (value.candidate !== undefined) {
+    absolute(value.candidate, "candidate");
+    if (
+      target.kind !== "native" ||
+      target.path !== "." ||
+      ![CIOperation.Release, CIOperation.Integration].some((op) => op === value.operation)
+    )
+      fail("candidate", "a candidate for a root native release or integration operation");
+  }
+  if ((target.kind !== "environment" && value.operation !== CIOperation.Integration) || value.profile)
+    text(value.image, "image");
   else if (value.image !== undefined) text(value.image, "image");
 }
 

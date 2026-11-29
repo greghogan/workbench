@@ -61,6 +61,8 @@ export async function executeCI(
     signal: new AbortController().signal,
     shutdown: "drain" as const,
     ...(owner ? { owner } : {}),
+    inheritProcessGroup:
+      !owner && process.platform !== "win32" && process.env.WORKBENCH_LOCAL_CI_WORKSPACE !== undefined,
     inheritInput: !options.capture,
   };
   if (options.capture) {

@@ -15,7 +15,8 @@ import { prepareHostedCI, runHostedCIJob } from "../core/execution/ci/ci-hosted-
 import { runHostedCITarget } from "../core/execution/ci/ci-hosted-target.js";
 import { packageCIRelease, publishCIRelease } from "../core/execution/ci/ci-release.js";
 import { ciPackageMatrix, verifyCIPackages } from "../core/execution/ci/ci-packages.js";
-import { strings } from "../core/runtime/values.mjs";
+import { ciDestination } from "../core/execution/ci/ci-destinations.js";
+import { records, strings } from "../core/runtime/values.mjs";
 import { CIProvider } from "../core/execution/ci/ci-hosting.js";
 import {
   compatibilityRuntimePlan,
@@ -29,6 +30,9 @@ import { ciMatrix } from "../core/execution/ci/ci.js";
 import { listLocalCI, runLocalCI, type LocalCIOptions } from "../core/execution/ci/local-ci.js";
 import { compilerFamilies } from "../core/toolchains/compiler-catalog.mjs";
 import { collect, registerCommand } from "./commands.js";
+import { readPreparedCIImage } from "../core/execution/ci/support/ci-image-contract.mjs";
+import { withCIJobOwner } from "../core/execution/ci/ci-workspace.js";
+import { readBoundedFile } from "../core/runtime/file-reads.js";
 export function registerCheckCommands(program: Command, root: string): void {
   const selectWorkspace = (command: Command) =>
     command
@@ -189,6 +193,8 @@ export function registerCheckCommands(program: Command, root: string): void {
     .option("--target <ids...>", "Select target IDs from the rehearsal plan")
     .option("--json", "Print the structured rehearsal plan without execution")
     .option("--no-release", "Run CI checks without preparing and verifying release artifacts")
+    .option("--build-images", "Build fresh configured toolchain images for the rehearsal")
+    .option("--remote <name>", "Use the registry settings for a configured CI destination")
     .option("--plan", "Print the rehearsal plan without building or running containers")
     .action(async (options: LocalCIOptions & { plan?: boolean; json?: boolean }) => {
       if (options.plan || options.json) listLocalCI(root, options, options.json);
@@ -255,27 +261,72 @@ export function registerCheckCommands(program: Command, root: string): void {
     .requiredOption("--tag <tag>")
     .requiredOption("--output <path>")
     .option("--verified-packages <directory>", "Reuse verified packages from the completed checks")
-    .action(async (target: string, options: { tag: string; output: string; verifiedPackages?: string }) => {
-      console.log(await packageCIRelease(root, options.tag, target, options.output, options.verifiedPackages));
-    });
+    .option("--destination <remote>", "Select the configured registry for prepared images")
+    .action(
+      async (
+        target: string,
+        options: { tag: string; output: string; verifiedPackages?: string; destination?: string },
+      ) => {
+        const destination = options.destination ? ciDestination(root, options.destination) : undefined;
+        console.log(
+          await packageCIRelease(root, options.tag, target, options.output, options.verifiedPackages, destination),
+        );
+      },
+    );
   ci.command("verify-packages", { hidden: true })
     .argument("[ids...]")
     .option("--tag <tag>", "Select the version under verification")
     .option("--selection <json>", "Read package IDs from the checked CI matrix")
+    .option("--prepared-images <path>", "Reuse the verified managed images selected by the rehearsal")
+    .option("--destination <remote>", "Select the configured registry for prepared images")
+    .option("--rehearsal", "Mark this evidence for local rehearsal")
     .requiredOption("--output <path>")
-    .action((ids: string[], options: { output: string; selection?: string; tag?: string }) => {
-      if (options.selection !== undefined) {
-        if (ids.length) throw new Error("Select package IDs or --selection");
-        ids = strings(JSON.parse(options.selection), "CI package selection must contain package IDs");
-        if (!ids.length) throw new Error("CI package selection is empty");
-      }
-      return verifyCIPackages(root, ids, options.output, options.tag);
-    });
+    .action(
+      (
+        ids: string[],
+        options: {
+          output: string;
+          selection?: string;
+          tag?: string;
+          preparedImages?: string;
+          destination?: string;
+          rehearsal?: boolean;
+        },
+      ) => {
+        if (options.selection !== undefined) {
+          if (ids.length) throw new Error("Select package IDs or --selection");
+          ids = strings(JSON.parse(options.selection), "CI package selection must contain package IDs");
+          if (!ids.length) throw new Error("CI package selection is empty");
+        }
+        const images =
+          options.preparedImages === undefined
+            ? undefined
+            : records(
+                JSON.parse(
+                  readBoundedFile(resolve(options.preparedImages), 64 * 1024, "Prepared package images").toString(
+                    "utf8",
+                  ),
+                ),
+                "Invalid prepared package images",
+              ).map(readPreparedCIImage);
+        const destination = options.destination ? ciDestination(root, options.destination) : undefined;
+        return withCIJobOwner(root, () =>
+          verifyCIPackages(root, ids, options.output, options.tag, {
+            images,
+            destination,
+            rehearsal: options.rehearsal,
+          }),
+        );
+      },
+    );
   ci.command("publish-release", { hidden: true })
     .requiredOption("--tag <tag>")
     .requiredOption("--input <path>")
-    .action(async (options: { tag: string; input: string }) => {
-      console.log(JSON.stringify(await publishCIRelease(root, options.tag, options.input), null, 2));
+    .option("--signatures <directory>", "Read detached signatures for the verified release archives")
+    .action(async (options: { tag: string; input: string; signatures?: string }) => {
+      console.log(
+        JSON.stringify(await publishCIRelease(root, options.tag, options.input, options.signatures), null, 2),
+      );
     });
   ci.command("target")
     .description("Execute one configured CI target on its native platform")

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { CILifecycle, executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
-import { runCIWorkers } from "../../../../src/core/execution/ci/local-ci-workers.ts";
+import { runCIWorkers, type CIWorker } from "../../../../src/core/execution/ci/local-ci-workers.ts";
 
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
@@ -76,7 +76,7 @@ test("a failed job log drains verbose child output and records the failure after
                 `const fs=require('fs');for(let i=0;i<128;i++)process.stdout.write('x'.repeat(65536));fs.writeFileSync(${JSON.stringify(marker)},'finished');`,
               ],
             })),
-          finish: (error: Error | undefined) => {
+          finish: ({ error }) => {
             return promised(() => {
               recorded = error;
               expect(existsSync(marker)).toBe(true);
@@ -112,7 +112,7 @@ test("interruption stops job admission but drains admitted preparation, executio
       await Promise.resolve(undefined);
       return { command: process.execPath, args: ["-e", "console.log('completed mutation')"], env: process.env };
     },
-    finish: async (error: Error | undefined) => {
+    finish: async ({ error }: Parameters<CIWorker["finish"]>[0]) => {
       expect(error).toBeUndefined();
       await Promise.resolve(undefined);
       transitions.push("cleanup:" + id);

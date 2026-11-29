@@ -24,6 +24,7 @@ export interface OwnedChildOptions {
   inheritInput?: boolean;
   inheritOutput?: boolean;
   shutdown?: "cancel" | "drain";
+  inheritProcessGroup?: boolean;
   stopDescendantsOnExit?: boolean;
   windowsVerbatimArguments?: boolean;
   windowsAdmission?: {
@@ -207,6 +208,8 @@ export async function runOwnedChild(
   if (options.input !== undefined && options.inheritInput)
     throw new Error("Child input must be supplied or inherited, not both");
   if (options.inheritOutput && options.output) throw new Error("Child output must be captured or inherited, not both");
+  if (options.inheritProcessGroup && (options.owner || options.shutdown !== "drain" || options.stopDescendantsOnExit))
+    throw new Error("Only a draining child without a separate owner can inherit its process group");
   if (process.platform === "win32") return runWindowsOwnedChild(command, args, options);
   options.owner?.beforeSpawn();
   const cancelling = options.shutdown !== "drain";
@@ -215,7 +218,7 @@ export async function runOwnedChild(
     const settings = {
       cwd: options.cwd,
       env: options.env,
-      detached: true,
+      detached: !options.inheritProcessGroup,
       // CREATE_NO_WINDOW would detach compiler workers from their private UTF-8 console.
       windowsHide: options.env.WORKBENCH_NATIVE_UTF8_CONSOLE !== "1",
       windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
@@ -234,7 +237,7 @@ export async function runOwnedChild(
   const stop = (signal: NodeJS.Signals) => {
     if (child.pid === undefined) return;
     try {
-      process.kill(-child.pid, signal);
+      process.kill(options.inheritProcessGroup ? child.pid : -child.pid, signal);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ESRCH")
         failure ??= error instanceof Error ? error : new Error("Child termination failed", { cause: error });
@@ -308,7 +311,7 @@ export async function runOwnedChild(
     await releaseInput?.();
     releaseInput = undefined;
     if (cancelling && options.signal.aborted) stop("SIGKILL");
-    if (child.pid !== undefined) {
+    if (child.pid !== undefined && !options.inheritProcessGroup) {
       const deadline = Date.now() + 5000;
       for (;;) {
         try {

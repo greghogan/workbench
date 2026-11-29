@@ -259,15 +259,16 @@ function gitlabBranchRegistry(context: CIRenderContext) {
 
 const gitlabTag = (os: string) => (os === "windows" ? '"$env:CI_COMMIT_TAG"' : '"$CI_COMMIT_TAG"');
 
-// Generated Linux package jobs run in private settings on both hosted and self-managed runners.
-function packageStoreCommands(context: CIRenderContext) {
-  return ["nix", "guix"].map(
-    (manager) => `${context.command} config set --scope global preparation.${manager}_store managed`,
-  );
-}
-function packageReleaseCommand(context: CIRenderContext, target: string, os: string, tag: string, evidence?: string) {
+function packageReleaseCommand(
+  context: CIRenderContext,
+  target: string,
+  os: string,
+  tag: string,
+  remote: string,
+  evidence?: string,
+) {
   return (
-    `${context.command} ci package-release ${quote(target, os)} --tag ${tag} --output ${quote(`${releaseTransfers}/${target}`, os)}` +
+    `${context.command} ci package-release ${quote(target, os)} --tag ${tag} --destination ${quote(remote, os)} --output ${quote(`${releaseTransfers}/${target}`, os)}` +
     (evidence ? ` --verified-packages ${quote(evidence, os)}` : "")
   );
 }
@@ -352,8 +353,7 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
         cache: { ...cache, policy: "pull" },
         script: [
           ...commands,
-          ...(group.os === "linux" ? packageStoreCommands(context) : []),
-          `${context.command} ci verify-packages --tag=${gitlabTag(group.os)} --output ${quote(directory, group.os)}`,
+          `${context.command} ci verify-packages --tag=${gitlabTag(group.os)} --destination ${quote(destination.remote, group.os)} --output ${quote(directory, group.os)}`,
         ],
         artifacts: { when: "always", paths: [`${directory}/`], expire_in: "14 days" },
       };
@@ -387,12 +387,12 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
           script: [
             ...registryLogin(destination, runner.os),
             ...preparation,
-            ...(runner.os === "linux" ? packageStoreCommands(context) : []),
             packageReleaseCommand(
               context,
               target,
               runner.os,
               gitlabTag(runner.os),
+              destination.remote,
               checked ? `${reports}/${runner.id}/packages` : undefined,
             ),
           ],
@@ -574,9 +574,8 @@ function githubPlatformWorkflow(context: CIRenderContext, destination: CIDestina
           ...steps.before,
           cache,
           { run: prerequisites.run },
-          { if: "runner.os == 'Linux'", run: packageStoreCommands(context).join("\n") },
           {
-            run: `${context.command} ci verify-packages --tag="$WORKBENCH_CHECK_TAG" --output ${reports}/packages`,
+            run: `${context.command} ci verify-packages --tag="$WORKBENCH_CHECK_TAG" --destination ${remote} --output ${reports}/packages`,
             ...authentication,
           },
           {
@@ -661,7 +660,6 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                   env: { WORKBENCH_CONFIG_HOME: "${{ github.workspace }}/.workbench-ci/config" },
                   steps: [
                     ...preparation.before,
-                    ...(runner.os === "linux" ? [{ run: packageStoreCommands(context).join("\n") }] : []),
                     ...(checked
                       ? [
                           {
@@ -676,6 +674,7 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                         target,
                         "linux",
                         '"$GITHUB_REF_NAME"',
+                        destination.remote,
                         checked ? verifiedPackages : undefined,
                       ),
                       env: preparation.auth,

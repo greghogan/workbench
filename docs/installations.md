@@ -63,38 +63,33 @@ Replace the repository and full commit with the provider's reviewed immutable re
 the current shell; configure the same directory in your shell startup or Windows user `Path` for future terminals. The
 `.cmd` spelling uses the Windows command shim without requiring PowerShell script execution-policy changes.
 
-System and user installation describe executable locations. Project configuration independently selects which Workbench
-revision that executable runs; it does not require a separate executable copy in each project.
+User and system installation describe where the executable lives. The npm-installed command and Git launcher follow
+each project's `[tool]` pin. Choose the archive-managed launcher when the CLI and an installed service should always
+run the same verified release.
 
 ## Install a release package
 
-Install a supported Node.js runtime and npm, then verify `workbench.tar.gz` against the supplied `SHA256SUMS` using your
-platform's SHA-256 tool, from the directory containing both downloads:
+Install a supported Node.js runtime and npm. Download the npm tarball for your OS and CPU architecture and its adjacent `.sig` file.
+For example, use `linux-x64` for an x86-64 Linux machine, `linux-arm64` for ARM Linux,
+`macos-arm64` for Apple silicon, or `windows-x64` for x64 Windows. Provision
+the authenticated publisher certificate and full release subkey fingerprint from a trusted source. Import the public
+certificate into your local GnuPG keyring and verify the archive before installing:
 
 ```sh
-# Linux
-sha256sum --check SHA256SUMS
-# macOS
-shasum -a 256 --check SHA256SUMS
+gpg --import publisher.asc
+gpg --status-fd 1 --verify workbench-VERSION-linux-x64.tar.gz.sig workbench-VERSION-linux-x64.tar.gz
 ```
 
-In Windows PowerShell:
-
-```powershell
-$expected = ((Get-Content .\SHA256SUMS -Raw).Trim() -split '\s+')[0]
-$actual = (Get-FileHash .\workbench.tar.gz -Algorithm SHA256).Hash
-if ($actual -ne $expected) { throw "Workbench archive checksum mismatch" }
-```
-
-The checksum checks agreement with the selected release's manifest; obtain both through the trusted provider's release
-page. Install the verified local archive:
+Verify that GnuPG succeeds and reports the expected signing subkey and primary certificate fingerprints. Install the
+verified local archive:
 
 ```sh
-npm install --global --ignore-scripts ./workbench.tar.gz
+npm install --global --ignore-scripts ./workbench-VERSION-linux-x64.tar.gz
 workbench --help
 ```
 
-In Windows PowerShell use `npm.cmd install --global --ignore-scripts .\workbench.tar.gz`, then `workbench.cmd --help`.
+In Windows PowerShell use `npm.cmd install --global --ignore-scripts .\workbench-VERSION-windows-x64.tar.gz`, then
+`workbench.cmd --help`.
 Ensure npm's executable directory is on `PATH`: the configured prefix on Windows, or its `bin` subdirectory on Linux and
 macOS. `npm config get prefix` reports that prefix. npm's `--global` means installation outside the current project;
 whether its prefix belongs to the user or the system depends on the Node/npm installation. See
@@ -102,7 +97,7 @@ whether its prefix belongs to the user or the system depends on the Node/npm ins
 
 npm creates the command in its configured installation prefix. A matching project pin runs directly from this package;
 acquiring a different revision also requires Git and either connectivity or an existing npm cache entry. The package
-contains prebuilt JavaScript and needs no TypeScript compiler or dependency installation at first launch.
+contains prebuilt JavaScript and the service support for its platform. Installation requires no native compiler.
 
 The archive also retains the original source `package.json` as `workbench-source-manifest.json` for installation
 verification. Its bytes are covered by the archive checksum; the active package manifest omits development dependencies
@@ -112,23 +107,25 @@ For direct use, extract the archive and run `node workbench/bin/workbench.mjs`. 
 `workbench/bin` directory to `PATH` also exposes the `workbench` command. Keep the extracted distribution together so
 its runtime and reference assets remain available.
 
-To create an archive-managed installation, run the extracted launcher with the archive and its expected checksum.
+For an archive-managed installation, calculate the SHA-256 digest of the same archive whose signature you verified.
+Use `sha256sum FILE` on Linux, `shasum -a 256 FILE` on macOS, or `(Get-FileHash FILE -Algorithm SHA256).Hash.ToLowerInvariant()`
+in PowerShell. Supply that digest to the extracted launcher:
 
 ```sh
-node workbench/bin/workbench.mjs install --archive ./workbench.tar.gz --sha256 SHA256
+node workbench/bin/workbench.mjs install --archive ./workbench-VERSION-linux-x64.tar.gz --sha256 SHA256
 ```
 
-Use the SHA-256 value from the trusted release manifest. The installer verifies the archive and starts its CLI before
+The installer checks those bytes again and starts the packaged CLI before
 publishing the launcher. The launcher and a native service registered through it select the same installed release. This
 installation keeps the application release independent of project collection pins. To set up a shared installation, run
 the installer as an administrator and set `--directory` to a protected executable directory accessible to users.
 
 ## Update or roll back an archive-managed release
 
-Run the installed command with the new archive and the checksum from its release manifest.
+Verify the new archive’s detached signature and calculate its digest as above. Then run the installed command:
 
 ```sh
-workbench update --archive ./workbench.tar.gz --sha256 SHA256
+workbench update --archive ./workbench-VERSION-linux-x64.tar.gz --sha256 SHA256
 workbench update --rollback
 ```
 
@@ -146,7 +143,7 @@ Repair a missing or damaged launcher from a separately extracted copy of the ver
 
 ```sh
 node workbench/bin/workbench.mjs install --repair --directory /path/to/bin \
-  --archive ./workbench.tar.gz --sha256 SHA256
+  --archive ./workbench-VERSION-linux-x64.tar.gz --sha256 SHA256
 ```
 
 Use the active archive, or the previous archive during an interrupted update. The installer restores a missing
@@ -181,7 +178,9 @@ npx --yes git+https://HOST/TEAM/workbench.git#FULL_COMMIT install --user
 Replace `HOST`, `TEAM`, and `FULL_COMMIT`. Recorded package identity or npm's installation metadata supplies the
 selected commit; an existing project's `[tool]` pin can also supply the default. For a plain source checkout without
 either, pass `--repository https://HOST/TEAM/workbench.git` and `--revision FULL_COMMIT` explicitly. `workbench init`
-records the executing package pin when available.
+writes the executable repository and immutable revision at the top of a new consuming project's configuration.
+A source checkout uses its committed revision for new projects. Workbench itself runs from its checkout when developing.
+Updating an installation preserves existing project configurations.
 
 Repository sources use HTTPS or SSH URLs on any Git host, with an optional npm `git+` prefix. For SSH, use a full URL
 such as `ssh://git@HOST:2222/TEAM/workbench.git`. npm and Git perform acquisition and use their normal credential
@@ -393,9 +392,9 @@ workbench validate
 workbench record add task "First project task"
 ```
 
-The launcher finds project configuration, selects the exact package, preserves the working directory and arguments, and
-invokes npm. Outside a configured project it uses the default chosen during installation. npm owns package caching;
-Workbench maintains no installation profiles, retention roots, or project executable submodules.
+The npm-installed command and Git launcher find project configuration from the working directory. They run the exact
+package, acquiring it through npm when needed. Outside a configured project they run their installation default.
+The archive-managed launcher always runs its active archive, including inside a project with a different pin.
 
 The launcher reuses an npm-cached executable only when npm's installation metadata binds it to the exact requested
 repository and commit. This avoids another Git acquisition for cached revisions, including repositories on other Git
@@ -413,26 +412,45 @@ omit development dependencies and lifecycle scripts. See [source setup](contribu
 
 ## Inspect the selected executable
 
+If a shell finds an older installation first, it can reject settings understood by a newer installation. Use
+`type -a workbench` in Bash or `Get-Command workbench -All` in PowerShell to see the launchers on your path.
+Run the following from the project directory to include its revision selection.
+
 ```sh
 workbench executable
 workbench executable --json
+workbench executable --selection
 ```
 
-Inspection reports the Workbench copy actually running after project/default revision selection. JSON output has
+Use `--selection` to inspect the launcher, the project pin, and the selected executable before any acquisition. It
+reports whether the executable is already available locally or must be acquired. The launcher prints the revision
+before starting npm acquisition.
+
+Plain inspection reports the Workbench copy actually running after project/default revision selection. JSON output has
 `version: 1`, `repository`, `revision`, `directory`, and `node` fields. `node.executable` and `node.version` identify
 the actual runtime. Repository and revision are `null` when a development copy has no recorded immutable source; they
 are never inferred from a nearby checkout. Inspection requires no project initialization and acquires no additional
 tools once the selected executable and runtime are available.
 
-## Updates and completion
+## Update a project pin
 
-`workbench update FULL_COMMIT` prepares an executable-pin update in an isolated checkout and applies only a successfully
-validated result. It requires a clean committed checkout and neither stages nor commits changes. Collection updates use
-`workbench collection update` separately. Review the diff and run applicable checks before committing.
+From a clean, committed project checkout, use an npm-installed command or a Git launcher:
+
+```sh
+workbench update FULL_COMMIT
+git diff
+```
+
+If your `workbench` command is archive-managed, use `node /path/to/extracted/workbench/bin/workbench.mjs update FULL_COMMIT`
+from the same checkout. Both forms validate the new revision in isolation and leave the project changes unstaged for
+review. Project collection updates use `workbench collection update`. To change the release shared by the CLI and its
+service, follow [archive update and rollback](#update-or-roll-back-an-archive-managed-release).
 
 The installed release handles `update` even when the project selects an older executable. When the requested target
 matches that installed release's recorded source identity, preparation and synchronization reuse it without another npm
 acquisition. Other target revisions are acquired by their exact pin.
+
+## Shell completion
 
 `workbench completion install bash` installs completion; zsh, fish, and PowerShell are also supported. Completion and
 launcher installation are separate explicit operations. Workbench's own source checkout continues to use

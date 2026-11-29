@@ -302,6 +302,18 @@ test("snapshots can read committed history after the shared object store becomes
   expect(git(snapshot, "diff", "--cached", "--name-only", "HEAD")).toBe("tracked\n");
 });
 
+test("a rehearsal uses the bytes captured before cloning, even when the checkout changes", async () => {
+  const root = fixture();
+  initialize(root);
+  const destination = join(fixture(), "snapshot");
+  writeFileSync(join(root, "tracked"), "captured");
+  const capture = snapshotCIProject(root, destination);
+  writeFileSync(join(root, "tracked"), "next edit");
+  await capture;
+  expect(readFileSync(join(destination, "tracked"), "utf8")).toBe("captured");
+  expect(readFileSync(join(root, "tracked"), "utf8")).toBe("next edit");
+});
+
 test("named profiles resolve their selected authentication metadata without changing the development pin", () => {
   const root = fixture();
   mkdirSync(join(root, "workbench"));

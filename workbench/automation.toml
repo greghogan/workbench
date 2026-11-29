@@ -286,6 +286,18 @@ command = [ "node", "scripts/check-fuzz.mjs" ]
 extended = true
 
 [[check]]
+name = "Signed OCI host imports through a local registry"
+path = "."
+role = "oci-host-import"
+command = [ "env", "WORKBENCH_TEST_OCI_REGISTRY=1", "node", "node_modules/vitest/vitest.mjs", "run", "--configLoader", "native", "app/test/core/artifacts/oci_registry.test.mts" ]
+extended = true
+online = true
+
+[check.ci]
+operating_systems = [ "linux" ]
+environments = [ "native" ]
+
+[[check]]
 name = "Managed Nix store preparation"
 path = "."
 role = "managed-store"
