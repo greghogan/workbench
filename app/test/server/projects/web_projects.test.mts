@@ -156,7 +156,7 @@ test("linked worktrees share one dashboard entry while retaining independent nav
   expect(registeredProjectGroups([linked, primary])).toEqual([{ project: primary, worktrees: [linked] }]);
   expect(registeredProjectGroups([linked])).toEqual([{ project: linked, worktrees: [] }]);
   const generation = new WorkerGeneration(distribution),
-    directory = new ProjectDirectory(generation.path);
+    directory = new ProjectDirectory(generation.workerPath);
   try {
     const before = await directory.read();
     expect(availableProjects(before)).toContainEqual(linked);

@@ -5,9 +5,11 @@ import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
 import { InvalidInput } from "../app/src/core/runtime/input-errors.ts";
 import { isRecord } from "../app/src/core/runtime/values.mjs";
-import { bundleEntries, bundles } from "../app/src/core/distribution/bundle-layout.mts";
+import { toolingAdditionalSources } from "../app/src/core/distribution/tooling-artifacts.mts";
+import { bundleBuildReceipt, bundleEntries, bundles } from "../app/src/core/distribution/bundle-layout.mts";
 
-export const bundleCacheFile = "bundle/.workbench-build.json";
+export { bundleBuildReceipt as bundleCacheFile };
+const bundleCacheFile = bundleBuildReceipt;
 export const developmentToolingReceipt = "bundle/.workbench-tooling.json";
 const bundleIgnore = ".workbench-build.json\n.workbench-tooling.json\n";
 const roots = ["app/src", "app/test/integration/consumers", "scripts", "bin"];
@@ -25,6 +27,19 @@ const configuration = [
 
 /** Canonical sources and build inputs identify disposable bundles; emitted helpers do not. */
 export function bundleInputDigest(root: string): string {
+  return sourceDigest(root, roots);
+}
+
+export function toolingInputDigest(root: string): string {
+  return sourceDigest(root, [
+    ...roots,
+    "app/test/integration/browser",
+    "app/test/fixtures",
+    ...toolingAdditionalSources,
+  ]);
+}
+
+function sourceDigest(root: string, sources: readonly string[]): string {
   const files = new Set(configuration);
   const visit = (path: string) => {
     if (!existsSync(join(root, path))) return;
@@ -39,7 +54,7 @@ export function bundleInputDigest(root: string): string {
         if (!["node_modules", "build", "dist", ".git"].includes(entry)) visit(`${path}/${entry}`);
     } else if (metadata.isFile()) files.add(path);
   };
-  for (const path of roots) visit(path);
+  for (const path of sources) visit(path);
   const hash = createHash("sha256").update("workbench-portable-bundles-v2\0");
   for (const path of [...files].sort()) {
     hash.update(path + "\0");

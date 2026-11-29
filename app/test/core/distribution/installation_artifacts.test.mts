@@ -1,3 +1,4 @@
+import { applicationWorkerFile } from "../../../src/core/distribution/bundle-layout.mts";
 import {
   chmodSync,
   copyFileSync,
@@ -36,6 +37,7 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
   for (const name of [
     "bin/workbench.mjs",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "languages/index.toml",
     "workbench/projects.toml",
     "app/src/reference.ts",
@@ -53,7 +55,13 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
 test("artifact seals reject changed bytes, renamed paths, permissions, and redirected links", () => {
   const root = fixture();
   for (const name of ["bin", "bundle", "languages", "workbench"]) mkdirSync(join(root, name));
-  for (const name of ["bin/workbench.mjs", "bundle/main.cjs", "languages/index.toml", "workbench/projects.toml"])
+  for (const name of [
+    "bin/workbench.mjs",
+    "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
+    "languages/index.toml",
+    "workbench/projects.toml",
+  ])
     writeFileSync(join(root, name), "sealed bytes\n", { mode: 0o644 });
   const file = join(root, "bundle/main.cjs");
   const alias = join(root, "bundle/alias.cjs");
@@ -145,6 +153,7 @@ test("the executable package verifies independent adoption and includes referenc
     "README.md",
     "docs/records.md",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "app/resources/verification/CHARTER.md",
     "examples/languages/python/pyproject.toml",
   ])

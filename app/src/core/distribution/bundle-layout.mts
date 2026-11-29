@@ -5,8 +5,18 @@ interface BundleDefinition {
   runtime: "bootstrap" | "cli";
   compression: "configured" | "brotli" | "none";
 }
+export const bundleBuildReceipt = "bundle/.workbench-build.json";
+export const applicationWorkerBundle = "workers";
+export const applicationWorkerFile = `${applicationWorkerBundle}.cjs`;
+
 export const bundles = {
   main: { source: "app/src/cli/main.ts", lazy: false, runtime: "cli", compression: "none" },
+  [applicationWorkerBundle]: {
+    source: "app/src/server/workspace/worker-entry.ts",
+    lazy: false,
+    runtime: "cli",
+    compression: "none",
+  },
   "archive-guard": {
     source: "app/src/core/records/archive-hook.ts",
     lazy: false,

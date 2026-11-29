@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Worker, parentPort } from "node:worker_threads";
 import { distributionRoot } from "../../core/projects/project-context.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js";
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
@@ -154,7 +155,7 @@ export class CacheTasks {
   constructor(
     distribution: string,
     private readonly createWorker: (task: CacheTask) => Worker = (task) =>
-      new Worker(bundle ?? join(distributionRoot(distribution), "bundle/main.cjs"), {
+      new Worker(bundle ?? join(distributionRoot(distribution), "bundle", applicationWorkerFile), {
         workerData: { workbenchCache: task },
       }),
     bundle?: string,

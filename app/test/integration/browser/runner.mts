@@ -451,7 +451,7 @@ artifacts:
     const cancellation = processCancellation();
     const service = new AbortController();
     const captured = (serviceOutput = captureBrowserService(service));
-    const closed = runOwnedChild(node, [join(repo, "bundle/main.cjs"), "serve", "--port", "0"], {
+    const closed = runOwnedChild(node, [script, "--fixture-service"], {
       cwd: root,
       env,
       owner: scratch.owner,

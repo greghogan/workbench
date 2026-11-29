@@ -265,8 +265,8 @@ verification, and shell checks. Rust tools in the root development manifest supp
 Workbench CLI itself runs on Node.js. The reference's `rust-toolchain.toml` selects its compiler when using rustup,
 while its `Cargo.toml` declares its minimum Rust version. `pnpm run bundle:build` rebuilds local bundles;
 `pnpm run bundle:check` builds and verifies runtime dependencies, supported Node targets, and licensing without changing
-tracked source. Shipped bundles contain minified JavaScript without source maps. The launcher and main application are
-ordinary CommonJS files loaded directly by Node. The other bundles use small CommonJS loaders that decompress their
+tracked source. Shipped bundles contain minified JavaScript without source maps. The launcher, main application,
+archive guard, and server workers are ordinary CommonJS files loaded directly by Node. Compressed bundles use loaders that decompress their
 payloads in memory, with no dependency installation or expanded files on disk. `bundle.compression` selects their format
 in `workbench/config.toml`: `brotli` (default), `zlib` (gzip), or `zstd`. Set it with
 `workbench config set bundle.compression zstd`, then rebuild the distribution. Consuming projects use their pinned

@@ -99,10 +99,10 @@ export async function startProjectHub(
   const csrf = randomBytes(32).toString("hex");
   const metrics = new WebMetrics();
   const generation = new WorkerGeneration(distribution);
-  const tasks = new CacheTasks(distribution, undefined, generation.path);
+  const tasks = new CacheTasks(distribution, undefined, generation.workerPath);
   const views = new ProjectViews(
       16,
-      generation.path,
+      generation,
       (project, index) => {
         reviews.observe(project, index);
       },
@@ -113,7 +113,7 @@ export async function startProjectHub(
   const pending = new Map<string, Pending>();
   const inventories = new InventoryService(() => tasks, metrics);
   const inventory = (fresh = false) => inventories.read(fresh);
-  const directory = new ProjectDirectory(generation.path);
+  const directory = new ProjectDirectory(generation.workerPath);
   const currentProjects = async (data: InventoryView): Promise<ProjectDirectoryView> => {
     const started = performance.now();
     try {
@@ -176,7 +176,7 @@ export async function startProjectHub(
   };
   const unsubscribe = inventories.onChange(broadcast);
   const reviews = new ProjectReviews(
-    generation.path,
+    generation.workerPath,
     (id, value) => {
       emit(
         `event: reviews\ndata: ${JSON.stringify({ id, count: value.count, problem: value.problem, revision: value.revision ?? 0 })}\n\n`,
@@ -225,7 +225,7 @@ export async function startProjectHub(
       if (!demo.available) await demo.restart();
       return demo;
     }
-    demoStarting ??= startDemonstrationService(distribution, demoCancellation.signal, generation.path);
+    demoStarting ??= startDemonstrationService(distribution, demoCancellation.signal, generation);
     try {
       demo = await demoStarting;
       return demo;
