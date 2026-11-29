@@ -7,6 +7,7 @@ import { userDirectory } from "../storage/storage.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
 import { publishManagedReceipt } from "../storage/managed-preparation.js";
 import { imageReference } from "./container-references.js";
+import { dockerQuery } from "./docker-query.js";
 import { imageQuery as run } from "./image-process.js";
 import { keptCacheAssets } from "../projects/project-registry.js";
 import {
@@ -308,17 +309,23 @@ export function setImageClaim(path: string, claim: "releasing" | "released"): vo
   });
 }
 
+const listImageReferences = ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"];
+
+function imageReferences(output: string): ReadonlySet<string> {
+  return new Set(output.split("\n").filter(Boolean));
+}
+
 export function localImageReferences(): ReadonlySet<string> {
-  return new Set(run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).split("\n").filter(Boolean));
+  return imageReferences(run("docker", listImageReferences));
 }
 
 /** Inspect recorded ownership. Docker protects all container references, including stopped containers. */
-export function inspectPreparedImages(
+function* preparedImageInspection(
   checkout?: string,
   references?: ReadonlySet<string>,
   protections = true,
   inventory?: ReadonlySet<string>,
-): LocalImageReport {
+): Generator<string[], LocalImageReport, string> {
   const report: LocalImageReport = { location: "local", entries: [], issues: [] };
   const kept = protections ? keptCacheAssets() : new Set<string>();
   const evidence = preparedImageEvidence(report.issues, protections ? undefined : checkout).filter(
@@ -339,13 +346,13 @@ export function inspectPreparedImages(
     .filter(({ record }) => !references || references.has(record.reference));
   if (!owned.length) return report;
   try {
-    const listed = inventory ?? localImageReferences();
+    const listed = inventory ?? imageReferences(yield listImageReferences);
     const selected = owned.filter(({ record }) => listed.has(record.reference));
     const tags = [...new Set(selected.map(({ record }) => record.reference))];
     const images = new Map<string, DockerImage>();
     for (let offset = 0; offset < tags.length; offset += 100) {
       const batch = tags.slice(offset, offset + 100);
-      const inspected = JSON.parse(run("docker", ["image", "inspect", ...batch])) as DockerImage[];
+      const inspected = JSON.parse(yield ["image", "inspect", ...batch]) as DockerImage[];
       if (inspected.length !== batch.length) throw new Error("Docker returned an incomplete image inventory");
       batch.forEach((tag, index) => {
         const image = inspected[index];
@@ -370,10 +377,7 @@ export function inspectPreparedImages(
       else if (checkout && owners.length > 1) reason = "shared";
       else if (protections) {
         if (!attached.has(record.image))
-          attached.set(
-            record.image,
-            Boolean(run("docker", ["ps", "--all", "--quiet", "--filter", `ancestor=${record.image}`])),
-          );
+          attached.set(record.image, Boolean(yield ["ps", "--all", "--quiet", "--filter", `ancestor=${record.image}`]));
         reason = attached.get(record.image)
           ? "attached"
           : existsSync(`${lock}.lock`) ||
@@ -413,4 +417,33 @@ export function inspectPreparedImages(
     report.issues.push(error instanceof Error ? error.message : String(error));
   }
   return report;
+}
+
+export function inspectPreparedImages(...args: Parameters<typeof preparedImageInspection>): LocalImageReport {
+  const inspection = preparedImageInspection(...args);
+  for (let step = inspection.next(); ;) {
+    if (step.done) return step.value;
+    try {
+      step = inspection.next(run("docker", step.value));
+    } catch (error) {
+      step = inspection.throw(error);
+    }
+  }
+}
+
+export async function inspectPreparedImagesAsync(
+  signal: AbortSignal,
+  ...args: Parameters<typeof preparedImageInspection>
+): Promise<LocalImageReport> {
+  signal.throwIfAborted();
+  const inspection = preparedImageInspection(...args);
+  for (let step = inspection.next(); ;) {
+    if (step.done) return step.value;
+    try {
+      step = inspection.next(await dockerQuery(step.value, signal));
+    } catch (error) {
+      signal.throwIfAborted();
+      step = inspection.throw(error);
+    }
+  }
 }

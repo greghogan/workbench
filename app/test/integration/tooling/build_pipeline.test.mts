@@ -6,7 +6,7 @@ import {
   bundleCacheFile,
   developmentToolingReceipt,
 } from "../../../../scripts/bundle-cache.mts";
-import { buildTooling } from "../../../../scripts/build-tooling.mts";
+import { buildTooling, checkGeneratedDevelopmentSources } from "../../../../scripts/build-tooling.mts";
 import { afterEach, expect, test } from "vitest";
 import {
   cpSync,
@@ -89,6 +89,21 @@ test("development setup reuses intact helpers and repairs damaged output", async
   writeFileSync(authored, "export const value: number = 84;\n");
   await prepare();
   expect(readFileSync(emitted, "utf8")).toContain("value = 84");
+});
+
+test("development setup detects stale tracked helpers without rewriting them", async () => {
+  const root = fixture();
+  const source = join(root, "scripts/script-entry.mts");
+  const output = join(root, "scripts/script-entry.mjs");
+  writeFileSync(source, "export const value = 1;\n");
+  await buildTooling({ root, operation: "build" });
+  checkGeneratedDevelopmentSources(root);
+  const before = readFileSync(output);
+  writeFileSync(source, "export const value = 2;\n");
+  expect(() => {
+    checkGeneratedDevelopmentSources(root);
+  }).toThrow(/scripts\/script-entry\.mjs is stale/);
+  expect(readFileSync(output)).toEqual(before);
 });
 
 test("bundle candidates are read-only, ordered for publication, executable, and verified by the same construction", async () => {
@@ -214,6 +229,17 @@ test("missing, incomplete, malformed, and damaged bundle caches are rebuilt with
   expect(() => {
     publishBundles(root, set);
   }).toThrow(/Source changed/);
+});
+
+test("disposable build files do not change the reusable bundle identity", () => {
+  const root = fixture();
+  const original = bundleInputDigest(root);
+  mkdirSync(join(root, "scripts/__pycache__"), { recursive: true });
+  writeFileSync(join(root, "scripts/__pycache__/bootstrap.cpython-39.pyc"), "disposable bytecode");
+  writeFileSync(join(root, "scripts/.helper.mjs.aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.tmp"), "atomic write");
+  expect(bundleInputDigest(root)).toBe(original);
+  writeFileSync(join(root, "scripts/helper.mts"), "export const actual = true;\n");
+  expect(bundleInputDigest(root)).not.toBe(original);
 });
 
 test("the native main bundle loads without custom VM evaluation or a compressed payload", async () => {

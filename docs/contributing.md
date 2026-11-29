@@ -265,8 +265,8 @@ verification, and shell checks. Rust tools in the root development manifest supp
 Workbench CLI itself runs on Node.js. The reference's `rust-toolchain.toml` selects its compiler when using rustup,
 while its `Cargo.toml` declares its minimum Rust version. `pnpm run bundle:build` rebuilds local bundles;
 `pnpm run bundle:check` builds and verifies runtime dependencies, supported Node targets, and licensing without changing
-tracked source. Shipped bundles contain minified JavaScript without source maps. The launcher and main application are
-ordinary CommonJS files loaded directly by Node. The other bundles use small CommonJS loaders that decompress their
+tracked source. Shipped bundles contain minified JavaScript without source maps. The launcher, main application,
+archive guard, and server workers are ordinary CommonJS files loaded directly by Node. Compressed bundles use loaders that decompress their
 payloads in memory, with no dependency installation or expanded files on disk. `bundle.compression` selects their format
 in `workbench/config.toml`: `brotli` (default), `zlib` (gzip), or `zstd`. Set it with
 `workbench config set bundle.compression zstd`, then rebuild the distribution. Consuming projects use their pinned
@@ -534,7 +534,8 @@ node scripts/check-release.mjs dist
 node scripts/check-consumers.mjs --artifacts dist
 ```
 
-`pnpm run release` builds the bundles and prepares `dist/workbench-artifacts/workbench.tar.gz` and `SHA256SUMS`. The
+`pnpm run release` builds the bundles and prepares `dist/workbench-artifacts/workbench.tar.gz` and `SHA256SUMS`.
+Building from source uses an x64 MSVC developer shell on Windows and the Xcode command-line tools on macOS. The
 artifact verifier checks the checksum, extraction, npm installation and all language starters. The integration command
 executes the complete consumer journeys against those exact candidate bytes. A clean committed source tree also supplies
 the immutable repository/revision identity recorded in the package. Preparation performs no publication; publish the
@@ -572,7 +573,8 @@ remain visible errors and do not trigger worker restarts. Mutations are never re
 
 ### Hosted CI operations and publication
 
-Checks builds one portable Workbench archive for the selected revision. Each native platform acquires verified inputs
+Checks builds the JavaScript bundles once for the selected revision. Each native runner packages those bundles
+for its own OS and architecture and acquires verified inputs
 before running independent jobs for its complete default gate, each named tool profile, the complete consumer suite, and
 release verification. These are execution boundaries, not new projects or language shards. Every configured target phase
 has exactly one owner. The final status requires every operation and the independent record, Nix/Guix, portable Rust and
@@ -610,8 +612,9 @@ Workbench release** as a JSON object whose keys are the complete `.sig` filename
 base64-encoded signature bytes. Supply that object as the `archive_signatures` input alongside the Checks run ID.
 
 The workflow revalidates the same run's proof and verifies every signature against its archive before upload.
-Reuse the same signatures on retries. The release has a portable Node archive named `workbench-VERSION-any-any.tar.gz`
-and ZIP archives for macOS ARM64 and Windows x64. Each archive has its own detached signature. All three require Node.
+Reuse the same signatures on retries. Each configured native release target produces an npm-installable
+`workbench-VERSION-OS-ARCH.tar.gz`. macOS and Windows also offer a ZIP of the same package contents.
+Each archive requires Node and has its own detached signature.
 Release notes and the release record identify archive digests. The workflow retains the record as the
 `workbench-release-record` run artifact.
 Extract the run artifact at the repository root and run `workbench sync` to update the derived maps and index.
