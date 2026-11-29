@@ -23,6 +23,12 @@ import { withCacheInstallation } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
 import { workQueue } from "../execution/checks/work-admission.mjs";
 import { AcquisitionRejected } from "../toolchains/acquisition/network-retry.mts";
+import {
+  lockedBundlerVersion,
+  verifyBundlerChecksum,
+} from "../execution/environments/managed/managed-check-inputs.mjs";
+import { distributionRoot } from "../projects/project-context.js";
+import { assetFor } from "../toolchains/native/native-assets.js";
 
 /** Restore declared language dependencies independently of any image or package-manager installation. */
 export async function acquireManagedArtifactInputs(
@@ -35,6 +41,18 @@ export async function acquireManagedArtifactInputs(
   if (!existsSync(path)) return undefined;
   const contents = readBoundedFile(path, 32 * 1024 * 1024, "managed dependency declaration");
   const declaration = managedDeclaration(JSON.parse(contents.toString("utf8")));
+  if (Object.hasOwn(declaration.source_hashes, "Gemfile.lock")) {
+    const version = lockedBundlerVersion(directory);
+    if (version) {
+      const asset = assetFor(
+        distributionRoot(directory),
+        { name: "bundler", version, source: "Gemfile.lock" },
+        undefined,
+        platform,
+      );
+      if (asset) verifyBundlerChecksum(directory, version, asset.sha256);
+    }
+  }
   for (const [file, expected] of Object.entries(declaration.source_hashes)) {
     const source = ownedPath(directory, file);
     if (dependencyInputHash(file, readBoundedFile(source, 64 * 1024 * 1024, "managed dependency input")) !== expected)

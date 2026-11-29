@@ -29,6 +29,7 @@ export interface DevelopmentProfile {
     managed_profiles?: string[];
     inputs: string[];
     verify?: string[];
+    verify_inputs?: string[];
     prepare?: string[];
     registry?: string;
   };
@@ -144,7 +145,11 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
       if (!profile.offline || typeof profile.offline !== "object" || Array.isArray(profile.offline))
         throw new InvalidInput(`${context}: offline must be a table`);
       const offline = profile.offline as Record<string, unknown>;
-      fields(offline, ["kind", "paths", "managed_profiles", "inputs", "verify", "prepare", "registry"], context);
+      fields(
+        offline,
+        ["kind", "paths", "managed_profiles", "inputs", "verify", "verify_inputs", "prepare", "registry"],
+        context,
+      );
       if (offline.kind !== undefined && offline.kind !== "toolchain")
         throw new InvalidInput(`${context}: offline.kind must be toolchain when specified`);
       if (offline.managed_profiles !== undefined && (profile.builder === "native" || offline.kind !== "toolchain"))
@@ -164,14 +169,18 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
         (typeof offline.registry !== "string" || !imageRepository(offline.registry))
       )
         throw new InvalidInput(`${context}: offline.registry must name an explicit registry/repository without a tag`);
-      for (const key of ["inputs", ...["verify", "prepare"].filter((key) => offline[key] !== undefined)])
+      for (const key of [
+        "inputs",
+        ...["verify", "verify_inputs", "prepare"].filter((key) => offline[key] !== undefined),
+      ])
         if (
           !Array.isArray(offline[key]) ||
           !(offline[key] as unknown[]).length ||
           (offline[key] as unknown[]).some((part) => typeof part !== "string" || !part.trim() || part.includes("\0"))
         )
           throw new InvalidInput(`${context}: offline.${key} needs a nonempty string array`);
-      for (const path of offline.inputs as string[]) relativePath(path, context);
+      for (const path of [...(offline.inputs as string[]), ...((offline.verify_inputs as string[] | undefined) ?? [])])
+        relativePath(path, context);
     }
   }
 }

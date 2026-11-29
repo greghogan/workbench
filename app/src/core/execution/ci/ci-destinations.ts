@@ -48,6 +48,15 @@ export function ciDestination(root: string, name: string): CIDestination {
   return selected;
 }
 
+export function rehearsalDestination(root: string, remote?: string): CIDestination | undefined {
+  if (remote) return ciDestination(root, remote);
+  const destinations = readConfig(root).ci?.destinations ?? [];
+  const selected = destinations.find(({ remote }) => remote === "origin") ?? destinations[0];
+  if (destinations.length > 1 && selected?.remote !== "origin")
+    throw new Error("Select a local CI destination with --remote");
+  return selected;
+}
+
 export function pairedRegistries(
   provider: CIProvider,
   repository: string,

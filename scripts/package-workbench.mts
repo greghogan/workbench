@@ -16,10 +16,10 @@ if (!prepared && option !== undefined && (option !== "--archive" || !archive || 
   throw new Error("Use package-workbench.mjs [--prepared-bundles | --archive OUTPUT]");
 
 async function deliverArchive(source: string, output: string, expected?: string): Promise<void> {
-  if (output.endsWith(".zip")) {
-    const { writeWorkbenchZip } = await import("./workbench-release-archive.mjs");
+  if (!output.endsWith(".tar.gz") && !output.endsWith(".tgz")) {
+    const { writeWorkbenchArchive } = await import("./workbench-release-archive.mjs");
     const digest = expected ?? createHash("sha256").update(readFileSync(source)).digest("hex");
-    await writeWorkbenchZip(source, digest, output);
+    await writeWorkbenchArchive(source, digest, output);
   } else if (expected) {
     const payload = readFileSync(source);
     if (createHash("sha256").update(payload).digest("hex") !== expected)

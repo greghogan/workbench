@@ -6,14 +6,11 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { record, string, required } from "../app/src/core/runtime/values.mjs";
 import { bundleCacheFile, readPreparedBundles, reuseBundles } from "./bundle-cache.mts";
+import { isReleaseTarget } from "./release-contract.mts";
 
 export function hostTarget() {
   const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
   return os + "-" + process.arch;
-}
-
-export function isReleaseTarget(target: unknown): target is string {
-  return typeof target === "string" && /^(linux-(x64|arm64)|macos-arm64|windows-x64)$/.test(target);
 }
 
 export interface CICandidate {

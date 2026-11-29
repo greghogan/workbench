@@ -16,6 +16,11 @@ updates. Inspect unavailable and constrained targets before claiming completenes
 inputs; installed releases and adopted collections have separate workflows. Consumers retain their own maintenance
 tools.
 
+Check the Windows GnuPG pin in `scripts/ci-windows-gnupg.ps1` during Workbench CI tool refreshes. Verify the
+new installer against the upstream OpenPGP release signature with the trusted GnuPG release key. Update the installer
+URL and the SHA-256 of those verified bytes together, and run a Windows signing check to verify Authenticode and the
+installed suite.
+
 Choose maintained stable inputs from primary sources. For Debian bases or LLVM APT packages, read
 [compiler-environments.md](references/compiler-environments.md) for suite, architecture, provenance, and reproducibility
 checks. Preserve the configured platform/compiler matrix and libc compatibility; report unavailable combinations.

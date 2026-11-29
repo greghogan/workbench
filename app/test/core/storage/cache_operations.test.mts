@@ -72,6 +72,14 @@ test("partial deletion retains external ownership evidence and recovery preserve
   expect(inspectCacheOperations(root)).toEqual([]);
   expect(readdirSync(root)).toEqual(["asset"]);
 });
+test("cache retirement retries a read-only owned payload and clears its receipt", async () => {
+  const { root, directory } = fixture();
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("Read-only payload"), { code: "ENOTEMPTY" }));
+  await removeOwnedCache(directory);
+  expect(existsSync(directory)).toBe(false);
+  expect(inspectCacheOperations(root)).toEqual([]);
+  expect(readdirSync(root)).toEqual([]);
+});
 test("a changed or malformed receipt needs fresh explicit confirmation and cannot select another target", async () => {
   const { root, entry } = await interrupted();
   const valuable = join(root, "authoritative");
@@ -266,7 +274,7 @@ test("recovering an asset leaves a sibling operation room to publish its receipt
 test("installation failure and cleanup failure both remain diagnosable and recoverable", async () => {
   const { root, directory } = fixture();
   rmSync(directory, { recursive: true });
-  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("cleanup storage denied"), { code: "EACCES" }));
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("cleanup storage I/O failure"), { code: "EIO" }));
   await expect(
     withCacheInstallation(directory, false, (staging) => {
       writeFileSync(join(staging, "value"), "partial");
