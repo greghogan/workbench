@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
@@ -17,12 +17,14 @@ import {
   stagePublishedFileArtifact,
 } from "./artifact-files.js";
 import { GitHubRelease, publishGitHubFiles } from "./github-release.mts";
-import { publishGitLabFiles, type ReleaseFile } from "./gitlab-release.js";
+import { publishGitLabFiles } from "./gitlab-release.js";
 import { gitRevision } from "../git/refs.js";
 import { hashFile } from "../runtime/file-reads.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { addRelease } from "../records/releases.js";
+import { releaseAssetName, releaseAssetRecords, type VerifiedReleaseAsset } from "./release-assets.mts";
+import { stagePublisherSignatures } from "./publisher-signatures.mts";
 
 export function artifactDestination(root: string, name: string, alternate?: string): ArtifactDestination {
   const destinations = readArtifactCatalog(root, alternate).destinations;
@@ -41,8 +43,9 @@ export function verifiedReleaseSource(root: string, tag: string): string {
   return revision;
 }
 
-export function releaseVariant({ profile, target, format }: ArtifactPlanEntry): string {
-  return `${profile}.${target}.${format}`;
+export function releaseVariant({ profile, target, format, archive }: ArtifactPlanEntry): string {
+  const id = `${profile}.${target}.${format}`;
+  return !archive || archive === "tar.gz" || archive === "zip" ? id : `${id}.${archive}`;
 }
 
 export async function publishArtifactFiles(
@@ -55,6 +58,7 @@ export async function publishArtifactFiles(
     toolchain?: string;
     generations?: readonly string[];
     builtGenerations?: readonly string[];
+    signatures?: string;
     recordRelease?: boolean;
   },
 ) {
@@ -82,7 +86,7 @@ export async function publishArtifactFiles(
   const scratch = mkdtempSync(join(tmpdir(), "workbench-publish-artifacts-"));
   const cancellation = processCancellation();
   try {
-    const publication: (ReleaseFile & { name: string; target: string })[] = [];
+    const publication: VerifiedReleaseAsset[] = [];
     for (const { row, artifact } of candidates) {
       if (artifact?.manifest.revision !== revision)
         throw new StateConflict(`${row.profile}: use a verified build or import for ${tag}`);
@@ -90,15 +94,30 @@ export async function publishArtifactFiles(
         throw new StateConflict(
           `${row.profile}: verify this artifact on its target from the reviewed source for ${tag}`,
         );
-      const target = releaseVariant(row);
-      const name = `${target}.${artifact.manifest.file.slice("artifact.".length)}`;
+      const { target } = row;
+      const name = releaseAssetName(
+        row.definition.owner,
+        tag.replace(/^v/, ""),
+        row.platform,
+        artifact.manifest.file.slice("artifact.".length),
+        row.filenameQualifier,
+      );
+      if (publication.some((file) => file.name === name))
+        throw new InvalidInput(
+          `Release filename '${name}' is shared by multiple outputs; set a profile filename_qualifier`,
+        );
       const staged = join(scratch, name);
       await stagePublishedFileArtifact(artifact, staged);
       const { sha256, bytes } = artifact.manifest;
-      if (hashFile(staged, bytes, "publication asset") !== sha256)
-        throw new StateConflict(`${name}: file changed while staging publication`);
       publication.push({ name, path: staged, sha256, bytes, target });
     }
+    if (!options.signatures) throw new InvalidInput("Supply detached release signatures with --signatures");
+    const signed = await stagePublisherSignatures(
+      root,
+      publication.map(({ path }) => path),
+      options.signatures,
+      cancellation.signal,
+    );
     const summary = options.summary ?? `Release ${tag}`;
     if (!summary.trim() || /[\r\n]/.test(summary)) throw new InvalidInput("Use a one-line release summary");
     const marker = [
@@ -115,19 +134,27 @@ export async function publishArtifactFiles(
         tag,
         revision,
         marker,
-        publication.map((file) => file.path),
+        signed.flatMap(({ file, signature }) => [file, signature]),
         scratch,
         true,
       );
       urls = publication.map(({ name }) => github.assetURL(tag, name));
     } else {
-      urls = await publishGitLabFiles(destination, tag, revision, marker, publication, cancellation.signal);
+      const signatures = signed.map(({ signature }) => ({
+        path: signature,
+        sha256: hashFile(signature),
+        bytes: statSync(signature).size,
+      }));
+      urls = await publishGitLabFiles(
+        destination,
+        tag,
+        revision,
+        marker,
+        [...publication, ...signatures],
+        cancellation.signal,
+      );
     }
-    const artifacts = publication.map((file, index) => {
-      const url = urls[index];
-      if (!url) throw new Error("Hosted publisher did not return the artifact URL");
-      return { target: file.target, path: file.path, url };
-    });
+    const artifacts = releaseAssetRecords(publication, (_asset, index) => urls[index]);
     let release: string | undefined;
     if (options.recordRelease) {
       const specification = join(scratch, "release.yaml");

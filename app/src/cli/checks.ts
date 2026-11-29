@@ -274,8 +274,11 @@ export function registerCheckCommands(program: Command, root: string): void {
   ci.command("publish-release", { hidden: true })
     .requiredOption("--tag <tag>")
     .requiredOption("--input <path>")
-    .action(async (options: { tag: string; input: string }) => {
-      console.log(JSON.stringify(await publishCIRelease(root, options.tag, options.input), null, 2));
+    .option("--signatures <directory>", "Read detached signatures for the verified release archives")
+    .action(async (options: { tag: string; input: string; signatures?: string }) => {
+      console.log(
+        JSON.stringify(await publishCIRelease(root, options.tag, options.input, options.signatures), null, 2),
+      );
     });
   ci.command("target")
     .description("Execute one configured CI target on its native platform")

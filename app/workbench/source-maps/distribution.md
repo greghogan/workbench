@@ -62,6 +62,13 @@
 - `src/core/artifacts/image-transfer.ts`, `src/core/artifacts/image-transfer-archive.ts`: Transfer authenticated
   untagged Docker archives and qualify the image on the receiving host before activation.
 
+- `src/core/artifacts/oci-archive-layout.ts`, `src/core/artifacts/oci-host-inputs.ts`, and
+  `src/core/artifacts/oci-host-import.ts`: Verify signed OCI transfers and stage the selected host inputs for native
+  qualification.
+
+- `src/core/artifacts/publisher-signatures.mts`: Verify release and offline transfer bytes against their authorized
+  publisher signing subkeys.
+
 - `src/core/artifacts/artifact-release.ts`, `src/core/artifacts/github-release.mts`, `src/core/artifacts/gitlab-release.ts`:
   Deliver verified artifacts and record hosted release outputs.
 

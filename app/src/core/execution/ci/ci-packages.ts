@@ -9,13 +9,15 @@ import {
   withArtifactTag,
   type ArtifactPlanEntry,
 } from "../../artifacts/artifact-catalog.js";
-import { artifactSourceRevision, buildFileArtifact, exportFileArtifact } from "../../artifacts/artifact-files.js";
+import { artifactSourceRevision, FileArtifactBuilds, exportFileArtifact } from "../../artifacts/artifact-files.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { required } from "../../runtime/invariants.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
 import { record, records, string } from "../../runtime/values.mjs";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
-import { readProjects } from "../../projects/project-configuration.js";
+import { readConfig, readProjects } from "../../projects/project-configuration.js";
+import { acquireCIImage } from "./ci-images.js";
+import { installContainerTools } from "../../toolchains/native/native-tools.js";
 import { errorMessage } from "./support/ci-results.mjs";
 import { CILifecycle } from "./support/ci-lifecycle.mjs";
 
@@ -51,8 +53,9 @@ export function readCIPackageEvidence(directory: string, revision: string): Map<
   return evidence;
 }
 
-function packageID({ profile, target, format, recipe }: ArtifactPlanEntry): string {
-  return `${profile}.${target}.${format}.${recipe}`;
+function packageID({ profile, target, format, recipe, archive }: ArtifactPlanEntry): string {
+  const suffix = archive && archive !== "tar.gz" && archive !== "zip" ? `.${archive}` : "";
+  return `${profile}.${target}.${format}.${recipe}${suffix}`;
 }
 
 interface NativePackagePlatform {
@@ -147,15 +150,28 @@ export async function verifyCIPackages(
     writeAtomic(result, JSON.stringify({ version: 1, revision, tag: releaseTag, packages: outcomes }, null, 2) + "\n");
   };
   const failures: Error[] = [];
+  const taggedPackages = packages.map(({ id, row }) => ({ id, row: withArtifactTag(row, releaseTag) }));
+  const guixProfile = packages.some(({ row }) => row.builder === "guix")
+    ? readConfig(root).ci?.images?.guix
+    : undefined;
+  const guixImage = guixProfile ? await acquireCIImage(root, guixProfile) : undefined;
+  if (guixImage) await installContainerTools(root);
+  const builds = new FileArtifactBuilds(
+    root,
+    taggedPackages.map(({ row }) => row),
+    undefined,
+    guixImage,
+  );
   const lifecycle = new CILifecycle();
   try {
     save();
-    for (const [index, { id, row }] of packages.entries()) {
+    if (guixImage) writeAtomic(join(directory, "guix-image.json"), JSON.stringify(guixImage, null, 2) + "\n");
+    for (const [index, { id, row }] of taggedPackages.entries()) {
       await lifecycle.checkpoint();
       const outcome = required(outcomes[index], "CI package outcome");
       console.log(`Verify package ${id}`);
       try {
-        const artifact = await buildFileArtifact(root, withArtifactTag(row, releaseTag));
+        const artifact = await builds.build(row);
         await lifecycle.checkpoint();
         if (
           revision &&
@@ -179,7 +195,11 @@ export async function verifyCIPackages(
       }
     }
   } finally {
-    lifecycle.close();
+    try {
+      builds.close();
+    } finally {
+      lifecycle.close();
+    }
   }
   if (failures.length) throw new AggregateError(failures, `CI release packages failed. Results at ${result}`);
 }

@@ -28,10 +28,14 @@ A matching image built in a different checkout is available for `artifact verify
 
 Toolchain images contain the selected tools and runtime libraries. Development images include locked project
 dependencies for building a separate checkout offline. Release files carry the product and its runtime requirements.
-Linux archive recipes produce a `.tar.gz` file. Archive recipes for macOS and Windows use ZIP.
+Linux archives default to gzip. Set `compressions = ["gzip", "bzip2", "zstd", "none"]` on an archive variant to
+produce the corresponding subset of `.tar.gz`, `.tar.bz2`, `.tar.zst`, and `.tar` outputs. Bzip2 requires the
+`bzip2` executable. On macOS and Windows, ZIP supports `["deflate", "none"]` and defaults to deflate. Use
+`--compression CODEC` to select one configured variant.
 For a directory-based release, give the recipe `package = {}` and have its build write files to `{output}`. Workbench
-packs that directory and extracts the result for the verifier. POSIX release archives preserve contained symbolic links
-and executable files. Windows ZIP recipes should produce ordinary files and directories.
+packs the directory and extracts each archive for verification. A recipe that does not use `{format}` can build the
+directory once for all requested compressions. POSIX release archives preserve contained symbolic links and executable
+files. Windows ZIP recipes should produce ordinary files and directories.
 Use `--export DIRECTORY` to choose a local destination for any supported format. Workbench creates the directory if needed.
 
 For a file transfer, carry the exported directory and send its manifest SHA-256 through a trusted channel. On the
@@ -61,12 +65,63 @@ target, profile inputs, prerequisites, and a SHA-256 inventory of the payload. I
 before extraction and verifies the inventory in private staging. The regular native installer authenticates the original
 distributions again and runs the profile verifier from a separate checkout.
 
-To transfer just the archive, obtain the SHA-256 of that file from a trusted channel. If using the full export directory,
-supply the SHA-256 of its transfer manifest instead. The same import command accepts either source.
+For signed native toolchain and development transfers, provision the publisher certificate and fingerprints as described
+in [publisher trust](#publisher-trust). Sign the verified archive's exact bytes with the toolchain-import subkey and
+deliver its adjacent `.sig` file. Workbench verifies that signature before extracting the archive. A digest-based
+transfer uses the standalone archive's SHA-256 or the full export directory's manifest SHA-256, as applicable.
 
 ```sh
 workbench artifact import portable-go /path/to/artifact.zip --kind toolchain --format archive --sha256 EXPECTED_SHA256
 ```
+
+Export a verified native OCI image with `artifact export PROFILE DIRECTORY --kind toolchain --format oci --host-import`.
+Use the same command with `--kind development` for a development image. The export contains the OCI layout packaged as
+`image.oci.tar`, a signed host-import manifest, and its detached signature. An OCI variant can configure gzip, bzip2,
+zstd, or no compression for host export. The default is uncompressed TAR, and the OCI content digests are independent
+of that outer compression. Retry the same export to reuse completed variants after verifying their contents.
+
+An image recipe intended for host import must retain the original downloads and acquisition proofs under
+`/opt/workbench/cache`. Development images can also include their supported dependency caches there. Use the
+standalone native archive to transfer these inputs from a preparation that keeps only the installed tool files.
+
+To install the toolchain on a compatible offline Linux host, import the resulting directory using the matching native
+**archive** profile, kind, and target. Workbench verifies the signature, image manifest, blobs, and selected files, then
+qualifies those inputs through the native archive installer. For a registry referrer, use `--from-registry` during host
+export and then `artifact publish PROFILE --kind toolchain --format oci --host-import DIRECTORY`. Both registry operations
+require a verified ORAS installation and use the configured registry credentials.
+
+### Publisher trust
+
+Put the public certificate and its authorized OpenPGP fingerprints in the project. For example, use
+`workbench/artifact-signing.toml` with these values:
+
+```toml
+certificate = "workbench/publisher.asc"
+primary = "PRIMARY_FINGERPRINT"
+release = "RELEASE_SUBKEY_FINGERPRINT"
+toolchain = "TOOLCHAIN_IMPORT_SUBKEY_FINGERPRINT"
+```
+
+Use full fingerprints obtained through a trusted channel. Create a certification-only primary key with GnuPG and add
+two signing subkeys on an offline system.
+
+```sh
+gpg --quick-generate-key 'Project releases <releases@example.org>' ed25519 cert 5y
+gpg --quick-add-key "$PRIMARY_FINGERPRINT" ed25519 sign 1y
+gpg --quick-add-key "$PRIMARY_FINGERPRINT" ed25519 sign 1y
+gpg --list-keys --with-subkey-fingerprint "$PRIMARY_FINGERPRINT"
+gpg --armor --export "$PRIMARY_FINGERPRINT" >workbench/publisher.asc
+```
+
+Set `PRIMARY_FINGERPRINT` from the first command's output. Record which subkey will sign releases and which will
+sign toolchain imports. Retain the primary key, encrypted backups, and revocation material offline. Provision each
+signing machine with only its own secret subkey. When rotating or revoking a subkey, publish the updated certificate,
+update the authorized fingerprints, and refresh trust on offline systems before verifying new imports.
+
+Release filenames use `{app}-{version}-{os}-{arch}{archive-suffix}`. An alternate build can set
+`filename_qualifier = "static"` on its profile to insert `-static` before the archive suffix. Stored ZIP ends in
+`-uncompressed.zip`. Deliver each signature by appending `.sig` to the complete archive name. Supply the sidecars with
+`release publish ... --signatures DIRECTORY`. The release record lists the archive assets and their digests.
 
 Use an imported native archive with `workbench shell --artifact PROFILE`. Workbench restores its inputs into a
 separate reusable cache and installs the pinned tools on the host. The host must provide the runtime prerequisites
