@@ -98,6 +98,23 @@ test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
   },
 );
 
+test.runIf(process.platform === "win32")("native signing tools precede the MSYS GnuPG on PATH", () => {
+  const { base, root } = fixture();
+  const msys = join(base, "msys"),
+    native = join(base, "native");
+  for (const directory of [msys, native]) {
+    mkdirSync(directory);
+    for (const executable of ["gpg.exe", "gpgconf.exe", "gpg-agent.exe"])
+      writeFileSync(join(directory, executable), "");
+  }
+  writeFileSync(join(msys, "msys-2.0.dll"), "");
+  const inputPath = [msys, native].join(delimiter);
+  vi.stubEnv("PATH", inputPath);
+  const path = checkHostPath({ PATH: inputPath }).split(delimiter);
+  expect(path[1]).toBe(realpathSync(native));
+  expect(checkBaseEnvironment(root, root).PATH?.split(delimiter)[1]).toBe(realpathSync(native));
+});
+
 test("native tools receive the declared environment rather than the caller environment", () => {
   const { root } = fixture([], ["APPLICATION_MODE"]);
   vi.stubEnv("CODEX_SESSION_ID", "private-session");

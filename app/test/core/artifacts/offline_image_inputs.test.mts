@@ -50,7 +50,6 @@ test("reference dependency images survive checkout edits and invalidate on their
     "bundle/main.cjs",
     "scripts/ci-hosted.mts",
     "app/src/core/toolchains/pnpm-lock.mjs",
-    "scripts/pnpm-metadata.mjs",
     "scripts/prepare-development.mjs",
     "scripts/split-prepared-inputs.mjs",
     "tests/app.test.mjs",

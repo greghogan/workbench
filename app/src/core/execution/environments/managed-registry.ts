@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, renameSync, mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +7,7 @@ import { prepareNpmRegistry, registryPin } from "./managed/npm-registry.mjs";
 import { readBoundedFile } from "../../runtime/file-reads.js";
 import { userDirectory } from "../../storage/storage.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
-import { withCacheLock } from "../../storage/cache-lock.js";
-import { withCacheInstallation } from "../../storage/cache-operations.js";
+import { withCacheWriter } from "../../storage/cache-operations.js";
 import { readManagedInput, type ManagedInputRepository } from "./managed-inputs.js";
 
 // The same projection is used by both stores and all Linux architectures. Only connected
@@ -18,32 +17,34 @@ export async function preparedRegistry(directory: string, expected: string, sign
   const root = join(userDirectory("cache"), "managed-npm");
   const destination = join(root, expected);
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const file = join(destination, "registry.json");
-  await withCacheLock(
+  await withCacheWriter(
     destination,
-    async () => {
+    async (publish) => {
       if (existsSync(destination)) {
-        verifyRegistry(readBoundedFile(file, 512 * 1024 ** 2, "managed registry"), expected);
+        // A hosted cache restore can populate this path before either builder starts.
+        verifyRegistry(
+          readBoundedFile(join(destination, "registry.json"), 512 * 1024 ** 2, "managed registry"),
+          expected,
+        );
         return;
       }
       if (process.env.WORKBENCH_OFFLINE === "1" || process.env.WORKBENCH_CHECK_SCOPED === "1")
         throw new Error("Missing managed npm metadata; run connected preparation before offline checks");
-      const bytes = await prepareNpmRegistry(
-        readFileSync(join(directory, "pnpm-lock.yaml"), "utf8"),
-        undefined,
-        signal,
-      );
+      const lock = readFileSync(join(directory, "pnpm-lock.yaml"), "utf8");
+      const bytes = await prepareNpmRegistry(lock, undefined, signal);
       verifyRegistry(bytes, expected);
       signal?.throwIfAborted();
-      await withCacheInstallation(destination, false, async (stage) => {
-        writeAtomic(join(stage, "registry.json"), bytes, 0o600);
-        renameSync(stage, destination);
-      });
+      await publish(
+        (stage) => {
+          writeAtomic(join(stage, "registry.json"), bytes, 0o600);
+          return Promise.resolve();
+        },
+        { mode: "create" },
+      );
     },
-    undefined,
-    signal,
+    signal ? { signal } : {},
   );
-  return file;
+  return join(destination, "registry.json");
 }
 
 function verifyRegistry(bytes: Buffer, expected: string) {

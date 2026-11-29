@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { userDirectory } from "../storage/storage.js";
-import { imageHash, imageDigest, type LocalImageReport } from "./image-contract.js";
+import { imageAcceptanceReceipt, imageHash, imageDigest, type LocalImageReport } from "./image-contract.js";
 import { inspectPreparedImages, prunePreparedImages } from "./prepared-images.js";
 import { localImageReferences, preparedImageEvidence } from "./local-images.js";
 import { projectRegistrySnapshot, keptCacheAssets } from "../projects/project-registry.js";
@@ -27,6 +27,7 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
   );
   for (const entry of profiles.values()) {
     const path = entry.receipt;
+    if (existsSync(imageAcceptanceReceipt(path))) throw new Error(`${path}: the prepared image update needs recovery`);
     if (!existsSync(path)) {
       complete = false;
       continue;

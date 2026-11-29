@@ -8,17 +8,34 @@ import { spawnSync } from "node:child_process";
 const args = process.argv.slice(2);
 const mode = process.env.FIXTURE_BEHAVIOR;
 const operation = args[0];
+const abandonedId = "c".repeat(36);
+const abandonedImage = `workbench-offline:ci-dependencies-${abandonedId}`;
+const abandonedVolume = `workbench-ci-dependencies-${abandonedId}`;
+function clean(name: string) {
+  appendFileSync(required(process.env.FIXTURE_EVENTS, "Event log"), JSON.stringify({ cleaned: name }) + "\n");
+}
 function fail(message: string): never {
   console.error(message);
   process.exit(2);
 }
-if (operation === "build") {
+if (operation === "info") {
+  console.log(process.env.FIXTURE_DOCKER_DAEMON ?? "fixture-daemon");
+} else if (operation === "build") {
   if (mode === "build-failure") fail("fixture image failed");
   const policy = JSON.parse(readFileSync(join(required(args.at(-1), "Build context"), "bootstrap.json"), "utf8")) as {
     sha256?: string;
     checksums?: { signature?: { keys?: string } };
   };
   if (!policy.sha256 || !policy.checksums?.signature?.keys) fail("missing bootstrap verification policy");
+} else if ((operation === "image" || operation === "volume") && args[1] === "ls") {
+  if (!args.includes(`label=workbench.ci.dependency-owner=${String(process.env.FIXTURE_ABANDONED_JOB)}`))
+    fail("attempted to find dependencies without their owner");
+  console.log(operation === "image" ? abandonedImage : abandonedVolume);
+  console.log("unowned-data");
+} else if ((operation === "image" || operation === "volume") && args[1] === "rm") {
+  const name = operation === "image" ? abandonedImage : abandonedVolume;
+  if (args[2] !== name) fail("attempted cleanup of an unowned dependency");
+  clean(name);
 } else if (operation === "image") {
   console.log(JSON.stringify({ Os: "linux", Architecture: mode === "wrong-architecture" ? "arm64" : "amd64" }));
 } else if (operation === "run") {
@@ -48,10 +65,19 @@ if (operation === "build") {
       env[value.slice(0, at)] = value.slice(at + 1);
     }
   }
-  const workspace = mounts.get("/workspace");
+  const workdir = args[args.indexOf("--workdir") + 1];
+  const workspace = workdir && mounts.get(workdir);
   const reports = mounts.get("/reports");
   if (!workspace || !reports || !existsSync(join(workspace, "draft"))) fail("missing snapshot mounts");
   if (readFileSync(join(workspace, "draft"), "utf8") !== "pending input") fail("snapshot lost pending inputs");
+  if (workdir !== "/workspace") {
+    const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: workspace,
+      encoding: "utf8",
+    });
+    if (common.status !== 0 || mounts.get(common.stdout.trim()) !== common.stdout.trim())
+      fail("linked job is missing its shared Git directory");
+  }
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue;
     if (value.startsWith("/workspace")) env[name] = workspace + value.slice("/workspace".length);
@@ -89,8 +115,5 @@ if (operation === "build") {
   console.log("owned-container");
 } else if (operation === "rm") {
   if (args.slice(1).join(" ") !== "--force owned-container") fail("attempted cleanup of an unowned container");
-  appendFileSync(
-    required(process.env.FIXTURE_EVENTS, "Event log"),
-    JSON.stringify({ cleaned: "owned-container" }) + "\n",
-  );
+  clean("owned-container");
 } else fail(`Unsupported fixture Docker operation: ${String(operation)}`);

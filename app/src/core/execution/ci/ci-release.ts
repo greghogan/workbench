@@ -7,7 +7,7 @@ import {
   withArtifactTag,
 } from "../../artifacts/artifact-catalog.js";
 import {
-  buildFileArtifact,
+  FileArtifactBuilds,
   exportFileArtifact,
   importFileArtifact,
   recipeKey,
@@ -20,7 +20,8 @@ import { ownedPath } from "../../runtime/paths.js";
 import { record, records, string } from "../../runtime/values.mjs";
 import { withCacheLock } from "../../storage/cache-lock.js";
 import { required } from "../../runtime/invariants.js";
-import { readCIPackageEvidence } from "./ci-packages.js";
+import { prepareCIPackageImages, readCIPackageEvidence } from "./ci-packages.js";
+import type { CIDestination } from "./ci-hosting.js";
 
 const receiptName = "release.json";
 const receiptLimit = 1024 * 1024;
@@ -51,6 +52,7 @@ export async function packageCIRelease(
   target: string,
   path: string,
   verifiedPackages?: string,
+  destination?: CIDestination,
 ) {
   const { revision, targets } = configuredRelease(root, tag);
   const selected = targets.find(({ name }) => name === target);
@@ -61,7 +63,14 @@ export async function packageCIRelease(
   mkdirSync(dirname(output), { recursive: true });
   return withCacheLock(output, async () => {
     if (existsSync(output)) throw new StateConflict(`Release transfer already exists at ${output}`);
+    const images = await prepareCIPackageImages(
+      root,
+      selected.rows.filter((row) => !evidence?.has(recipeKey(row))),
+      undefined,
+      destination,
+    );
     const stage = mkdtempSync(join(dirname(output), ".release-package-"));
+    const builds = new FileArtifactBuilds(root, selected.rows, undefined, images);
     try {
       const files = [];
       for (const row of selected.rows) {
@@ -77,7 +86,7 @@ export async function packageCIRelease(
                   verifiedOnTarget: true,
                 },
               )
-            : await buildFileArtifact(root, row);
+            : await builds.build(row);
         if (artifact.manifest.revision !== revision || artifact.manifest.verification?.revision !== revision)
           throw new StateConflict(`${row.profile}: release evidence does not match ${tag}`);
         const exported = await exportFileArtifact(artifact, stage);
@@ -91,12 +100,21 @@ export async function packageCIRelease(
       renameSync(stage, output);
       return output;
     } finally {
-      rmSync(stage, { recursive: true, force: true });
+      try {
+        builds.close();
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
     }
   });
 }
 
-export async function publishCIRelease(root: string, tag: string, input: string) {
+export async function publishCIRelease(
+  root: string,
+  tag: string,
+  input: string,
+  signatures = process.env.WORKBENCH_RELEASE_SIGNATURES_DIRECTORY,
+) {
   const { revision, destination, targets } = configuredRelease(root, tag);
   const directory = realpathSync(resolve(root, input));
   const generations = [];
@@ -133,6 +151,7 @@ export async function publishCIRelease(root: string, tag: string, input: string)
       tag,
       generations,
       recordRelease: true,
+      ...(signatures ? { signatures } : {}),
     },
   );
 }

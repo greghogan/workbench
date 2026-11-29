@@ -1,21 +1,32 @@
+import { readWorkerReport } from "../../app/src/core/execution/ci/support/ci-worker-results.mjs";
 import { mountFields } from "../../app/src/core/execution/environments/managed/managed-contract.mjs";
 import { required, errorFrom } from "../../app/src/core/runtime/values.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { executeCITargets } from "../../app/src/core/execution/ci/support/ci-execution.mjs";
 import { CIOperation } from "../../app/src/core/execution/ci/support/ci-operations.mjs";
-import {
-  createRunReport,
-  parseRunReport,
-  runSucceeded,
-  writeRunReport,
-} from "../../app/src/core/execution/ci/support/ci-results.mjs";
+import { createRunReport, runSucceeded, writeRunReport } from "../../app/src/core/execution/ci/support/ci-results.mjs";
 import { parseCIWorkerRequest } from "../../app/src/core/execution/ci/support/ci-worker-request.mjs";
 
 // This private request is created by the coordinator from its frozen source snapshot.
-const { workspace, distribution, target, operation, reports, image, profile, cache, shared, adapter, uid, gid } =
-  parseCIWorkerRequest(JSON.parse(readFileSync(required(process.argv[2], "Missing worker request path"), "utf8")));
+const {
+  workspace,
+  gitDirectory,
+  gitObjects,
+  distribution,
+  target,
+  operation,
+  reports,
+  image,
+  profile,
+  candidate,
+  cache,
+  shared,
+  adapter,
+  uid,
+  gid,
+} = parseCIWorkerRequest(JSON.parse(readFileSync(required(process.argv[2], "Missing worker request path"), "utf8")));
 function execute(command: string, args: readonly string[], env = process.env) {
   const child = spawnSync(command, args, { cwd: workspace, env, stdio: "inherit" });
   if (child.error || child.status !== 0) throw new Error(`${command} failed: ${String(child.error ?? child.status)}`);
@@ -46,24 +57,25 @@ try {
           "--reports",
           reports,
           ...(operation === undefined ? [] : ["--operation", operation]),
+          ...(candidate === undefined ? [] : ["--candidate", candidate]),
         ],
         { ...process.env, ...shared },
       );
     } catch (error) {
       failure = errorFrom(error);
     }
-    const returned = parseRunReport(JSON.parse(readFileSync(results, "utf8")), [target.id], reports);
+    const returned = readWorkerReport(results, [target.id], reports, "prepared image", failure);
     run.targets = returned.targets;
     run.errors = returned.errors;
-    if (failure && (runSucceeded(returned) || returned.targets.some((result) => result.finished === undefined)))
-      throw failure;
-  } else if (target.kind === "environment") {
+    if (returned.timings) run.timings = returned.timings;
+  } else if (target.kind === "environment" || operation === CIOperation.Integration) {
     const env = {
       ...process.env,
       ...shared,
       WORKBENCH_PROJECT_ROOT: workspace,
       WORKBENCH_DISTRIBUTION_ROOT: distribution,
       WORKBENCH_CI_DOCKER: adapter,
+      ...(candidate ? { WORKBENCH_CI_CANDIDATE: candidate } : {}),
     };
     if (target.environment === "devcontainer")
       execute(process.execPath, [join(distribution, "bin/workbench.mjs"), "tools", "install", "--devcontainer"], env);
@@ -75,13 +87,17 @@ try {
       resultFile: results,
       env,
       ...(operation === undefined ? {} : { operation }),
+      installPrerequisites: operation === CIOperation.Integration,
     });
     run.targets = result.targets;
     run.errors = result.errors;
   } else {
     mkdirSync(join(reports, "home"), { recursive: true });
     writeFileSync(join(reports, "targets.json"), JSON.stringify([target]));
-    const guestDistribution = `/workspace/${relative(workspace, distribution)}`;
+    const guestWorkspace = gitDirectory ? workspace : "/workspace";
+    const inside = relative(workspace, distribution);
+    const sharedRuntime = inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside);
+    const guestDistribution = sharedRuntime ? "/opt/workbench-runtime" : join(guestWorkspace, inside);
     let containerError: Error | undefined;
     try {
       execute("docker", [
@@ -95,16 +111,24 @@ try {
         "--user",
         `${String(uid)}:${String(gid)}`,
         "--workdir",
-        "/workspace",
+        guestWorkspace,
         ...(
           [
-            [workspace, "/workspace"],
+            [workspace, guestWorkspace],
+            ...(gitDirectory ? [[gitDirectory, gitDirectory] as const] : []),
             [cache, cache],
             [reports, "/reports"],
           ] as const
         ).flatMap(([source, destination]) => {
           return ["--mount", mountFields("type=bind", `src=${source}`, `dst=${destination}`)];
         }),
+        ...(sharedRuntime
+          ? ["--mount", mountFields("type=bind", `src=${distribution}`, `dst=${guestDistribution}`, "readonly")]
+          : []),
+        ...(gitObjects
+          ? ["--mount", mountFields("type=bind", `src=${gitObjects}`, `dst=${gitObjects}`, "readonly")]
+          : []),
+        ...(candidate ? ["--mount", mountFields("type=bind", `src=${candidate}`, "dst=/candidate", "readonly")] : []),
         ...Object.entries({
           ...shared,
           ...operationEnvironment,
@@ -112,8 +136,9 @@ try {
           RUNNER_TEMP: "/reports",
           TMPDIR: "/tmp",
           WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
-          WORKBENCH_PROJECT_ROOT: "/workspace",
+          WORKBENCH_PROJECT_ROOT: guestWorkspace,
           WORKBENCH_CI_TARGETS: "/reports/targets.json",
+          ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/candidate" } : {}),
         }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
         required(image, "Missing worker image"),
         "node",
@@ -122,15 +147,15 @@ try {
     } catch (error) {
       containerError = errorFrom(error);
     }
-    const returned = parseRunReport(
-      JSON.parse(readFileSync(join(reports, "guest-results.json"), "utf8")),
+    const returned = readWorkerReport(
+      join(reports, "guest-results.json"),
       [target.id],
       reports,
+      "native container",
+      containerError,
     );
     run.targets = returned.targets;
     run.errors = returned.errors;
-    if (containerError && (runSucceeded(returned) || returned.targets.some((result) => result.finished === undefined)))
-      throw containerError;
   }
 } catch (error) {
   run.errors.push({

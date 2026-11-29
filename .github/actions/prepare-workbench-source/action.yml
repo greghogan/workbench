@@ -1,0 +1,47 @@
+name: Prepare Workbench source
+description: Build the CI adapter from verified lockfile dependencies.
+inputs:
+  cache:
+    description: Reuse the platform's source dependency cache.
+    default: 'false'
+  evidence:
+    description: Optional directory for source preparation timing and cache status.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Restore locked source dependencies
+      id: source-cache
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/workbench-source/pnpm
+        key: native-diagnostic-source-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.pnpmfile.cjs', 'scripts/package-manager/package-lock.json') }}
+    - name: Prepare verified source dependencies and bundles
+      shell: bash
+      env:
+        SOURCE_STORE: ${{ runner.temp }}/workbench-source/pnpm
+        SOURCE_CACHE: ${{ inputs.cache }}
+        SOURCE_CACHE_HIT: ${{ steps.source-cache.outputs.cache-hit }}
+        SOURCE_EVIDENCE: ${{ inputs.evidence }}
+      run: |
+        if [[ "$SOURCE_CACHE" == true ]]; then
+          export PNPM_CONFIG_STORE_DIR="$SOURCE_STORE"
+        fi
+        started=$(date +%s)
+        if [[ -n "$SOURCE_EVIDENCE" ]]; then
+          mkdir -p "$SOURCE_EVIDENCE"
+          printf 'Source dependency cache hit: %s\n' "${SOURCE_CACHE_HIT:-false}" >"$SOURCE_EVIDENCE/source-cache.txt"
+        fi
+        node scripts/setup-development.mjs --build-only
+        duration=$(($(date +%s) - started))
+        printf 'Workbench source preparation: %ss\n' "$duration"
+        if [[ -n "$SOURCE_EVIDENCE" ]]; then
+          printf '%s\n' "$duration" >"$SOURCE_EVIDENCE/source-preparation-seconds.txt"
+        fi
+    - name: Save verified source dependencies
+      if: inputs.cache == 'true' && steps.source-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/workbench-source/pnpm
+        key: ${{ steps.source-cache.outputs.cache-primary-key }}

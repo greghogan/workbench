@@ -1,7 +1,5 @@
 import { string } from "../app/src/core/runtime/values.mjs";
 import { installImageTools, openImagePreparation } from "./prepare-image-tools.mjs";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 
 // Shared recipe: acquire declared inputs, then prove fresh offline builds and smoke execution.
 const [builder, ...options] = process.argv.slice(2);
@@ -33,9 +31,9 @@ if (!verify && builder !== "native")
     "Managed images are assembled by scripts/prepare-managed-development.mjs from their declared closures",
   );
 const preparation = openImagePreparation(!verify);
-const { cli, root, run, cancellation } = preparation;
+const { root, run, cancellation } = preparation;
 try {
-  await run(["project", "add", root]);
+  if (mode !== "acquire-only" || process.env.WORKBENCH_SCOPED_ACQUISITION !== "1") await run(["project", "add", root]);
   const paths = await preparation.paths(selectedPaths);
   if (!verify && mode !== "dependencies-only" && mode !== "acquire-only" && builder === "native")
     await installImageTools(preparation, paths, toolchain, skipCIToolchains);
@@ -51,11 +49,6 @@ try {
       if (mode !== "acquire-only" && mode !== "dependencies-only")
         await run(["check", ...selection, "--no-cache", "--role", "build", ...(verify ? ["--role", "smoke"] : [])]);
       console.log("::endgroup::");
-    }
-
-    if (builder === "native" && !verify && paths.some((path) => existsSync(join(root, path, "pnpm-lock.yaml")))) {
-      const { retainPnpmMetadata } = await import("./pnpm-metadata.mjs");
-      await retainPnpmMetadata(root, cli, paths, cancellation.signal);
     }
   }
 } finally {

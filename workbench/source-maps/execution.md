@@ -40,7 +40,6 @@
 - `scripts/managed-files.mts`: Validate source declarations and atomically replace generated metadata after acquisition and generation finish.
 - `scripts/verify-managed-preparation.mts`: Rehearses offline Nix and Guix images with host pins or a disposable managed store, including remount and pruning.
 - `scripts/prepare-guix-profiles.mts`: Realizes independent Guix channel groups, retains per-root profiles and matching runtimes, and passes only realized store paths to image assembly.
-- `scripts/pnpm-metadata.mts`: Retains locked package policy metadata through a disposable importer and the verified package manager.
 - `browser.nix`, `browser.scm`: Package the pinned browser test engine with managed Linux runtime closures and verify its native platform coverage and pairing with the locked Playwright driver.
 - `scripts/native-c-checks.mts`, `scripts/cmake-targets.mts`, `scripts/cmake/WorkbenchCompiler.cmake`: Share native C/C++ check orchestration and standalone compiler policy across both references.
 - `scripts/native-coverage.mts`: Canonicalize LLVM source selections and reject reports that silently fall back to instrumented files outside the requested scope.
@@ -48,6 +47,7 @@
 - `scripts/test-failures.mts`: Keep bounded failed-test assertions in retained gate excerpts.
 - `scripts/managed-image-import.mts`: Serialize managed archive imports and remove operation-owned source tags while preserving preexisting tags.
 - `.github/workflows/native-platform.yml`, `.github/actions/ci-cache/action.yml`, `.github/actions/prepare-runtime/action.yml`: Restores source-matched portable bundles and verified inputs before native operations, preserving platform-specific cache boundaries.
+- `.github/actions/prepare-workbench-source/action.yml`: Build the CI adapter and share the verified source dependency cache across workflows.
 - `scripts/check-linux-service.sh`: Qualifies user and system service installation, restart, and removal with the built
   candidate on disposable Linux runners.
 - `scripts/check-macos-system-service.sh`: Qualifies installed launchd activation, per-account browser isolation,
