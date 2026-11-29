@@ -209,6 +209,17 @@ test("missing, incomplete, malformed, and damaged bundle caches are rebuilt with
   }).toThrow(/Source changed/);
 });
 
+test("disposable build files do not change the reusable bundle identity", () => {
+  const root = fixture();
+  const original = bundleInputDigest(root);
+  mkdirSync(join(root, "scripts/__pycache__"), { recursive: true });
+  writeFileSync(join(root, "scripts/__pycache__/bootstrap.cpython-39.pyc"), "disposable bytecode");
+  writeFileSync(join(root, "scripts/.helper.mjs.aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.tmp"), "atomic write");
+  expect(bundleInputDigest(root)).toBe(original);
+  writeFileSync(join(root, "scripts/helper.mts"), "export const actual = true;\n");
+  expect(bundleInputDigest(root)).not.toBe(original);
+});
+
 test("the native main bundle loads without custom VM evaluation or a compressed payload", async () => {
   const root = fixture();
   const candidates = await compileBundles(root);

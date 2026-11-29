@@ -12,7 +12,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
-import { bundleCacheFile as bundleBuildReceipt } from "./bundle-cache.mts";
+import { bundleBuildReceipt } from "../app/src/core/distribution/bundle-layout.mts";
 
 const [source, output, fault, ...paths] = process.argv.slice(2);
 if (!source || !output) throw new Error("Use service-update-fixture.mts SOURCE OUTPUT [FAULT [MARKER ...]]");

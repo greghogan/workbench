@@ -13,6 +13,7 @@ import { gitEnvironment } from "../distribution/update-git.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record, string, strings } from "../runtime/values.mjs";
+import type { ProcessLock } from "../storage/process-lock.js";
 import { BoundedState } from "../storage/bounded-state.js";
 import {
   CacheBusy,
@@ -228,34 +229,61 @@ export function resumeFinalization(root: string): void {
 }
 
 /** The launch handshake lets snapshot-based Git hooks release their executable once the child has loaded it. */
-export async function wakeFinalization(root: string, track?: (closed: Promise<void>) => void): Promise<void> {
+export async function wakeFinalization(
+  root: string,
+  track?: (closed: Promise<void>) => void,
+  cliPath?: string,
+  owner?: ProcessLock,
+): Promise<void> {
   try {
     if (!existsSync(repositoryStatePath(root, requestDirectory))) return;
     const branch = finalizationBranch(root);
     if (!branch || !existsSync(requestState(root, branch).path)) return;
     const distribution = distributionRoot(root);
     await new Promise<void>((ready, reject) => {
-      const child = spawn(process.execPath, [join(distribution, "bundle/main.cjs"), finalizationCommand], {
-        cwd: root,
-        env: {
-          ...gitEnvironment(),
-          WORKBENCH_PROJECT_ROOT: root,
-          WORKBENCH_DISTRIBUTION_ROOT: distribution,
-          WORKBENCH_LOCAL_CONFIG_ROOT: root,
-        },
-        detached: !track,
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-      });
-      track?.(
-        new Promise<void>((done) => {
-          child.once("exit", () => {
-            done();
-          });
+      owner?.beforeSpawn();
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = spawn(process.execPath, [cliPath ?? join(distribution, "bundle/main.cjs"), finalizationCommand], {
+          cwd: root,
+          env: {
+            ...gitEnvironment(),
+            WORKBENCH_PROJECT_ROOT: root,
+            WORKBENCH_DISTRIBUTION_ROOT: distribution,
+            WORKBENCH_LOCAL_CONFIG_ROOT: root,
+          },
+          detached: !track,
+          stdio: ["ignore", "ignore", "ignore", "ipc"],
+        });
+      } catch (error) {
+        owner?.spawned(undefined, false);
+        throw error;
+      }
+      let completed: (() => void) | undefined;
+      try {
+        completed = owner?.spawned(child.pid, false);
+      } catch (error) {
+        child.kill();
+        throw error;
+      }
+      if (owner || track) {
+        const closed = new Promise<void>((done) => {
+          const closed = () => {
+            try {
+              completed?.();
+            } catch (error) {
+              deferred(root, error);
+            } finally {
+              done();
+            }
+          };
+          child.once("exit", closed);
           child.once("error", () => {
-            if (child.pid === undefined) done();
+            if (child.pid === undefined) closed();
           });
-        }),
-      );
+        });
+        track?.(closed);
+      }
       const release = () => {
         clearTimeout(timer);
         if (child.connected) child.disconnect();
