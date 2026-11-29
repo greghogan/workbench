@@ -2,6 +2,7 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { existsSync, readdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { writeAtomic } from "../runtime/file-publication.mjs";
+import { completeCacheInspection, completeCacheInspectionAsync } from "../storage/cache-size.js";
 import { cacheSizeMarker, cacheGenerationMarker } from "../storage/cache-generation.mjs";
 import { readLanguageRoots } from "../projects/project-configuration.js";
 import { readBuildGeneration, type BuildIdentity } from "../artifacts/builds.js";
@@ -144,10 +145,11 @@ export function toolRetentionReferences(): ResultToolReference[] {
 }
 
 /** Inspection refreshes from actual retained results, independently of present-day project pins. */
-export function inspectToolReferences(): ToolReferences {
+function* toolReferenceInspection(): Generator<void, ToolReferences> {
   const references: ToolReferences = { results: [], issues: [] };
   try {
     for (const reference of readIndex().results) {
+      yield;
       try {
         if (retained(reference)) references.results.push(reference);
       } catch (error) {
@@ -159,6 +161,14 @@ export function inspectToolReferences(): ToolReferences {
     references.issues.push(`Cache references could not be verified: ${String(error)}`);
   }
   return references;
+}
+
+export function inspectToolReferences(): ToolReferences {
+  return completeCacheInspection(toolReferenceInspection());
+}
+
+export function inspectToolReferencesAsync(signal: AbortSignal): Promise<ToolReferences> {
+  return completeCacheInspectionAsync(toolReferenceInspection(), signal);
 }
 
 /** Pruning automatically drops references whose result was removed; ordinary inspection stays read-only. */

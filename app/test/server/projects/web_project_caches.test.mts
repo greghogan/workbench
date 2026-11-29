@@ -35,8 +35,9 @@ test("cache generation keeps protect owned products until explicitly released", 
   expect((await post(web.url + "/caches/keep", { csrf, identity: paths.directory, keep: "yes" })).status).toBe(303);
   const preview = await post(web.url + "/projects/remove", { csrf, project: projectIdentity(root) });
   const contents = await (await browse(new URL(preview.headers.get("location") ?? "", web.url))).text();
-  expect(contents).toMatch(/[0-9.]+ [kMGT]?B estimated filesystem cleanup/);
-  expect(contents).toContain("explicitly retained");
+  expect(contents).toContain("Project removal is blocked.");
+  expect(contents).toMatch(/Estimated filesystem cleanup: [0-9.]+ [kMGT]?B/);
+  expect(contents).toContain("Filesystem storage retained:");
   const token = hiddenValue(contents, "token");
   expect((await post(web.url + "/cleanup/apply", { csrf, token, reviewed: "yes" })).status).toBe(409);
   expect(projectRegistration(root)).toBe(Registration.Registered);
@@ -133,7 +134,7 @@ test("inventory updates preserve current project navigation while cache discover
   const first = await project(),
     second = await project();
   const scan = vi.spyOn(CacheTasks.prototype, "run").mockImplementation((task, _progress, signal) => {
-    if (task.kind !== "inventory") throw new Error("Unexpected cache mutation in navigation fixture");
+    if (task.kind !== "overview") throw new Error("Unexpected cache inspection in Projects");
     return new Promise<never>((_resolve, reject) => {
       signal?.addEventListener(
         "abort",
@@ -220,7 +221,7 @@ test("project review counts load independently of cache sizes, group supporting 
   writeFileSync(join(first, "workbench/environments/ENV-00.md"), "---\n{}\n---\n\n# ENV-0: Review environment\n");
   await formatPendingReviews(first);
   vi.spyOn(CacheTasks.prototype, "run").mockImplementation((task, _progress, signal) => {
-    if (task.kind !== "inventory") throw new Error("Unexpected cache mutation in review-count fixture");
+    if (task.kind !== "overview") throw new Error("Unexpected cache inspection in Projects");
     return new Promise<never>((_resolve, reject) => {
       signal?.addEventListener(
         "abort",
