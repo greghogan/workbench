@@ -1,7 +1,8 @@
 import { CILifecycle, executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
+import { readPublishedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { runCIEntry } from "./ci-errors.mts";
 import { CIOperation } from "../app/src/core/execution/ci/support/ci-operations.mjs";
-import { required, record, string, strings, stringRecord } from "../app/src/core/runtime/values.mjs";
+import { required, record, records, string, strings, stringRecord } from "../app/src/core/runtime/values.mjs";
 
 interface HostedMatrix {
   paths: string[];
@@ -14,6 +15,7 @@ interface HostedMatrix {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { targetEnvironment, targetPhases, readCITargets } from "../app/src/core/execution/ci/support/ci-contract.mjs";
+import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import {
   createRunReport,
   runReportedTargetAsync,
@@ -74,6 +76,14 @@ await runCIEntry("Hosted CI operation", async () => {
     if (profile) {
       const selection = join(reports, "targets.json");
       writeFileSync(selection, JSON.stringify(targets));
+      const prepared = raw.images === undefined ? undefined : join(reports, "image.json");
+      if (prepared) {
+        const image = records(raw.images, "Invalid CI image handoff")
+          .map(readPublishedCIImage)
+          .find((entry) => entry.profile === profile && entry.platform === `linux-${process.arch}`);
+        if (!image) throw new Error(`CI pipeline did not resolve the image for '${profile}'`);
+        writeFileSync(prepared, JSON.stringify(image) + "\n");
+      }
       await run([
         cli,
         "ci-image-job",
@@ -82,6 +92,7 @@ await runCIEntry("Hosted CI operation", async () => {
         selection,
         "--reports",
         reports,
+        ...(prepared ? ["--prepared", prepared] : []),
         ...(kind === "environment" ? ["--operation", CIOperation.Checks] : []),
       ]);
     } else {
@@ -100,7 +111,12 @@ await runCIEntry("Hosted CI operation", async () => {
           target.id,
           join(process.cwd(), target.path, "coverage"),
           async (report) => {
-            const env = { ...process.env, ...targetEnvironment(target), RUNNER_TEMP: report };
+            const env = {
+              ...process.env,
+              ...targetEnvironment(target),
+              ...ciCoverageEnvironment(join(process.cwd(), target.path), report),
+              RUNNER_TEMP: report,
+            };
             for (const phase of targetPhases(target)) await run(["scripts/ci-run.mjs", phase], env);
           },
         );

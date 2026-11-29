@@ -4,6 +4,43 @@ import { join } from "node:path";
 import { cpuBudget } from "./app/src/core/execution/checks/cpu-budget.mjs";
 import { checkTestTimings, copyCheckTestTimings, prepareVitestCache } from "./scripts/vitest-build-cache.mjs";
 import { transform } from "esbuild";
+import type { Reporter } from "vitest/node";
+import { emitCheckProgress } from "./app/src/core/execution/checks/check-progress-event.mjs";
+
+function hostedTestProgress(): Reporter {
+  const active = new Map<string, { label: string; started: number }>();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  function start(id: string, label: string) {
+    active.set(id, { label, started: performance.now() });
+  }
+  return {
+    onTestRunStart() {
+      timer = setInterval(() => {
+        const now = performance.now();
+        for (const { label, started } of active.values()) {
+          const seconds = Math.floor((now - started) / 1000);
+          if (seconds >= 60) emitCheckProgress(`Still running after ${String(seconds)}s: ${label}`);
+        }
+      }, 60_000).unref();
+    },
+    onTestModuleStart(test) {
+      start(test.id, test.relativeModuleId);
+    },
+    onTestModuleEnd(test) {
+      active.delete(test.id);
+    },
+    onTestCaseReady(test) {
+      start(test.id, `${test.module.relativeModuleId} > ${test.fullName}`);
+    },
+    onTestCaseResult(test) {
+      active.delete(test.id);
+    },
+    onTestRunEnd() {
+      clearInterval(timer);
+      active.clear();
+    },
+  };
+}
 
 export default defineConfig((): ViteUserConfig => {
   const builds = process.env.WORKBENCH_BUILD_DIR ?? prepareVitestCache(import.meta.dirname);
@@ -53,6 +90,7 @@ export default defineConfig((): ViteUserConfig => {
       reporters: [
         "default",
         "json",
+        ...(process.platform === "win32" && process.env.CI === "true" ? [hostedTestProgress()] : []),
         ...(privateCheck
           ? [
               {

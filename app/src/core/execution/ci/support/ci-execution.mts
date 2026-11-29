@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import type { CITarget } from "../ci-targets.js";
 import { targetEnvironment, targetPhases } from "./ci-contract.mjs";
 import { CIOperation, operationPhases } from "./ci-operations.mjs";
+import { ciCoverageEnvironment } from "./ci-reports.mjs";
 import { CILifecycle, executeCI } from "./ci-lifecycle.mjs";
 import { createRunReport, runReportedTargetAsync, writeRunReport } from "./ci-results.mjs";
 
@@ -15,7 +16,7 @@ export interface CIExecution {
   operation?: CIOperation;
   env?: NodeJS.ProcessEnv;
   lifecycle?: CILifecycle;
-  installPrerequisites?: boolean;
+  installPrerequisites?: boolean | "verified";
 }
 /** Host, guest, and local managed jobs own exactly the same phase, failure and report lifecycle. */
 export async function executeCITargets(options: CIExecution) {
@@ -33,7 +34,12 @@ export async function executeCITargets(options: CIExecution) {
     for (const target of options.targets) {
       await lifecycle.checkpoint();
       await runReportedTargetAsync(run, target.id, join(options.workspace, target.path, "coverage"), async (report) => {
-        const env = { ...(options.env ?? process.env), ...targetEnvironment(target), RUNNER_TEMP: report };
+        const env = {
+          ...(options.env ?? process.env),
+          ...targetEnvironment(target),
+          ...ciCoverageEnvironment(join(options.workspace, target.path), report),
+          RUNNER_TEMP: report,
+        };
         const phases =
           options.operation === undefined ? targetPhases(target) : operationPhases(target, options.operation);
         if (!phases.length) throw new Error("Target has no phases in this operation");
@@ -46,8 +52,11 @@ export async function executeCITargets(options: CIExecution) {
         };
         // Operation workspaces share verified caches, not complete installations or project setup.
         if (options.installPrerequisites && target.kind === "native" && !phases.includes("native-install"))
-          await execute("native-install");
-        for (const phase of phases) await execute(phase);
+          await execute(options.installPrerequisites === "verified" ? "native-verify" : "native-install");
+        for (const phase of phases)
+          await execute(
+            phase === "native-install" && options.installPrerequisites === "verified" ? "native-verify" : phase,
+          );
       });
       save();
     }

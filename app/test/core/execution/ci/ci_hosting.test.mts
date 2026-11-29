@@ -637,9 +637,9 @@ test("manifest verification hashes each unique profile/platform once across root
   const { root } = fixture();
   setupCI(root, { remote: "origin" });
   setupCI(root, { remote: "gitlab" });
-  const computed = vi.spyOn(offlineProfiles, "offlineImageReference");
+  const computed = vi.spyOn(offlineProfiles, "offlineInputs");
   await verifyCIImages(root);
-  expect(computed.mock.calls.map(([, name, architecture]) => [name, architecture]).sort()).toEqual([
+  expect(computed.mock.calls.map(([, profile, architecture]) => [profile.name, architecture]).sort()).toEqual([
     ["native", "arm64"],
     ["native", "x64"],
   ]);

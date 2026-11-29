@@ -12,9 +12,9 @@ import {
   rmdirSync,
   writeFileSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { readBoundedFile } from "../runtime/file-reads.js";
+import { removeOwnedTree, removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import {
   CacheBusy,
@@ -282,10 +282,9 @@ function recoverOperation(
     const finished = () => {
       if (current.state !== "uncertain") complete(entry.directory);
     };
-    if (asynchronous)
-      return withCacheMeasurementLocks([path], () => rm(path, { recursive: true, force: true }).then(finished));
+    if (asynchronous) return withCacheMeasurementLocks([path], () => removeOwnedTreeAsync(path).then(finished));
     withCacheMeasurementLocks([path], () => {
-      rmSync(path, { recursive: true, force: true });
+      removeOwnedTree(path);
     });
     finished();
     return;
@@ -388,7 +387,7 @@ export async function removeOwnedCache(directory: string): Promise<void> {
   await operationLock(operation, async () => {
     await withCacheMeasurementLocks([join(operation, "payload")], async () => {
       retire(operation, directory);
-      await rm(join(operation, "payload"), { recursive: true });
+      await removeOwnedTreeAsync(join(operation, "payload"));
       complete(operation);
     });
   });
@@ -399,7 +398,7 @@ export function removeOwnedCacheSync(directory: string): void {
   operationLock(operation, () => {
     withCacheMeasurementLocks([join(operation, "payload")], () => {
       retire(operation, directory);
-      rmSync(join(operation, "payload"), { recursive: true });
+      removeOwnedTree(join(operation, "payload"));
       complete(operation);
     });
   });
@@ -426,8 +425,7 @@ export async function withCacheInstallation(
         failed = true;
       }
       try {
-        // Package managers may briefly leave entries behind after their subprocess exits.
-        await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        await removeOwnedTreeAsync(staging);
         complete(operation);
       } catch (cleanup) {
         if (failed) throw combineFailures(failure, cleanup, "Installation and temporary cache cleanup failed");

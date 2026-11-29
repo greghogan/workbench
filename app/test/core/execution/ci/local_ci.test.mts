@@ -21,11 +21,17 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
 import { localCIPlan, listLocalCI, rehearsalDocker } from "../../../../src/core/execution/ci/local-ci.ts";
-import { snapshotCIProject } from "../../../../src/core/execution/ci/ci-workspace.ts";
+import {
+  forkCapturedCIRepository,
+  forkCapturedCIWorktree,
+  removeCapturedCIWorktree,
+  snapshotCIProject,
+} from "../../../../src/core/execution/ci/ci-workspace.ts";
 import { nativeTools } from "../../../../src/core/toolchains/native/native-assets.ts";
 import { synchronize } from "../../../../src/core/records/sync.ts";
 import * as assets from "../../../../src/core/toolchains/native/native-assets.ts";
 import { collectReports, reportState } from "../../../../src/core/execution/ci/support/ci-reports.mjs";
+import { CILifecycle } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 
 const repository = resolve(import.meta.dirname, "../../../../..");
 const temporary: string[] = [];
@@ -45,8 +51,8 @@ function git(root: string, ...args: string[]) {
   expect(result.status, result.stderr).toBe(0);
   return result.stdout;
 }
-function initialize(root: string) {
-  git(root, "init", "--quiet");
+function initialize(root: string, refFormat?: string) {
+  git(root, "init", "--quiet", ...(refFormat ? [`--ref-format=${refFormat}`] : []));
   git(root, "config", "user.email", "fixture@example.invalid");
   git(root, "config", "user.name", "Fixture");
   writeFileSync(join(root, "tracked"), "original");
@@ -188,6 +194,13 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     const advertised = invoke("--json");
     expect(advertised.status, advertised.stdout + advertised.stderr).toBe(0);
     const planned = JSON.parse(advertised.stdout) as ReturnType<typeof localCIPlan>;
+    expect(planned.resources.cpusPerJob).toBe(planned.resources.availableCpus);
+    expect(planned.resources.maxJobs).toBe(
+      Math.min(
+        planned.resources.availableCpus,
+        planned.operations.reduce((count, job) => count + job.targets.length, 0),
+      ),
+    );
     const executed = invoke();
     expect(executed.status).not.toBe(0);
     const reports = /Local CI reports and release artifacts: (.+)/.exec(executed.stdout)?.[1];
@@ -300,6 +313,93 @@ test("snapshots can read committed history after the shared object store becomes
   expect(git(snapshot, "rev-parse", "HEAD")).toBe(head);
   expect(git(snapshot, "show", "HEAD:tracked")).toBe("original");
   expect(git(snapshot, "diff", "--cached", "--name-only", "HEAD")).toBe("tracked\n");
+});
+
+test("disposable linked checkouts keep separate writable indexes and lock their registration", async () => {
+  const root = fixture();
+  initialize(root);
+  const destination = join(fixture(), "job");
+  writeFileSync(join(root, "tracked"), "frozen input");
+  git(root, "add", "tracked");
+  const tree = git(root, "write-tree").trim();
+  await forkCapturedCIWorktree(root, destination, tree);
+  expect(git(root, "worktree", "list", "--porcelain")).toContain("\nlocked");
+  expect(git(destination, "show", ":tracked")).toBe("frozen input");
+  writeFileSync(join(destination, "tracked"), "updated by acquisition");
+  git(destination, "add", "tracked");
+  expect(git(root, "show", ":tracked")).toBe("frozen input");
+  await removeCapturedCIWorktree(root, destination);
+  expect(existsSync(destination)).toBe(false);
+  expect(git(root, "worktree", "list", "--porcelain")).not.toContain(destination);
+});
+
+test.skipIf(process.platform === "win32").each(["files", "reftable"])(
+  "snapshot index and private CI repositories preserve captured Git-filtered content from %s refs",
+  async (format) => {
+    const root = fixture();
+    initialize(root, format);
+    git(root, "config", "filter.fixture.clean", "sed 's/^worktree://'");
+    git(root, "config", "filter.fixture.smudge", "sed 's/^/worktree:/'");
+    writeFileSync(join(root, ".gitattributes"), "tracked filter=fixture\n");
+    writeFileSync(join(root, "tracked"), "worktree:captured");
+    const destination = join(fixture(), "snapshot");
+    const [snapshot] = await snapshotCIProject(root, destination);
+    const tree = required(snapshot, "Expected the captured tree").tree;
+    expect(git(destination, "show", ":tracked")).toBe("captured");
+    expect(readFileSync(join(destination, "tracked"), "utf8")).toBe("captured");
+    const first = join(fixture(), "first");
+    const second = join(fixture(), "second");
+    await forkCapturedCIRepository(destination, first, tree);
+    await forkCapturedCIRepository(destination, second, tree);
+    git(first, "config", "workbench.fixture", "first");
+    git(second, "config", "workbench.fixture", "second");
+    expect(git(first, "config", "--local", "workbench.fixture").trim()).toBe("first");
+    expect(git(second, "config", "--local", "workbench.fixture").trim()).toBe("second");
+    expect(git(second, "show", ":tracked")).toBe("captured");
+  },
+);
+
+test("a snapshot detects same-size edits with the original index timestamp", async () => {
+  const root = fixture();
+  initialize(root, "files");
+  git(root, "config", "core.checkStat", "minimal");
+  git(root, "config", "core.trustctime", "false");
+  const tracked = join(root, "tracked");
+  const index = join(root, ".git/index");
+  utimesSync(tracked, 1000, 1000);
+  git(root, "update-index", "--really-refresh");
+  utimesSync(index, 1000, 1000);
+  writeFileSync(tracked, "modified");
+  utimesSync(tracked, 1000, 1000);
+
+  const destination = join(fixture(), "snapshot");
+  vi.stubEnv("GIT_INDEX_FILE", index);
+  await snapshotCIProject(root, destination);
+  vi.stubEnv("GIT_INDEX_FILE", undefined);
+  expect(git(destination, "show", ":tracked")).toBe("modified");
+  expect(git(root, "show", ":tracked")).toBe("original");
+});
+
+test("a rehearsal uses the bytes captured before cloning, even when the checkout changes", async () => {
+  const root = fixture();
+  initialize(root);
+  const destination = join(fixture(), "snapshot");
+  const base = git(root, "rev-parse", "HEAD");
+  writeFileSync(join(root, "tracked"), "captured");
+  const lifecycle = new CILifecycle();
+  vi.spyOn(lifecycle, "checkpoint").mockImplementationOnce(() => {
+    writeFileSync(join(root, "tracked"), "next edit");
+    git(root, "commit", "--quiet", "--allow-empty", "-m", "concurrent commit");
+    return Promise.resolve();
+  });
+  try {
+    await snapshotCIProject(root, destination, lifecycle);
+  } finally {
+    lifecycle.close();
+  }
+  expect(git(destination, "rev-parse", "HEAD")).toBe(base);
+  expect(readFileSync(join(destination, "tracked"), "utf8")).toBe("captured");
+  expect(readFileSync(join(root, "tracked"), "utf8")).toBe("next edit");
 });
 
 test("named profiles resolve their selected authentication metadata without changing the development pin", () => {

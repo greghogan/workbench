@@ -134,6 +134,7 @@ export async function exerciseConsumerProfile(
             "Initialization must not install toolchains",
           );
           await finishRecords(language, project);
+          commands.progress(language, "Installing toolchain");
           await cli(`${language}-tools`, project, [
             "tools",
             "install",
@@ -141,6 +142,7 @@ export async function exerciseConsumerProfile(
             application,
             ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
           ]);
+          commands.progress(language, "Preparing inputs");
           await cli(`${language}-prepare`, project, ["prepare", "--path", application]);
           if (language === "go") {
             await cli("go-native-build", project, [
@@ -162,6 +164,7 @@ export async function exerciseConsumerProfile(
             ]);
           }
           // Ruby's language-server transport must accept the Unicode project path even on a C-locale host.
+          commands.progress(language, "Running gate");
           await check(
             `${language}-gate`,
             project,
@@ -184,6 +187,7 @@ export async function exerciseConsumerProfile(
             project,
             env,
           );
+          commands.progress(language, "Committing");
           await git(`${language}-commit`, project, ["commit", "--quiet", "-m", "Create integration fixture"]);
           assert.match(await git(`${language}-head`, project, ["rev-parse", "HEAD"]), /^[a-f0-9]{40,64}\s*$/);
           const fault = consumerFault(language, join(project, application));
@@ -310,6 +314,7 @@ export async function exerciseConsumerProfile(
           );
           await finishRecords(`${language}-adopt`, adopted);
           enableAdoptedApplicationChecks(adopted, installed.directory, language);
+          commands.progress(`${language}-adopt`, "Installing toolchain");
           await cli(`${language}-adopt-tools`, adopted, [
             "tools",
             "install",
@@ -317,6 +322,7 @@ export async function exerciseConsumerProfile(
             ".",
             ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
           ]);
+          commands.progress(`${language}-adopt`, "Preparing inputs");
           await cli(`${language}-adopt-prepare`, adopted, ["prepare", "--path", "."]);
           await check(`${language}-adopt-check`, adopted, ["--role", "test"]);
           const fault = consumerFault(language, adopted);
@@ -349,8 +355,13 @@ export async function exerciseConsumerProfile(
               `components/${language}`,
             ]);
           await finishRecords(name, project);
-          await cli(`${name}-prepare`, project, ["prepare"]);
-          await check(`${name}-mixed-check`, project, ["--role", "test"]);
+          const inputs =
+            name === "javascript-typescript"
+              ? { ...env, XDG_CACHE_HOME: join(installed.temporary, "mixed-pnpm-metadata") }
+              : env;
+          commands.progress(name, "Preparing inputs");
+          await cli(`${name}-prepare`, project, ["prepare"], false, inputs);
+          await check(`${name}-mixed-check`, project, ["--role", "test"], false, inputs);
         });
       }
       await scenario("concurrent-gates-and-cancellation", async () => {
@@ -384,6 +395,7 @@ else fs.writeFileSync('retried', 'passed');\n`,
           },
         });
         const invocation = [process.execPath, installed.launcher, "check", "--no-cache"];
+        commands.progress("cancelled", "Running gate");
         const first = firstCommands
           .run(
             "cancelled-gate",
@@ -412,6 +424,7 @@ else fs.writeFileSync('retried', 'passed');\n`,
         };
         try {
           await waitUntil(() => existsSync(join(project, "ready")));
+          commands.progress("waiting-second", "Running gate");
           second = commands.run(
             "waiting-second-gate",
             { command: invocation, signal: AbortSignal.timeout(90_000) },

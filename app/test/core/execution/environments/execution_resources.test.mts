@@ -2,13 +2,14 @@ import { Writable } from "node:stream";
 import { readLog } from "../../../../src/core/storage/logs/log-reader.ts";
 import { promised } from "../../../fixtures/promised.mjs";
 import { required } from "../../../../src/core/runtime/invariants.ts";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, availableParallelism } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   executionEnvironment,
   executionResources,
+  localCIResources,
   allocateCPUs,
   allocateCheckResources,
   checkExecutionEnvironment,
@@ -17,7 +18,7 @@ import { cpuBudget, cpuEnvironment, builderCPUArguments } from "../../../../src/
 import { builderCPUArguments as exampleBuilderCPUArguments } from "../../../../../examples/languages/go/scripts/resources.mjs";
 import { CILifecycle } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import { withCacheLock, withCacheLockSync } from "../../../../src/core/storage/cache-lock.ts";
-import { runCIWorkers } from "../../../../src/core/execution/ci/local-ci-workers.ts";
+import { runCIWorkers, type CIWorker } from "../../../../src/core/execution/ci/local-ci-workers.ts";
 import { setUserOption } from "../../../../src/core/configuration/user-config.ts";
 import { waitForCondition } from "../../../fixtures/coordination.mjs";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
@@ -47,7 +48,7 @@ test("validated user and checkout CPU budgets bound concurrency and propagate on
   const automatic = fixture();
   expect(executionResources(automatic)).toEqual({ availableCpus: available, cpusPerJob: available, maxJobs: 1 });
   expect(executionEnvironment(automatic).WORKBENCH_CPU_BUDGET).toBe(String(available));
-  expect(executionResources(root, 49)).toEqual({
+  expect(localCIResources(root, 49)).toEqual({
     availableCpus: available,
     cpusPerJob: cpus,
     maxJobs: Math.min(49, Math.floor(available / cpus)),
@@ -56,11 +57,11 @@ test("validated user and checkout CPU budgets bound concurrency and propagate on
   expect(executionResources(root).cpusPerJob).toBe(cpus);
   expect(executionEnvironment(root).CMAKE_BUILD_PARALLEL_LEVEL).toBe(String(cpus));
   const capped = fixture(`[execution]\ncpus_per_job = ${String(available + 1)}\nmax_jobs = 2\n`);
-  expect(executionResources(capped, 49)).toEqual({ availableCpus: available, cpusPerJob: available, maxJobs: 1 });
+  expect(localCIResources(capped, 49)).toEqual({ availableCpus: available, cpusPerJob: available, maxJobs: 1 });
   const limited = fixture("[execution]\ncpus_per_job = 1\nmax_jobs = 2\n");
-  expect(executionResources(limited, 49).maxJobs).toBe(Math.min(2, available));
+  expect(localCIResources(limited, 49).maxJobs).toBe(Math.min(2, available));
   vi.stubEnv("WORKBENCH_CPUS", "1");
-  expect(executionResources(root, 49).cpusPerJob).toBe(1);
+  expect(localCIResources(root, 49).cpusPerJob).toBe(1);
   expect(cpuBudget({ WORKBENCH_CPUS: "4" })).toBe(cpus);
   vi.stubEnv("WORKBENCH_BUILD_DIR", join(root, "build"));
   const vitestConfig = (await import("../../../../../vitest.config.mjs")).default;
@@ -160,14 +161,14 @@ test("execution preferences resolve explicit, checkout, user, and automatic allo
   vi.stubEnv("WORKBENCH_CONFIG_HOME", join(root, "preferences"));
   vi.stubEnv("WORKBENCH_CPUS", undefined);
   vi.stubEnv("WORKBENCH_MAX_JOBS", undefined);
-  expect(executionResources(root, 64).maxJobs).toBeGreaterThan(0);
+  expect(localCIResources(root, 64).maxJobs).toBeGreaterThan(0);
   setUserOption("execution.cpus_per_job", "1");
   setUserOption("execution.max_jobs", "1");
-  expect(executionResources(root, 64)).toMatchObject({ cpusPerJob: 1, maxJobs: 1 });
+  expect(localCIResources(root, 64)).toMatchObject({ cpusPerJob: 1, maxJobs: 1 });
   writeFileSync(join(root, "workbench/local.toml"), "[execution]\nmax_jobs=2\n");
-  expect(executionResources(root, 64).maxJobs).toBe(Math.min(availableParallelism(), 2));
+  expect(localCIResources(root, 64).maxJobs).toBe(Math.min(availableParallelism(), 2));
   vi.stubEnv("WORKBENCH_MAX_JOBS", "1");
-  expect(executionResources(root, 64).maxJobs).toBe(1);
+  expect(localCIResources(root, 64).maxJobs).toBe(1);
   for (const value of ["0", "-1", "1.5", "many", "", "Infinity"])
     expect(() => {
       setUserOption("execution.max_jobs", value);
@@ -197,10 +198,10 @@ try {
 } finally { event('end'); }
 `,
   );
-  const finished: { index: number; failed: boolean }[] = [];
+  const finished = new Map<number, Parameters<CIWorker["finish"]>[0]>();
   let admitted = 0,
     admissionPeak = 0;
-  const workers = Array.from({ length: 5 }, (_, index) => ({
+  const workers = Array.from({ length: 5 }, (_, index): CIWorker => ({
     id: String(index),
     log: join(root, `${String(index)}.log`),
     start: () => {
@@ -214,10 +215,10 @@ try {
         };
       });
     },
-    finish: (error: unknown) => {
+    finish: (outcome) => {
       return promised(() => {
         admitted--;
-        finished.push({ index, failed: !!error });
+        finished.set(index, outcome);
       });
     },
   }));
@@ -239,14 +240,14 @@ try {
   }
   expect(admissionPeak).toBe(2);
   expect(admitted).toBe(0);
-  expect(finished.filter((entry) => entry.failed)).toEqual([{ index: 1, failed: true }]);
-  expect(finished).toHaveLength(5);
-  expect(finished.filter((entry) => entry.failed)).toEqual([{ index: 1, failed: true }]);
-  for (const [index, worker] of workers.entries()) {
+  expect(finished.size).toBe(workers.length);
+  expect([...finished].filter(([, outcome]) => outcome.error).map(([index]) => index)).toEqual([1]);
+  for (const [index, { logs }] of finished) {
     expect(readFileSync(`${events}.${String(index)}.log`, "utf8")).toBe("start\nend\n");
     const chunks: Buffer[] = [];
+    expect(existsSync(logs.stderr)).toBe(true);
     await readLog(
-      worker.log,
+      logs.stdout,
       new Writable({
         write(bytes: Buffer, _encoding, callback) {
           chunks.push(bytes);
@@ -256,18 +257,15 @@ try {
     );
     expect(Buffer.concat(chunks).toString()).toContain(`job ${String(index)}`);
   }
-  expect(() => {
-    appendFileSync(join(root, "0.log.zst"), "retained");
-  }).not.toThrow();
   await expect(runCIWorkers([], 0, lifecycle)).rejects.toThrow(/positive integer/);
 });
 
-test("CPU allocation is independent of host discovery and clamps small runners without oversubscribing job admission", () => {
+test("CPU allocation is independent of host discovery and separates automatic admission from an explicit per-job cap", () => {
   for (const [available, cpus, jobs] of [
     [1, 1, 1],
-    [2, 2, 1],
-    [6, 4, 1],
-    [64, 4, 16],
+    [2, 2, 2],
+    [6, 6, 6],
+    [64, 64, 49],
   ] as const) {
     expect(allocateCPUs(required(available, "Fixture value available"), 49)).toEqual({
       availableCpus: available,

@@ -41,7 +41,14 @@ const successful = [];
 for (const [index, root] of roots.entries()) {
   console.log(`::group::${mode}: ${root}`);
   try {
-    if (["native", "native-install", "native-check"].includes(mode)) {
+    if (mode === "native-verify") {
+      try {
+        cli("image-tool-probe", "native", "--path", root, "--selected-only", ...toolchain);
+      } catch {
+        // A preceding container may have used a tool absent from the fresh image.
+        cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
+      }
+    } else if (["native", "native-install", "native-check"].includes(mode)) {
       // Miri is an explicitly selected manual check, not part of the ordinary CI stage.
       if (mode !== "native-check") {
         cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { join, posix, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { readGitObjects, readGitTree, type GitEntry } from "../git/git-snapshot.js";
+import { readGitObjects, readGitPaths, readGitTree, type GitEntry } from "../git/git-snapshot.js";
 import { gitAncestor, gitRevision } from "../git/refs.js";
 import { recordProjectsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { logicalRecordEntries } from "../records/archive-store.js";
-import { parseProseRecord, recordDocument } from "../records/record-document.js";
+import { recordDocument } from "../records/record-document.js";
 import { normalizedNumber, relativeRecordPath } from "../records/record-identity.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { retainedBytes } from "../runtime/retained-bytes.js";
@@ -60,8 +60,10 @@ interface SnapshotTask {
 const snapshotScopes = new WeightedCache<ReturnType<typeof recordProjectsFromData>>(2 * 1024 * 1024);
 
 export function treeTasks(root: string, tree: string, reference?: string): Map<string, SnapshotTask> {
-  const entries = logicalRecordEntries(root, readGitTree(root, tree));
-  const config = entries.get(projectPaths.projects);
+  const source = reference
+    ? readGitPaths(root, tree, [projectPaths.projects, projectPaths.state])
+    : readGitTree(root, tree);
+  const config = source.get(projectPaths.projects);
   if (!config) return new Map();
   const configuration = readGitObjects(root, [config.oid]).get(config.oid);
   if (!configuration) throw new InvalidInput("Missing committed project scopes");
@@ -75,9 +77,13 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
   const selected = scope ? projects.filter((project) => project.id === scope) : projects;
   const taskPath = (project: (typeof projects)[number], digits: string) =>
     `${project.path === "." ? "" : project.path + "/"}workbench/${relativeRecordPath("TSK", digits)}`;
-  const selectedPaths = number
-    ? selected.map((project) => taskPath(project, number)).filter((path) => entries.has(path))
-    : undefined;
+  const selectedPaths = number ? selected.map((project) => taskPath(project, number)) : undefined;
+  const paths = selectedPaths?.flatMap((path) => [path, path.slice(0, -3)]);
+  const entries = logicalRecordEntries(
+    root,
+    paths ? new Map([...source, ...readGitPaths(root, tree, paths, true)]) : source,
+    paths,
+  );
   const attachments = new Map<string, [string, GitEntry][]>();
   const taskPaths: string[] = [];
   for (const [path, entry] of entries) {
@@ -94,47 +100,49 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
       attachments.set(record, files);
     }
   }
-  const records = selectedPaths ?? taskPaths;
+  const records = selectedPaths?.filter((path) => entries.has(path)) ?? taskPaths;
   const blobs = readGitObjects(
     root,
     records.map((path) => entries.get(path)?.oid ?? ""),
   );
   const result = new Map<string, SnapshotTask>();
-  for (const project of selected) {
-    for (const path of records) {
-      const digits = /TSK-([0-9A-Z]+)\.md$/.exec(path)?.[1];
-      if (!digits || taskPath(project, digits) !== path) continue;
-      const id = `${project.id}:TSK-${normalizedNumber(digits)}`;
-      if (reference && reference !== id) continue;
-      const contents = blobs.get(entries.get(path)?.oid ?? "")?.toString();
-      if (contents === undefined) throw new InvalidInput(`Missing task: ${path}`);
-      const parsed = parseProseRecord(contents, path),
-        prefix = path.slice(0, -3) + "/",
-        files = attachments.get(path) ?? [],
-        workDigest = taskDigest(
-          JSON.stringify([
-            Object.fromEntries(Object.entries(parsed.metadata).filter(([key]) => key !== "status")),
-            parsed.body,
-            files.map(([name, entry]) => [name, entry.mode, entry.oid]),
-          ]),
-        );
-      let supporting: TaskPlanApproval["files"] | undefined;
-      const supportingFiles = () => {
-        supporting ??= snapshotSupportingFiles(root, prefix, files);
-        return supporting;
-      };
-      result.set(id, {
-        path,
-        contents,
-        status: recordDocument("TSK", contents, path).metadata.status,
-        digest: taskDigest(contents),
-        workDigest,
-        mode: entries.get(path)?.mode ?? "",
-        files: supportingFiles,
-        planScope: () => taskPlanApprovalDigest(contents, supportingFiles()),
-        outcome: () => taskOutcomeDigest(contents, supportingFiles()),
-      });
-    }
+  const byPath = new Map(selected.map((project) => [project.path, project]));
+  for (const path of records) {
+    const location = /^(?:(.*)\/)?workbench\/tasks\//.exec(path);
+    const project = byPath.get(location?.[1] ?? ".");
+    if (!project) continue;
+    const digits = /TSK-([0-9A-Z]+)\.md$/.exec(path)?.[1];
+    if (!digits || taskPath(project, digits) !== path) continue;
+    const id = `${project.id}:TSK-${normalizedNumber(digits)}`;
+    if (reference && reference !== id) continue;
+    const contents = blobs.get(entries.get(path)?.oid ?? "")?.toString();
+    if (contents === undefined) throw new InvalidInput(`Missing task: ${path}`);
+    const parsed = recordDocument("TSK", contents, path),
+      prefix = path.slice(0, -3) + "/",
+      files = attachments.get(path) ?? [],
+      workDigest = taskDigest(
+        JSON.stringify([
+          Object.fromEntries(Object.entries(parsed.metadata).filter(([key]) => key !== "status")),
+          parsed.body,
+          files.map(([name, entry]) => [name, entry.mode, entry.oid]),
+        ]),
+      );
+    let supporting: TaskPlanApproval["files"] | undefined;
+    const supportingFiles = () => {
+      supporting ??= snapshotSupportingFiles(root, prefix, files);
+      return supporting;
+    };
+    result.set(id, {
+      path,
+      contents,
+      status: parsed.metadata.status,
+      digest: taskDigest(contents),
+      workDigest,
+      mode: entries.get(path)?.mode ?? "",
+      files: supportingFiles,
+      planScope: () => taskPlanApprovalDigest(contents, supportingFiles()),
+      outcome: () => taskOutcomeDigest(contents, supportingFiles()),
+    });
   }
   return result;
 }

@@ -13,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { cacheScratchRoot } from "../storage/storage.js";
 import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { npmCommand } from "../toolchains/npm-command.js";
@@ -48,7 +48,7 @@ export async function verifyWorkbenchPackage(
   const packaged = options.packageDirectory
     ? resolve(options.packageDirectory)
     : join(resolve(artifacts ?? process.env.WORKBENCH_DIST_DIR ?? join(root, "dist")), "workbench-artifacts");
-  const scratch = options.scope ?? createOwnedScratch(tmpdir(), "workbench-release-check");
+  const scratch = options.scope ?? createOwnedScratch(cacheScratchRoot(), "workbench-release-check");
   const temporary = options.scope ? mkdtempSync(join(scratch.directory, "verification-")) : scratch.directory;
   const owner = scratch.owner;
   // The archived executable must discover its consumer, independently of the invoking project's runner context.

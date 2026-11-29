@@ -4,6 +4,8 @@ import { admittedWork, type WorkAdmission } from "../app/src/core/execution/chec
 import { testFailureSummary } from "./test-failures.mjs";
 import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
+import { ciCoverageOutput } from "../app/src/core/execution/ci/support/ci-reports.mjs";
+import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { linkDependencies } from "./link-dependencies.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { spawnSync } from "node:child_process";
@@ -26,6 +28,7 @@ import reports from "istanbul-reports";
 import { build } from "esbuild";
 import { copySourceCheckout } from "../app/src/core/execution/snapshots/source-checkout.mjs";
 import { bundleOptions } from "./bundle-options.mjs";
+import { readInlineSourceMap, sourceMatchesMap } from "./authored-source-map.mts";
 import { bundleEntries } from "./bundle-build.mjs";
 import {
   drainNodeCoverageReports,
@@ -150,7 +153,7 @@ export function coverageConcurrency(cpus: number, availableBytes: number): numbe
 
 function coverageScripts(root: string, maps?: CoverageWorkspace["maps"]): MeasuredScript[] {
   const candidates: MeasuredScript[] = [];
-  const verifiedSources = new Map<string, string>();
+  const verifiedSources = new Map<string, string | undefined>();
   const sources = (directory: string): string[] => {
     if (!existsSync(directory)) return [];
     return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -161,15 +164,12 @@ function coverageScripts(root: string, maps?: CoverageWorkspace["maps"]): Measur
   };
   for (const path of ["bundle", "scripts", "bin", "app/src"].flatMap((name) => sources(join(root, name)))) {
     const code = readFileSync(path, "utf8");
-    const encoded = /^\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([\w+/=]+)$/m.exec(
-      code,
-    )?.[1];
-    if (!encoded) {
+    const inline = readInlineSourceMap(code);
+    if (!inline) {
       if (dirname(path) === join(root, "bundle") && path.endsWith(".cjs"))
         throw new Error(`${path}: bundle needs an inline source map`);
       continue;
     }
-    const inline = JSON.parse(Buffer.from(encoded, "base64").toString("utf8")) as CoverageSourceMap;
     const reference = coverageMapReference(inline);
     const map = reference ? required(maps?.get(reference), `${path}: missing captured coverage map`) : inline;
     const url = pathToFileURL(path).href;
@@ -183,16 +183,8 @@ function coverageScripts(root: string, maps?: CoverageWorkspace["maps"]): Measur
             (name) => sourcePath.startsWith(join(root, name) + sep),
           )
         ) {
-          const embedded = map.sourcesContent?.[index];
-          const verified = verifiedSources.get(sourcePath);
-          if (
-            typeof embedded !== "string" ||
-            (verified === undefined
-              ? !existsSync(sourcePath) || readFileSync(sourcePath, "utf8") !== embedded
-              : verified !== embedded)
-          )
+          if (!sourceMatchesMap(sourcePath, map.sourcesContent?.[index], verifiedSources))
             throw new Error(`${sourcePath}: emitted source differs from the checkout`);
-          if (verified === undefined) verifiedSources.set(sourcePath, embedded);
           included.add(sourcePath);
         }
         // Same-drive paths remain relative; conversion uses file URLs only across Windows drives.
@@ -391,7 +383,9 @@ export async function runCoverage(
   };
   const phase = phaseTimings(reportTiming);
   root = realpathSync.native(root);
-  const output = join(root, "coverage");
+  const localOutput = join(root, "coverage");
+  const published = ciCoverageOutput(root);
+  const output = published && existsSync(dirname(published)) ? published : localOutput;
   if (existsSync(output) && lstatSync(output).isSymbolicLink()) throw new Error("coverage must be a real directory");
   mkdirSync(output, { recursive: true });
   // Preserve the tracked baseline if test collection fails before a replacement exists.
@@ -548,6 +542,12 @@ export async function runCoverage(
       resolve(root),
       (map: coverage.CoverageMap) => reportCoverageChange(map, resolve(root), join(output, "coverage-summary.json")),
     );
+    if (output !== localOutput) {
+      if (existsSync(localOutput) && lstatSync(localOutput).isSymbolicLink())
+        throw new Error("coverage must be a real directory");
+      mkdirSync(localOutput, { recursive: true });
+      writeAtomic(join(localOutput, "coverage-summary.json"), readFileSync(summaryPath));
+    }
     phase("reporting");
     measured = map;
   } catch (error) {
