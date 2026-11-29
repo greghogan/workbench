@@ -1,5 +1,7 @@
 import { decodeCacheError, decodeCacheProgress } from "../../../src/server/cache/cache-protocol.ts";
 import { InventoryService } from "../../../src/server/cache/inventory-service.ts";
+import { OverviewService } from "../../../src/server/cache/overview-service.ts";
+import { cacheRowKey } from "../../../src/server/cache/cache-view-model.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { join, resolve } from "node:path";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -31,7 +33,8 @@ vi.mock("node:worker_threads", async () => {
     constructor(_path: string, options: { workerData: { workbenchCache: { kind: string; digest?: string } } }) {
       super();
       const task = options.workerData.workbenchCache;
-      this.readOnly = ["inventory", "measure", "project", "assets"].includes(task.kind) && task.digest === undefined;
+      this.readOnly =
+        ["overview", "inventory", "measure", "project", "assets"].includes(task.kind) && task.digest === undefined;
       workers.push(this);
     }
   }
@@ -56,6 +59,45 @@ afterEach(() => {
   rmSync(state, { recursive: true, force: true });
 });
 const distribution = resolve(import.meta.dirname, "../../../..");
+test("Projects starts only an overview worker and accepts independently completed cache totals", async () => {
+  const tasks = new CacheTasks(distribution);
+  const run = vi.spyOn(tasks, "run");
+  const publish = vi.fn();
+  const overview = new OverviewService(tasks, publish);
+  const path = resolve("checkout");
+  const row = cacheRowKey("project-", path);
+  const pending = { text: "Calculating…", title: "Size measurement is pending", uncertain: false, pending: true };
+  const value = {
+    projects: [{ id: "b".repeat(24), path, name: "Fixture", state: "registered", updated: "2026-01-01T00:00:00Z" }],
+    totals: {
+      [row]: {
+        quantities: { owned: { ...pending }, eligible: pending, retained: pending, tools: pending, shared: pending },
+        images: "0 B",
+      },
+    },
+    issues: [],
+  };
+  try {
+    expect(overview.read().refreshing).toBe(true);
+    expect(run.mock.calls.map(([task]) => task.kind)).toEqual(["overview"]);
+    workers[0]?.emit("message", { progress: { kind: "overview", value } });
+    expect(overview.read().totals[row]?.quantities.owned).toEqual(pending);
+    const size = { cell: row + "-owned", text: "5 B", title: "Measured filesystem estimate" };
+    workers[0]?.emit("message", { progress: { kind: "project-size", size } });
+    expect(publish).toHaveBeenLastCalledWith(size);
+    expect(overview.read().totals[row]?.quantities).toMatchObject({
+      owned: { text: "5 B", pending: false },
+      eligible: { text: "Calculating…", pending: true },
+    });
+    const detail = tasks.run({ kind: "inventory" });
+    workers[1]?.emit("message", { value: emptyInventory() });
+    workers[1]?.emit("exit", 0);
+    await expect(detail).resolves.toEqual(emptyInventory());
+  } finally {
+    overview.close();
+    await tasks.close();
+  }
+});
 test("automatic inventory refresh reuses the snapshot for fifteen minutes", async () => {
   vi.useFakeTimers();
   const tasks = new CacheTasks(distribution),
@@ -139,7 +181,8 @@ test("fresh project discovery replaces old totals before auxiliary discovery fin
   const tasks = new CacheTasks(distribution),
     inventories = inventoryService(tasks);
   try {
-    const fresh = inventories.read(true);
+    const fresh = inventories.read({ refresh: "metadata" });
+    expect(inventories.read({ refresh: "metadata" })).toBe(fresh);
     let completed = false;
     void fresh.then(() => {
       completed = true;
@@ -160,7 +203,7 @@ test("fresh project discovery replaces old totals before auxiliary discovery fin
       expect(inventories.refreshing).toBe(false);
     });
     inventories.invalidate();
-    const refresh = inventories.read(true);
+    const refresh = inventories.read({ refresh: "metadata" });
     workers[1]?.emit("message", {
       progress: { kind: "metadata", value: { ...emptyInventory(), pendingComponents: ["builders"] } },
     });
@@ -287,7 +330,7 @@ test("worker messages validate typed results and reject malformed or unexpected 
 test("fresh inventory requests can publish metadata while the owned size scan continues", async () => {
   const tasks = new CacheTasks(distribution),
     inventories = inventoryService(tasks);
-  const fresh = inventories.read(true);
+  const fresh = inventories.read({ refresh: "metadata" });
   const value = emptyInventory();
   value.kept.push("/retained");
   const worker = workers[0];
@@ -301,7 +344,7 @@ test("fresh inventory requests can publish metadata while the owned size scan co
   await vi.waitFor(() => {
     expect(inventories.refreshing).toBe(false);
   });
-  const second = inventories.read(true);
+  const second = inventories.read({ refresh: "metadata" });
   const replacement = workers[1];
   if (!replacement) throw new Error("Missing replacement worker");
   replacement.emit("message", { progress: { kind: "metadata", value: emptyInventory() } });
@@ -315,12 +358,13 @@ test("fresh inventory requests can publish metadata while the owned size scan co
 test("forced remeasurement replaces an older scan rather than reusing already-published metadata", async () => {
   const tasks = new CacheTasks(distribution),
     inventories = inventoryService(tasks);
-  const first = inventories.read(true),
+  const first = inventories.read({ refresh: "metadata" }),
     worker = workers[0];
   if (!worker) throw new Error("Missing original worker");
   worker.emit("message", { progress: { kind: "metadata", value: emptyInventory() } });
   await first;
-  const fresh = inventories.read(true, true);
+  const fresh = inventories.read({ refresh: "sizes" });
+  expect(inventories.read({ refresh: "sizes" })).toBe(fresh);
   await vi.waitFor(() => {
     expect(workers).toHaveLength(2);
   });

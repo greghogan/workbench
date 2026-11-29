@@ -1,3 +1,4 @@
+import { applicationWorkerFile } from "../../../src/core/distribution/bundle-layout.mts";
 import {
   chmodSync,
   copyFileSync,
@@ -37,6 +38,7 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
   for (const name of [
     "bin/workbench.mjs",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "languages/index.toml",
     "workbench/projects.toml",
     "app/src/reference.ts",
@@ -54,7 +56,13 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
 test("artifact seals reject changed bytes, renamed paths, permissions, and redirected links", () => {
   const root = fixture();
   for (const name of ["bin", "bundle", "languages", "workbench"]) mkdirSync(join(root, name));
-  for (const name of ["bin/workbench.mjs", "bundle/main.cjs", "languages/index.toml", "workbench/projects.toml"])
+  for (const name of [
+    "bin/workbench.mjs",
+    "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
+    "languages/index.toml",
+    "workbench/projects.toml",
+  ])
     writeFileSync(join(root, name), "sealed bytes\n", { mode: 0o644 });
   const file = join(root, "bundle/main.cjs");
   const alias = join(root, "bundle/alias.cjs");
@@ -107,6 +115,12 @@ test("the executable package verifies independent adoption and includes referenc
   const root = fixture(),
     source = join(root, "source"),
     output = join(root, "artifacts");
+  let start = performance.now();
+  const mark = (phase: string) => {
+    if (process.env.WORKBENCH_PROFILE_PACKAGE_VERIFY === "1")
+      console.log(JSON.stringify({ phase, milliseconds: performance.now() - start }));
+    start = performance.now();
+  };
   const metadata = readFileSync(join(distribution, "package.json"));
   const files = (JSON.parse(metadata.toString()) as { files: string[] }).files;
   for (const path of files.filter((path) => path !== "bundle")) {
@@ -125,10 +139,13 @@ test("the executable package verifies independent adoption and includes referenc
   const generated = readdirSync(join(distribution, "bundle"))
     .filter((name) => !name.startsWith("."))
     .map((name) => ({ path: `bundle/${name}`, contents: readFileSync(join(distribution, "bundle", name)) }));
+  mark("copy inputs");
   git(source, "init", "--quiet");
   git(source, "add", "--force", ".");
   git(source, "commit", "--quiet", "-m", "Package fixture");
+  mark("commit inputs");
   await prepareWorkbenchPackage(source, { output, generated });
+  mark("package");
   const packaged = join(output, "workbench");
   const manifest = JSON.parse(readFileSync(join(packaged, "package.json"), "utf8")) as Record<string, unknown>;
   expect(
@@ -150,6 +167,7 @@ test("the executable package verifies independent adoption and includes referenc
     "README.md",
     "docs/records.md",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "app/resources/verification/CHARTER.md",
     "examples/languages/python/pyproject.toml",
   ])
@@ -158,18 +176,22 @@ test("the executable package verifies independent adoption and includes referenc
     );
   // Verification must execute the archive even when the staging directory no longer exists.
   rmSync(packaged, { recursive: true });
+  mark("inspect and remove staging");
   const verified = spawnSync(process.execPath, [join(distribution, "scripts/check-release.mjs"), output, source], {
     cwd: distribution,
     env: { ...process.env, WORKBENCH_PROJECT_ROOT: distribution },
     encoding: "utf8",
   });
+  mark("execute archive");
   expect(verified.status, verified.stdout + verified.stderr).toBe(0);
+  if (process.env.WORKBENCH_PROFILE_PACKAGE_VERIFY === "1") console.log(verified.stdout);
   const artifacts = join(output, "workbench-artifacts");
   const archive = join(artifacts, "workbench.tar.gz");
   writeFileSync(archive, Buffer.concat([readFileSync(archive), Buffer.from("changed archive")]));
   await expect(stageReleaseArchive(archive, readReleaseChecksum(artifacts), root)).rejects.toThrow(
     "release archive checksum mismatch",
   );
+  mark("detect tampering");
 });
 
 test("executable packaging leaves independent providers and local policy outside the distribution", async () => {

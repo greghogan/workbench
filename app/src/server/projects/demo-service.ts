@@ -10,15 +10,20 @@ import { createDemonstration } from "../demo/demonstration.js";
 import { settleCleanup } from "../../core/diagnostics/diagnostics.mjs";
 import { startWebServer } from "../http/server.js";
 import { randomBytes } from "node:crypto";
+import type { RuntimeBundles } from "../workspace/worker-generation.js";
 import { authorizationCheck } from "../http/browser-auth.js";
 
 const demonstrationToken = "WORKBENCH_DEMONSTRATION_TOKEN";
+const demonstrationCLI = "WORKBENCH_DEMONSTRATION_CLI";
+const demonstrationWorker = "WORKBENCH_DEMONSTRATION_WORKER";
 
 /** The demonstration changes only its child environment; the hub retains its personal context. */
 export async function serveDemonstration(distribution: string, directory: string): Promise<void> {
   const token = process.env[demonstrationToken];
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Missing demonstration listener credential");
   Reflect.deleteProperty(process.env, demonstrationToken);
+  const cliPath = process.env[demonstrationCLI],
+    workerPath = process.env[demonstrationWorker];
   const demo = await createDemonstration(distribution, directory);
   let application: Awaited<ReturnType<typeof startWebServer>> | undefined;
   let stop: () => void = () => undefined;
@@ -27,9 +32,7 @@ export async function serveDemonstration(distribution: string, directory: string
       port: 0,
       demonstration: true,
       basePath: demonstrationBase,
-      ...(process.env.WORKBENCH_DEMONSTRATION_BUNDLE
-        ? { workerBundle: process.env.WORKBENCH_DEMONSTRATION_BUNDLE }
-        : {}),
+      ...(cliPath && workerPath ? { bundles: { cliPath, workerPath } } : {}),
       collectionDefaults: demo.collectionDefaults,
       authorizeListener: authorizationCheck(`Bearer ${token}`),
     });
@@ -53,7 +56,7 @@ export async function serveDemonstration(distribution: string, directory: string
   }
 }
 /** Restart a failed child against its existing files; only the hub owns deletion. */
-export async function startDemonstrationService(distribution: string, signal?: AbortSignal, bundle?: string) {
+export async function startDemonstrationService(distribution: string, signal?: AbortSignal, bundles?: RuntimeBundles) {
   signal?.throwIfAborted();
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "workbench-demo-")));
   let current: Awaited<ReturnType<typeof launchDemonstration>> | undefined;
@@ -64,7 +67,7 @@ export async function startDemonstrationService(distribution: string, signal?: A
     const work = (restarting ??= (async () => {
       await current?.close();
       current = undefined;
-      current = await launchDemonstration(distribution, directory, signal, bundle);
+      current = await launchDemonstration(distribution, directory, signal, bundles);
     })());
     try {
       await work;
@@ -108,7 +111,12 @@ export async function startDemonstrationService(distribution: string, signal?: A
     throw error;
   }
 }
-async function launchDemonstration(distribution: string, directory: string, signal?: AbortSignal, bundle?: string) {
+async function launchDemonstration(
+  distribution: string,
+  directory: string,
+  signal?: AbortSignal,
+  bundles?: RuntimeBundles,
+) {
   signal?.throwIfAborted();
   const controller = new AbortController();
   const env = { ...process.env };
@@ -119,7 +127,10 @@ async function launchDemonstration(distribution: string, directory: string, sign
   env.WORKBENCH_PROJECT_ROOT = directory;
   env.WORKBENCH_DISTRIBUTION_ROOT = distribution;
   env.WORKBENCH_DEMONSTRATION_CHILD = directory;
-  if (bundle) env.WORKBENCH_DEMONSTRATION_BUNDLE = bundle;
+  if (bundles) {
+    env[demonstrationCLI] = bundles.cliPath;
+    env[demonstrationWorker] = bundles.workerPath;
+  }
   for (const name of Object.keys(env))
     if (
       name.startsWith("GIT_") ||
@@ -145,12 +156,13 @@ async function launchDemonstration(distribution: string, directory: string, sign
     available = false;
   const running = runOwnedChild(
     process.execPath,
-    [bundle ?? join(distribution, "bundle/main.cjs"), "web-demo", distribution, directory],
+    [bundles?.cliPath ?? join(distribution, "bundle/main.cjs"), "web-demo", distribution, directory],
     {
       // The owner removes directory on shutdown; Windows cannot remove a child's current directory.
       cwd: distribution,
       env,
       signal: controller.signal,
+      ...(bundles?.owner ? { owner: bundles.owner } : {}),
       output: (stdout, errors) => {
         stdout.on("data", (chunk: Buffer) => {
           if (announced) return;

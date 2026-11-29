@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { launchdSocketsActivated } from "../../core/distribution/distribution-identity.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import {
   systemRuntimeDirectory as runtimePath,
   verifySystemPath as protectedPath,
@@ -20,6 +21,7 @@ import {
 } from "../../core/diagnostics/diagnostics.mjs";
 import { readBoundedFile } from "../../core/runtime/file-reads.js";
 import { writeAtomic } from "../../core/runtime/file-publication.mjs";
+import { shutdownPhase } from "./service-shutdown.js";
 import { processCancellation } from "../../core/runtime/owned-child.mjs";
 import { errorFrom, isRecord } from "../../core/runtime/values.mjs";
 import {
@@ -39,7 +41,7 @@ import {
   listenUnix,
   localEndpoint,
 } from "./http-listener.js";
-import { secureResponse, send, useSystemBrowserOrigin } from "./http.js";
+import { requestSignIn, secureResponse, send, useSystemBrowserOrigin } from "./http.js";
 import { WebMetrics } from "./observability.js";
 import { activePrivateListenerProcesses } from "./system-ownership.js";
 import { checkInstalledServiceStart } from "../../core/distribution/installed-release.js";
@@ -192,7 +194,7 @@ class BrowserSessions {
   }
 }
 
-function boundedControl(socket: Socket, complete: (payload: string) => void): void {
+function boundedControl(socket: Socket, complete: (payload: string) => void | Promise<void>): void {
   const chunks: Buffer[] = [];
   let length = 0;
   socket.setTimeout(5000, () => {
@@ -207,7 +209,9 @@ function boundedControl(socket: Socket, complete: (payload: string) => void): vo
     else chunks.push(chunk);
   });
   socket.once("end", () => {
-    complete(Buffer.concat(chunks).toString("utf8"));
+    void Promise.resolve(complete(Buffer.concat(chunks).toString("utf8"))).catch(() => {
+      socket.destroy();
+    });
   });
 }
 
@@ -228,6 +232,7 @@ export async function startSystemService(distribution: string, options: { host?:
   }
   protectedPath(distribution);
   protectedPath(join(distribution, "bundle/main.cjs"));
+  protectedPath(join(distribution, "bundle", applicationWorkerFile));
   protectedPath(process.execPath);
   const runtime = runtimePath();
   const state = process.env.WORKBENCH_SYSTEM_STATE_DIRECTORY ?? "/var/lib/workbench";
@@ -274,8 +279,7 @@ export async function startSystemService(distribution: string, options: { host?:
             if (!useSystemBrowserOrigin(request, response, origin)) return;
             const access = sessions.find(request.headers.authorization);
             if (!access) {
-              response.setHeader("www-authenticate", 'Basic realm="Workbench", charset="UTF-8"');
-              send(response, 401, "text/plain", "Enter the sign-in credential printed by workbench serve.\n");
+              requestSignIn(response);
               return;
             }
             const current = new URL(request.url ?? "/", "http://workbench.invalid");
@@ -308,7 +312,7 @@ export async function startSystemService(distribution: string, options: { host?:
         const signIn = createServer({ allowHalfOpen: true }, (socket) => {
           controlClients.add(socket);
           socket.once("close", () => controlClients.delete(socket));
-          boundedControl(socket, (payload) => {
+          boundedControl(socket, async (payload) => {
             try {
               if (launchd && payload === serviceReadinessQuery + "\n" + release) {
                 socket.end(JSON.stringify({ ready: listening, pid: process.pid }));
@@ -324,7 +328,8 @@ export async function startSystemService(distribution: string, options: { host?:
                 return;
               }
               const uid = privateProof(requests, claim);
-              const account = uid === undefined ? undefined : serviceAccount(uid);
+              const account = uid === undefined ? undefined : await serviceAccount(uid);
+              if (socket.destroyed || cancellation.signal.aborted) return;
               if (!account) {
                 socket.end(JSON.stringify({ error: "Workbench could not verify the account requesting sign-in" }));
                 return;
@@ -338,6 +343,7 @@ export async function startSystemService(distribution: string, options: { host?:
         });
         signIn.maxConnections = 16;
         let jobserver: Awaited<ReturnType<typeof startUnixJobserver>> | undefined;
+        let failure: Error | undefined;
         try {
           const signal = cancellation.signal;
           checkInstalledServiceStart(distribution, launchd || systemdServiceProcess());
@@ -386,44 +392,45 @@ export async function startSystemService(distribution: string, options: { host?:
               additionalBrowser?.once("error", reject);
               signIn.once("error", reject);
             });
+        } catch (error) {
+          failure = errorFrom(error);
         } finally {
           listening = false;
           diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopping);
-          await settleCleanup([
-            () => jobserver?.close(),
-            async () => {
-              for (const socket of controlClients) socket.destroy();
-              await new Promise<void>((resolve, reject) => {
-                if (!signIn.listening) {
-                  resolve();
-                  return;
+          await settleCleanup(
+            [
+              () => shutdownPhase("jobserver", () => jobserver?.close()),
+              () =>
+                shutdownPhase("control listener", async () => {
+                  for (const socket of controlClients) socket.destroy();
+                  await new Promise<void>((resolve, reject) => {
+                    if (!signIn.listening) {
+                      resolve();
+                      return;
+                    }
+                    signIn.close((error) => {
+                      if (error) reject(error);
+                      else resolve();
+                    });
+                  });
+                }),
+              () => shutdownPhase("account workers", () => workers.close()),
+              () => shutdownPhase("browser listener", () => closeLocalServer(browser)),
+              () =>
+                additionalBrowser
+                  ? shutdownPhase("additional browser listener", () => closeLocalServer(additionalBrowser))
+                  : undefined,
+              () => {
+                if (launchd) return;
+                try {
+                  rmdirSync(requests);
+                } catch (error) {
+                  if (!["ENOENT", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
                 }
-                signIn.close((error) => {
-                  if (error) reject(error);
-                  else resolve();
-                });
-              });
-              diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopped, {
-                component: "control listener",
-              });
-            },
-            async () => {
-              await workers.close();
-              diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopped, {
-                component: "account workers",
-              });
-            },
-            () => closeLocalServer(browser),
-            () => (additionalBrowser ? closeLocalServer(additionalBrowser) : undefined),
-            () => {
-              if (launchd) return;
-              try {
-                rmdirSync(requests);
-              } catch (error) {
-                if (!["ENOENT", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-              }
-            },
-          ]);
+              },
+            ],
+            failure,
+          );
           diagnostic(LogLevel.Info, DiagnosticOperation.WebService, DiagnosticOutcome.Stopped);
         }
       },

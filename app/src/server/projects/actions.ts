@@ -30,6 +30,7 @@ import { Route, actionDefinition, queueOperations, type ActionResult } from "../
 import type { ReviewTarget } from "../review/review-request.js";
 import { readTaskQueue, type QueueChange } from "../../core/tasks/task-queue.js";
 import { replaceRecordStatus, taskStatuses } from "../../core/records/record-document.js";
+import type { ProcessLock } from "../../core/storage/process-lock.js";
 import { ReviewVersions } from "../review/review-versions.js";
 
 interface Proposal {
@@ -51,18 +52,24 @@ export class WebActions {
   constructor(
     private readonly root: string,
     private readonly runner: typeof runCollectionWorker = (root, operation, request, expected) =>
-      runCollectionWorker(root, operation, request, expected, bundle),
-    private readonly reviewRunner: typeof runReviewWorker = (request) => runReviewWorker(request, bundle),
-    bundle?: string,
+      runCollectionWorker(root, operation, request, expected, cliPath, bundleOwner),
+    private readonly reviewRunner: typeof runReviewWorker = runReviewWorker,
+    private readonly cliPath?: string,
+    private readonly bundleOwner?: ProcessLock,
   ) {}
   resumeFinalization = async (root = this.root): Promise<void> => {
     if (this.closed) return;
-    await wakeFinalization(root, (closed) => {
-      this.finalizations.add(closed);
-      void closed.then(() => {
-        this.finalizations.delete(closed);
-      });
-    });
+    await wakeFinalization(
+      root,
+      (closed) => {
+        this.finalizations.add(closed);
+        void closed.then(() => {
+          this.finalizations.delete(closed);
+        });
+      },
+      this.cliPath,
+      this.bundleOwner,
+    );
   };
   get activeOperations(): number {
     return this.operations.size;
