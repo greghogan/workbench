@@ -1,7 +1,7 @@
 import { appendBrowserTimings } from "./support/ci-browser-timings.mjs";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { ciTargets, type CITarget } from "./ci-targets.js";
+import { ciTargets, preparedTargetInputs, type CITarget } from "./ci-targets.js";
 import { ciDestination } from "./ci-destinations.js";
 import { type ImageBuilder } from "./ci-hosting.js";
 import { readConfig } from "../../projects/project-configuration.js";
@@ -12,18 +12,19 @@ import { executeCITargets } from "./support/ci-execution.mjs";
 import {
   createRunReport,
   errorMessage,
-  parseRunReport,
+  measureCIPhase,
+  recordCIPhase,
   reportDirectory,
   runSucceeded,
   writeRunReport,
   type RunReport,
 } from "./support/ci-results.mjs";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
-import { CILifecycle } from "./support/ci-lifecycle.mjs";
+import { readWorkerReport } from "./support/ci-worker-results.mjs";
+import { CILifecycle, CIInterrupted } from "./support/ci-lifecycle.mjs";
 import { CIOperation } from "./support/ci-operations.mjs";
 import type { AcquiredCIImage } from "./support/ci-image-contract.mjs";
 import { installContainerTools } from "../../toolchains/native/native-tools.js";
-import { combineFailures } from "../../diagnostics/diagnostic-errors.mjs";
 
 /** Every hosting adapter executes the same configured target phases and retains the same result contract. */
 export async function runHostedCITarget(root: string, id: string, remote: string, reports: string): Promise<void> {
@@ -52,97 +53,141 @@ export async function executePreparedCISelection(
   try {
     const ids = targets.map((target) => target.id);
     const run = createRunReport(ids, directory);
+    run.timings = [];
+    const timings = run.timings;
     const split =
       options.operation === CIOperation.Checks && targets.every((target) => target.kind !== "compatibility");
+    const partitions = ["offline", "online"] as const;
+    const checks = targets.flatMap((target) => target.checks);
+    const populated = partitions.filter((network) => checks.some((check) => check.ciNetwork === network));
     const networks = split
-      ? (["offline", "online"] as const)
+      ? populated.length
+        ? populated
+        : partitions
       : options.operation === CIOperation.Release
         ? (["offline"] as const)
         : (["all"] as const);
-    const selections = targets.map((target) => ({
-      path: target.path,
-      ...(target.kind === "native" && target.toolchain ? { toolchain: target.toolchain } : {}),
-    }));
+    const selections = targets.map(preparedTargetInputs);
     const candidate =
       options.operation === CIOperation.Release ||
       (options.operation === undefined && targets.some((target) => target.release))
         ? options.candidate
         : undefined;
     const partitionRoot = ids.length === 1 && ids[0] !== undefined ? reportDirectory(directory, ids[0]) : directory;
+    const candidateRepository = candidate ? process.env.WORKBENCH_CI_REPOSITORY : undefined;
     const env = {
       RUNNER_TEMP: "/reports",
       WORKBENCH_CI_TARGETS: "/reports/targets.json",
       ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/reports/candidate" } : {}),
+      ...(candidateRepository ? { WORKBENCH_CI_REPOSITORY: candidateRepository } : {}),
       ...Object.fromEntries(
-        ["WORKBENCH_COVERAGE_BASE", "WORKBENCH_CPU_BUDGET", "WORKBENCH_CPUS"].flatMap((key) => {
-          const value = process.env[key];
-          return value === undefined ? [] : [[key, value]];
-        }),
+        ["WORKBENCH_COVERAGE_BASE", "WORKBENCH_CPU_BUDGET", "WORKBENCH_CPUS", "WORKBENCH_CI_PROGRESS"].flatMap(
+          (key) => {
+            const value = process.env[key];
+            return value === undefined ? [] : [[key, value]];
+          },
+        ),
       ),
       ...(options.operation === undefined
         ? {}
         : { WORKBENCH_CI_OPERATION: options.operation, WORKBENCH_CI_INSTALL_PREREQUISITES: "1" }),
     };
-    await withPreparedProfile(root, options.profile, { image: options.image, selections }, async (execute) => {
-      for (const network of networks) {
-        await lifecycle.checkpoint();
-        const partition = split ? join(partitionRoot, network) : directory;
-        mkdirSync(partition, { recursive: true });
-        writeAtomic(join(partition, "targets.json"), JSON.stringify(targets));
-        if (candidate) cpSync(candidate, join(partition, "candidate"), { recursive: true });
-        let failure: unknown;
-        try {
-          await execute(["node", "{workbench}/scripts/ci-linux/run.mjs"], {
-            reports: partition,
-            network: network === "offline" ? "none" : "host",
-            env: { ...env, WORKBENCH_CI_CHECK_NETWORK: network },
-          });
-        } catch (error) {
-          failure = error;
-        } finally {
-          appendBrowserTimings(partition, ids.join(", "));
-        }
-        await lifecycle.checkpoint();
-        let result: RunReport;
-        try {
-          result = parseRunReport(
-            JSON.parse(readFileSync(join(partition, "guest-results.json"), "utf8")),
-            ids,
-            directory,
-          );
-        } catch (error) {
-          if (failure !== undefined) throw combineFailures(failure, error, "Read prepared CI results");
-          throw error;
-        }
-        if (failure !== undefined && runSucceeded(result))
-          result.errors.push({ phase: network, message: errorMessage(failure) });
-        const previous = new Map(run.targets.map((target) => [target.id, target]));
-        run.targets = result.targets.map(({ id, ...outcome }) => {
-          const initial = previous.get(id);
-          const checks = targets.find((target) => target.id === id)?.checks ?? [];
-          return {
-            id,
-            ...outcome,
-            ...(initial?.started ? { started: initial.started } : {}),
-            ...(split && network !== "all"
-              ? {
-                  partitions: [
-                    ...(initial?.partitions ?? []),
+    const preparation = performance.now();
+    let prerequisitesVerified = false;
+    try {
+      await withPreparedProfile(
+        root,
+        options.profile,
+        { image: options.image, selections, timings },
+        async (execute) => {
+          recordCIPhase(timings, "dependency preparation", preparation);
+          for (const network of networks) {
+            await lifecycle.checkpoint();
+            const partition = split ? join(partitionRoot, network) : directory;
+            mkdirSync(partition, { recursive: true });
+            writeAtomic(join(partition, "targets.json"), JSON.stringify(targets));
+            if (candidate) cpSync(candidate, join(partition, "candidate"), { recursive: true });
+            let failure: unknown;
+            try {
+              await measureCIPhase(timings, network, () =>
+                execute(["node", "{workbench}/scripts/ci-linux/run.mjs"], {
+                  reports: partition,
+                  network: network === "offline" ? "none" : "host",
+                  env: {
+                    ...env,
+                    WORKBENCH_CI_CHECK_NETWORK: network,
+                    ...(prerequisitesVerified ? { WORKBENCH_CI_INSTALL_PREREQUISITES: "verified" } : {}),
+                  },
+                }),
+              );
+            } catch (error) {
+              failure = error;
+            } finally {
+              appendBrowserTimings(partition, ids.join(", "));
+            }
+            await lifecycle.checkpoint();
+            const result = readWorkerReport(join(partition, "guest-results.json"), ids, directory, network, failure);
+            const previous = new Map(run.targets.map((target) => [target.id, target]));
+            run.targets = result.targets.map(({ id, ...outcome }) => {
+              const initial = previous.get(id);
+              const checks = targets.find((target) => target.id === id)?.checks ?? [];
+              const previousFailure = initial?.partitions?.find(({ success }) => !success);
+              return {
+                id,
+                ...outcome,
+                ...(previousFailure
+                  ? { success: false, error: previousFailure.error ?? "Earlier CI partition failed" }
+                  : {}),
+                ...(initial?.started ? { started: initial.started } : {}),
+                ...(split && network !== "all"
+                  ? {
+                      partitions: [
+                        ...(initial?.partitions ?? []),
+                        {
+                          ...outcome,
+                          report: reportDirectory(partition, id),
+                          network,
+                          checks: checks.filter((check) => check.ciNetwork === network).map((check) => check.name),
+                        },
+                      ],
+                    }
+                  : {}),
+              };
+            });
+            run.errors.push(...result.errors);
+            prerequisitesVerified = split && runSucceeded(result);
+          }
+        },
+      );
+    } catch (error) {
+      if (error instanceof CIInterrupted) throw error;
+      const message = errorMessage(error);
+      if (!timings.some(({ phase }) => phase === "dependency preparation")) {
+        recordCIPhase(timings, "dependency preparation", preparation);
+        run.errors.push({ phase: "dependency preparation", message });
+        for (const target of run.targets) {
+          target.error = message;
+          if (split)
+            target.partitions = networks.flatMap((network) =>
+              network === "all"
+                ? []
+                : [
                     {
-                      ...outcome,
-                      report: reportDirectory(partition, id),
                       network,
-                      checks: checks.filter((check) => check.ciNetwork === network).map((check) => check.name),
+                      success: false,
+                      error: `Skipped because dependency preparation failed: ${message}`,
+                      report: reportDirectory(join(partitionRoot, network), target.id),
+                      checks:
+                        targets
+                          .find(({ id }) => id === target.id)
+                          ?.checks.filter((check) => check.ciNetwork === network)
+                          .map(({ name }) => name) ?? [],
                     },
                   ],
-                }
-              : {}),
-          };
-        });
-        run.errors.push(...result.errors);
-        if (!runSucceeded(run)) break;
-      }
-    });
+            );
+        }
+      } else run.errors.push({ phase: "prepared execution", message });
+    }
     await lifecycle.checkpoint();
     return run;
   } finally {
@@ -171,7 +216,12 @@ export async function executeHostedCISelection(
       image: options.image.image,
     });
     writeRunReport(join(directory, "results.json"), run);
-    if (!runSucceeded(run)) throw new Error("Prepared CI target failed; inspect retained reports");
+    if (!runSucceeded(run)) {
+      const detail = run.errors[0]?.message;
+      throw new Error(
+        detail ? `Prepared CI target failed: ${detail}` : "Prepared CI target failed; inspect retained reports",
+      );
+    }
     return;
   }
   if (targets.some((target) => target.environment === "devcontainer")) await installContainerTools(root);

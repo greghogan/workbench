@@ -3,6 +3,7 @@ export const projectPaths = {
   projects: "workbench/projects.toml",
   automation: "workbench/automation.toml",
   profiles: "workbench/profiles.toml",
+  artifactSigning: "workbench/artifact-signing.toml",
   local: "workbench/local.toml",
   state: "workbench/state.toml",
   charter: "workbench/CHARTER.md",

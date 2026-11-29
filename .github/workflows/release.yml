@@ -6,6 +6,10 @@ on:
         description: Successful complete main Checks run ID
         required: true
         type: string
+      archive_signatures:
+        description: JSON object mapping each archive signature filename to its base64 bytes
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -35,6 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKS_RUN: ${{ inputs.checks_run }}
+          WORKBENCH_RELEASE_SIGNATURES: ${{ inputs.archive_signatures }}
         run: node scripts/publish-release.mts "$CHECKS_RUN" "$RUNNER_TEMP/workbench-release-assets"
       - name: Create the release record from verified downloads
         run: node scripts/publish-release.mts record "$RUNNER_TEMP/workbench-release-assets" "$RUNNER_TEMP/workbench-release-record"

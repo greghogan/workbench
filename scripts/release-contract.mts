@@ -1,12 +1,29 @@
+import { releaseArchiveByteLimit } from "../app/src/core/distribution/bundle-layout.mts";
 import { createHash } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
+import { lstatSync, statSync } from "node:fs";
+import { hashFile, readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
 import { join } from "node:path";
 import { record, records, string } from "../app/src/core/runtime/values.mjs";
-import { isReleaseTarget, type CICandidate } from "./ci-candidate.mts";
+import {
+  artifactDigest,
+  artifactManifestValue,
+  decodeArtifactManifest,
+} from "../app/src/core/artifacts/artifact-manifest.mts";
+import type { CICandidate } from "./ci-candidate.mts";
+
+import { ciPlatforms, isCIPlatform, type CIPlatform } from "../app/src/core/execution/ci/support/ci-platforms.mts";
+export const isReleaseTarget = isCIPlatform;
+type ReleaseTarget = CIPlatform;
+const archiveFormats = { linux: "tar.gz", macos: "zip", windows: "zip" } as const;
 
 export function checkedWorkbenchArchiveArtifact(target: string, candidate: string): string {
   return `release-packages-workbench-app.${target}.native-${candidate}`;
+}
+
+export function releaseTargets(value: unknown): ReleaseTarget[] {
+  if (!Array.isArray(value) || !value.length || !value.every(isReleaseTarget) || new Set(value).size !== value.length)
+    throw new Error("Expected a nonempty list of unique native release targets");
+  return value;
 }
 
 function readReleaseFile(path: string, maximum: number): Buffer {
@@ -14,7 +31,7 @@ function readReleaseFile(path: string, maximum: number): Buffer {
 }
 
 /** Reauthenticate the exact package bytes retained by the selected native Checks job. */
-export function checkedWorkbenchArchive(directory: string, target: string, revision: string) {
+export function checkedWorkbenchArchive(directory: string, target: ReleaseTarget, revision: string) {
   const readMetadata = (path: string): unknown => JSON.parse(readReleaseFile(path, 256 * 1024).toString("utf8"));
   const report = record(readMetadata(join(directory, "packages.json")), "Invalid release package report");
   const entries = records(report.packages, "Missing release package outcomes");
@@ -36,27 +53,26 @@ export function checkedWorkbenchArchive(directory: string, target: string, revis
   const contents = readReleaseFile(join(exported, "workbench-artifact.json"), 256 * 1024);
   if (createHash("sha256").update(contents).digest("hex") !== expected)
     throw new Error(`${target}: release package manifest differs from native verification`);
-  const manifest = record(JSON.parse(contents.toString("utf8")), "Invalid release package manifest");
-  const evidence = record(manifest.verification, "Missing release package verification");
-  const filename = target.startsWith("linux-") ? "artifact.tar.gz" : "artifact.zip";
-  const file = readReleaseFile(join(exported, filename), 512 * 1024 * 1024);
-  const sha256 = createHash("sha256").update(file).digest("hex");
+  const format = archiveFormats[ciPlatforms[target].os];
+  const filename = `artifact.${format}`;
+  const manifest = decodeArtifactManifest(artifactManifestValue(contents), {
+    recipe: artifactDigest(entry.recipe, "recipe"),
+    file: filename,
+    platform: target,
+  });
+  const evidence = manifest.verification;
+  const file = join(exported, filename);
   if (
-    manifest.version !== 1 ||
-    manifest.file !== filename ||
-    manifest.releaseTag !== undefined ||
     manifest.revision !== revision ||
-    manifest.recipe !== entry.recipe ||
-    evidence.platform !== target ||
-    evidence.revision !== revision ||
+    evidence?.revision !== revision ||
     evidence.source !== undefined ||
-    evidence.sha256 !== sha256 ||
-    manifest.sha256 !== sha256 ||
-    entry.sha256 !== sha256 ||
-    manifest.bytes !== file.length
+    entry.sha256 !== manifest.sha256 ||
+    manifest.bytes > releaseArchiveByteLimit ||
+    statSync(file).size !== manifest.bytes ||
+    hashFile(file, manifest.bytes, "release archive") !== manifest.sha256
   )
     throw new Error(`${target}: release package differs from the verified bytes or source`);
-  return { file, sha256 };
+  return { file, sha256: manifest.sha256, format, bytes: manifest.bytes };
 }
 
 /** Only promote bytes from successful complete main CI. Never execute or rebuild downloaded code. */
@@ -97,16 +113,16 @@ export function readReleaseProof(
   )
     throw new Error("Release proof belongs to another run or revision");
   const packages = record(proof.packages, "Missing verified native packages");
-  if (!Object.keys(packages).length) throw new Error("No verified native packages");
   const release = string(proof.release, "Missing release version");
-  const digests = Object.entries(packages).map(([target, entry]) => {
-    if (!isReleaseTarget(target)) throw new Error("Invalid native package target");
-    const value = record(entry, "Invalid native package proof");
+  const digests = releaseTargets(Object.keys(packages)).map((target) => {
+    const value = record(packages[target], "Invalid native package proof");
     const sha256 = string(value.sha256, "Missing npm package digest");
     const zip = value.zip;
     if (
       !/^[a-f0-9]{64}$/.test(sha256) ||
-      (target.startsWith("linux-") ? zip !== undefined : typeof zip !== "string" || !/^[a-f0-9]{64}$/.test(zip))
+      (archiveFormats[ciPlatforms[target].os] === "zip"
+        ? typeof zip !== "string" || !/^[a-f0-9]{64}$/.test(zip)
+        : zip !== undefined)
     )
       throw new Error(`Invalid ${target} package digest`);
     return { target, sha256, ...(typeof zip === "string" ? { zip } : {}) };

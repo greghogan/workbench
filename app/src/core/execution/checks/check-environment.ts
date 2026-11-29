@@ -141,6 +141,7 @@ function hostEnvironment(
   env: NodeJS.ProcessEnv,
   extraCommands: string[],
   directories: string[],
+  callerPath: string,
 ): { PATH: string; MSYSTEM?: string } {
   const paths = new Set<string>([dirname(realpathSync(process.execPath))]);
   const search = [...directories];
@@ -158,6 +159,16 @@ function hostEnvironment(
       });
   let msystem: string | undefined;
   if (process.platform === "win32") {
+    // Keep the caller's complete GnuPG installation ahead of Git's MSYS utilities.
+    const signing = callerPath
+      .split(delimiter)
+      .find(
+        (directory) =>
+          directory &&
+          !existsSync(join(directory, "msys-2.0.dll")) &&
+          ["gpg.exe", "gpgconf.exe", "gpg-agent.exe"].every((file) => existsSync(join(directory, file))),
+      );
+    if (signing) paths.add(realpathSync(signing));
     const git = search.map((directory) => find(directory, "git")).find(Boolean);
     if (git) {
       const runtime = windowsGitDirectories(hostExecutable("git", git, env));
@@ -187,11 +198,9 @@ function hostEnvironment(
 
 /** Narrow an already prepared integration environment while retaining its explicitly selected host SDKs. */
 export function checkHostPath(env: NodeJS.ProcessEnv, languages: readonly string[] = []): string {
-  return hostEnvironment(
-    env,
-    nativeHostRequirements(languages).commands,
-    (value(env, "PATH") ?? "").split(delimiter).filter(Boolean),
-  ).PATH;
+  const path = value(env, "PATH") ?? "";
+  return hostEnvironment(env, nativeHostRequirements(languages).commands, path.split(delimiter).filter(Boolean), path)
+    .PATH;
 }
 
 export function checkLanguages(root: string, directory: string): string[] {
@@ -238,11 +247,12 @@ export function checkBaseEnvironment(
   }
   for (const kind of ["config", "data", "cache", "state"] as const)
     env[`WORKBENCH_${kind.toUpperCase()}_HOME`] = userDirectory(kind);
+  const callerPath = value(source, "PATH") ?? "";
   Object.assign(
     env,
     requested.includes("PATH")
-      ? { PATH: value(source, "PATH") ?? "" }
-      : hostEnvironment(env, nativeHostRequirements(hostLanguages).commands, platformHostDirectories(env)),
+      ? { PATH: callerPath }
+      : hostEnvironment(env, nativeHostRequirements(hostLanguages).commands, platformHostDirectories(env), callerPath),
   );
   return env;
 }

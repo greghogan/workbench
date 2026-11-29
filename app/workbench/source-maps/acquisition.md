@@ -50,6 +50,7 @@
 - `src/core/toolchains/php-coverage.ts`: installs verified Xdebug sources for the selected PHP ABI.
 - `src/core/execution/checks/advisory-details.ts`: Fetches and decodes optional advisory enrichment independently of
   finding detection and presentation.
+- `src/core/artifacts/pnpm-metadata.ts` retains publication metadata for offline pnpm policy checks during native preparation.
 - `src/core/toolchains/pnpm-lock.mts`: Shares pnpm lock document and package-identity decoding across acquisition,
   metadata retention, and advisory checks.
 - `src/core/toolchains/acquisition/archive-paths.ts`: Validates archive member names and link text independently of
