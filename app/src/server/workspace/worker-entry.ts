@@ -6,7 +6,7 @@ import { serveProjectReviewWorker } from "../projects/project-reviews.js";
 import { serveProjectDirectoryWorker } from "../projects/project-directory.js";
 
 /** Dispatch only recognized application workers; ordinary startup belongs to the caller. */
-export function startApplicationWorker(): boolean {
+function startApplicationWorker(): boolean {
   const input: unknown = workerData;
   if (isMainThread || !input || typeof input !== "object") return false;
   if ("workbenchCache" in input) serveCacheWorker(input.workbenchCache);
@@ -19,3 +19,5 @@ export function startApplicationWorker(): boolean {
   else return false;
   return true;
 }
+
+if (!startApplicationWorker()) throw new Error("Unrecognized Workbench application worker");

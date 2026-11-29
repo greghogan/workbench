@@ -3,6 +3,7 @@ import { lstat, opendir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setImmediate } from "node:timers/promises";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import {
@@ -127,6 +128,28 @@ export async function discoverCacheSizesAsync<T>(action: () => Promise<T>): Prom
   const value = await discovery.run(sizes, action);
   return { value, sizes: [...sizes.values()] };
 }
+/** Each inspection step finishes its filesystem reads before yielding. */
+export function completeCacheInspection<T>(inspection: Generator<void, T>): T {
+  let step = inspection.next();
+  while (!step.done) step = inspection.next();
+  return step.value;
+}
+
+/** Let the cache worker receive cancellation during large metadata inventories. */
+export async function completeCacheInspectionAsync<T>(inspection: Generator<void, T>, signal: AbortSignal): Promise<T> {
+  const sliceMilliseconds = 25;
+  let yieldAt = performance.now() + sliceMilliseconds;
+  for (;;) {
+    signal.throwIfAborted();
+    const step = inspection.next();
+    if (step.done) return step.value;
+    if (performance.now() >= yieldAt) {
+      await setImmediate();
+      yieldAt = performance.now() + sliceMilliseconds;
+    }
+  }
+}
+
 export function savedSize(directory: string): CacheSize {
   let measurement: SizeRecord["measurement"];
   try {
