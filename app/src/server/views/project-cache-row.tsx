@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { basename } from "node:path";
 import { formatBytes } from "../../core/runtime/byte-size.js";
 import type { CacheSize } from "../../core/storage/cache-size.js";
-import { projectQuantities, type projectCacheViews } from "../cache/cache-view-model.js";
+import { projectQuantities, type projectCacheViews, type ProjectCacheTotals } from "../cache/cache-view-model.js";
 import type { ProjectReviewCount } from "../projects/project-reviews.js";
 import { reviewCountLabel } from "../projects/review-count-protocol.js";
 import { projectBase } from "../projects/project-mounts.js";
@@ -39,6 +39,7 @@ export function ProjectCacheRow({
   reviews,
   csrf,
   page,
+  summary,
 }: {
   model: ReturnType<typeof projectCacheViews>[number];
   sizes: ReadonlyMap<string, CacheSize>;
@@ -46,11 +47,12 @@ export function ProjectCacheRow({
   reviews: ReadonlyMap<string, ProjectReviewCount>;
   csrf: string;
   page: "projects" | "caches";
+  summary?: ProjectCacheTotals | undefined;
 }): JSX.Element {
   const { project, worktrees, images, href, id, complete, available } = model;
 
   const target = project.id ? { project: project.id } : { unlisted: project.path };
-  const quantities = projectQuantities(model, sizes, accountingUnknown);
+  const quantities = summary?.quantities ?? projectQuantities(model, sizes, accountingUnknown);
   const breakdown = (
     [
       ["owned", "Owned"],
@@ -135,7 +137,8 @@ export function ProjectCacheRow({
               <div>
                 <dt>Images</dt>
                 <dd data-cache-cell={id + "-images"}>
-                  {complete ? formatBytes(images.reduce((sum, entry) => sum + entry.bytes, 0)) : "Calculating…"}
+                  {summary?.images ??
+                    (complete ? formatBytes(images.reduce((sum, entry) => sum + entry.bytes, 0)) : "Calculating…")}
                 </dd>
               </div>
             </dl>

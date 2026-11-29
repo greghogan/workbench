@@ -3,6 +3,7 @@ import { policyCompatibilityReceipt } from "../../core/collections/policy-compat
 import { Worker, parentPort } from "node:worker_threads";
 import { join } from "node:path";
 import { distributionRoot } from "../../core/projects/project-context.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { combineFailures } from "../../core/diagnostics/diagnostic-errors.mjs";
 import { approvePresentedReview } from "../../core/review/review-service.js";
 import { decodeWorkerFailure, workerFailure } from "../http/error-response.js";
@@ -16,7 +17,7 @@ import { changeTaskStatus } from "../../core/tasks/task-service.js";
 /** A single admitted review operation owns its worker until exit, including after a client disconnect. */
 export function runReviewWorker(request: ReviewRequest, bundle?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(bundle ?? join(distributionRoot(request.root), "bundle/main.cjs"), {
+    const worker = new Worker(bundle ?? join(distributionRoot(request.root), "bundle", applicationWorkerFile), {
       workerData: { workbenchReview: request },
     });
     let received = false;

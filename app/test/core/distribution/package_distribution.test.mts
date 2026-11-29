@@ -15,7 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { bundleBuildReceipt } from "../../../src/core/distribution/bundle-layout.mts";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { gunzipSync } from "node:zlib";
@@ -124,6 +125,41 @@ test("the portable archive retains the verified macOS helper as executable along
   expect(files.get(`workbench/${launchdNativeHelper}`)).toMatchObject({ header: { mode: 0o755 }, bytes: helper });
   expect(files.get("workbench/bundle/launcher.cjs")).toMatchObject({ header: { mode: 0o644 }, bytes: script });
 });
+
+test.skipIf(process.platform === "win32")(
+  "the failing service update retains package permissions under a private umask",
+  async () => {
+    const { base, root } = fixture();
+    const main = Buffer.from("console.log('fixture');");
+    const path = "bundle/main.cjs";
+    const receipt = { outputs: { [path]: createHash("sha256").update(main).digest("hex") } };
+    const built = await prepareWorkbenchPackage(root, {
+      generated: [
+        { path: launchdNativeHelper, contents: Buffer.from("helper"), executable: true },
+        { path, contents: main },
+        { path: bundleBuildReceipt, contents: Buffer.from(JSON.stringify(receipt)) },
+      ],
+    });
+    const variant = join(base, "update.tar.gz");
+    execFileSync("sh", [
+      "-c",
+      'umask 077; exec "$@"',
+      "sh",
+      process.execPath,
+      resolve(import.meta.dirname, "../../../../scripts/service-update-fixture.mts"),
+      built.archive,
+      variant,
+      "posix-fail",
+    ]);
+    const files = await unpack(variant);
+    expect(files.get(`workbench/${launchdNativeHelper}`)).toMatchObject({
+      header: { mode: 0o755 },
+      bytes: Buffer.from("helper"),
+    });
+    expect(files.get(`workbench/${path}`)?.header.mode).toBe(0o644);
+    expect(files.get(`workbench/${path}`)?.bytes.toString()).toContain("process.exit(69)");
+  },
+);
 
 test("archive installation switches only verified releases and restores the launcher selection when activation fails", async () => {
   const { base, root } = fixture();
