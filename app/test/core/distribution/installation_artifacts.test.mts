@@ -1,3 +1,4 @@
+import { applicationWorkerFile } from "../../../src/core/distribution/bundle-layout.mts";
 import {
   chmodSync,
   copyFileSync,
@@ -23,7 +24,7 @@ import { materializeDistribution } from "../../../src/core/distribution/runtime-
 import { sourceCheckoutPathIncluded } from "../../../src/core/execution/snapshots/source-checkout.mjs";
 import { readReleaseChecksum, stageReleaseArchive } from "../../../src/core/distribution/release-archive.ts";
 import { prepareWorkbenchPackage } from "../../../src/core/artifacts/package.ts";
-import { distribution } from "../../fixtures/adoption.mjs";
+import { distribution, git } from "../../fixtures/adoption.mjs";
 import { installationFixtures, pin } from "../../fixtures/installations.mjs";
 import { goCountFixture } from "../../fixtures/go-starter.mjs";
 
@@ -36,6 +37,7 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
   for (const name of [
     "bin/workbench.mjs",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "languages/index.toml",
     "workbench/projects.toml",
     "app/src/reference.ts",
@@ -53,7 +55,13 @@ test("artifact seals permit omitted reference sources while rejecting unsealed f
 test("artifact seals reject changed bytes, renamed paths, permissions, and redirected links", () => {
   const root = fixture();
   for (const name of ["bin", "bundle", "languages", "workbench"]) mkdirSync(join(root, name));
-  for (const name of ["bin/workbench.mjs", "bundle/main.cjs", "languages/index.toml", "workbench/projects.toml"])
+  for (const name of [
+    "bin/workbench.mjs",
+    "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
+    "languages/index.toml",
+    "workbench/projects.toml",
+  ])
     writeFileSync(join(root, name), "sealed bytes\n", { mode: 0o644 });
   const file = join(root, "bundle/main.cjs");
   const alias = join(root, "bundle/alias.cjs");
@@ -123,6 +131,9 @@ test("the executable package verifies independent adoption and includes referenc
   const generated = readdirSync(join(distribution, "bundle"))
     .filter((name) => !name.startsWith("."))
     .map((name) => ({ path: `bundle/${name}`, contents: readFileSync(join(distribution, "bundle", name)) }));
+  git(source, "init", "--quiet");
+  git(source, "add", "--force", ".");
+  git(source, "commit", "--quiet", "-m", "Package fixture");
   await prepareWorkbenchPackage(source, { output, generated });
   const packaged = join(output, "workbench");
   const manifest = JSON.parse(readFileSync(join(packaged, "package.json"), "utf8")) as Record<string, unknown>;
@@ -145,6 +156,7 @@ test("the executable package verifies independent adoption and includes referenc
     "README.md",
     "docs/records.md",
     "bundle/main.cjs",
+    `bundle/${applicationWorkerFile}`,
     "app/resources/verification/CHARTER.md",
     "examples/languages/python/pyproject.toml",
   ])
