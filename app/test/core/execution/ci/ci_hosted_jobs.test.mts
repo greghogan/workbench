@@ -7,18 +7,21 @@ import { ciJobGroups, type CIJobGroup } from "../../../../src/core/execution/ci/
 import { ciDestination } from "../../../../src/core/execution/ci/ci-destinations.ts";
 import { workingReviewTree } from "../../../../src/core/git/git-snapshot.ts";
 import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
-import { acquireCIImage, restoreCIImage } from "../../../../src/core/execution/ci/ci-images.ts";
+import { resolveCIImage, restoreCIImage } from "../../../../src/core/execution/ci/ci-images.ts";
 import { executeHostedCISelection } from "../../../../src/core/execution/ci/ci-hosted-target.ts";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { CIProvider } from "../../../../src/core/execution/ci/ci-hosting.ts";
-vi.mock("../../../../src/core/execution/ci/ci-job-plan.ts", () => ({ ciJobGroups: vi.fn() }));
+vi.mock(import("../../../../src/core/execution/ci/ci-job-plan.ts"), async (original) => ({
+  ...(await original()),
+  ciJobGroups: vi.fn(),
+}));
 vi.mock("../../../../src/core/execution/ci/ci-destinations.ts", () => ({ ciDestination: vi.fn() }));
 vi.mock("../../../../src/core/git/git-snapshot.ts", () => ({ workingReviewTree: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({
   ...(await original<typeof import("../../../../src/core/execution/ci/support/ci-lifecycle.mjs")>()),
   executeCI: vi.fn(),
 }));
-vi.mock("../../../../src/core/execution/ci/ci-images.ts", () => ({ acquireCIImage: vi.fn(), restoreCIImage: vi.fn() }));
+vi.mock("../../../../src/core/execution/ci/ci-images.ts", () => ({ resolveCIImage: vi.fn(), restoreCIImage: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/ci-hosted-target.ts", () => ({ executeHostedCISelection: vi.fn() }));
 vi.mock("../../../../src/core/projects/project-context.ts", () => ({ distributionRoot: () => "/distribution" }));
 let root: string, group: CIJobGroup;
@@ -102,25 +105,39 @@ test("unknown jobs and foreign native platforms cannot acquire images or start i
   await expect(prepareHostedCI(root, group.id, "origin", "prepared")).rejects.toThrow(
     /native OS|native OS and architecture/,
   );
-  expect(acquireCIImage).not.toHaveBeenCalled();
+  expect(resolveCIImage).not.toHaveBeenCalled();
   expect(executeCI).not.toHaveBeenCalled();
 });
 test("prepared groups preserve the immutable acquisition handoff and restore it before execution", async () => {
   group.profile = "native-image";
-  const image = {
-    version: 1 as const,
+  const handoff: import("../../../../src/core/execution/ci/support/ci-image-contract.mjs").PublishedCIImage = {
+    version: 1,
     profile: "native-image",
-    platform: "linux-x64" as const,
+    platform: process.arch === "arm64" ? "linux-arm64" : "linux-x64",
     inputs: "a".repeat(64),
-    image: `sha256:${"b".repeat(64)}`,
     reference: "registry.example/image:inputs",
     published: `registry.example/image@sha256:${"c".repeat(64)}`,
   };
-  vi.mocked(acquireCIImage).mockResolvedValue(image);
+  const image = { ...handoff, image: `sha256:${"b".repeat(64)}` };
+  vi.mocked(resolveCIImage).mockResolvedValue(handoff);
   vi.mocked(restoreCIImage).mockResolvedValue(image);
-  await prepareHostedCI(root, group.id, "origin", "prepared");
+  await prepareHostedCI(root, group.id, "origin", "prepared", [handoff]);
+  expect(resolveCIImage).not.toHaveBeenCalled();
   expect(executeCI).not.toHaveBeenCalled();
   await runHostedCIJob(root, group.id, "checks-identity", "origin", "prepared/prepared.json", "reports");
-  expect(vi.mocked(restoreCIImage).mock.calls[0]?.[2]).toEqual(image);
+  expect(vi.mocked(restoreCIImage).mock.calls[0]?.[2]).toEqual(handoff);
   expect(vi.mocked(executeHostedCISelection).mock.calls[0]?.[3]).toMatchObject({ profile: group.profile, image });
+});
+
+test("the dependent group reports its exact image failure while native preparation still runs", async () => {
+  const failure = {
+    profile: "native-image",
+    platform: process.arch === "arm64" ? ("linux-arm64" as const) : ("linux-x64" as const),
+    failure: "Published OCI image requires a release signature",
+  };
+  await prepareHostedCI(root, group.id, "origin", "prepared", [failure]);
+  group.profile = failure.profile;
+  await expect(prepareHostedCI(root, group.id, "origin", "prepared", [failure])).rejects.toThrow(failure.failure);
+  expect(existsSync(join(root, "prepared/prepared.json"))).toBe(false);
+  expect(resolveCIImage).not.toHaveBeenCalled();
 });
