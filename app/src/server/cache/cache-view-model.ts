@@ -4,9 +4,9 @@ import { existsSync } from "node:fs";
 import type { RegisteredProject } from "../../core/projects/project-registry.js";
 import { registeredProjectGroups } from "../../core/projects/project-registration.js";
 import type { InventoryView } from "./inventory-service.js";
-import type { ToolCacheEntry } from "../../core/toolchains/tool-cache.js";
+import type { InventoryTool } from "./cache-inventory.js";
 import type { PreparedImageEntry } from "../../core/artifacts/image-contract.js";
-import { totalBytes } from "../../core/runtime/byte-size.js";
+import { formatBytes, totalBytes } from "../../core/runtime/byte-size.js";
 import type { CacheSize } from "../../core/storage/cache-size.js";
 import { cacheQuantity } from "./cache-quantity.js";
 import type { CacheMeasurement } from "./size-protocol.js";
@@ -24,7 +24,7 @@ function groupByOwner<T>(entries: readonly T[], owner: (entry: T) => string | un
   }
   return groups;
 }
-const toolFamily = (tool: ToolCacheEntry) => JSON.stringify([tool.provider, tool.platform, tool.tool]);
+const toolFamily = (tool: InventoryTool) => JSON.stringify([tool.provider, tool.platform, tool.tool]);
 /** One presentation owns its indexes; no expiry or filesystem measurement policy changes. */
 export class InventoryIndex {
   readonly owned;
@@ -32,7 +32,7 @@ export class InventoryIndex {
   readonly images;
   readonly knownProjects;
   private readonly pendingBuildkitOwners;
-  readonly tools = new Map<string, ToolCacheEntry[]>();
+  readonly tools = new Map<string, InventoryTool[]>();
   private readonly newest = new Map<string, string>();
   constructor(readonly data: InventoryView) {
     this.owned = groupByOwner(data.inventory.entries, (entry) => entry.identity.checkout);
@@ -52,7 +52,7 @@ export class InventoryIndex {
         this.newest.set(key, tool.version);
     }
   }
-  isOlder(tool: ToolCacheEntry): boolean {
+  isOlder(tool: InventoryTool): boolean {
     return (
       (this.newest.get(toolFamily(tool)) ?? tool.version).localeCompare(tool.version, undefined, { numeric: true }) > 0
     );
@@ -170,15 +170,51 @@ export function ownershipAccountingUnknown(data: InventoryView): boolean {
   return data.issues.some((issue) => ["builds", "builders", "registry"].includes(issue.component));
 }
 
+export type ProjectCacheQuantity = Pick<Quantity, "text" | "pending" | "title" | "uncertain">;
+export interface ProjectCacheTotals {
+  quantities: Record<keyof ReturnType<typeof projectQuantities>, ProjectCacheQuantity>;
+  images: string;
+}
+
+/** Project rows publish totals, with no per-directory membership crossing the worker boundary. */
+export function projectCacheTotals(
+  index: InventoryIndex,
+  path: string,
+  sizes: ReadonlyMap<string, CacheSize>,
+): ProjectCacheTotals {
+  const { owned, eligible, retained, tools, shared } = projectQuantities(
+    index.projectStorage(path, true),
+    sizes,
+    ownershipAccountingUnknown(index.data),
+  );
+  const summary = ({ text, pending, title, uncertain }: Quantity): ProjectCacheQuantity => ({
+    text,
+    pending,
+    title,
+    uncertain,
+  });
+  return {
+    quantities: {
+      owned: summary(owned),
+      eligible: summary(eligible),
+      retained: summary(retained),
+      tools: summary(tools),
+      shared: summary(shared),
+    },
+    images: index.data.complete
+      ? formatBytes((index.images.get(path) ?? []).reduce((sum, entry) => sum + entry.bytes, 0))
+      : "Calculating…",
+  };
+}
+
 /** A directory completion only revisits totals that depend on that directory. */
 export class ProjectCacheSizes {
   private readonly sizes: Map<string, CacheSize>;
   private readonly groups = new Map<string, { cell: string; quantity: Quantity; pending: Set<string> }[]>();
 
-  constructor(data: InventoryView) {
-    this.sizes = new Map(data.sizes.map((size) => [size.directory, size]));
-    const unknown = ownershipAccountingUnknown(data);
-    const index = new InventoryIndex(data);
+  constructor(index: InventoryIndex, sizes: Map<string, CacheSize>) {
+    this.sizes = sizes;
+    const unknown = ownershipAccountingUnknown(index.data);
     for (const path of new Set([...index.knownProjects, ...index.owned.keys()])) {
       const id = cacheRowKey("project-", path);
       const quantities = projectQuantities(

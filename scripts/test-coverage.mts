@@ -30,6 +30,7 @@ import { copySourceCheckout } from "../app/src/core/execution/snapshots/source-c
 import { bundleOptions } from "./bundle-options.mjs";
 import { readInlineSourceMap, sourceMatchesMap } from "./authored-source-map.mts";
 import { bundleEntries } from "./bundle-build.mjs";
+import { bundleBuildReceipt } from "../app/src/core/distribution/bundle-layout.mts";
 import {
   drainNodeCoverageReports,
   InvalidNodeCoverageReport,
@@ -114,6 +115,7 @@ export async function coverageWorkspace(root: string, temporary: string, reuseSo
     linkDependencies(join(root, "node_modules"), join(workspace, "node_modules"));
   }
   mkdirSync(join(workspace, "bundle"), { recursive: true });
+  const outputs: Record<string, string> = {};
   for (const name of bundleEntries) {
     if (!existsSync(join(workspace, bundleSource(name)))) continue;
     const options = bundleOptions(workspace, name, true);
@@ -139,11 +141,11 @@ export async function coverageWorkspace(root: string, temporary: string, reuseSo
     // Node repeats an inline map in each report. Keep the full map in the collector and carry only its build identity.
     const marker = { version: 3, file: reference, sources: [], names: [], mappings: "" };
     const encoded = Buffer.from(JSON.stringify(marker)).toString("base64");
-    writeFileSync(
-      executable.path,
-      executable.text + "//# sourceMappingURL=data:application/json;base64," + encoded + "\n",
-    );
+    const contents = executable.text + "//# sourceMappingURL=data:application/json;base64," + encoded + "\n";
+    writeFileSync(executable.path, contents);
+    outputs[`bundle/${name}.cjs`] = createHash("sha256").update(contents).digest("hex");
   }
+  writeFileSync(join(workspace, bundleBuildReceipt), JSON.stringify({ version: 1, outputs }) + "\n");
   return { root: workspace, maps };
 }
 

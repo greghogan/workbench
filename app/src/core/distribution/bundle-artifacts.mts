@@ -4,7 +4,7 @@ import { parse } from "smol-toml";
 import { isRecord } from "../runtime/values.mjs";
 import * as zlib from "node:zlib";
 
-export const bundleFormats = { brotli: "br", zlib: "gz", zstd: "zst" } as const;
+import { bundleFormats } from "./bundle-layout.mts";
 export type BundleCompression = keyof typeof bundleFormats;
 const isCompression = (value: unknown): value is BundleCompression =>
   typeof value === "string" && Object.hasOwn(bundleFormats, value);
