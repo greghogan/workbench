@@ -2,18 +2,24 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { buildStorageSettings } from "../artifacts/builds.js";
-import { inspectPreparedImages } from "../artifacts/prepared-images.js";
+import { inspectPreparedImages, inspectPreparedImagesAsync } from "../artifacts/prepared-images.js";
 import { checkCoordinationDirectory } from "../execution/checks/check-coordination.js";
 import { cachePruneSpace, type CachePruneSpace } from "../storage/cache-prune-space.js";
 import { logicalImageBytes } from "../artifacts/image-contract.js";
 import { totalBytes } from "../runtime/byte-size.js";
 import { StateConflict } from "../runtime/input-errors.js";
-import { cachePruneCandidates, inspectBuildCache, pruneCache, type CacheReport } from "../storage/build-cache.js";
+import {
+  cachePruneCandidates,
+  inspectBuildCache,
+  inspectBuildCacheAsync,
+  pruneCache,
+  type CacheReport,
+} from "../storage/build-cache.js";
 import { inspectBuilderCache } from "../storage/builder-cache.js";
 import { cacheDeletionIdentity, withoutMeasurement } from "../storage/cache-plan-identity.js";
 import { acquireProcessLock } from "../storage/process-lock.js";
 import { withToolCacheAdmission } from "../toolchains/tool-cache-lock.js";
-import { inspectToolReferences } from "../toolchains/tool-references.js";
+import { inspectToolReferences, inspectToolReferencesAsync } from "../toolchains/tool-references.js";
 import {
   canonicalProject,
   declineProject,
@@ -65,7 +71,7 @@ export async function projectCachePlan(
   signal?: AbortSignal,
 ): Promise<ProjectCachePlan> {
   const project = canonicalProject(projectInput);
-  const references = inspectToolReferences();
+  const references = signal ? await inspectToolReferencesAsync(signal) : inspectToolReferences();
   const stores = [
     ...new Set([
       buildStorageSettings(existsSync(project) ? project : undefined).root,
@@ -73,16 +79,19 @@ export async function projectCachePlan(
     ]),
   ];
   const kept = keptCacheAssets();
-  const reports = stores.map((storage) => {
-    const report = inspectBuildCache(undefined, false, project, storage);
+  const reports: CacheReport[] = [];
+  for (const storage of stores) {
+    const report = signal
+      ? await inspectBuildCacheAsync(signal, undefined, false, project, storage)
+      : inspectBuildCache(undefined, false, project, storage);
     report.entries = report.entries.filter((entry) => !root || entry.identity.root === root);
     for (const entry of report.entries) if (kept.has(entry.directory)) entry.blockedBy = "explicitly retained";
-    return report;
-  });
+    reports.push(report);
+  }
   const first = reports[0];
   if (first && !root) {
     first.builders = await inspectBuilderCache(project, signal);
-    first.images = inspectPreparedImages(project);
+    first.images = signal ? await inspectPreparedImagesAsync(signal, project) : inspectPreparedImages(project);
   }
   const blocked = reports.flatMap((report) => [
     ...report.entries.flatMap((entry) => (entry.blockedBy ? [`${entry.directory}: ${entry.blockedBy}`] : [])),

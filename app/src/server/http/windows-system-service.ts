@@ -19,11 +19,11 @@ import { demonstrationBase } from "../projects/project-mounts.js";
 import { isBrowserUsername, localBrowserUsername, systemSignOutPath } from "./browser-auth.js";
 import { WebError } from "./errors.js";
 import { createLocalServer, listenUnix } from "./http-listener.js";
-import { secureResponse, send, useSystemBrowserOrigin } from "./http.js";
+import { requestSignIn, secureResponse, send, useSystemBrowserOrigin } from "./http.js";
 import { WebMetrics } from "./observability.js";
 import { startWindowsJobserver } from "./windows-jobserver.js";
 import { serviceRelease } from "./system-service.js";
-import { forwardAccountRequest } from "./system-workers.js";
+import { forwardAccountRequest } from "./worker-forwarding.js";
 import {
   createWindowsAccountTransport,
   createWindowsAccountStop,
@@ -342,8 +342,7 @@ export function createWindowsSystemBrowser(origin: string, lifetime: number, wor
         session.expires <= Date.now() ||
         session.username !== authentication.slice(0, split)
       ) {
-        response.setHeader("www-authenticate", 'Basic realm="Workbench", charset="UTF-8"');
-        send(response, 401, "text/plain", "Enter the sign-in credential printed by workbench serve.\n");
+        requestSignIn(response);
         return;
       }
       const path = new URL(request.url ?? "/", origin);

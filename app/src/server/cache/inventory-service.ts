@@ -27,17 +27,21 @@ export class InventoryService {
     | {
         epoch: number;
         forced: boolean;
-        operation: Promise<CacheInventory>;
+        extra: Set<string>;
+        priority: string | undefined;
+        finished: Promise<void>;
         metadata: Promise<void>;
         cancellation: AbortController;
       }
     | undefined;
   private problem = "";
+  private readonly pendingReads = new Map<string, Promise<InventoryView>>();
   private failures = 0;
   private retryAt = 0;
   private closed = false;
   private reconciledAt = 0;
-  private readonly measurements = new Set<string>();
+  // A directory has one pending measurement. An explicit refresh can upgrade it.
+  private readonly measurements = new Map<string, boolean>();
   private readonly measuring = new Map<string, { generation: number; cancellation: AbortController }>();
   private readonly sizeGenerations = new Map<string, number>();
   private knownSizes = new Set<string>();
@@ -51,7 +55,7 @@ export class InventoryService {
       if (!this.knownSizes.has(directory)) continue;
       if (path.endsWith(cacheSizeMarker) && this.measuring.has(directory)) continue;
       this.sizeGenerations.set(directory, (this.sizeGenerations.get(directory) ?? 0) + 1);
-      this.measurements.add(directory);
+      if (!this.measurements.has(directory)) this.measurements.set(directory, false);
     }
     this.measureChanged();
   });
@@ -91,18 +95,47 @@ export class InventoryService {
   view(): InventoryView {
     return { ...this.value, complete: this.complete, refreshing: this.refreshing, problem: this.problem };
   }
-  async read(fresh = false, forceSizes = false, priority?: string): Promise<InventoryView> {
+  read({
+    refresh = "cached",
+    priority,
+  }: {
+    refresh?: "cached" | "metadata" | "sizes";
+    priority?: string | undefined;
+  } = {}): Promise<InventoryView> {
+    const forceSizes = refresh === "sizes";
+    if (refresh === "cached") return this.discover(false, false, priority);
+    if (forceSizes && this.scan?.epoch === this.epoch && !this.scan.forced) this.invalidate();
+    const key = JSON.stringify([this.epoch, forceSizes, priority]);
+    const pending = this.pendingReads.get(key);
+    if (pending) return pending;
+    const work = this.discover(true, forceSizes, priority).finally(() => this.pendingReads.delete(key));
+    this.pendingReads.set(key, work);
+    return work;
+  }
+
+  private async discover(fresh: boolean, forceSizes: boolean, priority?: string): Promise<InventoryView> {
     if (!this.closed && Date.now() - this.reconciledAt >= 15_000) {
       this.reconciledAt = Date.now();
       this.watch.reconcile();
     }
-    if (forceSizes) fresh = true;
-    if (forceSizes && this.scan && !this.scan.forced && this.scan.epoch === this.epoch) this.invalidate();
-    if (fresh && this.scan && this.scan.epoch !== this.epoch) {
-      await this.scan.operation.catch(() => undefined);
-      await Promise.resolve();
-      return this.read(fresh, forceSizes, priority);
+    if (forceSizes) {
+      while (this.scan?.epoch === this.epoch && !this.closed) {
+        if (!this.scan.forced) {
+          this.invalidate();
+          break;
+        }
+        if (!this.scan.priority || this.scan.priority === priority) break;
+        if (priority) {
+          // The worker already owns discovery. Queue only the other checkout's explicit measurements.
+          this.scan.extra.add(priority);
+          break;
+        }
+        await this.scan.finished;
+      }
     }
+    // A fresh reader joins discovery, a background reader can use the last good result.
+    // Retried generations share the cleanup promise, including removal of the previous scan.
+    if (fresh) while (!this.closed && this.scan && this.scan.epoch !== this.epoch) await this.scan.finished;
     if (
       !this.closed &&
       !this.scan &&
@@ -113,6 +146,7 @@ export class InventoryService {
       let metadataAt = started;
       if (this.failures) this.metrics.count("cacheInventoryRetries");
       const cancellation = new AbortController();
+      const extra = new Set<string>();
       let discovered!: () => void, unavailable!: (error: unknown) => void;
       const metadata = new Promise<void>((resolve, reject) => {
         discovered = resolve;
@@ -133,13 +167,11 @@ export class InventoryService {
             this.complete = true;
             this.watchSizes();
             this.notify(event);
-          } else this.publishSize(event.size);
+          } else if (event.kind === "size") this.publishSize(event.size);
         },
         cancellation.signal,
       );
-      const scan = { epoch, forced: forceSizes, operation, metadata, cancellation };
-      this.scan = scan;
-      void operation
+      const finished = operation
         .then((value) => {
           this.metrics.phase("cacheMeasurement", performance.now() - metadataAt);
           discovered();
@@ -157,6 +189,11 @@ export class InventoryService {
             }
             this.value = value;
             this.complete = true;
+            for (const { directory, identity } of value.inventory.entries) {
+              if (extra.has(identity.checkout)) {
+                this.measurements.set(directory, true);
+              }
+            }
             this.at = Date.now();
             this.dirty = false;
             this.problem = "";
@@ -182,10 +219,11 @@ export class InventoryService {
           );
         })
         .finally(() => {
-          if (this.scan === scan) this.scan = undefined;
+          this.scan = undefined;
           this.measureChanged();
           if (!this.closed) this.notify();
         });
+      this.scan = { epoch, forced: forceSizes, priority, extra, finished, metadata, cancellation };
     }
     if (fresh && this.scan) {
       const scan = this.scan,
@@ -196,9 +234,8 @@ export class InventoryService {
         if (epoch === this.epoch || this.closed) throw error;
       }
       if (epoch !== this.epoch && !this.closed) {
-        await scan.operation.catch(() => undefined);
-        await Promise.resolve();
-        return this.read(true, forceSizes, priority);
+        await scan.finished;
+        return this.discover(true, forceSizes, priority);
       }
     }
     return this.view();
@@ -216,19 +253,21 @@ export class InventoryService {
     // A queued change can be newer than a ready measurement from the inventory worker.
     for (const directory of this.sizeGenerations.keys())
       if (!directories.has(directory)) this.sizeGenerations.delete(directory);
-    for (const directory of this.measurements) if (!directories.has(directory)) this.measurements.delete(directory);
+    for (const directory of this.measurements.keys())
+      if (!directories.has(directory)) this.measurements.delete(directory);
   }
   private measureChanged(): void {
     if (this.closed || this.scan || this.measuring.size) return;
-    const directory = this.measurements.values().next().value;
-    if (directory === undefined) return;
+    const next = this.measurements.entries().next();
+    if (next.done) return;
+    const [directory, force] = next.value;
     this.measurements.delete(directory);
     const generation = this.sizeGenerations.get(directory) ?? 0,
       epoch = this.epoch;
     const cancellation = new AbortController();
     this.measuring.set(directory, { generation, cancellation });
     void this.tasks()
-      .run({ kind: "measure", directory }, undefined, cancellation.signal)
+      .run({ kind: "measure", directory, force }, undefined, cancellation.signal)
       .then(({ size }) => {
         if (this.closed || epoch !== this.epoch || generation !== (this.sizeGenerations.get(directory) ?? 0)) return;
         this.publishSize(size);

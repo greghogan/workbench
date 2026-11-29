@@ -13,7 +13,12 @@ import {
   parsePreparedTag,
   type PreparedImageReport,
 } from "./image-contract.js";
-export { recordPreparedImage, inspectPreparedImages, preparedImageSource } from "./local-images.js";
+export {
+  recordPreparedImage,
+  inspectPreparedImages,
+  inspectPreparedImagesAsync,
+  preparedImageSource,
+} from "./local-images.js";
 export { registryImageStatus, inspectRegistryImages } from "./registry-images.js";
 export type { PreparedImageEntry, PreparedImageReport } from "./image-contract.js";
 

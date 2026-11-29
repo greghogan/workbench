@@ -14,8 +14,9 @@ import { recordURL } from "../routes/locations.js";
 import { sourceURL } from "../routes/sources.js";
 import { localEndpoint, createLocalServer, listenLocal, closeLocalServer } from "./http-listener.js";
 import { compatibilityReviewPage } from "../views/compatibility-review.js";
-import { WorkerGeneration } from "../workspace/worker-generation.js";
+import { WorkerGeneration, type RuntimeBundles } from "../workspace/worker-generation.js";
 import { reviewPreparationPage, taskReviewPreparationPage } from "../views/review-page.js";
+import { runReviewWorker } from "../review/review-worker.js";
 import { prepareReviewPage, resolveReviewPage } from "../review/review-model.js";
 import { plansPage, workPage } from "../views/workflow-pages.js";
 import { reviewsPage } from "../views/review-list.js";
@@ -74,7 +75,7 @@ import { logRequestFailure, RequestTimings, WebMetrics } from "./observability.j
 import { workflowUpdates } from "../workspace/workflow-updates.js";
 
 interface WebOptions {
-  workerBundle?: string;
+  bundles?: RuntimeBundles;
   listen?: boolean;
   basePath?: string;
   projectName?: string;
@@ -91,9 +92,9 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
   const { host, port } = localEndpoint(options);
   const csrf = randomBytes(32).toString("hex");
   const metrics = new WebMetrics();
-  const generation = options.workerBundle ? undefined : new WorkerGeneration(root);
-  const bundle = options.workerBundle ?? generation?.path;
-  const monitor = new WorkspaceMonitor(root, options.pollInterval, metrics, undefined, bundle);
+  const generation = options.bundles ? undefined : new WorkerGeneration(root);
+  const bundles = options.bundles ?? generation;
+  const monitor = new WorkspaceMonitor(root, options.pollInterval, metrics, undefined, bundles?.workerPath);
   const clients = new Map<
     ServerResponse,
     {
@@ -119,7 +120,13 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
         : new WebError(503, "Citation metadata is unavailable; refresh after correcting the record");
     return citation?.sources ?? [];
   });
-  const actions = new WebActions(root, options.collectionRunner, undefined, bundle);
+  const actions = new WebActions(
+    root,
+    options.collectionRunner,
+    (request) => runReviewWorker(request, bundles?.workerPath),
+    bundles?.cliPath,
+    bundles?.owner,
+  );
   try {
     await monitor.ready();
   } catch (error) {
