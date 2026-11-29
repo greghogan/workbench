@@ -133,7 +133,7 @@ export class InventoryService {
             this.complete = true;
             this.watchSizes();
             this.notify(event);
-          } else this.publishSize(event.size);
+          } else if (event.kind === "size") this.publishSize(event.size);
         },
         cancellation.signal,
       );

@@ -10,6 +10,7 @@ import type { RegisteredProject } from "../../core/projects/project-registry.js"
 import { projectBase } from "./project-mounts.js";
 import { WebError } from "../http/errors.js";
 import { startWebServer } from "../http/server.js";
+import type { RuntimeBundles } from "../workspace/worker-generation.js";
 import type { WorkspaceIndex } from "../workspace/workspace-service.js";
 
 interface Admission {
@@ -77,7 +78,7 @@ export class ProjectViews {
   private readonly disposals = new WeakMap<ProjectView, Promise<void>>();
   constructor(
     private readonly capacity = 16,
-    private readonly workerBundle?: string,
+    private readonly bundles?: RuntimeBundles,
     private readonly observe: (project: RegisteredProject, index?: WorkspaceIndex) => void = () => undefined,
     private readonly idleMilliseconds = 30 * 60 * 1000,
   ) {}
@@ -171,7 +172,7 @@ export class ProjectViews {
             if (this.closed || this.blocked.has(project.id)) throw new WebError(503, "Project view is stopping");
             return startWebServer(project.path, {
               listen: false,
-              ...(this.workerBundle ? { workerBundle: this.workerBundle } : {}),
+              ...(this.bundles ? { bundles: this.bundles } : {}),
               basePath: projectBase(project.id),
               projectName: project.name,
             });

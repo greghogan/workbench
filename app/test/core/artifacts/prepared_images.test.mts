@@ -31,6 +31,7 @@ import {
   storePinForImage,
 } from "../../../src/core/artifacts/local-images.ts";
 import { offlineInputs, offlineProfile } from "../../../src/core/artifacts/offline-profiles.ts";
+import { dockerQuery } from "../../../src/core/artifacts/docker-query.js";
 import { setUserOption } from "../../../src/core/configuration/user-config.ts";
 import {
   managedProfileOwner,
@@ -44,6 +45,7 @@ import { keepCacheAsset } from "../../../src/core/projects/project-registry.ts";
 import {
   recordPreparedImage,
   inspectPreparedImages,
+  inspectPreparedImagesAsync,
   registryImageStatus,
   inspectRegistryImages,
   prunePreparedImages,
@@ -82,11 +84,11 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (origin
   },
 }));
 vi.mock("../../../src/core/artifacts/docker-query.js", () => ({
-  dockerQuery: (args: string[]) => {
+  dockerQuery: vi.fn((args: string[]) => {
     const result = spawnSync("docker", args, { encoding: "utf8" });
     if (result.error || result.status !== 0) return Promise.reject(new Error(result.stderr, { cause: result.error }));
     return Promise.resolve(result.stdout.trim());
-  },
+  }),
 }));
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
@@ -204,6 +206,31 @@ test("verified image history provides local ownership, sizes, and survives expli
     ...stored(catalog),
     claim: "released",
   });
+});
+
+test("browser image inspection preserves protection results and aborts an in-flight Docker query", async () => {
+  const { root } = fixture();
+  state.attached = true;
+  const stopped = new AbortController();
+  await expect(inspectPreparedImagesAsync(stopped.signal, root)).resolves.toEqual(inspectPreparedImages(root));
+  const cancel = new AbortController();
+  const error = new Error("Cache worker is stopping");
+  const query = vi.mocked(dockerQuery);
+  query.mockImplementationOnce((_args, signal) => {
+    expect(signal).toBe(cancel.signal);
+    return new Promise((_resolve, reject) => {
+      cancel.signal.addEventListener(
+        "abort",
+        () => {
+          reject(error);
+        },
+        { once: true },
+      );
+    });
+  });
+  const result = inspectPreparedImagesAsync(cancel.signal, root);
+  cancel.abort(error);
+  await expect(result).rejects.toBe(error);
 });
 
 test.skipIf(process.platform !== "linux")(

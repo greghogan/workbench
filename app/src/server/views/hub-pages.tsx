@@ -23,6 +23,8 @@ import { mutationForm } from "./action-forms.js";
 import { Route } from "../routes/routes.js";
 import { routeURL } from "../routes/locations.js";
 import type { InventoryView } from "../cache/inventory-service.js";
+import type { OverviewService } from "../cache/overview-service.js";
+import { emptyInventory } from "../cache/cache-inventory.js";
 import { pageDocument } from "./page-document.js";
 import type { ProjectReviewCount } from "../projects/project-reviews.js";
 import { cacheOperations } from "../../core/storage/cache-operation-contract.js";
@@ -46,7 +48,9 @@ export const hubLayout = (
       "data-project-hub": "",
       "data-events-url": routeURL(
         Route.Events,
-        options.active ? { scope: options.buildOwner ? imageHash(options.buildOwner) : "all" } : {},
+        options.active
+          ? { scope: options.buildOwner ? imageHash(options.buildOwner) : "all", view: options.active }
+          : {},
       ),
     },
     contents: (
@@ -67,7 +71,7 @@ export const hubLayout = (
             )}
           </nav>
         </header>
-        <main id="main" tabIndex={-1}>
+        <main id="main" class={options.active === "projects" ? "projects-main" : undefined} tabIndex={-1}>
           <h1>{title}</h1>
           {options.active && (
             <section data-image-builds="" hidden={!options.builds?.length}>
@@ -103,6 +107,51 @@ export interface InventoryPresentation {
   page: "projects" | "caches";
   recalculateURL: string;
   csrf: string;
+}
+type OverviewView = ReturnType<OverviewService["read"]>;
+function inventoryProblems({ issues, problem }: Pick<InventoryView, "issues" | "problem">): string[] {
+  return [
+    ...new Set([
+      ...issues.map(
+        (issue) => issue.component + " · " + issue.phase + ": " + (issue.path ? issue.path + ": " : "") + issue.message,
+      ),
+      ...(problem ? [problem] : []),
+    ]),
+  ];
+}
+
+export function projectOverviewPresentation(
+  data: OverviewView,
+  projects: RegisteredProject[],
+  csrf: string,
+  reviews: ReadonlyMap<string, ProjectReviewCount>,
+  metadata?: ProjectDirectoryView,
+): InventoryPresentation {
+  const index = new InventoryIndex({ ...emptyInventory(), complete: false, refreshing: data.refreshing, problem: "" });
+  const sizes = new Map<string, never>();
+  const models = projectCacheViews(index, projects, "projects", undefined, metadata);
+  return {
+    page: "projects",
+    rows: {
+      projects: models.map((model) => (
+        <ProjectCacheRow
+          model={model}
+          sizes={sizes}
+          summary={data.totals[model.id]}
+          accountingUnknown={false}
+          reviews={reviews}
+          csrf={csrf}
+          page="projects"
+        />
+      )),
+    },
+    problems: inventoryProblems(data),
+    refreshing: data.refreshing,
+    sizes: [],
+    recalculateURL: Route.Caches,
+    csrf,
+    location: routeURL(Route.Inventory, { view: "projects" }),
+  };
 }
 export function inventoryPresentation(
   data: InventoryView,
@@ -325,14 +374,7 @@ export function inventoryPresentation(
       },
     );
   }
-  const problems = [
-    ...new Set([
-      ...data.issues.map(
-        (issue) => issue.component + " · " + issue.phase + ": " + (issue.path ? issue.path + ": " : "") + issue.message,
-      ),
-      ...(data.problem ? [data.problem] : []),
-    ]),
-  ];
+  const problems = inventoryProblems(data);
   const location = routeURL(Route.Inventory, { view: page, ...ownerQuery, ...navigation });
   return {
     rows,
@@ -500,7 +542,7 @@ export function inventoryContent(view: InventoryPresentation): JSX.Element {
   );
 }
 export function projectDashboard(
-  data: InventoryView,
+  data: OverviewView,
   projects: RegisteredProject[],
   csrf: string,
   reviews: ReadonlyMap<string, ProjectReviewCount> = new Map(),
@@ -511,7 +553,7 @@ export function projectDashboard(
   return hubLayout(
     "Projects",
     <>
-      {inventoryContent(inventoryPresentation(data, projects, csrf, "projects", undefined, reviews, metadata))}
+      {inventoryContent(projectOverviewPresentation(data, projects, csrf, reviews, metadata))}
       <section class="panel panel-body">
         <h2>Add a project</h2>
         {mutationForm({
