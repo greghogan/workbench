@@ -12,7 +12,8 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
-import { bundleCacheFile as bundleBuildReceipt } from "./bundle-cache.mts";
+import { bundleBuildReceipt } from "../app/src/core/distribution/bundle-layout.mts";
+import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 
 const [source, output, fault, ...paths] = process.argv.slice(2);
 if (!source || !output) throw new Error("Use service-update-fixture.mts SOURCE OUTPUT [FAULT [MARKER ...]]");
@@ -94,15 +95,22 @@ const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 
 try {
   if (guard !== undefined) {
-    const tar = (args: string[]) => {
-      const result = spawnSync(process.platform === "win32" ? "tar.exe" : "tar", args, {
+    const tar = (operation: string, args: string[]) => {
+      const command = process.platform === "win32" ? "tar.exe" : "tar";
+      const result = spawnSync(command, args, {
         env: { ...process.env, COPYFILE_DISABLE: "1" },
         stdio: ["ignore", "ignore", "inherit"],
       });
-      if (result.error || result.status !== 0)
-        throw new Error("Could not prepare service fixture archive", { cause: result.error });
+      const failure = processFailure(operation + " with " + command, result);
+      if (failure) throw failure;
     };
-    tar(["-xzf", resolve(source), "-C", directory]);
+    // The shared service needs the original package modes even when the fixture runs under umask 077.
+    tar("Extract service fixture source", [
+      process.platform === "win32" ? "-xzf" : "-xpzf",
+      resolve(source),
+      "-C",
+      directory,
+    ]);
     const packageRoot = join(directory, "workbench"),
       main = "bundle/main.cjs";
     const receiptPath = join(packageRoot, bundleBuildReceipt);
@@ -115,7 +123,7 @@ try {
     receipt.outputs[main] = digest(bundle);
     writeFileSync(bundlePath, bundle);
     writeFileSync(receiptPath, JSON.stringify(receipt) + "\n");
-    tar(["-czf", staged, "-C", directory, "workbench"]);
+    tar("Pack service fixture variant", ["-czf", staged, "-C", directory, "workbench"]);
   } else {
     // The installed bytes are identical. Alter only the gzip representation for an ordinary successor.
     await pipeline(

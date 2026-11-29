@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { launchdSocketsActivated } from "../../core/distribution/distribution-identity.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import {
   systemRuntimeDirectory as runtimePath,
   verifySystemPath as protectedPath,
@@ -228,6 +229,7 @@ export async function startSystemService(distribution: string, options: { host?:
   }
   protectedPath(distribution);
   protectedPath(join(distribution, "bundle/main.cjs"));
+  protectedPath(join(distribution, "bundle", applicationWorkerFile));
   protectedPath(process.execPath);
   const runtime = runtimePath();
   const state = process.env.WORKBENCH_SYSTEM_STATE_DIRECTORY ?? "/var/lib/workbench";
