@@ -1,14 +1,17 @@
 import { linuxCompilerFamilies } from "../../../toolchains/compiler-catalog.mjs";
 import type { CITarget } from "../ci-targets.js";
-import { readCIOperation, operationPhases, type CIOperation } from "./ci-operations.mjs";
+import { readCIOperation, operationPhases, CIOperation } from "./ci-operations.mjs";
 export interface CIWorkerRequest {
   operation?: CIOperation;
   version: 1;
   workspace: string;
+  gitDirectory?: string;
+  gitObjects?: string;
   distribution: string;
   target: CITarget;
   reports: string;
   image?: string;
+  candidate?: string;
   profile?: string;
   cache: string;
   shared: Record<string, string>;
@@ -16,7 +19,7 @@ export interface CIWorkerRequest {
   uid: number;
   gid: number;
 }
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isRecord } from "../../../runtime/values.mjs";
 import { targetPhases, type TargetSelection } from "./ci-contract.mjs";
 import { positiveInteger } from "../../checks/cpu-budget.mjs";
@@ -52,10 +55,13 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
     "version",
     "operation",
     "workspace",
+    "gitDirectory",
+    "gitObjects",
     "distribution",
     "target",
     "reports",
     "image",
+    "candidate",
     "profile",
     "cache",
     "shared",
@@ -65,9 +71,25 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
   ]);
   if (value.version !== 1) fail("version", "1");
   absolute(value.workspace, "workspace");
+  const jobs = dirname(value.workspace);
+  const checkout = dirname(jobs);
+  const runWorkspace = basename(jobs) === "jobs" && basename(checkout) === "checkout";
+  if (value.gitDirectory !== undefined && (!runWorkspace || value.gitDirectory !== join(checkout, "linked", ".git")))
+    fail("gitDirectory", "the Git directory shared by the run's linked worktrees");
+  if (
+    value.gitObjects !== undefined &&
+    (!runWorkspace ||
+      value.gitDirectory !== undefined ||
+      value.gitObjects !== join(checkout, "source", ".git", "objects"))
+  )
+    fail("gitObjects", "the immutable object directory for the run's private job repositories");
   absolute(value.distribution, "distribution");
   for (const name of ["reports", "cache", "adapter"]) absolute(value[name], name);
-  if (!contains(value.workspace, value.distribution)) fail("distribution", "a path within the job workspace");
+  if (
+    !contains(value.workspace, value.distribution) &&
+    (!runWorkspace || value.distribution !== join(dirname(checkout), "runtime"))
+  )
+    fail("distribution", "a path within the job workspace or the run's runtime");
   for (const name of ["uid", "gid"])
     if (typeof value[name] !== "number" || !Number.isSafeInteger(value[name]) || value[name] < 0)
       fail(name, "a nonnegative integer");
@@ -147,7 +169,17 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
   )
     fail("operation", "an operation declared for this target");
   if (value.profile !== undefined) text(value.profile, "profile");
-  if (target.kind !== "environment" || value.profile) text(value.image, "image");
+  if (value.candidate !== undefined) {
+    absolute(value.candidate, "candidate");
+    if (
+      target.kind !== "native" ||
+      target.path !== "." ||
+      ![CIOperation.Release, CIOperation.Integration].some((op) => op === value.operation)
+    )
+      fail("candidate", "a candidate for a root native release or integration operation");
+  }
+  if ((target.kind !== "environment" && value.operation !== CIOperation.Integration) || value.profile)
+    text(value.image, "image");
   else if (value.image !== undefined) text(value.image, "image");
 }
 

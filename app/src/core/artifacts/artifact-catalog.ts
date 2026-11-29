@@ -13,6 +13,11 @@ import { requireReleaseVersion, type ReleaseVersioning } from "./release-version
 export const artifactKinds = ["toolchain", "development", "release"] as const;
 export const artifactFormats = ["archive", "oci", "nix-export", "guix-export", "squashfs", "dmg", "apptainer"] as const;
 export const artifactPlatforms = ["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"] as const;
+const tarCompressions = ["gzip", "bzip2", "zstd", "none"] as const;
+const zipCompressions = ["deflate", "none"] as const;
+const archiveCompressions = ["gzip", "bzip2", "zstd", "deflate", "none"] as const;
+type ArchiveCompression = (typeof archiveCompressions)[number];
+export type ArchiveSuffix = "tar.gz" | "tar.bz2" | "tar.zst" | "tar" | "zip" | "uncompressed.zip";
 type ArtifactKind = (typeof artifactKinds)[number];
 type ArtifactFormat = (typeof artifactFormats)[number];
 type ArtifactPlatform = (typeof artifactPlatforms)[number];
@@ -63,6 +68,7 @@ export interface ArtifactVariant {
   kind: ArtifactKind;
   formats: ArtifactFormat[];
   recipe: string;
+  compressions?: ArchiveCompression[];
   ci_skip_reason?: string;
 }
 
@@ -70,6 +76,7 @@ export interface ArtifactProfile {
   builder: Builder;
   projects: string[];
   workspace: "host" | "devcontainer";
+  filename_qualifier?: string;
   variants: ArtifactVariant[];
 }
 
@@ -138,6 +145,18 @@ function supportedFormat(format: ArtifactFormat, target: ArtifactTarget, builder
   if (format === "guix-export" && builder !== "guix") return false;
   if (format === "dmg") return target.platform === "macos-arm64";
   return format === "archive" || target.platform.startsWith("linux-");
+}
+
+function defaultCompression(platform: ArtifactPlatform) {
+  return platform.startsWith("linux-") ? "gzip" : "deflate";
+}
+
+function archiveSuffix(platform: ArtifactPlatform, compression: ArchiveCompression): ArchiveSuffix {
+  if (!platform.startsWith("linux-")) return compression === "none" ? "uncompressed.zip" : "zip";
+  if (compression === "gzip") return "tar.gz";
+  if (compression === "bzip2") return "tar.bz2";
+  if (compression === "zstd") return "tar.zst";
+  return "tar";
 }
 
 function bootstrapReference(input: unknown, name: string): string {
@@ -263,7 +282,11 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
     };
   });
   const profiles = names(data.profiles ?? {}, "profiles", (raw, name): ArtifactProfile => {
-    const profile = fields(raw, ["builder", "projects", "workspace", "variants"], `profile ${name}`);
+    const profile = fields(
+      raw,
+      ["builder", "projects", "workspace", "filename_qualifier", "variants"],
+      `profile ${name}`,
+    );
     const builder = choices(profile.builder, ["native", "nix", "guix"], `${name}.builder`);
     const projects = items(profile.projects, `${name}.projects`);
     for (const id of projects) if (!registered.has(id)) throw new InvalidInput(`${name}: unknown project '${id}'`);
@@ -271,7 +294,11 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
       throw new InvalidInput(`${name}: declare at least one artifact variant`);
     const selected = new Set<string>();
     const variants = profile.variants.map((raw: unknown): ArtifactVariant => {
-      const variant = fields(raw, ["target", "kind", "formats", "recipe", "ci_skip_reason"], `variant of ${name}`);
+      const variant = fields(
+        raw,
+        ["target", "kind", "formats", "recipe", "compressions", "ci_skip_reason"],
+        `variant of ${name}`,
+      );
       const target = string(variant.target, `${name}: variant needs a target`);
       const recipe = string(variant.recipe, `${name}: variant needs a recipe`);
       const kind = choices(variant.kind, artifactKinds, `${name}.kind`);
@@ -288,6 +315,25 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
       const formats = items(variant.formats, `${name}.formats`).map((format) =>
         choices(format, artifactFormats, `${name}.formats`),
       );
+      const compressions =
+        variant.compressions === undefined
+          ? undefined
+          : items(variant.compressions, `${name}.compressions`).map((value) =>
+              choices(
+                value,
+                targetSettings.platform.startsWith("linux-") ? tarCompressions : zipCompressions,
+                `${name}.compressions`,
+              ),
+            );
+      if (compressions && !formats.some((format) => format === "archive" || format === "oci"))
+        throw new InvalidInput(`${name}: compressions require an archive or an offline OCI export`);
+      if (
+        compressions &&
+        "package" in definition &&
+        definition.package.file &&
+        compressions.some((compression) => compression !== defaultCompression(targetSettings.platform))
+      )
+        throw new InvalidInput(`${name}: alternate compression requires a directory-producing release recipe`);
       for (const format of formats) {
         if (!supportedFormat(format, targetSettings, builder))
           throw new InvalidInput(`${name}: ${format} is unavailable for ${builder} on ${targetSettings.platform}`);
@@ -321,12 +367,26 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
         variant.ci_skip_reason === undefined ? undefined : items([variant.ci_skip_reason], `${name}.ci_skip_reason`)[0];
       if (ciSkipReason && kind !== "release")
         throw new InvalidInput(`${name}: ci_skip_reason applies to release packaging`);
-      return { target, kind, formats, recipe, ...(ciSkipReason ? { ci_skip_reason: ciSkipReason } : {}) };
+      return {
+        target,
+        kind,
+        formats,
+        recipe,
+        ...(compressions ? { compressions } : {}),
+        ...(ciSkipReason ? { ci_skip_reason: ciSkipReason } : {}),
+      };
     });
+    const qualifier =
+      profile.filename_qualifier === undefined
+        ? undefined
+        : string(profile.filename_qualifier, `${name}: invalid filename_qualifier`);
+    if (qualifier !== undefined && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(qualifier))
+      throw new InvalidInput(`${name}: filename_qualifier must contain lowercase words separated by hyphens`);
     return {
       builder,
       projects,
       workspace: choices(profile.workspace ?? "host", ["host", "devcontainer"], `${name}.workspace`),
+      ...(qualifier ? { filename_qualifier: qualifier } : {}),
       variants,
     };
   });
@@ -451,6 +511,7 @@ export interface ArtifactSelection {
   target?: string;
   allTargets?: boolean;
   format?: string;
+  compression?: string;
   tag?: string;
 }
 
@@ -461,25 +522,27 @@ function profileRows(catalog: ArtifactCatalog, name: string) {
     const target = catalog.targets[variant.target];
     const recipe = catalog.recipes[variant.recipe];
     if (!target || !recipe) throw new InvalidInput(`${name}: incomplete artifact variant`);
-    return variant.formats.map((format) => ({
-      profile: name,
-      builder: profile.builder,
-      workspace: profile.workspace,
-      target: variant.target,
-      platform: target.platform,
-      requirements: target,
-      kind: variant.kind,
-      format,
-      recipe: variant.recipe,
-      definition: recipe,
-      ...(variant.ci_skip_reason ? { ciSkipReason: variant.ci_skip_reason } : {}),
-      archive:
-        format === "archive"
-          ? target.platform.startsWith("linux-")
-            ? ("tar.gz" as const)
-            : ("zip" as const)
-          : undefined,
-    }));
+    return variant.formats.flatMap((format) => {
+      const modes =
+        format === "archive" ? (variant.compressions ?? [defaultCompression(target.platform)]) : [undefined];
+      return modes.map((compression) => ({
+        profile: name,
+        builder: profile.builder,
+        workspace: profile.workspace,
+        target: variant.target,
+        platform: target.platform,
+        requirements: target,
+        kind: variant.kind,
+        format,
+        recipe: variant.recipe,
+        definition: recipe,
+        ...(profile.filename_qualifier ? { filenameQualifier: profile.filename_qualifier } : {}),
+        ...(compression ? { compression } : {}),
+        ...(format === "oci" && variant.compressions ? { exportCompressions: variant.compressions } : {}),
+        ...(variant.ci_skip_reason ? { ciSkipReason: variant.ci_skip_reason } : {}),
+        archive: compression === undefined ? undefined : archiveSuffix(target.platform, compression),
+      }));
+    });
   });
 }
 
@@ -513,8 +576,8 @@ export function releasePackageRows(
 
 export function distinctArtifactBuilds(rows: readonly ArtifactPlanEntry[]): ArtifactPlanEntry[] {
   const seen = new Set<string>();
-  return rows.filter(({ builder, workspace, target, kind, format, recipe }) => {
-    const key = JSON.stringify([builder, workspace, target, kind, format, recipe]);
+  return rows.filter(({ builder, workspace, target, kind, format, recipe, archive, filenameQualifier }) => {
+    const key = JSON.stringify([builder, workspace, target, kind, format, recipe, archive, filenameQualifier]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -529,6 +592,10 @@ export function artifactPlan(catalog: ArtifactCatalog, selection: ArtifactSelect
     choices(kind, artifactKinds, "--kind"),
   );
   if (selection.format) choices(selection.format, artifactFormats, "--format");
+  const compression =
+    selection.compression === undefined
+      ? undefined
+      : choices(selection.compression, archiveCompressions, "--compression");
   if (selection.target && !Object.hasOwn(catalog.targets, selection.target))
     throw new InvalidInput(`Unknown artifact target '${selection.target}'`);
   const names = selection.all ? Object.keys(catalog.profiles).sort() : items(profiles, "Profiles");
@@ -545,7 +612,11 @@ export function artifactPlan(catalog: ArtifactCatalog, selection: ArtifactSelect
       (row) =>
         kinds.includes(row.kind) &&
         (selection.target ? row.target === selection.target : selection.allTargets === true || row.platform === host) &&
-        (!selection.format || row.format === selection.format),
+        (!selection.format || row.format === selection.format) &&
+        (compression === undefined ||
+          (row.format === "oci"
+            ? (row.exportCompressions ?? ["none"]).includes(compression)
+            : row.compression === compression)),
     );
     if (!selection.all) requireKinds(rows, name);
     return rows;
@@ -553,5 +624,10 @@ export function artifactPlan(catalog: ArtifactCatalog, selection: ArtifactSelect
   if (selection.all) requireKinds(selected, "Configured profiles");
   if (selection.tag && selected.some((row) => row.kind === "release"))
     requireReleaseVersion(selection.tag, catalog.versioning);
-  return selected.map((row) => withArtifactTag(row, selection.tag));
+  return selected.map((row) =>
+    withArtifactTag(
+      compression && row.format === "oci" ? { ...row, exportCompressions: [compression] } : row,
+      selection.tag,
+    ),
+  );
 }

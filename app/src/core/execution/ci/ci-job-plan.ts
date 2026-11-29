@@ -1,6 +1,6 @@
 import { ciTargets, type CITarget } from "./ci-targets.js";
 import { readConfig } from "../../projects/project-configuration.js";
-import { configuredCIJobs, assertOperationCoverage, type CIJob } from "./support/ci-operations.mjs";
+import { configuredCIJobs, assertOperationCoverage, CIOperation, type CIJob } from "./support/ci-operations.mjs";
 import { ciPlatform, type ImageBuilder } from "./ci-hosting.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 
@@ -13,6 +13,11 @@ export interface CIJobGroup {
   targets: CITarget[];
   jobs: CIJob[];
 }
+export const ciImageBuilder = (environment: string) => (environment === "nix-docker" ? "nix" : environment);
+
+export function operationImageProfile(operation: CIOperation, profile: string | undefined): string | undefined {
+  return operation === CIOperation.Integration ? undefined : profile;
+}
 /** Both hosts serialize this graph; each configured phase has exactly one operation owner. */
 export function ciJobGroups(root: string, targets?: CITarget[]): CIJobGroup[] {
   return withConfigurationSnapshot(() => {
@@ -24,7 +29,7 @@ export function ciJobGroups(root: string, targets?: CITarget[]): CIJobGroup[] {
       const id = `${target.os}-${target.architecture}-${target.environment}`;
       let group = groups.get(id);
       if (!group) {
-        const builder = target.environment === "nix-docker" ? "nix" : target.environment;
+        const builder = ciImageBuilder(target.environment);
         const profile = target.os === "linux" ? config.ci?.images?.[builder as ImageBuilder] : undefined;
         if (["nix", "guix"].includes(builder) && !profile)
           throw new Error(`${builder} CI requires ci.images configuration`);

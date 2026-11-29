@@ -17,13 +17,17 @@ gate or prepared image's offline verification does not establish that this compl
 
 Local rehearsal, the reference workflow, and generated workflows schedule configured release packages on their target
 platforms. Aliases to one recipe share a packaging run. Distinct recipes and formats retain their own results.
-The reference workflow groups packages by project, builder, and target. It selects a managed Docker store for Nix.
-Guix CI packages build in the matching registry image selected by `ci.images.guix`, using its retained Guix runtime for
-the package's root. Release verification still runs independently on the runner. Local artifact builds use
-`preparation.nix_store` and `preparation.guix_store` from the user's configuration. A release build can acquire missing
-inputs from the manager's configured sources.
+The reference workflow groups packages by project, builder, and target. Nix and Guix CI packages build inside the
+matching verified toolchain image selected by `ci.images.nix` or `ci.images.guix`. Nix uses the image's daemon and store.
+Guix uses the retained channel runtime for the package's root. The package's pinned definitions supply any additional
+release inputs through the disposable build store. Release verification runs independently on the target runner.
+Local artifact builds outside CI use `preparation.nix_store` and `preparation.guix_store` from the user's configuration.
 Prepared-image offline checks use the inputs already present in the image and its staged dependency inputs.
 `workbench ci --plan --json` lists local packages and exclusions.
+
+Hosted planning resolves each required toolchain image to a registry digest and its native image configuration. Check
+and package jobs receive the same identities and verify the actual image before execution. Generated workflows key
+their download and tool caches by platform and acquisition inputs so source-only edits can reuse the cache.
 
 Each configured platform packages the shared JavaScript bundles and installs its own npm tarball offline. Linux
 packages need no service helper. macOS and Windows packages include the helper built on their respective runners.
@@ -328,12 +332,40 @@ workbench ci --plan
 workbench ci --plan --json
 workbench ci --path examples/languages/python
 workbench ci --target TARGET_ID --no-release
+workbench ci --build-images --target TARGET_ID --no-release
+workbench ci --registry-images --remote origin --target TARGET_ID
 ```
 
-The rehearsal freezes the working tree without staging it, gives each job its own workspace and output paths, and bounds
-concurrency with user/checkout `[execution].cpus_per_job` and optional `max_jobs`. Shared acquisition caches use locks.
-Logs, coverage, release artifacts, and the combined result manifest remain in the printed report directory; disposable
-workspaces are cleaned after execution. Unknown or empty selections fail.
+The rehearsal reuses a locally qualified image when its exact image ID is still in Docker and its qualification matches
+the current profile, platform, and image inputs. Otherwise it acquires the published image from the configured registry.
+Use `--registry-images` to check what hosted CI will pull, even when a matching local build is available. The rehearsal
+uses the `origin` destination when configured, or the sole destination. Use `--remote` to select a different destination.
+Use `--build-images` to build and qualify current inputs locally, including for profiles without a registry. Qualification
+receipts created before local CI reuse require fresh qualification before they can be reused. Consumer integration runs
+on the host, as it does in hosted CI.
+
+Qualification records the verifier command and its runtime inputs. A verifier that receives the Workbench runtime
+directory also binds the shipped launcher, bundles, and tool definitions. List additional verifier dependencies under
+`offline.verify_inputs` in the profile. These inputs can require fresh qualification of an existing image.
+
+The rehearsal captures the working tree and its Git baseline together before selecting jobs or images. Each job has its
+own workspace. Eligible native jobs materialize their files from the captured Git tree, share the Git objects read-only,
+and keep their own refs and index. Jobs become runnable as their required images become available. Concurrency is bounded by user
+and checkout `[execution].max_jobs`, and new jobs wait when available memory is low. Jobs can use the available CPU
+budget by default. Set `cpus_per_job` to cap each job, or `max_workers` to cap an individual check. Pending source can be
+packaged in the disposable checkout for release and consumer verification. Publication requires its own verification.
+Shared acquisition caches use locks. A scoped native vcpkg acquisition can reuse prepared data when its acquisition
+inputs, toolchain image, and runtime policy match. Ordinary source edits outside the acquisition scope preserve reuse.
+The operation mounts the pinned vcpkg checkout read-only and gives package-manager writes private storage.
+
+The printed report directory retains coverage, release artifacts, and the combined result. `prepared-images.json` lists
+each image ID and whether it came from local qualification, the registry, or a fresh build. `results.json` records run
+preparation from the start and retains early failures. Each completed operation writes `operation.json` with its check
+results, phase timings, log paths, and cleanup outcome. `operations.json` summarizes these reports when the run stops.
+Offline and online partitions keep their own results. Supplied coverage runs can write directly to the target report
+directory. Recovery receipts are kept under the Workbench state directory, and the scratch payload follows the
+configured cache. A later rehearsal can recover interrupted checkouts and their labelled containers, dependency
+volumes, and derived images using the Docker daemon that created them. Reports remain available.
 
 Local Linux results do not prove macOS, Windows, ARM64, GitHub permissions, or registry publication. Verify those using
 the corresponding native hosted jobs. No Linux container run on macOS or Windows substitutes for a native build.

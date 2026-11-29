@@ -1,3 +1,7 @@
+import { requirePortableReleaseNames } from "../app/src/core/artifacts/release-assets.mts";
+import { reusableCheckReceipt } from "../app/src/core/execution/checks/check-receipt.ts";
+import { decodeState, hasCurrentAcceptance } from "../app/src/core/tasks/task-decision-state.ts";
+import { decodeArtifactManifest } from "../app/src/core/artifacts/artifact-manifest.mts";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 import { parse } from "smol-toml";
@@ -21,6 +25,11 @@ export interface PropertyOutcome {
   error?: string;
 }
 export const propertyTitles = {
+  "release-names": "asset names are portable and unique on case-insensitive filesystems",
+  "cache-reuse": "cached checks require matching input identity and check count",
+  "task-decision": "human decisions cannot be attached to a different task",
+  "task-readiness": "only current acceptance satisfies a prerequisite",
+  "artifact-proof": "artifact verification is bound to the exact file digest",
   "toml-values": "generated TOML edits preserve independent values, comments, and idempotence",
   "toml-structure": "generated TOML structural edits retain comments when values become tables or disappear",
   "relative-paths": "generated project names preserve spaces and Unicode while rejecting path escapes",
@@ -31,6 +40,102 @@ export function isPropertyID(value: string): value is PropertyID {
   return Object.hasOwn(propertyTitles, value);
 }
 export const documentProperties: Record<PropertyID, (options: PropertyOptions) => PropertyOutcome> = {
+  "release-names": (options) =>
+    outcome(
+      "release-names",
+      fc.check(
+        fc.property(fc.uuid(), (id) => {
+          const filename = "archive-" + id + ".zip";
+          requirePortableReleaseNames([filename, filename + ".sig"]);
+          assert.throws(() => {
+            requirePortableReleaseNames([filename, filename.toUpperCase()]);
+          });
+          assert.throws(() => {
+            requirePortableReleaseNames(["NuL." + id]);
+          });
+        }),
+        options,
+      ),
+    ),
+  "cache-reuse": (options) =>
+    outcome(
+      "cache-reuse",
+      fc.check(
+        fc.property(fc.integer({ min: 1, max: 10000 }), fc.uuid(), (count, key) => {
+          const saved = { version: 2, key, checks: count, completed: "2026-01-01T00:00:00Z" };
+          assert.ok(reusableCheckReceipt(saved, key, count));
+          assert.ok(!reusableCheckReceipt(saved, key + "-changed", count));
+          assert.ok(!reusableCheckReceipt(saved, key, count + 1));
+          assert.ok(!reusableCheckReceipt({ ...saved, completed: "invalid" }, key, count));
+        }),
+        options,
+      ),
+    ),
+  "task-decision": (options) =>
+    outcome(
+      "task-decision",
+      fc.check(
+        fc.property(fc.nat(), fc.boolean(), (n, accepted) => {
+          const reference = "demo:TSK-" + n.toString(36).toUpperCase();
+          const decision = {
+            reference,
+            status: accepted ? "Accepted" : "Approved",
+            digest: "0".repeat(64),
+            updated: "2026-01-01T00:00:00Z",
+          };
+          const state = { revision: n, reference, decisions: [decision] };
+          assert.deepEqual(decodeState(state).decisions, [decision]);
+          assert.throws(() => decodeState({ ...state, reference: reference + "A" }), /Invalid task decision state/);
+          assert.throws(() => decodeState({ ...state, decisions: [decision, decision] }), /Duplicate/);
+        }),
+        options,
+      ),
+    ),
+  "task-readiness": (options) =>
+    outcome(
+      "task-readiness",
+      fc.check(
+        fc.property(fc.constantFrom("Planned", "Approved", "Accepted", "Canceled"), fc.boolean(), (status, stale) => {
+          assert.equal(
+            hasCurrentAcceptance({ metadata: { status }, acceptanceNeedsReview: stale }),
+            status === "Accepted" && !stale,
+          );
+        }),
+        options,
+      ),
+    ),
+  "artifact-proof": (options) =>
+    outcome(
+      "artifact-proof",
+      fc.check(
+        fc.property(fc.integer({ min: 1, max: 100000 }), fc.uuid(), (bytes, file) => {
+          const sha256 = "a".repeat(64);
+          const expected = { file, recipe: "native", platform: "linux-x64" };
+          const verification = {
+            platform: expected.platform,
+            sha256,
+            verifier: "c".repeat(64),
+            time: "2026-01-01T00:00:00Z",
+          };
+          const manifest = {
+            version: 1,
+            recipe: expected.recipe,
+            file,
+            inputs: "b".repeat(64),
+            revision: null,
+            bytes,
+            sha256,
+            verification,
+          };
+          assert.equal(decodeArtifactManifest(manifest, expected).verification?.sha256, sha256);
+          assert.throws(
+            () => decodeArtifactManifest({ ...manifest, sha256: "d".repeat(64) }, expected),
+            /Invalid artifact verification/,
+          );
+        }),
+        options,
+      ),
+    ),
   "toml-values": (options) => {
     return outcome(
       "toml-values",
