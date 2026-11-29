@@ -1,3 +1,4 @@
+import { watchWorker } from "./worker-events.js";
 import { decodeWorkerFailure } from "../http/error-response.js";
 import { EventEmitter } from "node:events";
 import { watch, type FSWatcher } from "node:fs";
@@ -5,6 +6,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 import { distributionRoot } from "../../core/projects/project-context.js";
+import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import { WorkspaceIndex } from "./workspace-service.js";
 import { WebMetrics } from "../http/observability.js";
@@ -36,7 +38,7 @@ export class WorkspaceMonitor extends EventEmitter {
     interval = 3000,
     readonly metrics = new WebMetrics(),
     private readonly createWorker: (root: string) => Worker = (root) =>
-      new Worker(bundle ?? join(distributionRoot(root), "bundle/main.cjs"), {
+      new Worker(bundle ?? join(distributionRoot(root), "bundle", applicationWorkerFile), {
         workerData: { workbenchWorkspace: root },
       }),
     bundle?: string,
@@ -63,128 +65,127 @@ export class WorkspaceMonitor extends EventEmitter {
       return;
     }
     this.worker = worker;
-    worker.on("message", (response: unknown) => {
-      if (generation !== this.generation) return;
-      const pending = this.settle;
-      this.settle = undefined;
-      if (!pending) return;
-      try {
-        if (!response || typeof response !== "object" || !("ok" in response))
-          throw new Error("invalid workspace worker response");
-        if (response.ok !== true) {
-          throw decodeWorkerFailure(response);
-        }
-        if (this.closed) {
-          diagnostic(
-            LogLevel.Debug,
-            DiagnosticOperation.WorkspaceRefresh,
-            DiagnosticOutcome.Discarded,
-            {},
-            undefined,
-            "result discarded during shutdown",
-          );
-          pending.resolve();
-          return;
-        }
-        if ("cache" in response) {
-          const cache = response.cache;
-          if (
-            !cache ||
-            typeof cache !== "object" ||
-            !("captureReused" in cache) ||
-            typeof cache.captureReused !== "boolean" ||
-            !("publicationReused" in cache) ||
-            typeof cache.publicationReused !== "boolean"
-          )
-            throw new Error("invalid workspace worker cache observations");
-          this.metrics.count(cache.captureReused ? "workspaceReuses" : "workspaceCaptures");
-          if (cache.publicationReused) this.metrics.count("publicationReuses");
-        }
-        if ("timings" in response) {
-          const timings = response.timings;
-          if (
-            !timings ||
-            typeof timings !== "object" ||
-            !("collect" in timings) ||
-            !("formatting" in timings) ||
-            ![timings.collect, timings.formatting].every(
-              (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+    watchWorker(worker, () => generation === this.generation, {
+      message: (response) => {
+        const pending = this.settle;
+        this.settle = undefined;
+        if (!pending) return;
+        try {
+          if (!response || typeof response !== "object" || !("ok" in response))
+            throw new Error("invalid workspace worker response");
+          if (response.ok !== true) {
+            throw decodeWorkerFailure(response);
+          }
+          if (this.closed) {
+            diagnostic(
+              LogLevel.Debug,
+              DiagnosticOperation.WorkspaceRefresh,
+              DiagnosticOutcome.Discarded,
+              {},
+              undefined,
+              "result discarded during shutdown",
+            );
+            pending.resolve();
+            return;
+          }
+          if ("cache" in response) {
+            const cache = response.cache;
+            if (
+              !cache ||
+              typeof cache !== "object" ||
+              !("captureReused" in cache) ||
+              typeof cache.captureReused !== "boolean" ||
+              !("publicationReused" in cache) ||
+              typeof cache.publicationReused !== "boolean"
             )
-          )
-            throw new Error("invalid workspace worker timings");
-          this.metrics.phase("collect", Number(timings.collect));
-          this.metrics.phase("formatting", Number(timings.formatting));
-        }
-        if ("unchanged" in response) {
-          const current = response.unchanged;
-          if (
-            !current ||
-            typeof current !== "object" ||
-            !("revision" in current) ||
-            !("collectedAt" in current) ||
-            typeof current.collectedAt !== "string" ||
-            !Number.isFinite(Date.parse(current.collectedAt)) ||
-            !this.index ||
-            current.revision !== this.index.snapshot.revision
-          )
-            throw new Error("invalid unchanged workspace response");
-          this.index.snapshot.collectedAt = current.collectedAt;
-          this.watchDirectories(this.index.snapshot.directories);
+              throw new Error("invalid workspace worker cache observations");
+            this.metrics.count(cache.captureReused ? "workspaceReuses" : "workspaceCaptures");
+            if (cache.publicationReused) this.metrics.count("publicationReuses");
+          }
+          if ("timings" in response) {
+            const timings = response.timings;
+            if (
+              !timings ||
+              typeof timings !== "object" ||
+              !("collect" in timings) ||
+              !("formatting" in timings) ||
+              ![timings.collect, timings.formatting].every(
+                (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+              )
+            )
+              throw new Error("invalid workspace worker timings");
+            this.metrics.phase("collect", Number(timings.collect));
+            this.metrics.phase("formatting", Number(timings.formatting));
+          }
+          if ("unchanged" in response) {
+            const current = response.unchanged;
+            if (
+              !current ||
+              typeof current !== "object" ||
+              !("revision" in current) ||
+              !("collectedAt" in current) ||
+              typeof current.collectedAt !== "string" ||
+              !Number.isFinite(Date.parse(current.collectedAt)) ||
+              !this.index ||
+              current.revision !== this.index.snapshot.revision
+            )
+              throw new Error("invalid unchanged workspace response");
+            this.index.snapshot.collectedAt = current.collectedAt;
+            this.watchDirectories(this.index.snapshot.directories);
+            this.problem = "";
+            if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
+            if ("gitOperationFinished" in response && response.gitOperationFinished === true)
+              this.emit("gitOperationFinished");
+            pending.resolve();
+            return;
+          }
+          const snapshot = readSnapshot("snapshot" in response ? response.snapshot : undefined);
+          if (snapshot.root !== this.root) throw new Error("workspace worker returned another project");
+          const previous = this.revision;
+          this.index = new WorkspaceIndex(snapshot, this.index);
+          if (this.problem)
+            diagnostic(
+              LogLevel.Info,
+              DiagnosticOperation.WorkspaceRefresh,
+              DiagnosticOutcome.Recovered,
+              { root: this.root },
+              undefined,
+              "Workspace refresh recovered",
+            );
           this.problem = "";
           if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
-          if ("gitOperationFinished" in response && response.gitOperationFinished === true)
-            this.emit("gitOperationFinished");
+          this.watchDirectories(snapshot.directories);
+          if (this.revision !== previous) this.emit("change", this.revision);
           pending.resolve();
-          return;
+        } catch (error) {
+          pending.reject(error instanceof Error ? error : new Error(String(error)));
         }
-        const snapshot = readSnapshot("snapshot" in response ? response.snapshot : undefined);
-        if (snapshot.root !== this.root) throw new Error("workspace worker returned another project");
-        const previous = this.revision;
-        this.index = new WorkspaceIndex(snapshot, this.index);
-        if (this.problem)
+      },
+      error: (error) => {
+        diagnostic(LogLevel.Error, DiagnosticOperation.WorkspaceWorker, DiagnosticOutcome.Failed, {}, error);
+        this.problem = error.message;
+      },
+      exit: (code) => {
+        this.exited = true;
+        this.worker = undefined;
+        if (!this.closed) {
+          this.problem = `Workspace worker exited (${String(code)})`;
           diagnostic(
-            LogLevel.Info,
-            DiagnosticOperation.WorkspaceRefresh,
-            DiagnosticOutcome.Recovered,
-            { root: this.root },
+            LogLevel.Error,
+            DiagnosticOperation.WorkspaceWorker,
+            DiagnosticOutcome.Stopped,
+            { exitStatus: code },
             undefined,
-            "Workspace refresh recovered",
+            "exited",
           );
-        this.problem = "";
-        if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
-        this.watchDirectories(snapshot.directories);
-        if (this.revision !== previous) this.emit("change", this.revision);
-        pending.resolve();
-      } catch (error) {
-        pending.reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-    worker.on("error", (error) => {
-      if (generation !== this.generation) return;
-      diagnostic(LogLevel.Error, DiagnosticOperation.WorkspaceWorker, DiagnosticOutcome.Failed, {}, error);
-      this.problem = error.message;
-    });
-    worker.on("exit", (code) => {
-      if (generation !== this.generation) return;
-      this.exited = true;
-      this.worker = undefined;
-      if (!this.closed) {
-        this.problem = `Workspace worker exited (${String(code)})`;
-        diagnostic(
-          LogLevel.Error,
-          DiagnosticOperation.WorkspaceWorker,
-          DiagnosticOutcome.Stopped,
-          { exitStatus: code },
-          undefined,
-          "exited",
-        );
-        this.emit("freshness");
-      }
-      if (this.settle) {
-        this.settle.reject(new Error(`workspace worker exited before publication: ${String(code)}`));
-        this.settle = undefined;
-      }
-      if (!this.closed) this.recover();
+          this.emit("freshness");
+        }
+        if (this.settle) {
+          this.settle.reject(new Error(`workspace worker exited before publication: ${String(code)}`));
+          this.settle = undefined;
+        }
+        if (!this.closed) this.recover();
+      },
     });
   }
   private recover(): void {

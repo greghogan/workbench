@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { preparedDependenciesMatch, setupDevelopment } from "../../../../scripts/setup-development.mts";
+import { bundleInputDigest, saveBundleCache } from "../../../../scripts/bundle-cache.mts";
+import { bundleEntries, compressedBundles } from "../../../src/core/distribution/bundle-layout.mts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -67,16 +69,33 @@ test("prepared source dependencies require the selected graph, manifest, manager
   expect(preparedDependenciesMatch(root)).toBe(false);
 });
 
-test("source snapshots reject a stale dependency provider before linking or executing build tools", async () => {
-  const { root: provider, write, project } = fixture();
-  const { root: target } = fixture();
-  rmSync(join(target, "node_modules"), { recursive: true });
-  write("external-store/lock.yaml", JSON.stringify({ ...project, packages: {} }));
-  await expect(setupDevelopment(target, ["--build-only", "--dependencies", provider])).rejects.toThrow(
-    /dependency provider does not match its source pins/,
-  );
-  expect(existsSync(join(target, "node_modules"))).toBe(false);
-});
+test.each([false, true])(
+  "source snapshots reject a stale dependency provider even with cached bundles (cached=%s)",
+  async (cached) => {
+    const { root: provider, write, project } = fixture();
+    const { root: target } = fixture();
+    if (cached) {
+      const paths = [
+        ...bundleEntries.map((name) => `bundle/${name}.cjs`),
+        ...compressedBundles.map((name) => `bundle/${name}.cjs.br`),
+        "bundle/THIRD_PARTY_NOTICES.txt",
+      ];
+      const contents = Buffer.from("Cached fixture");
+      for (const path of paths) write(path, contents.toString());
+      saveBundleCache(
+        provider,
+        bundleInputDigest(provider),
+        paths.map((path) => ({ path, contents })),
+      );
+    }
+    rmSync(join(target, "node_modules"), { recursive: true });
+    write("external-store/lock.yaml", JSON.stringify({ ...project, packages: {} }));
+    await expect(setupDevelopment(target, ["--build-only", "--dependencies", provider])).rejects.toThrow(
+      /dependency provider does not match its source pins/,
+    );
+    expect(existsSync(join(target, "node_modules"))).toBe(false);
+  },
+);
 
 test("a portable bundle does not replace missing offline source dependencies", async () => {
   vi.stubEnv("WORKBENCH_OFFLINE", "1");

@@ -55,7 +55,7 @@ async function main() {
   const captured = captureBrowserService(service);
   const closed = runOwnedChild(
     process.execPath,
-    [join(distribution, "bin/workbench.mjs"), "serve", "--demo", "--port", "0"],
+    [join(distribution, "scripts/check-web-browser.mjs"), "--fixture-service", "--demo"],
     {
       cwd: distribution,
       owner: scratch.owner,
