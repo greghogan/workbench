@@ -52,7 +52,8 @@ if (args[0] === "api") {
       process.exitCode = 1;
     }
   } else if (path.includes("/git/ref/tags/")) {
-    if (state && !state.draft) console.log(JSON.stringify({ object: { type: "commit", sha: state.target_commitish } }));
+    const tag = join(root, "tag.json");
+    if (existsSync(tag)) console.log(readFileSync(tag, "utf8"));
     else {
       console.error("HTTP 404");
       process.exitCode = 1;
@@ -64,6 +65,8 @@ if (args[0] === "api") {
   const tag = required(args[2], "Missing tag");
   if (args[1] === "create") {
     if (state) throw new Error("Release exists");
+    if (!args.includes("--verify-tag") || !existsSync(join(root, "tag.json")))
+      throw new Error("Release requires an existing remote tag");
     state = { tag_name: tag, target_commitish: option("--target"), body: option("--notes"), draft: true, assets: [] };
   } else {
     if (state?.tag_name !== tag) throw new Error("Missing release");

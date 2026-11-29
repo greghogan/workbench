@@ -21,6 +21,25 @@ export interface RunReport {
   version: 1;
   targets: TargetResult[];
   errors: InfrastructureError[];
+  timings?: CIPhaseTiming[];
+}
+
+export interface CIPhaseTiming {
+  phase: string;
+  milliseconds: number;
+}
+
+export function recordCIPhase(timings: CIPhaseTiming[], phase: string, started: number): void {
+  timings.push({ phase, milliseconds: Math.round(performance.now() - started) });
+}
+
+export async function measureCIPhase<T>(timings: CIPhaseTiming[], phase: string, action: () => Promise<T>): Promise<T> {
+  const started = performance.now();
+  try {
+    return await action();
+  } finally {
+    recordCIPhase(timings, phase, started);
+  }
 }
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -72,7 +91,7 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   };
   if (
     !object(value) ||
-    !keys(value, ["version", "targets", "errors"]) ||
+    !keys(value, ["version", "targets", "errors", "timings"]) ||
     value.version !== 1 ||
     !Array.isArray(value.targets) ||
     !Array.isArray(value.errors)
@@ -93,17 +112,19 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
     seen.add(id);
     const target: TargetResult = { id, ...outcome(result), report: reportDirectory(reports, id) };
     if (result.partitions !== undefined) {
-      if (!Array.isArray(result.partitions) || !result.partitions.length || result.partitions.length > 2) invalid();
-      target.partitions = result.partitions.map((phase: unknown, index) => {
-        const network = index === 0 ? "offline" : "online";
+      const partitions = result.partitions;
+      if (!Array.isArray(partitions) || !partitions.length || partitions.length > 2) invalid();
+      target.partitions = partitions.map((phase: unknown, index) => {
         if (
           !object(phase) ||
           !keys(phase, ["network", "checks", ...outcomeKeys]) ||
-          phase.network !== network ||
+          (phase.network !== "offline" && phase.network !== "online") ||
+          (partitions.length === 2 && phase.network !== (index === 0 ? "offline" : "online")) ||
           !Array.isArray(phase.checks) ||
           !phase.checks.every(text)
         )
           invalid();
+        const network = phase.network;
         const directory = ids.length === 1 ? target.report : reports;
         return {
           ...outcome(phase),
@@ -122,10 +143,27 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
     if (!object(error) || !keys(error, ["phase", "message"]) || !text(error.phase) || !text(error.message)) invalid();
     errors.push({ phase: error.phase, message: error.message });
   }
+  let timings: CIPhaseTiming[] | undefined;
+  if (value.timings !== undefined) {
+    if (!Array.isArray(value.timings)) invalid();
+    timings = value.timings.map((entry: unknown) => {
+      if (
+        !object(entry) ||
+        !keys(entry, ["phase", "milliseconds"]) ||
+        !text(entry.phase) ||
+        typeof entry.milliseconds !== "number" ||
+        !Number.isSafeInteger(entry.milliseconds) ||
+        entry.milliseconds < 0
+      )
+        invalid();
+      return { phase: entry.phase, milliseconds: entry.milliseconds };
+    });
+  }
   return {
     version: 1,
     targets,
     errors,
+    ...(timings === undefined ? {} : { timings }),
   };
 }
 
@@ -165,7 +203,7 @@ function targetReporter(run: RunReport, id: string, coverage: string) {
     finish: () => {
       if (before !== undefined) {
         try {
-          collectReports(coverage, join(result.report, "coverage"), before);
+          collectReports(coverage, join(result.report, "coverage"), before, true);
           appendBrowserTimings(join(result.report, "coverage"), id);
         } catch (error) {
           const message = errorMessage(error);
@@ -214,7 +252,7 @@ export async function runReportedTargetAsync(
 }
 
 export function runSucceeded(run: RunReport): boolean {
-  return !run.errors.length && run.targets.every((target) => target.success);
+  return !run.errors.length && run.targets.length > 0 && run.targets.every((target) => target.success);
 }
 
 export function runSummary(run: RunReport, reports: string): string {

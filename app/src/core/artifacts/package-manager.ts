@@ -72,7 +72,7 @@ export function packageManagerInstallationPlan(directory: string, distribution: 
 }
 
 /** npm owns acquisition and extraction; Workbench selects a committed lock and an isolated installation. */
-async function packageManagerInstallation(directory: string, distribution: string) {
+export async function packageManagerInstallation(directory: string, distribution: string) {
   const { name, version, binary, identity, destination, manifest, lockBytes, managed } = bootstrapDefinition(
     directory,
     distribution,

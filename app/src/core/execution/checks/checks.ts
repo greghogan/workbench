@@ -702,7 +702,15 @@ async function runConfiguredChecks(
                     '[ "$presentation_status" -eq 0 ] || exit "$presentation_status"',
                   ]
                 : [];
-              return checkOutput(body, `${entry.name} (${entry.role})`, step, verbose, after);
+              return checkOutput(
+                body,
+                `${entry.name} (${entry.role})`,
+                step,
+                verbose,
+                after,
+                entry.role === "integration" ||
+                  (entry.role === "test" && process.platform === "win32" && process.env.CI === "true"),
+              );
             });
             return steps.length > 1 ? parallelCheckOutput(steps, width) : required(steps[0], "Empty check batch");
           })

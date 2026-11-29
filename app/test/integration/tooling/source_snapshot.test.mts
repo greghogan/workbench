@@ -1,6 +1,7 @@
 import { materializeDistribution } from "../../../src/core/distribution/runtime-distribution.ts";
-import { afterEach, expect, test } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { withExecutionEnvironment } from "../../../src/core/execution/environments/execution-context.ts";
+import { afterEach, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -9,6 +10,7 @@ import { stageFile } from "../../../src/core/runtime/file-publication.mjs";
 
 const temporary: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 function fixture() {
@@ -36,6 +38,24 @@ const git = (root: string, ...args: string[]) =>
     ],
     { encoding: "utf8" },
   );
+
+test("a rehearsal uses its materialized distribution for nested image build snapshots", () => {
+  const { parent, source, destination } = fixture();
+  const original = join(parent, "original");
+  for (const root of [original, source]) {
+    mkdirSync(join(root, "languages"), { recursive: true });
+    mkdirSync(join(root, "bundle"), { recursive: true });
+    writeFileSync(join(root, "languages/index.toml"), "");
+    writeFileSync(join(root, "bundle/launcher.cjs"), root);
+  }
+  const alias = join(parent, "source-alias");
+  symlinkSync(source, alias, process.platform === "win32" ? "junction" : "dir");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", original);
+  withExecutionEnvironment({ ...process.env, WORKBENCH_DISTRIBUTION_ROOT: source }, () => {
+    expect(materializeDistribution(alias, destination, "")).toBe(destination);
+  });
+  expect(readFileSync(join(destination, "bundle/launcher.cjs"), "utf8")).toBe(source);
+});
 
 test("source capture includes working and new source files without changing the caller's staged contents or refs", async () => {
   const { source, destination } = fixture();
@@ -80,6 +100,28 @@ test("already materialized source can be captured without original Git metadata 
   await createSourceSnapshot({ source, destination, environment: process.env, signal: new AbortController().signal });
   expect(readFileSync(join(destination, "app/src/cli/main.ts"), "utf8")).toBe("export {};\n");
   expect(existsSync(join(destination, "node_modules"))).toBe(false);
+});
+
+test("a committed rehearsal keeps the selected revision even when the source checkout is dirty", async () => {
+  const { source, destination } = fixture();
+  const path = "app/src/cli/main.ts";
+  writeFileSync(join(source, path), "export const version = 1;\n");
+  writeFileSync(join(source, ".gitattributes"), "*.ts text eol=crlf\n");
+  git(source, "init", "--quiet");
+  git(source, "add", ".");
+  git(source, "commit", "--quiet", "-m", "Fixture");
+  const revision = git(source, "rev-parse", "HEAD").trim();
+  rmSync(join(source, path));
+  writeFileSync(join(source, "app/src/new.ts"), "export {};\n");
+  await createSourceSnapshot({
+    source,
+    destination,
+    revision,
+    environment: process.env,
+    signal: new AbortController().signal,
+  });
+  expect(readFileSync(join(destination, path), "utf8")).toBe("export const version = 1;\n");
+  expect(existsSync(join(destination, "app/src/new.ts"))).toBe(false);
 });
 
 test("capture rejects an existing destination and removes owned partial output after cancellation", async () => {
