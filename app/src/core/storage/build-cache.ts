@@ -30,7 +30,12 @@ import {
 } from "../artifacts/builds.js";
 import { ownedPath } from "../runtime/paths.js";
 import { withCacheLocksSync } from "./cache-lock.js";
-import { cacheAmount, withCacheMeasurementLocks } from "./cache-size.js";
+import {
+  cacheAmount,
+  completeCacheInspection,
+  completeCacheInspectionAsync,
+  withCacheMeasurementLocks,
+} from "./cache-size.js";
 import {
   inspectToolCache,
   pruneToolCache,
@@ -119,13 +124,13 @@ export function buildCacheGroups(storageRoot: string, checkout?: string) {
 }
 
 /** Inspect existing receipts only: no registry, missing-checkout probes, setup, or cache creation. */
-export function inspectBuildCache(
+function* buildCacheInspection(
   root?: string,
   all = false,
   checkout?: string,
   storage?: string,
   retained = keptCacheAssets(),
-): CacheReport {
+): Generator<void, CacheReport> {
   if (all && checkout !== undefined) throw new Error("select --all or --checkout, not both");
   if (root !== undefined) root = realpathSync(root);
   let selected = root && !all ? buildCheckout(root) : undefined;
@@ -137,9 +142,12 @@ export function inspectBuildCache(
   const storageRoot = storage ?? buildStorageSettings(root).root;
   const entries: CacheEntry[] = [];
   const operations: CacheOperation[] = [];
+  const owners = new Map<string, CacheOwnerInspection>();
   for (const { kind, directory: languageRoot } of buildCacheGroups(storageRoot, selected)) {
+    yield;
     operations.push(...inspectCacheOperations(languageRoot));
     for (const leaf of directoryEntries(languageRoot).sort((a, b) => a.name.localeCompare(b.name))) {
+      yield;
       if (
         leaf.name === cacheOperationsDirectory ||
         leaf.name.endsWith(".lock") ||
@@ -161,7 +169,7 @@ export function inspectBuildCache(
       try {
         const identity = readBuildGeneration(storageRoot, directory, kind);
         if (!selected || identity.checkout === selected)
-          entries.push(cacheEntry(storageRoot, kind, directory, identity));
+          entries.push(cacheEntry(storageRoot, kind, directory, identity, owners));
       } catch (error) {
         const uncertain = inspectUnownedCache(directory, error instanceof Error ? error.message : String(error));
         if (uncertain) operations.push(uncertain);
@@ -169,16 +177,29 @@ export function inspectBuildCache(
     }
   }
   for (const namespace of directories(ownedPath(storageRoot, "check-logs"))) {
+    yield;
     const owner = readCheckLogOwner(storageRoot, namespace);
     if (!owner || (selected && owner.checkout !== selected)) continue;
     for (const directory of directories(namespace, /^(?!.*\.lock$)[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/)) {
-      entries.push(cacheEntry(storageRoot, "logs", directory, checkLogRunIdentity(owner, basename(directory))));
+      yield;
+      entries.push(cacheEntry(storageRoot, "logs", directory, checkLogRunIdentity(owner, basename(directory)), owners));
     }
   }
   const kept = retained;
   for (const entry of entries)
     if (kept.has(entry.directory) && !entry.blockedBy) entry.blockedBy = "explicitly retained";
   return { storageRoot, checkout: selected ?? null, entries, operations };
+}
+
+export function inspectBuildCache(...args: Parameters<typeof buildCacheInspection>): CacheReport {
+  return completeCacheInspection(buildCacheInspection(...args));
+}
+
+export function inspectBuildCacheAsync(
+  signal: AbortSignal,
+  ...args: Parameters<typeof buildCacheInspection>
+): Promise<CacheReport> {
+  return completeCacheInspectionAsync(buildCacheInspection(...args), signal);
 }
 
 /** Automatic retention already has an ownership index. Inspect the named candidates directly. */
@@ -191,6 +212,7 @@ export function inspectReferencedBuilds(
   }[],
 ): CacheReport[] {
   const reports = new Map<string, CacheReport>();
+  const owners = new Map<string, CacheOwnerInspection>();
   for (const { storageRoot, directory, kind, identity } of references) {
     try {
       readBuildGeneration(storageRoot, directory, kind, identity);
@@ -203,17 +225,36 @@ export function inspectReferencedBuilds(
       report = { storageRoot, checkout: identity.checkout, entries: [], operations: [] };
       reports.set(storageRoot, report);
     }
-    report.entries.push(cacheEntry(storageRoot, kind, directory, identity));
+    report.entries.push(cacheEntry(storageRoot, kind, directory, identity, owners));
   }
   return [...reports.values()];
 }
 
-function cacheEntry(storageRoot: string, kind: BuildCacheKind, directory: string, identity: BuildIdentity): CacheEntry {
-  const lock = buildLockDirectory(identity);
+interface CacheOwnerInspection {
+  lock?: string;
+  user?: string | null;
+}
+
+function cacheEntry(
+  storageRoot: string,
+  kind: BuildCacheKind,
+  directory: string,
+  identity: BuildIdentity,
+  owners: Map<string, CacheOwnerInspection>,
+): CacheEntry {
+  const key = buildOwnerKey(identity);
+  let owner = owners.get(key);
+  if (!owner) {
+    const lock = buildLockDirectory(identity);
+    owner = existsSync(lock) ? { lock } : {};
+    owners.set(key, owner);
+  }
   const dependencies = managedDependencyDirectories(storageRoot, identity);
-  const blockedBy =
-    [lock, `${directory}.lock`, ...dependencies.map((path) => `${path}.lock`)].find(existsSync) ??
-    buildUseBlocker(identity);
+  let blockedBy = owner.lock ?? [`${directory}.lock`, ...dependencies.map((path) => `${path}.lock`)].find(existsSync);
+  if (!blockedBy) {
+    if (owner.user === undefined) owner.user = buildUseBlocker(identity) ?? null;
+    blockedBy = owner.user ?? undefined;
+  }
   return {
     kind,
     directory,

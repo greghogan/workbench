@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Worker } from "node:worker_threads";
 import { expect, test, vi } from "vitest";
 import { WorkerGeneration } from "../../../src/server/workspace/worker-generation.ts";
+import { applicationWorkerBundle, bundleBuildReceipt } from "../../../src/core/distribution/bundle-layout.mts";
 import { brotliCompressSync } from "node:zlib";
 
 test.each([false, true])(
@@ -19,24 +21,35 @@ test.each([false, true])(
       const source =
         'require("node:worker_threads").parentPort.postMessage(["original", require("./formatter.cjs").value, require("./attestation-verification.cjs").value])';
       const modules = {
-        main: source,
+        main: 'exports.cli="original";',
+        [applicationWorkerBundle]: source,
         formatter: 'exports.value="formatter";',
         "attestation-verification": 'exports.value="verifier";',
       };
+      const outputs: Record<string, string> = {};
+      const buildFile = (path: string, contents: string | Buffer) => {
+        writeFileSync(join(root, path), contents);
+        outputs[path] = createHash("sha256").update(contents).digest("hex");
+      };
       for (const [name, contents] of Object.entries(modules)) {
-        writeFileSync(
-          join(root, `bundle/${name}.cjs`),
-          compressed ? 'require("../bin/bundle-runtime.cjs")(module, __filename, "brotli", require);\n' : contents,
-        );
-        if (compressed) writeFileSync(join(root, `bundle/${name}.cjs.br`), brotliCompressSync(Buffer.from(contents)));
+        const path = `bundle/${name}.cjs`;
+        if (compressed && name !== "main" && name !== applicationWorkerBundle) {
+          buildFile(path, 'require("../bin/bundle-runtime.cjs")(module, __filename, "brotli", require);\n');
+          buildFile(path + ".br", brotliCompressSync(Buffer.from(contents)));
+        } else buildFile(path, contents);
       }
+      writeFileSync(join(root, bundleBuildReceipt), JSON.stringify({ version: 1, outputs }));
       generation = new WorkerGeneration(root);
+      const deferred = compressed ? "bundle/formatter.cjs.br" : "bundle/formatter.cjs";
+      writeFileSync(join(root, deferred), "partially published build");
+      expect(() => new WorkerGeneration(root)).toThrow(/differ from their build receipt/);
       for (const name of Object.keys(modules)) {
         writeFileSync(join(root, `bundle/${name}.cjs`), 'throw new Error("replacement")');
         if (compressed) writeFileSync(join(root, `bundle/${name}.cjs.br`), "replacement");
       }
-      expect(readFileSync(generation.path, "utf8")).toBe(source);
-      const worker = new Worker(generation.path);
+      expect(readFileSync(generation.cliPath, "utf8")).toBe(modules.main);
+      expect(readFileSync(generation.workerPath, "utf8")).toBe(source);
+      const worker = new Worker(generation.workerPath);
       const message = new Promise<unknown>((resolve, reject) => {
         worker.once("message", resolve);
         worker.once("error", reject);

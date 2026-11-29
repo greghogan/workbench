@@ -50,7 +50,7 @@ test("rendered Projects progress appears, advances and disappears without reload
   const web = inventory(true, undefined, hubLayout("Projects", "", { active: "projects" }));
   const panel = web.document.querySelector<HTMLElement>("[data-image-builds]");
   expect(panel?.hidden).toBe(true);
-  expect(web.document.body.dataset.eventsUrl).toBe("/events?scope=all");
+  expect(web.document.body.dataset.eventsUrl).toBe("/events?scope=all&view=projects");
   web.event("image-builds", [
     "demo / native · linux-arm64 (emulated on linux-x64) · ruby configure · 0s in phase, 2s elapsed",
   ]);
