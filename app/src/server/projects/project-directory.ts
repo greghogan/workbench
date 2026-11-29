@@ -1,3 +1,4 @@
+import { watchWorker } from "../workspace/worker-events.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -108,22 +109,21 @@ export class ProjectDirectory {
   constructor(private readonly bundle: string) {}
   private start(): Worker {
     const worker = new Worker(this.bundle, { workerData: { workbenchProjectDirectory: true } });
-    worker.on("message", (input: unknown) => {
-      if (worker !== this.worker || this.closed) return;
-      try {
-        if (input && typeof input === "object" && "error" in input) throw decodeWorkerFailure(input);
-        this.settle?.resolve(decode(input));
-      } catch (error) {
-        this.settle?.reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-    worker.on("error", (error: Error) => {
-      if (worker === this.worker) this.settle?.reject(error);
-    });
-    worker.on("exit", () => {
-      if (worker !== this.worker) return;
-      this.worker = undefined;
-      this.settle?.reject(new Error("Project directory worker exited"));
+    watchWorker(worker, () => worker === this.worker, {
+      message: (input) => {
+        if (this.closed) return;
+        try {
+          if (input && typeof input === "object" && "error" in input) throw decodeWorkerFailure(input);
+          this.settle?.resolve(decode(input));
+        } catch (error) {
+          this.settle?.reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+      error: (error) => this.settle?.reject(error),
+      exit: () => {
+        this.worker = undefined;
+        this.settle?.reject(new Error("Project directory worker exited"));
+      },
     });
     return worker;
   }

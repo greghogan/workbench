@@ -160,9 +160,35 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
     return observedInputs;
   };
   const bundleInputs = { destinationInputs };
-  if (values["build-only"] || lifecycle) {
-    if (reuseBundles(root, root, bundleInputs)) return;
-    if (provider && reuseBundles(provider, root, bundleInputs)) return;
+  const { WORKBENCH_PUSH_TIP: tip, WORKBENCH_PUSH_REMOTE: remote } = process.env;
+  if (
+    values["build-only"] &&
+    provider &&
+    tip &&
+    remote &&
+    (reuseBundles(root, root, bundleInputs) || reuseBundles(provider, root, bundleInputs))
+  ) {
+    const cancellation = processCancellation();
+    try {
+      const result = await runOwnedChild(
+        process.execPath,
+        [join(root, "bin/workbench.mjs"), "review", "check-push", provider, tip, remote],
+        {
+          cwd: provider,
+          signal: cancellation.signal,
+          env: {
+            ...process.env,
+            WORKBENCH_EPHEMERAL_CHECKOUT: "1",
+            WORKBENCH_PROJECT_ROOT: root,
+            WORKBENCH_LOCAL_CONFIG_ROOT: provider,
+          },
+        },
+      );
+      const failure = processFailure("outgoing review assessment", result);
+      if (failure) throw failure;
+    } finally {
+      cancellation.close();
+    }
   }
   const cancellation = processCancellation();
   const { npmCommand, npmRuntimeEnvironment } = await import("../app/src/core/toolchains/npm-command.ts");
@@ -381,12 +407,17 @@ export async function setupDevelopment(root: string, args = process.argv.slice(2
       )
         rmSync(localVirtualStore, { recursive: true });
     } else {
-      const { buildTooling, collectToolingArtifacts } = await import("./build-tooling.mts");
+      const { buildTooling, checkGeneratedDevelopmentSources, collectToolingArtifacts } =
+        await import("./build-tooling.mts");
+      if (values["reuse-prepared"]) checkGeneratedDevelopmentSources(root);
       const sourceInputs = destinationInputs();
       cancellation.signal.throwIfAborted();
-      await buildTooling({ root, operation: "prepare-development", sourceInputs, signal: cancellation.signal });
+      await buildTooling({ root, operation: "prepare-development", signal: cancellation.signal });
       cancellation.signal.throwIfAborted();
-      if (!reuseBundles(root, root, bundleInputs)) {
+      if (
+        !reuseBundles(root, root, bundleInputs) &&
+        !((values["build-only"] || lifecycle) && provider && reuseBundles(provider, root, bundleInputs))
+      ) {
         const { compileBundles, publishBundles } = await import("./bundle-build.mjs");
         const { verifyRuntimeDependencies } = await import("./runtime-dependencies.mjs");
         cancellation.signal.throwIfAborted();

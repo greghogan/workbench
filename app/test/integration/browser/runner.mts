@@ -209,11 +209,15 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
       assert.equal(r.status, 0, r.stderr);
       return r.stdout.trim();
     }
+    const fixtureRepository = "git+https://workbench.example/browser-fixture.git";
+    const fixtureRevision = "a".repeat(40);
+    env.WORKBENCH_EXECUTING_SPEC = `${fixtureRepository}#${fixtureRevision}`;
     function fixture(path: string, id: string): void {
       mkdirSync(join(path, "workbench/decisions"), { recursive: true });
       writeFileSync(
         join(path, "workbench/config.toml"),
-        'schema_version=1\n[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[citations]\nlibrary_dir="library/citations"\n',
+        `schema_version=1\n[tool]\nrepository="${fixtureRepository}"\nrevision="${fixtureRevision}"\n` +
+          '[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[citations]\nlibrary_dir="library/citations"\n',
       );
       writeFileSync(join(path, "workbench/projects.toml"), `[[project]]\nid="${id}"\npath="."\n`);
       writeFileSync(join(path, "workbench/CHARTER.md"), readFileSync(verificationCharterPath(repo)));
@@ -451,7 +455,7 @@ artifacts:
     const cancellation = processCancellation();
     const service = new AbortController();
     const captured = (serviceOutput = captureBrowserService(service));
-    const closed = runOwnedChild(node, [join(repo, "bundle/main.cjs"), "serve", "--port", "0"], {
+    const closed = runOwnedChild(node, [script, "--fixture-service"], {
       cwd: root,
       env,
       owner: scratch.owner,
