@@ -54,7 +54,7 @@ export const bootstrapProbeSources: ReadonlySet<string> = new Set([
 export const consumerHelpers = {
   "scripts/verify-release-executable.mts": ["verifyReleaseExecutable"],
   "scripts/cpu-budget.mts": ["cpuBudget"],
-  "scripts/check-helpers.mts": ["emitCheckDetail", "withEngineeringRun", "processFailure"],
+  "scripts/check-helpers.mts": ["emitCheckDetail", "ciCoverageOutput", "withEngineeringRun", "processFailure"],
   "scripts/java-check.mts": ["runJavaCheck", "runJavaCheckCommand", "decodeJavaRuntime", "javaRuntimeArguments"],
 } as const;
 
@@ -92,6 +92,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/execution/ci/support/ci-browser-timings.mts",
   "scripts/ci-run.mts",
   "app/src/core/execution/ci/support/ci-worker-request.mts",
+  "app/src/core/execution/ci/support/ci-worker-results.mts",
   "scripts/clean.mts",
   "app/src/core/toolchains/compiler-catalog.mts",
   "app/src/core/execution/checks/coverage-summary.mts",
@@ -137,7 +138,6 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/package-managed.mts",
   "scripts/package-output.mts",
   "app/src/core/toolchains/pnpm-lock.mts",
-  "scripts/pnpm-metadata.mts",
   "scripts/prepare-development.mts",
   "scripts/prepare-image-tools.mts",
   "scripts/prepare-guix-profiles.mts",
@@ -237,6 +237,7 @@ const bundledSources = new Set<string>([
   "scripts/builder-store-gc.mts",
   "scripts/java-sources.mts",
   "app/src/core/execution/ci/support/ci-browser-timings.mts",
+  "app/src/core/execution/ci/support/ci-worker-results.mts",
   // Sent as a standalone program into managed shells; no checkout-relative imports may remain.
   "scripts/cache-ownership.mts",
   "scripts/check-security-results.mts",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { projectPaths } from "../../projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,13 @@ import { ciDestination, pairedRegistries, remoteTransport } from "./ci-destinati
 import { ciTargets } from "./ci-targets.js";
 import { ciJobGroups, type CIJobGroup } from "./ci-job-plan.js";
 import { plannedCIPackages } from "./ci-packages.js";
+import { ciPackageImageProfiles, resolveCIImage } from "./ci-images.js";
+import type { CIImageFailure, HostedCIImage } from "./support/ci-image-contract.mjs";
+import { processCancellation } from "../../runtime/owned-child.mjs";
+import { mapWork } from "../checks/work-admission.mjs";
+import { readGitTree } from "../../git/git-snapshot.js";
+import { nativeToolVersionFiles } from "../../toolchains/native/native-assets.js";
+import { redact, writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
 import { editToml } from "../../configuration/toml-edit.js";
 import { ProjectEdits } from "../../projects/project-edits.js";
 import { distributionRoot } from "../../projects/project-context.js";
@@ -259,23 +267,163 @@ function gitlabBranchRegistry(context: CIRenderContext) {
 
 const gitlabTag = (os: string) => (os === "windows" ? '"$env:CI_COMMIT_TAG"' : '"$CI_COMMIT_TAG"');
 
-// Generated Linux package jobs run in private settings on both hosted and self-managed runners.
-function packageStoreCommands(context: CIRenderContext) {
-  return ["nix", "guix"].map(
-    (manager) => `${context.command} config set --scope global preparation.${manager}_store managed`,
-  );
-}
-function packageReleaseCommand(context: CIRenderContext, target: string, os: string, tag: string, evidence?: string) {
+function packageReleaseCommand(
+  context: CIRenderContext,
+  target: string,
+  os: string,
+  tag: string,
+  remote: string,
+  evidence?: string,
+) {
   return (
-    `${context.command} ci package-release ${quote(target, os)} --tag ${tag} --output ${quote(`${releaseTransfers}/${target}`, os)}` +
+    `${context.command} ci package-release ${quote(target, os)} --tag ${tag} --destination ${quote(remote, os)} --output ${quote(`${releaseTransfers}/${target}`, os)}` +
     (evidence ? ` --verified-packages ${quote(evidence, os)}` : "")
   );
+}
+
+function githubStepEnvironment(env: Readonly<Record<string, string>>) {
+  return Object.keys(env).length ? { env } : {};
 }
 
 function publishReleaseCommand(context: CIRenderContext, os: string, tag: string) {
   return `${context.command} ci publish-release --tag ${tag} --input ${quote(releaseTransfers, os)}`;
 }
-export function renderCIPipeline(root: string, destination: CIDestination, groupID?: string): string {
+interface PreparedPipeline {
+  images: ReadonlyMap<string, readonly HostedCIImage[]>;
+  cacheKeys: ReadonlyMap<string, string>;
+}
+
+export async function resolveHostedPipelineImages(
+  root: string,
+  destination?: CIDestination,
+  groups = ciJobGroups(root),
+  packagePlatforms = new Set(
+    groups.filter(({ environment }) => environment === "native").map(({ os, architecture }) => `${os}-${architecture}`),
+  ),
+): Promise<Map<string, HostedCIImage[]>> {
+  const selected = new Map<string, { profile: string; architecture: string }>();
+  const select = (profile: string, architecture: string) =>
+    selected.set(JSON.stringify([profile, architecture]), { profile, architecture });
+  for (const { profile, architecture } of groups) if (profile) select(profile, architecture);
+  const packageRows = plannedCIPackages(root, packagePlatforms).selected.map(({ row }) => row);
+  const profiles = ciPackageImageProfiles(root, packageRows);
+  for (const { builder, platform } of packageRows) {
+    if (builder === "native") continue;
+    const profile = required(profiles.get(builder), "Missing package image profile");
+    select(profile, platform.slice("linux-".length));
+  }
+  const owner = processCancellation();
+  try {
+    const images = new Map<string, HostedCIImage[]>();
+    const selections = [...selected.values()];
+    const failed = (profile: string, architecture: string, error: unknown): CIImageFailure => {
+      owner.signal.throwIfAborted();
+      const platform = architecture === "arm64" ? "linux-arm64" : "linux-x64";
+      const failure = redact(error instanceof Error ? error.message : String(error)).slice(0, 2048);
+      writeDiagnosticText(`CI image ${profile} (${platform}): ${failure}`);
+      return { profile, platform, failure };
+    };
+    const resolved = await mapWork(
+      selections,
+      { capacity: 4, signal: owner.signal },
+      async ({ profile, architecture }) => {
+        try {
+          return await resolveCIImage(root, profile, architecture, destination, owner.signal);
+        } catch (error) {
+          return failed(profile, architecture, error);
+        }
+      },
+    );
+    for (const image of resolved) {
+      const platform = images.get(image.platform) ?? [];
+      platform.push(image);
+      images.set(image.platform, platform);
+    }
+    return images;
+  } finally {
+    owner.close();
+  }
+}
+
+async function preparePipeline(
+  root: string,
+  context: CIRenderContext,
+  destination: CIDestination,
+): Promise<PreparedPipeline> {
+  const images = await resolveHostedPipelineImages(
+    root,
+    destination,
+    context.groups,
+    new Set(context.packagePlatforms),
+  );
+  // Hosted caches contain downloads and tools; the verified source receipt still binds the complete tree.
+  const manifests = new Set([
+    ...nativeToolVersionFiles,
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "package-lock.json",
+    ".npmrc",
+    "Cargo.toml",
+    "Cargo.lock",
+    "go.mod",
+    "go.sum",
+    "go.work",
+    "go.work.sum",
+    "Gemfile",
+    "Gemfile.lock",
+    "pyproject.toml",
+    "uv.lock",
+    "requirements.txt",
+    "pom.xml",
+    "composer.json",
+    "composer.lock",
+    "vcpkg.json",
+    "vcpkg-configuration.json",
+    "flake.lock",
+    "flake.nix",
+    "channels.scm",
+    "manifest.scm",
+  ]);
+  const inputs = [...readGitTree(root, "HEAD")].flatMap(([path, { mode, oid }]) => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return manifests.has(name) ||
+      path.startsWith("scripts/keys/") ||
+      /\/workbench\/[^/]+\.toml$/.test(path) ||
+      path.includes("/.mvn/") ||
+      path.includes("/.composer/") ||
+      path === projectPaths.config ||
+      path === projectPaths.projects ||
+      /^scripts\/(?:native-assets|bootstrap-tools|package-managers)\.json$/.test(path) ||
+      /^app\/src\/core\/toolchains\/(?:acquisition\/|native\/)/.test(path)
+      ? [[path, mode, oid]]
+      : [];
+  });
+  const cacheKeys = new Map(
+    context.groups.map((group) => [
+      group.id,
+      createHash("sha256")
+        .update(
+          JSON.stringify([
+            "ci-acquisition-v1",
+            group.id,
+            context.bootstrap,
+            inputs,
+            (images.get(`${group.os}-${group.architecture}`) ?? []).filter((image) => !("failure" in image)),
+          ]),
+        )
+        .digest("hex"),
+    ]),
+  );
+  return { images, cacheKeys };
+}
+
+export function renderCIPipeline(
+  root: string,
+  destination: CIDestination,
+  groupID?: string,
+  prepared?: PreparedPipeline,
+): string {
   const context = renderContext(root);
   if (groupID) {
     const group = context.groups.find((group) => group.id === groupID);
@@ -300,6 +448,12 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
             paths: [...new Set(group.targets.map((target) => target.path))],
             hostPrerequisites: !group.profile && group.environment === "native",
             verifyPackages: verifiesPackages(context, group),
+            ...(prepared
+              ? {
+                  images: prepared.images.get(`${group.os}-${group.architecture}`) ?? [],
+                  cacheKey: prepared.cacheKeys.get(group.id),
+                }
+              : {}),
           })),
         },
         null,
@@ -308,10 +462,10 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
     );
   const jobs: Record<string, unknown> = {};
   for (const group of context.groups) {
-    const prepared = `.workbench-ci/prepared/${group.id}`;
+    const directory = `.workbench-ci/prepared/${group.id}`;
     const prepare = `prepare-${group.id}`;
     const cache = {
-      key: `workbench-${group.id}-$CI_COMMIT_SHA`,
+      key: `workbench-${group.id}-${prepared?.cacheKeys.get(group.id) ?? "$CI_COMMIT_SHA"}`,
       paths: [".workbench-ci/cache/downloads/", ".workbench-ci/cache/toolchains/"],
     };
     const base = { tags: runnerTags(destination, group), timeout: "2h", interruptible: true };
@@ -326,9 +480,9 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
       cache: { ...cache, policy: "pull-push" },
       script: [
         ...commands,
-        `${context.command} ci prepare ${quote(group.id)} --destination ${quote(destination.remote)} --output ${quote(prepared)}`,
+        `${context.command} ci prepare ${quote(group.id)} --destination ${quote(destination.remote)} --output ${quote(directory)}${prepared ? ` --images ${quote(JSON.stringify(prepared.images.get(`${group.os}-${group.architecture}`) ?? []), group.os)}` : ""}`,
       ],
-      artifacts: { when: "on_success", paths: [`${prepared}/`], expire_in: "1 day" },
+      artifacts: { when: "on_success", paths: [`${directory}/`], expire_in: "1 day" },
     };
     for (const job of group.jobs)
       jobs[`check-${group.id}-${job.artifact}`] = {
@@ -338,24 +492,23 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
         cache: { ...cache, policy: "pull" },
         script: [
           ...commands,
-          `${context.command} ci run ${quote(group.id)} ${quote(job.artifact)} --destination ${quote(destination.remote)} --prepared ${quote(`${prepared}/prepared.json`)} --reports ${quote(`${reports}/${group.id}/${job.artifact}`)}`,
+          `${context.command} ci run ${quote(group.id)} ${quote(job.artifact)} --destination ${quote(destination.remote)} --prepared ${quote(`${directory}/prepared.json`)} --reports ${quote(`${reports}/${group.id}/${job.artifact}`)}`,
         ],
         artifacts: { when: "always", paths: [`${reports}/${group.id}/${job.artifact}/`], expire_in: "14 days" },
       };
     if (verifiesPackages(context, group)) {
-      const directory = `${reports}/${group.id}/packages`;
+      const packageReports = `${reports}/${group.id}/packages`;
       jobs[`verify-packages-${group.id}`] = {
         ...base,
         stage: "check",
-        needs: [{ job: prepare, artifacts: false }],
+        needs: [{ job: prepare, artifacts: prepared !== undefined }],
         variables: { WORKBENCH_CONFIG_HOME: "$CI_PROJECT_DIR/.workbench-ci/config" },
         cache: { ...cache, policy: "pull" },
         script: [
           ...commands,
-          ...(group.os === "linux" ? packageStoreCommands(context) : []),
-          `${context.command} ci verify-packages --tag=${gitlabTag(group.os)} --output ${quote(directory, group.os)}`,
+          `${context.command} ci verify-packages --tag=${gitlabTag(group.os)} --destination ${quote(destination.remote, group.os)}${prepared ? ` --prepared-images ${quote(`.workbench-ci/prepared/${group.id}/package-images.json`, group.os)}` : ""} --output ${quote(packageReports, group.os)}`,
         ],
-        artifacts: { when: "always", paths: [`${directory}/`], expire_in: "14 days" },
+        artifacts: { when: "always", paths: [`${packageReports}/`], expire_in: "14 days" },
       };
     }
   }
@@ -387,12 +540,12 @@ export function renderCIPipeline(root: string, destination: CIDestination, group
           script: [
             ...registryLogin(destination, runner.os),
             ...preparation,
-            ...(runner.os === "linux" ? packageStoreCommands(context) : []),
             packageReleaseCommand(
               context,
               target,
               runner.os,
               gitlabTag(runner.os),
+              destination.remote,
               checked ? `${reports}/${runner.id}/packages` : undefined,
             ),
           ],
@@ -484,13 +637,13 @@ function githubYAML(context: CIRenderContext, value: unknown): string {
 }
 function githubPlatformWorkflow(context: CIRenderContext, destination: CIDestination): string {
   const steps = githubSteps(context, destination);
-  const authentication = Object.keys(steps.auth).length ? { env: steps.auth } : {};
+  const authentication = githubStepEnvironment(steps.auth);
   const group = '"$WORKBENCH_CI_GROUP"',
     remote = '"$WORKBENCH_DESTINATION"';
   const cache = {
     uses: action(context, "actions/cache"),
     with: {
-      key: "workbench-${{ fromJSON(inputs.platform).id }}-${{ github.sha }}",
+      key: "workbench-${{ fromJSON(inputs.platform).id }}-${{ fromJSON(inputs.platform).cacheKey || github.sha }}",
       path: ".workbench-ci/cache/downloads\n.workbench-ci/cache/toolchains",
     },
   };
@@ -531,7 +684,7 @@ function githubPlatformWorkflow(context: CIRenderContext, destination: CIDestina
           prerequisites,
           {
             run: `${context.command} ci prepare ${group} --destination ${remote} --output .workbench-ci/prepared`,
-            ...authentication,
+            env: { ...steps.auth, WORKBENCH_CI_PREPARED_IMAGES: "${{ toJSON(fromJSON(inputs.platform).images) }}" },
           },
           {
             run: `${context.command} ci pipeline --destination ${remote} --group ${group} --output .workbench-ci/operations.json`,
@@ -574,9 +727,12 @@ function githubPlatformWorkflow(context: CIRenderContext, destination: CIDestina
           ...steps.before,
           cache,
           { run: prerequisites.run },
-          { if: "runner.os == 'Linux'", run: packageStoreCommands(context).join("\n") },
           {
-            run: `${context.command} ci verify-packages --tag="$WORKBENCH_CHECK_TAG" --output ${reports}/packages`,
+            uses: action(context, "actions/download-artifact"),
+            with: { name: "prepared-${{ fromJSON(inputs.platform).id }}", path: ".workbench-ci/prepared" },
+          },
+          {
+            run: `${context.command} ci verify-packages --tag="$WORKBENCH_CHECK_TAG" --destination ${remote} --prepared-images .workbench-ci/prepared/package-images.json --output ${reports}/packages`,
             ...authentication,
           },
           {
@@ -594,7 +750,7 @@ function matrixOutput(path: string): string {
 }
 function workflow(context: CIRenderContext, destination: CIDestination): string {
   if (destination.provider === CIProvider.GitLab) {
-    const planner = context.groups[0];
+    const planner = context.groups.find(({ os, profile }) => os === "linux" && profile) ?? context.groups[0];
     if (!planner) throw new Error("CI workflow requires at least one configured target");
     return stringify({
       stages: ["plan", "check"],
@@ -618,8 +774,9 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
         timeout: "15m",
         script: [
           ...context.bootstrap,
+          ...registryLogin(destination, planner.os),
           `${context.command} project add .`,
-          `${context.command} ci pipeline --destination ${quote(destination.remote)} --output .workbench-ci/pipeline.yml`,
+          `${context.command} ci pipeline --destination ${quote(destination.remote)} --resolve-images --output .workbench-ci/pipeline.yml`,
         ],
         artifacts: { paths: [".workbench-ci/pipeline.yml"], expire_in: "1 day" },
       },
@@ -630,7 +787,7 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
       },
     });
   }
-  const steps = githubSteps(context);
+  const steps = githubSteps(context, destination);
   const publication = Object.fromEntries(
     publicationRows(context).flatMap<readonly [string, unknown]>(({ trigger, rule, targets }) => {
       const { name, group } = required(targets[0], "Publication runner");
@@ -661,7 +818,6 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                   env: { WORKBENCH_CONFIG_HOME: "${{ github.workspace }}/.workbench-ci/config" },
                   steps: [
                     ...preparation.before,
-                    ...(runner.os === "linux" ? [{ run: packageStoreCommands(context).join("\n") }] : []),
                     ...(checked
                       ? [
                           {
@@ -676,9 +832,10 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                         target,
                         "linux",
                         '"$GITHUB_REF_NAME"',
+                        destination.remote,
                         checked ? verifiedPackages : undefined,
                       ),
-                      env: preparation.auth,
+                      ...githubStepEnvironment(preparation.auth),
                     },
                     {
                       uses: action(context, "actions/upload-artifact"),
@@ -709,7 +866,7 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                     { run: `mkdir ${branchTransferDirectory}` },
                     ...branchImageTransferCommands(context, rule, name, branchTransferDirectory).map((run) => ({
                       run,
-                      env: preparation.auth,
+                      ...githubStepEnvironment(preparation.auth),
                     })),
                     {
                       uses: action(context, "actions/upload-artifact"),
@@ -761,7 +918,7 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                     ...authenticated.signIn,
                     ...branchPublicationCommands(context, rule, name).map((run) => ({
                       run,
-                      env: authenticated.auth,
+                      ...githubStepEnvironment(authenticated.auth),
                     })),
                     {
                       if: "always()",
@@ -790,9 +947,11 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
         steps: [
           ...steps.before,
           {
-            run: `${context.command} ci pipeline --destination ${quote(destination.remote)} --output .workbench-ci/matrix.json`,
+            run: `${context.command} ci pipeline --destination ${quote(destination.remote)} --resolve-images --output .workbench-ci/matrix.json`,
+            ...githubStepEnvironment(steps.auth),
           },
           { id: "matrix", run: matrixOutput(".workbench-ci/matrix.json") },
+          ...steps.after,
         ],
       },
       platforms: {
@@ -946,7 +1105,16 @@ export function setupCI(root: string, options: CISetupOptions): void {
   if (!options.plan) edits.apply();
 }
 
-export function writeCIPipeline(root: string, remote: string, path: string, group?: string): void {
+export async function writeCIPipeline(
+  root: string,
+  remote: string,
+  path: string,
+  group?: string,
+  resolveImages = false,
+): Promise<void> {
   const output = ownedPath(root, path);
-  writeAtomic(output, renderCIPipeline(root, ciDestination(root, remote), group));
+  const destination = ciDestination(root, remote);
+  if (group && resolveImages) throw new Error("Resolve registry images for the complete CI pipeline");
+  const prepared = resolveImages ? await preparePipeline(root, renderContext(root), destination) : undefined;
+  writeAtomic(output, renderCIPipeline(root, destination, group, prepared));
 }
