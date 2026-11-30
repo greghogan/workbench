@@ -3,7 +3,8 @@ import { realpathSync } from "node:fs";
 import { gitBytes, readGitTree, type GitEntry } from "../../git/git-snapshot.js";
 import { withRepositoryOperation } from "../../git/repository-state.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
-import { parsePlanReference, type PlanIdentity } from "./plan-model.js";
+import { parsePlanReference, planningPaths, type PlanIdentity } from "./plan-model.js";
+import { DocumentReviewStore } from "../../review/document-reviews.js";
 import { preparePlanDraftUpdates, type PlanDraftUpdate } from "./planning-operations.js";
 import { readPlan, readPlans, type PlanView } from "./planning-store.js";
 import { planClaim, readPlanOperations, removePlanOperation, writePlanOperation } from "./plan-operation-store.js";
@@ -115,6 +116,24 @@ export function resumePlanRename(root: string, id: string, options: { onApplied?
       }
       options.onApplied?.();
       updatePlanQueueReferences(root, new Map([[before.reference, after.reference]]));
+      const reviews = new DocumentReviewStore(root);
+      const plan = readPlan(root, after);
+      const renameLocation = (location: string) =>
+        location.replace(encodeURIComponent(before.reference), encodeURIComponent(after.reference));
+      reviews.rekey(
+        { unit: "plan", target: before.reference },
+        { unit: "plan", target: after.reference },
+        renameLocation,
+      );
+      for (const path of plan.entries.keys()) {
+        if (!path.startsWith(planningPaths.files)) continue;
+        const name = path.slice(planningPaths.files.length);
+        reviews.rekey(
+          { unit: "plan", target: before.reference + "/" + name },
+          { unit: "plan", target: after.reference + "/" + name },
+          renameLocation,
+        );
+      }
       removePlanOperation(root, stored);
       return after.reference;
     },

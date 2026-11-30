@@ -88,6 +88,8 @@ Commands adapt the shared core to terminal workflows; configuration and diagnost
 - `src/core/review/review-service.ts`: Inspects working and staged changes, merges independent per-file human
   acknowledgments, and retains the latest reviewed record contents for comparison without making current-file approval
   depend on staged declarations.
+- `src/core/review/review-workflow.ts`: Selects open document comments for the same scope and workflow in the browser
+  and CLI.
 - `src/core/records/record-lookup.ts`: Builds snapshot-owned indexes for normalized identities, absolute record paths,
   and owned supporting-file roots, preserving source boundaries and lookup precedence.
 - `src/core/storage/browser-evidence.ts`: Owns binary artifact manifests and producer lifetimes separately from fixture

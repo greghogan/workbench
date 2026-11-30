@@ -14,20 +14,42 @@ export class WeightedCache<T> {
     return entry.value;
   }
   set(key: string, value: T, cost: number): void {
-    const old = this.entries.get(key);
-    if (old) {
-      this.cost -= old.cost;
-      this.entries.delete(key);
-    }
+    this.delete(key);
     cost = Math.max(1, cost);
     if (!Number.isSafeInteger(cost) || cost > this.maximum || this.maximumEntries < 1) return;
-    while (this.cost + cost > this.maximum || this.entries.size >= this.maximumEntries) {
-      const first = this.entries.entries().next().value;
-      if (!first) break;
-      this.cost -= first[1].cost;
-      this.entries.delete(first[0]);
-    }
+    this.reserve(cost, 1);
     this.entries.set(key, { value, cost });
     this.cost += cost;
+  }
+  private delete(key: string): void {
+    const old = this.entries.get(key);
+    if (!old) return;
+    this.cost -= old.cost;
+    this.entries.delete(key);
+  }
+  /** Reserve a complete batch before replacing entries or evicting older values. */
+  setBatch(batch: ReadonlyMap<string, { value: T; cost: number }>): boolean {
+    let cost = 0;
+    for (const entry of batch.values()) {
+      if (!Number.isSafeInteger(entry.cost) || entry.cost < 1) return false;
+      cost += entry.cost;
+    }
+    if (cost > this.maximum || batch.size > this.maximumEntries) return false;
+    for (const key of batch.keys()) this.delete(key);
+    this.reserve(cost, batch.size);
+    for (const [key, entry] of batch) this.entries.set(key, entry);
+    this.cost += cost;
+    return true;
+  }
+  private reserve(cost: number, count: number): void {
+    while (this.cost + cost > this.maximum || this.entries.size + count > this.maximumEntries) {
+      const first = this.entries.entries().next().value;
+      if (!first) break;
+      this.delete(first[0]);
+    }
+  }
+  clear(): void {
+    this.entries.clear();
+    this.cost = 0;
   }
 }

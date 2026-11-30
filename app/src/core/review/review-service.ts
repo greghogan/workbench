@@ -1,6 +1,6 @@
 import { acceptedComparisonDigests } from "./review-authority.js";
 import { projectArchive, readProjectRecordFile } from "../records/archive-store.js";
-import { retainedAcknowledgments } from "./review-retention.js";
+import { retainedAcknowledgments, withReceiptRetention } from "./review-retention.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
@@ -15,6 +15,8 @@ import {
   type GitEntry,
 } from "../git/git-snapshot.js";
 import { repositoryLocation, withRepositoryReads } from "../git/repository-reads.js";
+import { retainedReviewHeads } from "../git/commit-history.js";
+import { inputStamp } from "../runtime/file-identity.js";
 import { readConfig, readProjects } from "../projects/project-configuration.js";
 import { recordDocument } from "../records/record-document.js";
 import {
@@ -313,8 +315,13 @@ export function validateDocumentReviewState(root: string): void {
   if (saved.state === "invalid")
     throw new InvalidInput(`Cannot read document review state: ${receipt}`, { cause: saved.problem });
 }
-function savedApprovals(receipt: string): Map<string, Acknowledgment> {
+const maximumAlternateReviews = 4096;
+class ReviewReceiptCapacity extends InvalidInput {}
+
+export function readReviewApprovals(receipt: string, writable = false): Map<string, Acknowledgment> {
   const saved = readReviewReceipt(receipt);
+  if (saved.state === "invalid" && writable)
+    throw new InvalidInput(`Cannot update document review state: ${receipt}`, { cause: saved.problem });
   if (saved.state === "invalid")
     diagnostic(
       LogLevel.Warn,
@@ -340,7 +347,7 @@ function decodeReviewReceipt(value: unknown): Map<string, Acknowledgment> {
   if (value.digest !== changesDigest(changes)) throw new InvalidInput("Invalid review receipt");
   const result = new Map<string, Acknowledgment>();
   if (value.alternatives !== undefined) {
-    if (!Array.isArray(value.alternatives) || value.alternatives.length > 4096)
+    if (!Array.isArray(value.alternatives) || value.alternatives.length > maximumAlternateReviews)
       throw new InvalidInput("Invalid review receipt");
     for (const alternate of value.alternatives as unknown[]) {
       if (!table(alternate)) throw new InvalidInput("Invalid review receipt");
@@ -365,6 +372,7 @@ export function reviewStatus(
   source: ReviewSource,
   snapshot = new GitSnapshot(root, { staged: source === ReviewSource.Staged }),
   hashWorking?: (file: string, algorithm: string, read: () => string) => string,
+  statusFor?: ReturnType<typeof reviewChangeStatus>,
 ) {
   return withRepositoryReads(() => {
     const pending = proposedReview(root, source, snapshot, hashWorking);
@@ -372,7 +380,7 @@ export function reviewStatus(
       ...pending,
       head: snapshot.head,
       source,
-      ...reviewedChanges(root, pending.changes, pending.receipt),
+      ...(statusFor ?? reviewChangeStatus(root, pending.receipt))(pending.changes),
     };
   });
 }
@@ -383,16 +391,18 @@ export function reviewedChanges(root: string, changes: readonly ReviewChange[], 
 }
 
 /** One authority read covers all immutable comparisons in a workspace refresh. */
-export function reviewChangeStatus(root: string, receipt = reviewReceipt(root)) {
-  const approved = savedApprovals(receipt),
-    history = acceptedComparisonDigests(root);
+export function reviewChangeStatus(
+  root: string,
+  receipt = reviewReceipt(root),
+  approved: ReadonlyMap<string, Acknowledgment> = readReviewApprovals(receipt),
+) {
+  const history = acceptedComparisonDigests(root);
   return (changes: readonly ReviewChange[]) => ({
     receipt,
-    changes: changes.map((change) => ({
-      ...change,
-      digest: reviewChangeDigest(change),
-      approved: approved.has(reviewChangeDigest(change)) || history.has(reviewChangeDigest(change)),
-    })),
+    changes: changes.map((change) => {
+      const digest = reviewChangeDigest(change);
+      return { ...change, digest, approved: approved.has(digest) || history.has(digest) };
+    }),
   });
 }
 
@@ -476,7 +486,7 @@ export function approveReviewFiles(
         }
         if (reviewHead(root) !== head || proposedReview(root, source).digest !== pending.digest)
           throw new StateConflict("review contents changed during confirmation; refresh the review");
-        publishAcknowledgments(receipt, acknowledgments, head, root);
+        publishAcknowledgments(root, receipt, acknowledgments);
       },
       0,
     );
@@ -547,11 +557,27 @@ export function approveCapturedReviews(root: string, captured: CapturedReviews, 
   withCacheLockSync(
     receipt,
     () => {
-      const head = reviewHead(root);
-      publishAcknowledgments(receipt, selected, head, root);
+      publishAcknowledgments(root, receipt, selected);
     },
     0,
   );
+}
+
+/** A charter editor attests to its submitted text, irrespective of later working-tree edits. */
+export function attestWorkingCharter(root: string, path: string, contents: string): void {
+  withRepositoryReads(() => {
+    const snapshot = new GitSnapshot(root, { staged: false });
+    const change = proposedReview(root, ReviewSource.Working, snapshot).changes.find((entry) => entry.path === path);
+    if (!change) return;
+    const bytes = Buffer.from(contents);
+    if (!change.charter || !reviewBuffer(change, bytes))
+      throw new StateConflict("The charter changed before authorship could be recorded. Reopen the charter.");
+    approveCapturedReviews(
+      root,
+      { head: snapshot.head, source: ReviewSource.Working, files: [{ change, contents: bytes.toString("base64") }] },
+      true,
+    );
+  });
 }
 
 export interface PresentedReview {
@@ -559,9 +585,18 @@ export interface PresentedReview {
   change: ReviewChange;
   contents: string | null;
 }
+export interface ReviewReceiptTiming {
+  receipt: number;
+}
 
 /** Confirm retained, server-presented bytes without substituting the current disk file. */
-export function approvePresentedReview(root: string, value: unknown, digest: string, humanWritten: boolean): void {
+export function approvePresentedReview(
+  root: string,
+  value: unknown,
+  digest: string,
+  humanWritten: boolean,
+): ReviewReceiptTiming {
+  const started = performance.now();
   const version = decodePresentedReview(value),
     change = version.change;
   if (presentedReviewDigest(change, version.head) !== digest)
@@ -576,27 +611,32 @@ export function approvePresentedReview(root: string, value: unknown, digest: str
   withCacheLockSync(
     receipt,
     () => {
-      const head = reviewHead(root);
-      publishAcknowledgments(receipt, [selected], head, root);
+      publishAcknowledgments(root, receipt, [selected]);
     },
     0,
   );
+  return { receipt: performance.now() - started };
 }
 
 /** Pure bounded history merge. Map insertion order records acknowledgment order independently of clocks. */
 export function mergeAcknowledgments(
   existing: ReadonlyMap<string, Acknowledgment>,
   selected: Acknowledgment[],
-  head: string,
-  retained: ReadonlySet<string> = new Set(),
+  retention?: { head: string; retained: ReadonlySet<string> },
 ): string {
   const approved = new Map(existing);
+  const latestByPath = new Map(
+    [...approved].filter(([, ack]) => ack.latest).map(([digest, ack]) => [ack.change.path, digest]),
+  );
   for (const acknowledgment of selected) {
-    for (const previous of approved.values())
-      if (previous.change.path === acknowledgment.change.path)
-        approved.set(reviewChangeDigest(previous.change), { ...previous, latest: false });
-    approved.delete(reviewChangeDigest(acknowledgment.change));
-    approved.set(reviewChangeDigest(acknowledgment.change), { ...acknowledgment, latest: true });
+    const path = acknowledgment.change.path;
+    const previousDigest = latestByPath.get(path);
+    const previous = previousDigest && approved.get(previousDigest);
+    if (previousDigest && previous) approved.set(previousDigest, { ...previous, latest: false });
+    const digest = reviewChangeDigest(acknowledgment.change);
+    approved.delete(digest);
+    approved.set(digest, { ...acknowledgment, latest: true });
+    latestByPath.set(path, digest);
   }
   const acknowledgments = [...approved.values()]
     .filter((ack) => ack.latest)
@@ -604,49 +644,115 @@ export function mergeAcknowledgments(
   const changes = acknowledgments.map((ack) => ack.change);
   const files = Object.fromEntries(acknowledgments.map(({ change, approval }) => [change.path, approval]));
   const counts = new Map<string, number>();
-  const alternatives = [...approved.values()]
-    .filter((ack) => !ack.latest && (ack.approval.head === head || retained.has(reviewChangeDigest(ack.change))))
-    .reverse()
-    .filter(({ change }) => {
-      const count = counts.get(change.path) ?? 0;
-      counts.set(change.path, count + 1);
-      return retained.has(reviewChangeDigest(change)) || count < 2;
-    })
-    .reverse()
-    .map(({ change, approval }) => ({
-      change,
-      approval: {
-        approved_at: approval.approved_at,
-        human_written_charter: approval.human_written_charter,
-        ...(approval.head !== undefined ? { head: approval.head } : {}),
-        ...(retained.has(reviewChangeDigest(change)) && approval.contents !== undefined
-          ? { contents: approval.contents }
-          : {}),
-      },
-    }));
+  const prior = [...approved.values()].filter((ack) => !ack.latest);
+  const alternatives = retention
+    ? prior
+        .reverse()
+        .filter(({ change, approval }) => {
+          const live = retention.retained.has(reviewChangeDigest(change));
+          if (!live && approval.head !== retention.head) return false;
+          const count = counts.get(change.path) ?? 0;
+          counts.set(change.path, count + 1);
+          return live || count < 2;
+        })
+        .reverse()
+        .map(({ change, approval }) => {
+          if (retention.retained.has(reviewChangeDigest(change))) return { change, approval };
+          const identity = { ...approval };
+          delete identity.contents;
+          return { change, approval: identity };
+        })
+    : prior.map(({ change, approval }) => ({ change, approval }));
   const serialized = JSON.stringify({ digest: changesDigest(changes), changes, files, alternatives }, null, 2) + "\n";
-  if (alternatives.length > 4096 || Buffer.byteLength(serialized) > reviewReceiptLimit)
-    throw new InvalidInput("review receipt exceeds 64 MiB; no acknowledgment was changed");
+  if (alternatives.length > maximumAlternateReviews)
+    throw new ReviewReceiptCapacity(
+      `Review receipt exceeds ${String(maximumAlternateReviews)} alternate versions. No acknowledgment was changed.`,
+    );
+  if (Buffer.byteLength(serialized) > reviewReceiptLimit)
+    throw new ReviewReceiptCapacity("Review receipt exceeds 64 MiB. No acknowledgment was changed.");
   return serialized;
 }
 /** The caller owns the receipt lock across reading, merging and publication. */
-function publishAcknowledgments(receipt: string, selected: Acknowledgment[], head: string, root: string): void {
-  const existing = savedApprovals(receipt);
+function publishAcknowledgments(root: string, receipt: string, selected: Acknowledgment[]): void {
+  const existing = readReviewApprovals(receipt, true);
   const additions = selected.filter(({ change, approval }) => {
-    const saved = existing.get(reviewChangeDigest(change))?.approval;
-    return !saved || saved.head !== approval.head || (saved.contents === undefined && approval.contents !== undefined);
+    const saved = existing.get(reviewChangeDigest(change));
+    return (
+      !saved?.latest ||
+      saved.approval.head !== approval.head ||
+      (saved.approval.contents === undefined && approval.contents !== undefined)
+    );
   });
   if (!additions.length) return;
-  const selectedPaths = new Set(additions.map((ack) => ack.change.path)),
-    selectedDigests = new Set(additions.map((ack) => reviewChangeDigest(ack.change))),
-    candidates = [...existing.values()]
-      .filter(
-        (ack) =>
-          (!ack.latest || selectedPaths.has(ack.change.path)) && !selectedDigests.has(reviewChangeDigest(ack.change)),
+  let contents: string;
+  try {
+    contents = mergeAcknowledgments(existing, additions);
+  } catch (error) {
+    if (!(error instanceof ReviewReceiptCapacity)) throw error;
+    const head = reviewHead(root);
+    const heads = retainedReviewHeads(root, head);
+    // A latest acknowledgment can become an alternate in this same write.
+    const candidates = [...existing.values()].map(({ change }) => change);
+    const retained = withReceiptRetention(
+      () => retainedAcknowledgments(root, candidates, heads),
+      () => undefined,
+    );
+    if (!retained) throw error;
+    contents = mergeAcknowledgments(existing, additions, { head, retained });
+    const current = retainedReviewHeads(root);
+    if (
+      head !== reviewHead(root) ||
+      heads.length !== current.length ||
+      heads.some((tip, index) => tip !== current[index])
+    )
+      throw new StateConflict("Git changed during review receipt compaction. Confirm the review again.");
+  }
+  writeAtomic(receipt, contents);
+}
+
+/** Scan immutable commits before locking. Publish pruning only if the refs and receipts still match. */
+export function maintainReviewReceipts(root: string): void {
+  const receipt = reviewReceipt(root);
+  const stamp = inputStamp(receipt);
+  if (stamp === "missing") return;
+  const observation = `${receipt}.retention`;
+  const key = (version: string, head?: string, heads?: string[]) =>
+    createHash("sha256")
+      .update(JSON.stringify([version, head, heads]))
+      .digest("hex");
+  let observed: string | undefined;
+  try {
+    observed = readBoundedFile(observation, 64, "review retention observation").toString();
+  } catch {
+    // Missing or unreadable observations require a fresh scan.
+  }
+  const empty = key(stamp);
+  if (observed === empty) return;
+  const head = reviewHead(root);
+  const heads = retainedReviewHeads(root, head);
+  if (observed === key(stamp, head, heads)) return;
+  const original = readBoundedFile(receipt, reviewReceiptLimit, "review receipt").toString("utf8");
+  const approvals = decodeReviewReceipt(JSON.parse(original) as unknown);
+  const candidates = [...approvals.values()].filter((ack) => !ack.latest).map(({ change }) => change);
+  const retained = candidates.length
+    ? withReceiptRetention<Set<string> | undefined>(
+        () => retainedAcknowledgments(root, candidates, heads),
+        () => undefined,
       )
-      .map((ack) => ack.change);
-  const retained = retainedAcknowledgments(root, candidates, head);
-  writeAtomic(receipt, mergeAcknowledgments(existing, additions, head, retained));
+    : new Set<string>();
+  if (!retained) return;
+  const compacted = candidates.length ? mergeAcknowledgments(approvals, [], { head, retained }) : original;
+  withCacheLockSync(
+    receipt,
+    () => {
+      if (stamp !== inputStamp(receipt) || head !== reviewHead(root)) return;
+      const current = retainedReviewHeads(root, head);
+      if (heads.length !== current.length || heads.some((tip, index) => tip !== current[index])) return;
+      if (compacted !== original) writeAtomic(receipt, compacted);
+      writeAtomic(observation, candidates.length ? key(inputStamp(receipt), head, heads) : empty, 0o600);
+    },
+    0,
+  );
 }
 
 export function reviewFileContents(root: string, identity: string, snapshot?: GitSnapshot): Buffer | undefined {
@@ -678,9 +784,9 @@ export function reviewedBaselines(
   root: string,
   head = reviewHead(root),
   path?: string,
+  approvals: ReadonlyMap<string, Acknowledgment> = readReviewApprovals(reviewReceipt(root)),
 ): Map<string, { contents: string; approvedAt: string; mode: string }> {
-  const receipt = reviewReceipt(root);
-  const candidates = [...savedApprovals(receipt).values()].filter(
+  const candidates = [...approvals.values()].filter(
     (ack) =>
       (path === undefined || ack.change.path === path) &&
       ack.latest &&
@@ -738,7 +844,7 @@ export function preserveTranslatedReviews(
   withCacheLockSync(
     receipt,
     () => {
-      const saved = savedApprovals(receipt),
+      const saved = readReviewApprovals(receipt),
         selected: Acknowledgment[] = [];
       for (const unit of next)
         for (const change of unit.changes) {
@@ -766,7 +872,7 @@ export function preserveTranslatedReviews(
             break;
           }
         }
-      if (selected.length) publishAcknowledgments(receipt, selected, reviewHead(root), root);
+      if (selected.length) publishAcknowledgments(root, receipt, selected);
     },
     0,
   );

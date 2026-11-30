@@ -1,9 +1,9 @@
-import { recordCheckActivity } from "./check-coordination.js";
 import { checkTimings, prioritizeMeasured, readySessionPriority, sessionDuration } from "./check-scheduling.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { RetainedProcessLogs } from "../../storage/retained-process-logs.js";
 import type { ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
 import { checkAdmissionDigest, CheckMessage, readCheckMessage, retainedCheckFile } from "./check-protocol.js";
+import { recordCheckActivity } from "./check-coordination.js";
 import { performance } from "node:perf_hooks";
 import {
   writeDiagnosticText,

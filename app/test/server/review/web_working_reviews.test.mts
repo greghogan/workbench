@@ -11,7 +11,7 @@ import {
   workingReviewContents,
 } from "../../../src/core/review/review-service.ts";
 import { checkReview } from "../../../src/core/review/review-check.js";
-import { WorkspaceCollector } from "../../../src/server/workspace/workspace-service.ts";
+import { WorkspaceCollector, WorkspaceIndex } from "../../../src/server/workspace/workspace-service.ts";
 import { webServers, readWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 const fixture = webServers();
@@ -126,7 +126,7 @@ test("working review resets at each retained commit while prior units keep their
   git(root, "commit", "-qm", "First provisional version\n\nWorkbench-Provisional: true");
   const first = git(root, "rev-parse", "HEAD");
   let snapshot = new WorkspaceCollector(root).collect();
-  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+  expect(new WorkspaceIndex(snapshot).select({}).document("demo:ADR-0").reviewed.difference).toMatchObject({
     before: text("First reviewed sentence."),
     after: text("First reviewed sentence."),
   });
@@ -135,7 +135,7 @@ test("working review resets at each retained commit while prior units keep their
   ]);
   writeFileSync(join(root, path), text("Second revised sentence."));
   snapshot = new WorkspaceCollector(root).collect();
-  expect(snapshot.documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+  expect(new WorkspaceIndex(snapshot).select({}).document("demo:ADR-0").reviewed.difference).toMatchObject({
     before: text("First reviewed sentence."),
     after: text("Second revised sentence."),
   });
@@ -152,7 +152,9 @@ test("working review resets at each retained commit while prior units keep their
   ]);
   git(root, "commit", "--amend", "-qm", "New commit baseline");
   expect(reviewedBaselines(root).has(path)).toBe(false);
-  expect(new WorkspaceCollector(root).collect().documents.get("demo:ADR-0")?.reviewed.difference).toMatchObject({
+  expect(
+    new WorkspaceIndex(new WorkspaceCollector(root).collect()).select({}).document("demo:ADR-0").reviewed.difference,
+  ).toMatchObject({
     before: text("Second revised sentence."),
     after: text("Second revised sentence."),
   });

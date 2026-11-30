@@ -4,6 +4,7 @@ import MarkdownIt, { type Token, type MarkdownIt as MarkdownParser } from "markd
 import { diffArrays, diffWordsWithSpace } from "diff";
 import { alignBlocks } from "./block-alignment.js";
 import { ComparisonWork, type ComparisonBudget } from "./comparison-budget.js";
+import { leadingMarkdownTitle } from "../../core/records/markdown-links.js";
 export type { ComparisonBudget } from "./comparison-budget.js";
 
 export type Change = "same" | "removed" | "added";
@@ -273,9 +274,12 @@ export function compareDocuments(
     rightEnvironment: Record<string, unknown> = {};
   const left = (options.previousParser ?? parser).parse(before, leftEnvironment),
     right = parser.parse(after, rightEnvironment);
-  const sharedTitle = left[1]?.content === right[1]?.content && right[1]?.content === pageTitle;
+  const previousTitle = leadingMarkdownTitle(left);
+  const currentTitle = leadingMarkdownTitle(right);
+  const bothTitled = previousTitle !== undefined && currentTitle !== undefined;
+  const sharedTitle = bothTitled && previousTitle === currentTitle && currentTitle === pageTitle;
   for (const document of [left, right]) {
-    if (sharedTitle && document[0]?.type === "heading_open" && document[0].tag === "h1") document.splice(0, 3);
+    if (sharedTitle) document.splice(0, 3);
     for (const token of document)
       if ((token.type === "heading_open" || token.type === "heading_close") && token.tag === "h1") token.tag = "h2";
   }
@@ -498,7 +502,10 @@ export function compareDocuments(
     }
     return result;
   };
-  const rows = compare(tree(left), tree(right));
+  const previous = tree(left),
+    current = tree(right);
+  const title = bothTitled && !sharedTitle ? [pair(previous.shift(), current.shift())] : [];
+  const rows = [...title, ...compare(previous, current)];
   return {
     rows,
     coarse: flags.coarse && rows.some((row) => row.changed),

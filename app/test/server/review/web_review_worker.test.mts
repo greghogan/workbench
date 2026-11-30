@@ -84,8 +84,10 @@ test.each([Route.Approve, Route.ReviewPrepare])(
   "admitted review operation %s remains owned through caller abandonment and shutdown",
   async (route) => {
     let complete!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      complete = resolve;
+    const pending = new Promise<undefined>((resolve) => {
+      complete = () => {
+        resolve(undefined);
+      };
     });
     const actions = new WebActions("unused", undefined, () => pending);
     const form = presented(actions);
@@ -116,7 +118,7 @@ test("a failed approval releases admission and does not conceal its cause", asyn
   let fail = true;
   const actions = new WebActions("unused", undefined, () => {
     if (fail) return Promise.reject(new Error("Receipt publication failed"));
-    return Promise.resolve();
+    return Promise.resolve(undefined);
   });
   const form = presented(actions);
   await expect(actions.run(Route.Approve, form)).rejects.toThrow("Receipt publication failed");

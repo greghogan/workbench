@@ -17,6 +17,15 @@ export function existingParentResolver(): (path: string) => string {
   };
 }
 
+export function watchedDirectoryIdentity(directory: string): string {
+  try {
+    const stat = lstatSync(directory);
+    return `${String(stat.dev)}:${String(stat.ino)}`;
+  } catch {
+    return "missing";
+  }
+}
+
 /** Parent watches survive atomic file replacement; reconciliation also covers missed network-filesystem events. */
 export class InputWatch {
   private readonly watchers = new Map<string, { watcher: FSWatcher; identity: string }>();
@@ -47,7 +56,7 @@ export class InputWatch {
     }
     for (const directory of this.degraded) if (!this.members.has(directory)) this.degraded.delete(directory);
     for (const [directory, entry] of this.watchers)
-      if (!this.members.has(directory) || this.identity(directory) !== entry.identity) {
+      if (!this.members.has(directory) || watchedDirectoryIdentity(directory) !== entry.identity) {
         entry.watcher.close();
         this.watchers.delete(directory);
       }
@@ -69,7 +78,7 @@ export class InputWatch {
             watcher.close();
             if (this.watchers.get(directory)?.watcher === watcher) this.watchers.delete(directory);
           });
-          this.watchers.set(directory, { watcher, identity: this.identity(directory) });
+          this.watchers.set(directory, { watcher, identity: watchedDirectoryIdentity(directory) });
           if (this.degraded.delete(directory))
             diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
         } catch (error) {
@@ -91,14 +100,6 @@ export class InputWatch {
   }
   get watcherCount(): number {
     return this.watchers.size;
-  }
-  private identity(directory: string): string {
-    try {
-      const stat = lstatSync(directory);
-      return `${String(stat.dev)}:${String(stat.ino)}`;
-    } catch {
-      return "missing";
-    }
   }
   private check(paths: Iterable<string>): void {
     const changed: string[] = [];
