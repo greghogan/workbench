@@ -1,3 +1,4 @@
+import { emitCheckDetail } from "../app/src/core/execution/checks/check-detail-data.mjs";
 import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { cpuBudget, positiveInteger } from "../app/src/core/execution/checks/cpu-budget.mjs";
@@ -10,6 +11,7 @@ const workers = Math.min(
   cpuBudget(),
   Math.max(1, Math.floor(process.availableMemory() / (2 * 1024 ** 3))),
 );
+emitCheckDetail({ version: 1, kind: "worker-count", workers });
 const cancellation = processCancellation();
 try {
   const result = await runOwnedChild(
