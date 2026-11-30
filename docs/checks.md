@@ -563,6 +563,10 @@ Use `--measure` for a fresh run with command timings and sampled peak process-tr
 report includes start and finish times and distinguishes the available CPU budget, the configured worker ceiling, and any worker count reported by the tool. Compare the full fresh gate after
 saving a local change. A named trial leaves successful-gate maintenance to the full gate.
 
+Successful ordinary gates record durations in the checkout’s check cache. Among ready work, workbench gives longer
+measured dependency paths priority, accounting for successors that can start as soon as setup finishes. It preserves
+serial barriers and configured order for ties and independent checks without timings.
+
 ## Daily commands
 
 `languages/<id>/automation.toml` defines each language's reusable commands under `[[command]]`, including gate checks
