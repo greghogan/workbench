@@ -51,7 +51,6 @@ export function decodeReviewTarget(form: URLSearchParams, index: WorkspaceIndex)
   );
   const scopes = index.snapshot.projects.map((project) => project.path);
   const classification = classifyRecordPath(path, scopes, index.sources);
-  if (classification.charter) throw new WebError(400, "Confirm charter authorship in the charter editor");
   const deleted = index.reviews.byPath.get(path)?.after.startsWith("000000:") === true;
   if (recordOwnerPath(path, scopes, index.sources) !== path || (!classification.protected && !deleted))
     throw new WebError(400, "select a protected record, not a supporting file or implementation path");

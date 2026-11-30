@@ -1,3 +1,4 @@
+import { createExperiment } from "../../fixtures/experiment.mts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -18,7 +19,7 @@ import { scan } from "../../../src/core/records/record-files.ts";
 import { collectionWorkingFiles } from "../../../src/core/collections/collection-files.ts";
 import { stageFile } from "../../../src/core/runtime/file-publication.mjs";
 import { setupProject } from "../../../src/cli/project-setup.ts";
-import { addRecord, createExperiment, validateRelationships } from "../../../src/core/records/records.ts";
+import { addRecord, validateRelationships } from "../../../src/core/records/records.ts";
 import { formatFiles } from "../../../src/core/records/formatting.ts";
 import { synchronize } from "../../../src/core/records/sync.ts";
 import { validationReport } from "../../../src/core/records/validation.ts";

@@ -30,7 +30,7 @@ export function checkoutReviewUnits(root: string, head: string) {
 }
 
 export function pendingCommitPaths(changes: readonly (ReviewChange & { approved: boolean })[]): string[] {
-  return changes.filter((change) => !change.approved && !change.charter).map((change) => change.path);
+  return changes.filter((change) => !change.approved).map((change) => change.path);
 }
 
 export function reviewTaskPaths(

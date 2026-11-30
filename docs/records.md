@@ -39,13 +39,12 @@ summary previews on hover or keyboard focus; unqualified references resolve in t
 
 Task creation accepts `--parent` and repeatable `--depends-on`; short IDs such as `TSK-0` resolve in the selected
 project scope and are stored as qualified references. `record add citation TITLE` starts a manual bibliography entry;
-prefer `citation add` when an arXiv ID or DOI is available. `record add experiment TITLE --protocol PATH` creates a
-record from a complete protocol without executing it. `record add release PATH` creates a release from a specification,
-as shown below.
+prefer `citation add` when an arXiv ID or DOI is available. `record add experiment TITLE` creates a named draft. Supply
+`--protocol PATH` to start with an existing Markdown protocol. `record add release PATH` creates a release from a
+specification, as shown below.
 
-Prepare draft protocols outside the managed record directories. Create the owning record first, then add supporting
-files under the allocated record's sibling directory. A supporting directory without its owning record is rejected;
-guessing the next ID can also conflict with another creator.
+After the owning record has an ID, add supporting files under its sibling directory. A supporting directory without
+its owning record is rejected.
 
 Creation writes canonically formatted records and refreshes their maps. Decisions, environment records, and manual
 citations start as drafts; creation reports the fields to complete. Environment drafts need a hardware description.
@@ -107,8 +106,8 @@ representation across physical lines. ADR references in summaries and agent inst
 ordering rules as references in the body. Relative links retain their record-relative targets when summaries or
 instructions appear in maps or generated context.
 
-Experiment protocols also use frontmatter with `environment`. Creation supplies `status: Planned` and the record title,
-checks the six protocol sections, and adds empty evidence sections. Citations use CSL-JSON with acquisition YAML;
+Experiment protocols also use frontmatter with `environment`. Approval checks the six protocol sections, gives the
+draft its numbered record title, and adds empty evidence sections. Citations use CSL-JSON with acquisition YAML;
 release records use their separate YAML schema described below.
 
 For example, write a protocol file before creating an experiment:
@@ -143,8 +142,14 @@ Specify inputs and repetitions.
 Set the rule for interpreting results before execution.
 ```
 
-Then run `workbench record add experiment "TITLE" --protocol protocol.md`. Creation validates the protocol and leaves
-execution and evidence collection to the project's experiment workflow.
+Run `workbench record add experiment "TITLE" --protocol protocol.md` to create the draft. Edit it from its browser
+page or with `workbench experiment edit DRAFT-REFERENCE --protocol protocol.md`. Incomplete drafts and
+incomplete numbered protocols appear in Plans. Delete a named draft there or use
+`workbench experiment discard DRAFT-REFERENCE --yes`. Keep execution evidence in the numbered record after approval.
+When the protocol is complete, it appears under Reviews → Awaiting approval automatically. The developer can approve
+it there or run `workbench experiment approve DRAFT-REFERENCE` in a terminal. Approval creates the numbered
+experiment record. A planned experiment that already has a number keeps it.
+Drafts and protocol approvals are stored in local Workbench state for the checkout.
 
 Pilot runs can refine the measurement procedure before a confirmatory run. Use matched conditions and interleave
 candidate and baseline when drift could affect the comparison. Decide how repetitions will stop before interpreting
@@ -152,18 +157,19 @@ results; if sampling changes in response to observations, account for that adapt
 effects relative to measured noise need more independent evidence. Preserve the observations and protocol revisions that
 explain the conclusion, including unsuccessful refinements.
 
-Start a planned experiment with `workbench experiment start REFERENCE`. Protocol approval is not required. Refine the
-candidate and protocol within the authorized work, recording revisions alongside the evidence they produced. Append
-execution provenance, evidence, and the decision after the protocol. Before recommending rejection, assess whether
+Start the numbered experiment with `workbench experiment start REFERENCE` once its protocol is approved. Return the
+experiment for another approval with `workbench experiment replan REFERENCE` if the protocol changes. Retain
+exploratory observations alongside the protocol revisions that produced them. Append execution provenance, evidence,
+and the decision after the protocol. Before recommending rejection, assess whether
 reasonable design, implementation, or measurement improvements could change the result. Explain which refinements were
 evaluated and the limits of the conclusion.
 
 Finish with `workbench experiment finish REFERENCE --result Accepted|Rejected|Inconclusive`. The verdict describes the
 candidate, not human acceptance of the work. Review completed evidence with `workbench experiment accept REFERENCE` or
 the web review page. Completed records and each changed supporting file require human acknowledgment before commit;
-unfinished plans and protocol revisions do not. Changes to already committed conclusions still require review, including
-when reopening an experiment. Planned and running experiments appear under Work; completed results awaiting review
-appear under Outcomes. A rejected or inconclusive candidate can still have a fully reviewed, complete experiment. Use
+protocol approvals are recorded separately. Changes to already committed conclusions still require review, including
+when reopening an experiment. Numbered experiments appear in Records, with completed results awaiting human review
+listed in Reviews. A rejected or inconclusive candidate can still have a fully reviewed, complete experiment. Use
 `workbench experiment start REFERENCE` to continue refining a concluded candidate without discarding earlier evidence.
 Agents maintain execution state through the CLI; the browser presents completed evidence for human review.
 
@@ -282,7 +288,7 @@ assigns a numeric task ID and copies the plan, its supporting files, and approva
 also preserves its ancestor context without approving that context or starting siblings. The numeric task becomes
 authoritative. The start command returns it as `startedReference` in JSON. Queue entries include structured blockers
 with a reason and any related reference. After its first implementation commit is verified, Workbench retires the saved plan and updates remaining
-references. `task plan recover` resumes interrupted transfers, renames, and checkpoints while preserving intervening
+references. `task plan recover` resumes interrupted transfers, renames, deletions, and checkpoints while preserving intervening
 edits.
 
 Create future plans and checkpoint drafts through the CLI. The browser supports editing, approval, cancellation, and
@@ -294,7 +300,9 @@ preserve editor changes and stop on conflicting edits rather than replacing them
 `task plan cancel NAME --expected DIGEST [--reason TEXT]` retains the canceled plan and any supplied reason. Preview
 deletion with `task plan delete NAME`; apply its deletion digest with `--apply --expected DIGEST`. Incoming
 relationships and queue selections must be resolved first. The deletion stays a durable draft until checkpointed, and
-its output identifies a recovery reference. If the plan list shows a leftover transfer, deletion also clears its
+its output identifies a recovery reference. The preview lists affected review drafts, comparison baselines, and open
+submissions by checkout. Submitted comments remain available through the review command. Retry an interrupted deletion
+with the same digest or use `task plan recover`. If the plan list shows a leftover transfer, deletion also clears its
 completed claim and keeps the prior transfer in recovery. The linked task and its decisions are left intact.
 
 `task delete REFERENCE` previews removal of an unmixed unpublished task suffix. Apply the inspected operation with

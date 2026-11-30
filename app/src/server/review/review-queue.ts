@@ -15,7 +15,7 @@ function compareGroups(a: ReviewGroup, b: ReviewGroup): number {
   const identity = (group: ReviewGroup) => {
     const match = /\/(ADR|ENV|EXP)-([0-9A-Z]+)\.md$/.exec(group.path);
     return {
-      rank: match?.[1] === "ADR" ? 1 : match?.[1] === "ENV" ? 2 : 3,
+      rank: group.path.endsWith("/CHARTER.md") ? 0 : match?.[1] === "ADR" ? 1 : match?.[1] === "ENV" ? 2 : 3,
       number: normalizedNumber(match?.[2] ?? "0"),
     };
   };
@@ -45,9 +45,8 @@ export class ReviewQueue {
     scopeForPath: (path: string) => Project | undefined,
   ) {
     this.scopes = hierarchy.projects.map((project) => project.path);
-    const reviewable = changes.filter((change) => !change.charter);
-    this.byPath = new Map(reviewable.map((change) => [change.path, change]));
-    for (const change of reviewable) {
+    this.byPath = new Map(changes.map((change) => [change.path, change]));
+    for (const change of changes) {
       const path = this.owner(change.path);
       const collection = reviewCollection(path);
       const scope = collection || (scopeForPath(path)?.id ?? "");
@@ -58,7 +57,7 @@ export class ReviewQueue {
         record: recordAt(path),
         changes: [],
         collection,
-        scope: collection ? "" : (scopeForPath(path)?.id ?? ""),
+        scope: collection ? "" : scope,
         pending: 0,
       };
       group.changes.push(change);

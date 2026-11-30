@@ -3,12 +3,33 @@ import { readGitTree, type GitEntry } from "../../git/git-snapshot.js";
 import { withRepositoryOperation } from "../../git/repository-state.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { parsePlanReference, type PlanIdentity } from "./plan-model.js";
+import { DocumentReviewStore } from "../../review/document-reviews.js";
 import { preparePlanDraftUpdates, type PlanDraftUpdate } from "./planning-operations.js";
 import { readPlan, readPlans, type PlanView } from "./planning-store.js";
 import { planClaims, readPlanOperations, removePlanOperation, writePlanOperation } from "./plan-operation-store.js";
 import { rewrittenPlanEntries, updatePlanQueueReferences } from "./plan-updates.js";
 import { captureCheckoutOwner, requireCheckoutOwner } from "../../projects/checkout-owner.js";
 import { transaction } from "./plan-git.js";
+import { planningCheckouts } from "./planning-retention.js";
+import { planReviewMoves, planReviewTargets } from "./plan-reviews.js";
+
+function reviewMoves(before: PlanIdentity, after: PlanIdentity, paths: Iterable<string>) {
+  return planReviewMoves(
+    planReviewTargets(before.reference, paths),
+    (target) => after.reference + target.slice(before.reference.length),
+    (location) => {
+      const url = new URL(location, "http://workbench.invalid");
+      const segments = url.pathname.split("/");
+      const route = segments.findIndex((segment, index) => {
+        const next = segments[index + 1];
+        return segment === "plans" && next !== undefined && decodeURIComponent(next) === before.reference;
+      });
+      if (route === -1) return location;
+      segments[route + 1] = encodeURIComponent(after.reference).replaceAll("%3A", ":");
+      return segments.join("/") + url.search + url.hash;
+    },
+  );
+}
 
 export function renamePlan(
   root: string,
@@ -29,6 +50,8 @@ export function renamePlan(
       const claimed = new Set(planClaims(root, operations).map(({ reference }) => reference));
       if (views.some((view) => view.reference === after.reference) || claimed.has(after.reference))
         throw new StateConflict("The new plan name is already in use");
+      const moves = reviewMoves(before, after, selected.entries.keys());
+      for (const checkout of planningCheckouts(root)) new DocumentReviewStore(checkout).checkRekeys(moves);
       const mapping = new Map([[before.reference, after.reference]]),
         attachments = new Map<string, GitEntry>(),
         changes: { reference: string; expected?: string; content?: string }[] = [];
@@ -114,7 +137,10 @@ export function resumePlanRename(root: string, id: string, options: { onApplied?
         transaction(root, commands);
       }
       options.onApplied?.();
-      updatePlanQueueReferences(root, new Map([[before.reference, after.reference]]));
+      const checkouts = planningCheckouts(root);
+      updatePlanQueueReferences(root, new Map([[before.reference, after.reference]]), checkouts);
+      const moves = reviewMoves(before, after, readPlan(root, after).entries.keys());
+      for (const checkout of checkouts) new DocumentReviewStore(checkout).rekeyAll(moves);
       removePlanOperation(root, stored);
       return after.reference;
     },

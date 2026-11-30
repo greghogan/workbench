@@ -5,23 +5,25 @@ import {
   previewTaskDisposition,
   taskDispositionKinds,
 } from "../../core/tasks/task-disposition.js";
-import { committedReview } from "../../core/review/review-units.js";
-import { reviewChangeDigest } from "../../core/review/review-snapshot.js";
-import { requestAutomaticFinalization, wakeFinalization } from "../../core/git/finalization-requests.js";
+import { wakeFinalization, type ActiveFinalizations } from "../../core/git/finalization-requests.js";
 import { renamePlan } from "../../core/tasks/planning/plan-rename.js";
 import { changeWorkQueue } from "../../core/tasks/planning/plan-transfer.js";
 import { planIdentity, parsePlanReference } from "../../core/tasks/planning/plan-model.js";
-import { savePlanDraft, approvePlanDraft } from "../../core/tasks/planning/planning-operations.js";
+import { savePlanDraft } from "../../core/tasks/planning/planning-operations.js";
 import { readPlan } from "../../core/tasks/planning/planning-store.js";
+import {
+  discardExperimentDraft,
+  isExperimentProtocolReference,
+  saveExperimentDraft,
+} from "../../core/experiments/experiment-plans.js";
 import { readWorkGraph } from "../../core/tasks/planning/work-plans.js";
 import { taskPhase, TaskPhase } from "../../core/tasks/task-workflow.js";
-import { StateConflict } from "../../core/runtime/input-errors.js";
 import { recordURL, routeURL } from "../routes/locations.js";
 import { CompatibilityDecision } from "../../core/collections/policy-findings.js";
 import { randomBytes } from "node:crypto";
 import { CollectionOperation, WebAction } from "../../core/diagnostics/diagnostics.mjs";
 import { createCharter, saveRecord } from "../../core/records/record-service.js";
-import { runReviewWorker } from "../review/review-worker.js";
+import { createReviewRunner, type ReviewRunner } from "../review/review-worker.js";
 import { runCollectionWorker } from "./collection-runner.js";
 import type { CollectionApplication, CollectionRequest } from "./collection-service.js";
 import { WebError } from "../http/errors.js";
@@ -29,7 +31,7 @@ import { decodeCollectionRequest, type CollectionPreview } from "./protocol.js";
 import { Route, actionDefinition, queueOperations, type ActionResult } from "../routes/routes.js";
 import type { ReviewTarget } from "../review/review-request.js";
 import { readTaskQueue, type QueueChange } from "../../core/tasks/task-queue.js";
-import { replaceRecordStatus, taskStatuses } from "../../core/records/record-document.js";
+import { taskStatuses } from "../../core/records/record-document.js";
 import type { ProcessLock } from "../../core/storage/process-lock.js";
 import { ReviewVersions } from "../review/review-versions.js";
 
@@ -42,7 +44,7 @@ interface Proposal {
 export class WebActions {
   readonly reviews = new ReviewVersions();
   private readonly operations = new Map<Promise<unknown>, "review" | "collection">();
-  private readonly finalizations = new Set<Promise<void>>();
+  private readonly finalizations: ActiveFinalizations = new Map();
   private closed = false;
   private readonly applications = new Map<string, CollectionApplication>();
   application(id: string): CollectionApplication | undefined {
@@ -53,23 +55,23 @@ export class WebActions {
     private readonly root: string,
     private readonly runner: typeof runCollectionWorker = (root, operation, request, expected) =>
       runCollectionWorker(root, operation, request, expected, cliPath, bundleOwner),
-    private readonly reviewRunner: typeof runReviewWorker = runReviewWorker,
+    private readonly reviewRunner: ReviewRunner = createReviewRunner(root),
     private readonly cliPath?: string,
     private readonly bundleOwner?: ProcessLock,
   ) {}
-  resumeFinalization = async (root = this.root): Promise<void> => {
+  setDecisionOpen(open: boolean): void {
+    if (!this.closed) this.reviewRunner.setDecisionOpen?.(open);
+  }
+  private readonly starting = new Set<Promise<void>>();
+  resumeFinalization = async (root = this.root, gitOperationFinished = false): Promise<void> => {
     if (this.closed) return;
-    await wakeFinalization(
-      root,
-      (closed) => {
-        this.finalizations.add(closed);
-        void closed.then(() => {
-          this.finalizations.delete(closed);
-        });
-      },
-      this.cliPath,
-      this.bundleOwner,
-    );
+    const work = wakeFinalization(root, this.finalizations, this.cliPath, this.bundleOwner, gitOperationFinished);
+    this.starting.add(work);
+    try {
+      await work;
+    } finally {
+      this.starting.delete(work);
+    }
   };
   get activeOperations(): number {
     return this.operations.size;
@@ -99,13 +101,23 @@ export class WebActions {
       this.operations.delete(work);
     }
   }
-  async run(path: string, form: URLSearchParams, preparation?: ReviewTarget): Promise<ActionResult> {
+  async run(
+    path: string,
+    form: URLSearchParams,
+    preparation?: ReviewTarget,
+    reviewTiming?: (timing: import("../review/review-worker.js").ReviewWorkerTiming) => void,
+  ): Promise<ActionResult> {
     const definition = actionDefinition(path);
     if (!definition) throw new WebError(404, "Action not found.");
     if (this.closed) throw new WebError(503, "record operations are stopping");
     if (this.operations.size)
       throw new WebError(409, "another review or collection operation is in progress; wait for it to finish");
-    const result = (redirect: string): ActionResult => ({ redirect, ...definition });
+    const result = (redirect: string, destination: ActionResult["destination"] = { kind: "direct" }): ActionResult => ({
+      redirect,
+      ...definition,
+      destination,
+    });
+    const workflow = (redirect: string) => result(redirect, { kind: "workflow" });
     switch (path) {
       case Route.ReviewPrepare: {
         if (!preparation) throw new WebError(400, "resolve a record before preparing review");
@@ -118,23 +130,21 @@ export class WebActions {
           }),
         );
         if (preparation.task)
-          return result(
+          return workflow(
             recordURL(preparation.task.reference, {
               layout: preparation.layout,
               ...(preparation.workflow ? { workflow: preparation.workflow } : {}),
               ...(preparation.recordView ? { view: preparation.recordView } : {}),
             }),
           );
-        return {
-          ...result(
-            routeURL(Route.Review, {
-              path: preparation.path,
-              layout: preparation.layout,
-              ...(preparation.view ? { view: preparation.view } : {}),
-            }),
-          ),
-          reviewTarget: preparation,
-        };
+        return result(
+          routeURL(Route.Review, {
+            path: preparation.path,
+            layout: preparation.layout,
+            ...(preparation.view ? { view: preparation.view } : {}),
+          }),
+          { kind: "prepared", target: preparation },
+        );
       }
       case Route.PolicyResolution: {
         const outcome = Object.values(CompatibilityDecision).find((value) => value === form.get("decision"));
@@ -154,7 +164,7 @@ export class WebActions {
             outcome,
           }),
         );
-        return result(routeURL(Route.Review, { compatibility: "1" }));
+        return result(routeURL(Route.Review, { compatibility: "1" }), { kind: "policy" });
       }
 
       case Route.PlanCancel:
@@ -164,19 +174,24 @@ export class WebActions {
           form.get("expected") ?? "",
           form.get("reason") ?? "",
         );
-        return result(routeURL(Route.Plan, { id: form.get("reference") ?? "" }));
+        return workflow(routeURL(Route.Plan, { id: form.get("reference") ?? "" }));
       case Route.PlanDelete: {
+        const reference = form.get("reference") ?? "";
+        if (isExperimentProtocolReference(reference)) {
+          discardExperimentDraft(this.root, reference, form.get("expected") ?? "");
+          return workflow(Route.Plans);
+        }
         const identity = parsePlanReference(form.get("reference") ?? ""),
           plan = readPlan(this.root, identity);
         deletePlan(this.root, identity, form.get("expected") ?? "");
-        return result(
+        return workflow(
           plan.document?.metadata.status === "Approved" && plan.approval?.current ? Route.Work : Route.Plans,
         );
       }
       case Route.TaskDisposition: {
         if (form.get("kind") === "delete-plan") {
           deleteUnstartedTaskPlan(this.root, form.get("reference") ?? "", form.get("expected") ?? "");
-          return result(Route.Plans);
+          return workflow(Route.Plans);
         }
         const kind = taskDispositionKinds.find((item) => item === form.get("kind"));
         if (!kind) throw new WebError(400, "Select deletion, cancellation, or reversion");
@@ -199,7 +214,7 @@ export class WebActions {
           confirmPublished: form.get("confirmPublished") === "1",
           ...(observation ? { observation } : {}),
         });
-        return result(
+        return workflow(
           kind !== "delete"
             ? recordURL(reference, kind === "revert" ? { workflow: "1" } : {})
             : phase === TaskPhase.Plans
@@ -215,29 +230,36 @@ export class WebActions {
         const identity = parsePlanReference(form.get("reference") ?? ""),
           target = planIdentity(identity.scope, form.get("name") ?? "");
         renamePlan(this.root, identity, target, form.get("expected") ?? "");
-        return result(routeURL(Route.Plan, { id: target.reference, scope: target.scope }));
+        return workflow(routeURL(Route.Plan, { id: target.reference, scope: target.scope }));
       }
       case Route.PlanSave:
       case Route.PlanApprove: {
-        const identity = parsePlanReference(form.get("reference") ?? ""),
+        const reference = form.get("reference") ?? "",
           expected = form.get("expected") ?? "";
         if (!expected) throw new WebError(400, "Supply the inspected plan version");
-        if (path === Route.PlanSave) savePlanDraft(this.root, identity, form.get("contents") ?? "", { expected });
-        else if (form.get("intent") === "revise") {
-          const plan = readPlan(this.root, identity);
-          if (
-            !plan.document ||
-            plan.conflict ||
-            plan.problem ||
-            !["Approved", "Canceled"].includes(plan.document.metadata.status)
-          )
-            throw new WebError(409, "This plan cannot return to planning in its current state");
-          savePlanDraft(this.root, identity, replaceRecordStatus(plan.contents, "Planned"), { expected });
+        const experiment = isExperimentProtocolReference(reference);
+        if (path === Route.PlanApprove) {
+          const revise = form.get("intent") === "revise";
+          const decision = await this.operation("review", () =>
+            this.reviewRunner({
+              root: this.root,
+              operation: "plan-decision",
+              reference,
+              expected,
+              revise,
+            }),
+          );
+          if (decision?.timing) reviewTiming?.(decision.timing);
+          if (experiment) return workflow(Route.Reviews);
+          if (!revise) return workflow(Route.Work);
+        } else if (experiment) {
+          await saveExperimentDraft(this.root, reference, form.get("contents") ?? "", expected);
+          return workflow(routeURL(Route.Plan, { id: reference, scope: reference.split(":")[0] ?? "" }));
         } else {
-          approvePlanDraft(this.root, identity, expected, true);
-          return result(Route.Work);
+          savePlanDraft(this.root, parsePlanReference(reference), form.get("contents") ?? "", { expected });
         }
-        return result(routeURL(Route.Plan, { id: identity.reference, scope: identity.scope }));
+        const identity = parsePlanReference(reference);
+        return workflow(routeURL(Route.Plan, { id: identity.reference, scope: identity.scope }));
       }
 
       case Route.TaskState: {
@@ -247,7 +269,7 @@ export class WebActions {
         if (!expected) throw new WebError(400, "Supply the reviewed record version");
         const state = taskStatuses.find((state) => state === selected);
         if (!state) throw new WebError(400, "Unknown task state");
-        await this.operation("review", () =>
+        const decision = await this.operation("review", () =>
           this.reviewRunner({
             root: this.root,
             operation: WebAction.Task,
@@ -257,15 +279,18 @@ export class WebActions {
             reason: form.get("reason") ?? "",
           }),
         );
-        if (state === "Accepted")
-          requestAutomaticFinalization(this.root, { tasks: [reference] }, this.resumeFinalization);
-        return result(
-          selected === "Approved"
-            ? Route.Work
-            : selected === "Accepted"
-              ? Route.Reviews
-              : recordURL(reference, state === "Planned" ? { workflow: "1" } : {}),
-        );
+        if (decision?.timing) reviewTiming?.(decision.timing);
+        return {
+          finalization: decision?.finalization ?? [],
+          ...result(
+            selected === "Approved"
+              ? Route.Work
+              : selected === "Accepted"
+                ? Route.Reviews
+                : recordURL(reference, state === "Planned" ? { workflow: "1" } : {}),
+            { kind: "workflow", ...(selected === "Approved" ? { approved: reference } : {}) },
+          ),
+        };
       }
       case Route.QueueChange: {
         const operation = queueOperations.find((operation) => operation === form.get("operation")),
@@ -277,49 +302,63 @@ export class WebActions {
         else throw new WebError(400, "Unknown queue operation");
         if (!form.get("expected")) throw new WebError(400, "Supply the queue version");
         await changeWorkQueue(this.root, change, form.get("expected") ?? "");
-        return result(Route.Work);
+        return workflow(Route.Work);
       }
       case Route.CreateCharter: {
-        if (form.get("human_written") !== "yes") throw new WebError(400, "confirm that you wrote the charter text");
-        const id = createCharter(this.root, form.get("project") ?? "", form.get("contents") ?? "");
+        const id = createCharter(
+          this.root,
+          form.get("project") ?? "",
+          form.get("contents") ?? "",
+          form.get("human_written") === "yes",
+        );
         return result(recordURL(id, { saved: "1" }));
       }
       case Route.Save: {
         const id = form.get("id") ?? "";
         if (!id || !form.has("expected") || !form.has("contents"))
           throw new WebError(400, "select a record and supply its expected version and contents");
-        saveRecord(this.root, id, form.get("expected") ?? "", form.get("contents") ?? "");
+        saveRecord(
+          this.root,
+          id,
+          form.get("expected") ?? "",
+          form.get("contents") ?? "",
+          form.get("human_written") === "yes",
+        );
         return result(recordURL(id, { saved: "1" }));
       }
       case Route.Approve: {
         if (form.get("reviewed") !== "yes") throw new WebError(400, "explicit human review confirmation is required");
         if (!form.get("path") || !form.get("digest"))
           throw new WebError(400, "select a file version and its review digest");
-        const presented = this.reviews.get(
-          form.get("path") ?? "",
-          form.get("digest") ?? "",
-          form.get("review_layout") === "split" ? "split" : "unified",
-        );
+        const path = form.get("path") ?? "",
+          task = form.get("review_task"),
+          layout = form.get("review_layout") === "split" ? "split" : "unified";
+        const presented = this.reviews.get(path, form.get("digest") ?? "", layout);
+        const humanWritten = form.get("human_written") === "yes";
+        if (presented.version.change.charter && !humanWritten)
+          throw new WebError(400, "Confirm human authorship of the displayed charter");
         const commit = form.get("review_commit");
-        if (
-          commit &&
-          !committedReview(this.root, commit).changes.some(
-            (change) => change.digest === reviewChangeDigest(presented.version.change),
-          )
-        )
-          throw new StateConflict("The selected commit does not contain this reviewed version");
-        await this.operation("review", () =>
+        const decision = await this.operation("review", () =>
           this.reviewRunner({
             root: this.root,
             operation: WebAction.Review,
             version: presented.version,
+            ...(commit ? { commit } : {}),
             digest: form.get("digest") ?? "",
-            humanWritten: form.get("human_written") === "yes",
+            humanWritten,
           }),
         );
-        requestAutomaticFinalization(this.root, commit ? { revision: commit } : undefined, this.resumeFinalization);
-        if (commit) return result(routeURL(Route.History, { commit }));
-        return result(Route.Reviews);
+        if (decision?.timing) reviewTiming?.(decision.timing);
+        return {
+          finalization: decision?.finalization ?? [],
+          ...result(commit ? routeURL(Route.History, { commit }) : Route.Reviews, {
+            kind: "confirmed",
+            path,
+            layout,
+            ...(commit ? { commit } : {}),
+            ...(task ? { task } : {}),
+          }),
+        };
       }
       case Route.Preview: {
         const id = form.get("id");
@@ -388,7 +427,9 @@ export class WebActions {
   async close(): Promise<void> {
     this.closed = true;
     await Promise.allSettled([...this.operations.keys()]);
-    await Promise.all(this.finalizations);
+    await Promise.allSettled(this.starting);
+    while (this.finalizations.size) await Promise.all([...this.finalizations.values()].map((run) => run.finished));
+    await this.reviewRunner.close?.();
     this.reviews.clear();
     this.proposals.clear();
     this.applications.clear();

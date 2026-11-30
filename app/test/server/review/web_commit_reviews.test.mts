@@ -18,6 +18,43 @@ import { repositoryStatePath } from "../../../src/core/git/repository-state.ts";
 
 const fixtures = webServers();
 
+test("Reviews confirms authorship of the exact charter in a provisional commit", async () => {
+  const root = fixtures.project(),
+    path = "workbench/CHARTER.md";
+  writeFileSync(join(root, path), "# Charter\n\nIntent in the retained commit.\n");
+  git(root, "add", path);
+  git(root, "commit", "-qm", "Retain charter\n\nWorkbench-Provisional: true");
+  const revision = git(root, "rev-parse", "HEAD");
+  expect(committedReview(root, revision).pending).toBe(1);
+  writeFileSync(join(root, path), "# Charter\n\nNewer intent on disk.\n");
+
+  const web = await fixtures.start(root);
+  const queue = parseDOM((await readReconciledWebPage(web, "/reviews")).html).window.document;
+  const link = queue.querySelector(`[data-review-commit="${revision}"] a[data-card-link]`)?.getAttribute("href");
+  if (!link) throw new Error("Missing charter in the retained commit review queue");
+  const page = await readWebPage(web, link);
+  const document = parseDOM(page.html).window.document;
+  expect(document.querySelector(".record-pane")?.textContent).toContain("Intent in the retained commit.");
+  expect(document.querySelector(".record-pane")?.textContent).not.toContain("Newer intent on disk.");
+  const form = document.querySelector("form[data-review]");
+  if (!form) throw new Error("Missing charter authorship form");
+  expect(form.querySelector("button")?.textContent).toBe("Confirm authorship");
+  expect(form.querySelector('input[name="human_written"]')?.hasAttribute("required")).toBe(true);
+  const fields = Object.fromEntries(
+    [...form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')].map(({ name, value }) => [name, value]),
+  );
+  const action = form.getAttribute("action") ?? "";
+  expect((await postWebForm(web, action, fields)).status).toBe(400);
+  expect(committedReview(root, revision).pending).toBe(1);
+  const approved = await postWebForm(web, action, { ...fields, human_written: "yes" });
+  expect(approved.status, await approved.clone().text()).toBe(200);
+  expect(committedReview(root, revision).pending).toBe(0);
+
+  const pending = parseDOM((await readReconciledWebPage(web, "/reviews")).html).window.document;
+  expect(pending.querySelector(`[data-review-commit="${revision}"]`)).toBeNull();
+  expect(pending.querySelector('[data-record-id="demo:CHARTER"] a[data-card-link]')).not.toBeNull();
+});
+
 test("a browser merge review shows both parents and finalizes once an unrelated merge ends", async () => {
   const root = fixtures.project(),
     path = "workbench/decisions/ADR-00.md",
@@ -578,9 +615,10 @@ test("cross-scope reviews stay with the task across commits and return to the se
   );
   const earlierTask = "app/workbench/tasks/TSK-00.md";
   writeFileSync(join(root, earlierTask), "---\nstatus: Approved\n---\n\n# TSK-0: Earlier outcome\n");
-  git(root, "add", "workbench/projects.toml", earlierTask);
+  const charterPath = "app/workbench/CHARTER.md";
+  writeFileSync(join(root, charterPath), "# Charter\n\nApplication intent.\n");
+  git(root, "add", "workbench/projects.toml", earlierTask, charterPath);
   git(root, "commit", "-qm", "Deliver earlier outcome");
-  writeFileSync(join(root, "app/workbench/CHARTER.md"), "# Charter\n\nApplication intent.\n");
   mkdirSync(join(root, "app/workbench/decisions"));
   writeFileSync(join(root, appPath), "---\nsummary: Application policy.\n---\n\n# ADR-0: API\n\nApplication policy.\n");
   writeFileSync(join(root, taskPath), "---\nstatus: Approved\n---\n\n# TSK-1: Shared policy change\n");
@@ -747,7 +785,6 @@ test("cross-scope reviews stay with the task across commits and return to the se
     scope: "app",
   });
   expect(committedReview(root, rewrittenFirst).changes.find((change) => change.path === adrPath)?.approved).toBe(true);
-  expect(committedReview(root, rewrittenFirst).changes.find((change) => change.charter)?.approved).toBe(false);
   const oldPolicy = await read(redirected);
   const newParagraph = "Verify each deployed policy.";
   const contents = readFileSync(join(root, appPath), "utf8") + `\n${newParagraph}\n`;
@@ -898,7 +935,15 @@ test("Markdown commit inspection expands literal context while record acknowledg
   expect((await readWebPage(web, base + "&context=bad")).response.status).toBe(400);
   const review = parseDOM((await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}`)).html)
     .window.document;
+  expect(review.querySelector("main h1")?.textContent).toBe("demo:ADR-0: Context");
   expect(review.querySelector(".document-diff")?.textContent).toContain("Paragraph 1 ");
+  expect(review.querySelector(".document-diff")?.textContent).not.toContain("ADR-0: Context");
   expect(review.querySelector("form[data-review]")).not.toBeNull();
   expect(committedReview(root, revision).changes.find((change) => change.path === path)?.approved).toBe(false);
+  const split = parseDOM(
+    (await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}&layout=split`)).html,
+  ).window.document;
+  expect(split.querySelector("main h1")?.textContent).toBe("demo:ADR-0: Context");
+  expect(split.querySelector(".document-diff.split")?.textContent).toContain("Paragraph 1 ");
+  expect(split.querySelector(".document-diff.split")?.textContent).not.toContain("ADR-0: Context");
 });

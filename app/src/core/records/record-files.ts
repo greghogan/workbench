@@ -15,13 +15,23 @@ import { rootOf } from "../projects/project-context.js";
 import { publicationTarget } from "../runtime/file-publication.mjs";
 import type { Project } from "../projects/project-model.js";
 import { observeRecord } from "./record-observation.js";
-export function scan(projectDirectory: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
-  return scanRecordDirectory(ownedPath(projectDirectory, "workbench"), kind, committedRecords);
+export function scan(
+  projectDirectory: string,
+  kind: Kind,
+  committedRecords?: ReadonlySet<string>,
+  observe?: (directory: string) => void,
+): RecordFile[] {
+  return scanRecordDirectory(ownedPath(projectDirectory, "workbench"), kind, committedRecords, observe);
 }
 
 /** Collections own records directories without acquiring a project charter. */
-export function scanRecordDirectory(base: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
-  if (committedRecords) return inspectRecordDirectory(base, kind, committedRecords);
+export function scanRecordDirectory(
+  base: string,
+  kind: Kind,
+  committedRecords?: ReadonlySet<string>,
+  observe?: (directory: string) => void,
+): RecordFile[] {
+  if (committedRecords || observe) return inspectRecordDirectory(base, kind, committedRecords, observe);
   return observeRecord(
     `records:${kind}:${base}`,
     () => inspectRecordDirectory(base, kind),
@@ -29,7 +39,12 @@ export function scanRecordDirectory(base: string, kind: Kind, committedRecords?:
   );
 }
 
-function inspectRecordDirectory(base: string, kind: Kind, committedRecords?: ReadonlySet<string>): RecordFile[] {
+function inspectRecordDirectory(
+  base: string,
+  kind: Kind,
+  committedRecords?: ReadonlySet<string>,
+  observe?: (directory: string) => void,
+): RecordFile[] {
   const directory = join(base, detail(kind).directory);
   if (!existsSync(directory)) return [];
   const found: RecordFile[] = [];
@@ -37,6 +52,7 @@ function inspectRecordDirectory(base: string, kind: Kind, committedRecords?: Rea
   const attachmentName = new RegExp(`^${kind}-[0-9A-Za-z_]+$`);
   const recordName = new RegExp(`^${kind}-([0-9A-Za-z_]+)\\.${detail(kind).extension}$`);
   function walk(current: string): void {
+    observe?.(current);
     if (lstatSync(current).isSymbolicLink()) throw new Error(`${current}: record directory must be real`);
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
