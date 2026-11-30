@@ -30,7 +30,7 @@ export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
-): { indexPath: string; receiptPath: string } {
+): { branch: string | undefined; indexPath: string; receiptPath: string } {
   let headPath = "",
     indexPath = "",
     receiptPath = "";
@@ -104,10 +104,18 @@ export function observeGitInputs(
       : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/ignore"),
   );
   observe(reviewAuthorityPath(root));
-  const branch =
+  let branch =
     headPath && existsSync(headPath)
       ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
       : undefined;
+  // Reftable publishes the real HEAD in its tables; the on-disk HEAD is a placeholder.
+  if (branch === "refs/heads/.invalid") {
+    for (const path of gitReferenceInputs(root, [])) observe(path);
+    const head = spawnSync("git", ["-C", root, "symbolic-ref", "--quiet", "HEAD"], { encoding: "utf8" });
+    if (head.error || (head.status !== 0 && head.status !== 1)) throw new Error("cannot inspect Git HEAD");
+    branch = head.status === 0 ? head.stdout.trim() : undefined;
+    return { branch, indexPath, receiptPath };
+  }
   for (const path of gitReferenceInputs(root, branch ? [branch] : [])) observe(path);
-  return { indexPath, receiptPath };
+  return { branch: branch?.startsWith("refs/heads/") ? branch : undefined, indexPath, receiptPath };
 }

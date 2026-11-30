@@ -1,4 +1,3 @@
-import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
 import { existsSync, mkdtempSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +5,9 @@ import { settleCleanup } from "../core/diagnostics/diagnostic-errors.mjs";
 import { launchProcess } from "../core/distribution/launcher-runtime.js";
 import {
   pendingMergeParents,
+  commitGateResultEnvironment,
   provisionalCommitRequested,
   provisionalEnvironment,
-  commitGateResultEnvironment,
   provisionalMessage,
   provisionalTrailer,
 } from "../core/git/commit-history.js";
@@ -23,6 +22,7 @@ import { gitRevision } from "../core/git/refs.js";
 import { signCreatedCommit } from "../core/git/sign-history.js";
 import { readBoundedFile } from "../core/runtime/file-reads.js";
 import { InvalidInput } from "../core/runtime/input-errors.js";
+import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
 
 function stdinMessage(): string {
   const buffer = Buffer.allocUnsafe(commitMessageLimit + 1);

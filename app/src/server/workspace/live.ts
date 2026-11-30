@@ -10,11 +10,12 @@ import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "..
 import { WorkspaceIndex } from "./workspace-service.js";
 import { WebMetrics } from "../http/observability.js";
 import { decodeWorkspaceSnapshot as readSnapshot } from "./workspace-codec.js";
+import { watchedDirectoryIdentity } from "./input-watch.js";
 import { WorkspaceRequest } from "./workspace-protocol.js";
 
 /** Watch notifications are hints. A worker reconciles periodically; readers retain the last complete snapshot. */
 export class WorkspaceMonitor extends EventEmitter {
-  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly watchers = new Map<string, { watcher: FSWatcher; identity: string }>();
   private worker: Worker | undefined;
   private generation = 0;
   private restartAttempts = 0;
@@ -24,6 +25,7 @@ export class WorkspaceMonitor extends EventEmitter {
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private readonly changedPaths = new Set<string>();
   private watchOverflow = false;
+  private watchTriggered = false;
   private pending: Promise<void> | undefined;
   private queuedFresh: Promise<void> | undefined;
   private settle: { resolve: () => void; reject: (error: Error) => void } | undefined;
@@ -130,7 +132,7 @@ export class WorkspaceMonitor extends EventEmitter {
           )
             throw new Error("invalid unchanged workspace response");
           this.index.snapshot.collectedAt = current.collectedAt;
-          this.watchDirectories(this.index.snapshot.directories);
+          if (!this.watchTriggered || this.degraded.size) this.watchDirectories(this.index.snapshot.directories);
           this.problem = "";
           if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
           if ("gitOperationFinished" in response && response.gitOperationFinished === true)
@@ -253,7 +255,7 @@ export class WorkspaceMonitor extends EventEmitter {
     if (this.pending) await this.pending.catch(() => undefined);
     await this.reconcile();
   }
-  reconcile(fresh = false): Promise<void> {
+  reconcile(fresh = false, useWatchHints = false): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.pending) {
       if (!fresh) return this.pending;
@@ -279,9 +281,10 @@ export class WorkspaceMonitor extends EventEmitter {
       const request =
         fresh || this.watchOverflow
           ? WorkspaceRequest.Fresh
-          : this.changedPaths.size
+          : useWatchHints && this.changedPaths.size
             ? { changed: [...this.changedPaths] }
             : WorkspaceRequest.Refresh;
+      this.watchTriggered = typeof request === "object";
       this.changedPaths.clear();
       this.watchOverflow = false;
       this.worker?.postMessage(request);
@@ -319,7 +322,7 @@ export class WorkspaceMonitor extends EventEmitter {
           },
         );
         this.pending = undefined;
-        if (this.changedPaths.size || this.watchOverflow) this.schedule(0);
+        if (this.changedPaths.size || this.watchOverflow) this.schedule(0, true);
         this.emit("freshness");
       });
     this.emit("freshness");
@@ -327,10 +330,11 @@ export class WorkspaceMonitor extends EventEmitter {
   }
   private watchDirectories(directories: string[]): void {
     if (this.closed) return;
-    for (const directory of this.degraded) if (!directories.includes(directory)) this.degraded.delete(directory);
-    for (const [directory, watcher] of this.watchers)
-      if (!directories.includes(directory)) {
-        watcher.close();
+    const selected = new Set(directories);
+    for (const directory of this.degraded) if (!selected.has(directory)) this.degraded.delete(directory);
+    for (const [directory, entry] of this.watchers)
+      if (!selected.has(directory) || watchedDirectoryIdentity(directory) !== entry.identity) {
+        entry.watcher.close();
         this.watchers.delete(directory);
       }
     for (const directory of directories)
@@ -339,15 +343,15 @@ export class WorkspaceMonitor extends EventEmitter {
           const watcher = watch(directory, (_event, name) => {
             if (name && this.changedPaths.size < 256 && !this.watchOverflow)
               this.changedPaths.add(join(directory, name));
-            else if (name) this.watchOverflow = true;
-            this.schedule(120);
+            else this.watchOverflow = true;
+            this.schedule(120, true);
           });
           watcher.on("error", (error) => {
             this.watchFailure(directory, error);
             watcher.close();
-            if (this.watchers.get(directory) === watcher) this.watchers.delete(directory);
+            if (this.watchers.get(directory)?.watcher === watcher) this.watchers.delete(directory);
           });
-          this.watchers.set(directory, watcher);
+          this.watchers.set(directory, { watcher, identity: watchedDirectoryIdentity(directory) });
           if (this.degraded.delete(directory)) {
             this.metrics.count("watchRecoveries");
             diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
@@ -370,11 +374,11 @@ export class WorkspaceMonitor extends EventEmitter {
       "periodic reconciliation fallback",
     );
   }
-  private schedule(delay: number): void {
+  private schedule(delay: number, useWatchHints = false): void {
     if (this.closed || this.debounce) return;
     this.debounce = setTimeout(() => {
       this.debounce = undefined;
-      void this.reconcile().catch(() => undefined);
+      void this.reconcile(false, useWatchHints).catch(() => undefined);
     }, delay);
   }
   close(): Promise<void> {
@@ -385,7 +389,7 @@ export class WorkspaceMonitor extends EventEmitter {
     this.restart = undefined;
     this.emit("restart");
     clearTimeout(this.debounce);
-    for (const watcher of this.watchers.values()) watcher.close();
+    for (const { watcher } of this.watchers.values()) watcher.close();
     this.watchers.clear();
     this.finished = (async () => {
       await this.pending?.catch(() => undefined);

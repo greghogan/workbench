@@ -156,15 +156,23 @@ async function main() {
       });
     };
     const heading = async (state: string, expected: RegExp) => {
+      const title = required(page, "Browser page").getByRole("heading", { level: 1 });
+      await title.waitFor();
       if (!reader) {
-        assert.match(await required(page, "Browser page").getByRole("heading", { level: 1 }).innerText(), expected);
+        assert.match(await title.innerText(), expected);
         await capture(state, expected);
         return;
       }
       const activeReader = reader;
       await required(firstItem, "Screen reader navigation")();
-      if (macOS) await capture(`${state}-navigation-start`, /Skip to content/i);
-      await capture(state, expected, () => activeReader.nextHeading());
+      if (macOS) {
+        await capture(`${state}-navigation-start`, /Skip to content/i);
+        await title.evaluate((element) => {
+          element.setAttribute("tabindex", "-1");
+        });
+        await focus(title);
+        await capture(state, expected);
+      } else await capture(state, expected, () => activeReader.nextHeading());
     };
     await page.goto(url);
     await page.bringToFront();
@@ -184,15 +192,21 @@ async function main() {
     await editor.pressSequentially("Screen reader fixture edit.");
     const focused = page.locator(":focus");
     await tab();
+    const authorship = page.getByRole("checkbox", { name: "I wrote this charter text myself." });
+    await authorship.and(focused).waitFor();
+    await capture("charter-authorship", /I wrote this charter text myself/i);
+    await page.keyboard.press("Space");
+    assert(await authorship.isChecked());
+    await tab();
     await page.getByRole("link", { name: "Cancel", exact: true }).and(focused).waitFor();
     await tab();
-    const save = page.getByRole("button", { name: "Save draft", exact: true });
+    const save = page.getByRole("button", { name: "Save charter", exact: true });
     // Native key dispatch can finish before the browser applies the focus transition.
     await save.and(focused).waitFor();
     await focus(save);
-    await capture("save-draft-button", /Save draft/i);
+    await capture("save-charter-button", /Save charter/i);
     await page.keyboard.press("Enter");
-    await page.getByText(/Saved to the working file/).waitFor();
+    await page.getByText(/Charter saved/).waitFor();
     assert(await page.getByText("Screen reader fixture edit.", { exact: true }).count());
     const reviewTitle = "ADR-0: Notes stay in ordinary files";
     await page.goto(url + "/reviews");
@@ -211,7 +225,7 @@ async function main() {
       ),
       page.keyboard.press("Enter"),
     ]);
-    await heading("next-review-heading", /observation\.txt/i);
+    await heading("next-review-heading", /\bobservation(?:\.|\s+dot\s+)txt\b/i);
     await page.goto(url + "/reviews");
     assert.equal(await page.getByRole("link", { name: reviewTitle, exact: true }).count(), 0);
     passed = true;

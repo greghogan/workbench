@@ -380,9 +380,9 @@ significant omissions are explicit. These records do not replace a command's str
 report. Command progress, status summaries, and external-tool output retain their own presentation; `--log-format`
 selects the Workbench event format rather than converting arbitrary child output to JSON.
 
-Terminal events use one line per event and show their UTC timestamp, level, operation, and message. Request failures include the recognized route,
-HTTP method, status, elapsed time, and request ID. Server startup and sign-in instructions remain available as command
-output. Background servers inherit the same independent terminal and file thresholds.
+Terminal events use one line per event and show their UTC timestamp, level, operation, and message. Request failures
+include the recognized route, HTTP method, status, elapsed time, and request ID. Server startup and sign-in instructions
+remain available as command output. Background servers inherit the same independent terminal and file thresholds.
 
 CLI command failures wrap prose at 80 columns, or the terminal width when narrower. Longer errors separate the
 command heading, a short explanation, affected items grouped by failure, and a recovery action with blank lines. Shared

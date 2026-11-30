@@ -155,9 +155,6 @@ and apply with `workbench project retire PATH --apply --digest SHA256`. Retained
 Removal rechecks ownership and the reviewed state, preserves source files and protected shared tools, and only removes
 registration after eligible private caches are gone. Failures preserve registration. A removed project remains declined
 until explicitly added again. The [browser dashboard](web.md) offers the same reviewed workflow.
-Removal rechecks ownership and the reviewed state, preserves source files and protected shared tools, and only removes
-registration after eligible private caches are gone. Failures preserve registration. A removed project remains declined
-until explicitly added again. The [browser dashboard](web.md) offers the same reviewed workflow.
 
 The personal index is distinct from `workbench/projects.toml`, which declares record scopes and language roots inside
 one checkout. Those narrower record scopes are **subprojects**:
@@ -301,8 +298,8 @@ not a policy requirement. Toolchain and environment updates follow workbench:ADR
 | `plan-work`                                 | Requested iterative planning, including material questions, answers, and newly discovered work  |
 | `review-plan`                               | Review before requesting plan approval or on request                                            |
 | `review-changes`                            | Before commit or task completion; reviews accumulated work and fixes in-scope issues            |
-| `workbench-review-project`                            | Explicit project or scoped review; human selection of follow-ups, with authorized local commits |
-| `workbench-task-decisions`                  | Explicit selection of plans to approve or task outcomes to accept in Workbench                 |
+| `workbench-review-project`                  | Explicit project or scoped review; human selection of follow-ups, with authorized local commits |
+| `workbench-task-decisions`                  | Explicit selection of plans to approve or task outcomes to accept in Workbench                  |
 | `find-bugs`                                 | Requested defect investigation within the selected scope                                        |
 | `run-experiment`                            | Requested comparisons; human review of completed EXP and changed ENV records and support        |
 | `workbench-adopt`                           | Requested adoption or migration of an existing project's Workbench integration                  |
