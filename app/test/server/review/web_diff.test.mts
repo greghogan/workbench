@@ -90,6 +90,18 @@ afterEach(() => vi.useRealTimers());
 const render = (before: string, after: string, split = false, pageTitle?: string) =>
   renderToString(sourceDiffView({ before, after, patch: "" }, { records, ...(pageTitle ? { pageTitle } : {}) }, split));
 const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+
+test("leading titles align even when the short title and its following paragraph both change", () => {
+  const document = parseDOM(
+    render("# ADR-15\n\nOld body.\n", "# ADR-15: Ruby\n\nNew content.\n", false, "ADR-15: Ruby"),
+  ).window.document;
+  const headings = document.querySelectorAll(".document-diff h2");
+  expect(headings).toHaveLength(1);
+  expect(headings[0]?.textContent).toBe("ADR-15: Ruby");
+  expect(headings[0]?.querySelector("ins")?.textContent).toBe(": Ruby");
+  expect(headings[0]?.querySelector("del")).toBeNull();
+});
+
 function readable(node: Node): string {
   const content = [...node.childNodes]
     .map((child) => (child.nodeType === 3 ? (child.textContent ?? "") : readable(child)))
@@ -728,4 +740,25 @@ test("document anchors do not collide with interface controls and record section
   ]);
   expect(document.querySelector("article a")?.getAttribute("href")).toBe("#document-main");
   expect(document.querySelectorAll("article a")[1]?.getAttribute("href")).toBe("/records/demo:ADR-1#document-main");
+});
+
+test("reused comparisons isolate renderer edits and follow changed reference targets", () => {
+  const parser = new MarkdownIt();
+  let target = "/one";
+  parser.core.ruler.push("set-link", (state) => {
+    for (const token of state.tokens)
+      for (const child of token.children ?? []) if (child.type === "link_open") child.attrSet("href", target);
+  });
+  const compare = () =>
+    compareDocuments("See [guide](original)", "See [guide](original) now", undefined, { parser, reuse: true });
+  const link = () =>
+    compare()
+      .rows.flatMap((row) => row.current.flatMap((token) => token.children ?? []))
+      .find((token) => token.type === "link_open");
+  const first = link();
+  expect(first?.attrGet("href")).toBe("/one");
+  first?.attrSet("href", "/mutated");
+  expect(link()?.attrGet("href")).toBe("/one");
+  target = "/two";
+  expect(link()?.attrGet("href")).toBe("/two");
 });

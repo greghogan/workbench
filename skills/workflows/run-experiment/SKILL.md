@@ -17,10 +17,11 @@ owning scope before starting a new experiment.
 2. Identify baseline and candidate source and build selections. Link an environment record and record material hardware,
    software, resource, and scheduling conditions following the
    [environment profile guide](../../../docs/records.md#experiment-provenance-and-environment-profiles).
-3. Start with `workbench experiment start REFERENCE` and run matched comparisons within the authorized work. Protocol
-   approval is not required. Keep correctness checks distinct from measurements; account for drift, exclusions, and
-   failures. Retain refinements and protocol revisions with their measurements, and distinguish exploratory results from
-   confirmatory evidence. Create a new record for a distinct comparison.
+3. Obtain human approval in Reviews or with `workbench experiment approve REFERENCE`. Start the approved numbered
+   experiment with `workbench experiment start REFERENCE`. Keep correctness checks distinct from measurements and
+   account for drift, exclusions, and failures. Preserve refinements and their measurements. Return a revised protocol
+   for approval with `workbench experiment replan REFERENCE` before continuing. Create a new record for a distinct
+   comparison.
 4. Verify extracted measurements against raw reports. Retain enough evidence to assess the conclusion after temporary
    reports are gone, including variation where relevant. Explain accepted, rejected, or inconclusive results against the
    declared rule; favorable measurements alone do not authorize acceptance.

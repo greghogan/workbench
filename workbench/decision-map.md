@@ -18,8 +18,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   consistent invocation, skill ownership, and behavioral evaluation.
 - [workbench:ADR-7: Tasks and feedback](decisions/ADR-07.md) — Adaptive plans, task accounts across commits, human
   decisions, relationships, and completion evidence.
-- [workbench:ADR-8: Experiments and measurement evidence](decisions/ADR-08.md) — Assessable comparisons, candidate
-  refinement, proportionate evidence, follow-on learning, and human review.
+- [workbench:ADR-8: Experiments and measurement evidence](decisions/ADR-08.md) — Approved experiment protocols,
+  assessable comparisons, proportionate evidence, and human review of results.
 - [workbench:ADR-9: Citation records and source acquisition](decisions/ADR-09.md) — Preserved sources, bibliographic
   metadata, acquisition provenance, and document storage.
 - [workbench:ADR-A: Toolchains and engineering constraints](decisions/ADR-0A.md) — Authoritative pins, maintained

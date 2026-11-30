@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { ReviewQueue } from "../../../src/server/review/review-queue.ts";
 import { ProjectHierarchy } from "../../../src/core/projects/project-hierarchy.ts";
 
-test("review sections skip charters and order ADRs, environments, and experiments independently of paths", () => {
+test("review sections place charters before ADRs, environments, and experiments", () => {
   const project = { id: "example", path: "." };
   const paths = [
     "workbench/experiments/EXP-00.md",
@@ -29,6 +29,6 @@ test("review sections skip charters and order ADRs, environments, and experiment
     new Map(),
     () => project,
   );
-  expect(queue.groups.map((group) => group.path)).toEqual([paths[4], paths[2], paths[1], paths[3], paths[0]]);
+  expect(queue.groups.map((group) => group.path)).toEqual([paths[5], paths[4], paths[2], paths[1], paths[3], paths[0]]);
   expect(queue.pending).toEqual(queue.groups);
 });

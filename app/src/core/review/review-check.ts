@@ -15,8 +15,13 @@ export function checkReview(root: string, tree?: string): void {
       merge ?? fileReviewStatus(root, ReviewSource.Staged, new GitSnapshot(root, { ...(tree ? { tree } : {}) }));
     const pending = comparison.changes.filter((change) => !change.approved);
     if (!pending.length) return;
+    const guidance = merge
+      ? "Run 'workbench review' in an interactive terminal to compare the staged merge against each parent."
+      : pending.some((change) => change.charter)
+        ? "Open the charter editor in 'workbench serve' to attest to charter authorship, then stage the saved text. For a removal or a staged version different from the working file, run 'workbench review'."
+        : "Review the current files in 'workbench serve' and stage those exact contents, or run 'workbench review' in an interactive terminal to review the proposed commit.";
     throw new Error(
-      `protected staged changes need human review:\n${pending.map((change) => `  ${change.path}${change.charter ? " (confirm human authorship)" : ""}`).join("\n")}\n${merge ? "Run 'workbench review' in an interactive terminal to compare the staged merge against each parent." : "Review the current files in 'workbench serve' and stage those exact contents, or run 'workbench review' in an interactive terminal to review the proposed commit."}`,
+      `protected staged changes need human review:\n${pending.map((change) => `  ${change.path}${change.charter ? " (confirm human authorship)" : ""}`).join("\n")}\n${guidance}`,
     );
   });
 }

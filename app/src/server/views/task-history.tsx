@@ -1,18 +1,17 @@
 import type { JSX } from "preact";
 import type { BrowserRecord } from "../../core/records/record-service.js";
-import { taskCommits } from "../../core/git/history.js";
 import { WebError } from "../http/errors.js";
 import { Route, type RouteQuery } from "../routes/routes.js";
 import { routeURL } from "../routes/locations.js";
 import { sourceURL } from "../routes/sources.js";
-import type { ViewContext } from "../workspace/view-context.js";
+import type { RecordViewContext } from "../workspace/view-context.js";
 import type { ReviewVersions } from "../review/review-versions.js";
 import { taskRecordTrail } from "./workflow-navigation.js";
 import { historyPage } from "./history-page.js";
 import { shell } from "./page-frame.js";
 
 function taskLocation(
-  context: ViewContext,
+  context: RecordViewContext,
   record: BrowserRecord,
   query: Omit<RouteQuery<typeof Route.TaskHistory>, "id">,
 ) {
@@ -22,10 +21,13 @@ function taskLocation(
   );
 }
 
-function commitList(context: ViewContext, record: BrowserRecord, query: RouteQuery<typeof Route.TaskHistory>) {
+async function commitList(
+  context: RecordViewContext,
+  record: BrowserRecord,
+  query: RouteQuery<typeof Route.TaskHistory>,
+) {
   const offset = query.offset === undefined ? 0 : Number(query.offset),
-    history = taskCommits(
-      context.root,
+    history = await context.taskHistory(
       record.path,
       query.tip ?? (context.index.snapshot.review.head || "HEAD"),
       offset,
@@ -58,9 +60,9 @@ function commitList(context: ViewContext, record: BrowserRecord, query: RouteQue
 }
 
 /** Delivered changes are inspected alongside the task's outcome decision, without browsing unrelated history. */
-export function taskHistoryPanel(context: ViewContext, record: BrowserRecord): JSX.Element | null {
+export async function taskHistoryPanel(context: RecordViewContext, record: BrowserRecord): Promise<JSX.Element | null> {
   if (record.type !== "TSK" || record.local || record.collection || record.archive) return null;
-  const list = commitList(context, record, { id: record.id });
+  const list = await commitList(context, record, { id: record.id });
   if (!list.history.commits.length) return null;
   return (
     <section class="panel" aria-label="Task commits">
@@ -72,16 +74,16 @@ export function taskHistoryPanel(context: ViewContext, record: BrowserRecord): J
   );
 }
 
-export function taskHistoryPage(
-  context: ViewContext,
+export async function taskHistoryPage(
+  context: RecordViewContext,
   query: RouteQuery<typeof Route.TaskHistory>,
   versions: ReviewVersions,
-): string {
+): Promise<string> {
   const record = context.records.find(
     (item) => item.id === query.id && item.type === "TSK" && !item.collection && !item.local && !item.archive,
   );
   if (!record) throw new WebError(404, "Task is unavailable in the selected scope");
-  const list = commitList(context, record, query),
+  const list = await commitList(context, record, query),
     { parents, active } = taskRecordTrail(context, record);
   if (!query.commit)
     return shell(context, "Commits", active, <section class="panel">{list.contents}</section>, { parents });

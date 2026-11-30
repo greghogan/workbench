@@ -7,7 +7,8 @@ import { splitFrontmatter } from "./record-document.js";
 import { decisionScopes } from "./decisions.js";
 import { inspectCollection } from "../collections/collections.js";
 import { sourceMapErrors } from "./source-maps.js";
-import { markdownLinks } from "./markdown-links.js";
+import { relativeRecordOwner } from "./record-identity.js";
+import { markdownDestination, markdownAnchors, markdownLinks } from "./markdown-links.js";
 import { ownedPath } from "../runtime/paths.js";
 
 function within(root: string, path: string): boolean {
@@ -15,40 +16,16 @@ function within(root: string, path: string): boolean {
   return value !== ".." && !value.startsWith(`..${sep}`) && !isAbsolute(value);
 }
 
-function anchors(contents: string): Set<string> {
-  const found = new Set<string>();
-  const counts = new Map<string, number>();
-  let fence: string | undefined;
-  for (const line of (splitFrontmatter(contents)?.body ?? contents).split(/\r?\n/)) {
-    const marker = line.trimStart().startsWith("```") ? "`" : line.trimStart().startsWith("~~~") ? "~" : undefined;
-    if (marker) {
-      fence = fence === marker ? undefined : (fence ?? marker);
-      continue;
-    }
-    if (fence) continue;
-    const heading = /^#+\s+(.+)$/.exec(line)?.[1];
-    if (!heading) continue;
-    const base = heading
-      .trim()
-      .replace(/#+$/, "")
-      .trim()
-      .toLowerCase()
-      .replace(/`/g, "")
-      .replace(/[^\p{L}\p{N}_\s-]/gu, "")
-      .replace(/\s+/g, "-")
-      .replace(/^-|-$/g, "");
-    const count = counts.get(base) ?? 0;
-    counts.set(base, count + 1);
-    found.add(count ? `${base}-${String(count)}` : base);
-  }
-  return found;
+function anchors(contents: string) {
+  return markdownAnchors(splitFrontmatter(contents)?.body ?? contents);
 }
 
 function linkErrors(root: string, markdownFiles: string[]): string[] {
   const errors: string[] = [];
   // Staged snapshots retain local policy outside the project; allow only its verified files.
+  const scopes = decisionScopes(root);
   const exported = new Set(
-    decisionScopes(root)
+    scopes
       .filter((scope) => scope.local)
       .flatMap((scope) =>
         [...inspectCollection(scope.directory, scope.source).files.keys()].map((path) =>
@@ -56,21 +33,35 @@ function linkErrors(root: string, markdownFiles: string[]): string[] {
         ),
       ),
   );
+  const owners = new Map<string, string | undefined>();
+  const ownerOf = (path: string) => {
+    if (owners.has(path)) return owners.get(path);
+    for (const { recordsDirectory } of scopes) {
+      if (!within(recordsDirectory, path)) continue;
+      const owner = relativeRecordOwner(relative(recordsDirectory, path).split(sep).join("/"));
+      if (owner) {
+        const resolved = resolve(recordsDirectory, owner);
+        owners.set(path, resolved);
+        return resolved;
+      }
+    }
+    owners.set(path, undefined);
+    return undefined;
+  };
   const cache = new Map<string, Set<string>>();
   for (const source of markdownFiles) {
     const contents = readProjectRecordFile(root, source).toString();
-    for (const target of markdownLinks(contents)) {
-      if (!target || target.includes("://") || /^(mailto|data):/.test(target)) continue;
-      const [pathText, fragment] = target.split("#", 2);
+    const owner = ownerOf(source);
+    for (const { target, image } of markdownLinks(contents)) {
+      const link = markdownDestination(target);
+      if (link?.external) continue;
       const label = relative(root, source);
-      let candidate: string, anchor: string | undefined;
-      try {
-        candidate = pathText ? resolve(dirname(source), decodeURIComponent(pathText.split("?")[0] ?? "")) : source;
-        anchor = fragment === undefined ? undefined : decodeURIComponent(fragment).toLowerCase();
-      } catch {
-        errors.push(`${label}: invalid link encoding '${target}'`);
+      if (!link) {
+        errors.push(`${label}: invalid link encoding or destination '${target}'`);
         continue;
       }
+      const { path, anchor } = link;
+      const candidate = path ? resolve(dirname(source), path) : source;
       if (!within(root, candidate) && !exported.has(candidate)) {
         errors.push(`${label}: link escapes the project: '${target}'`);
         continue;
@@ -87,9 +78,21 @@ function linkErrors(root: string, markdownFiles: string[]): string[] {
         errors.push(`${label}: missing link target '${target}'`);
         continue;
       }
-      if (fragment && extname(candidate).toLowerCase() === ".md") {
+      if (owner) {
+        const destination = ownerOf(candidate);
+        if (!destination || (owner !== destination && (image || destination !== candidate))) {
+          const reason = image
+            ? "Embed an image stored alongside this record."
+            : destination
+              ? "This file belongs to " + relative(root, destination) + ". Link to that record instead."
+              : "Link to a record or include the necessary detail here.";
+          errors.push(`${label}: '${target}' is outside the record's supporting files. ${reason}`);
+          continue;
+        }
+      }
+      if (anchor && extname(candidate).toLowerCase() === ".md") {
         if (!cache.has(candidate)) cache.set(candidate, anchors(readProjectRecordFile(root, candidate).toString()));
-        if (!required(cache.get(candidate), "expected cache.get(candidate)").has(anchor ?? "")) {
+        if (!required(cache.get(candidate), "expected cache.get(candidate)").has(anchor)) {
           errors.push(`${label}: missing Markdown anchor '${target}'`);
         }
       }

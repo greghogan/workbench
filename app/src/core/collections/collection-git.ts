@@ -20,7 +20,7 @@ import { readGitObjects } from "../git/git-snapshot.js";
 import { required } from "../runtime/invariants.js";
 import { ownedPath, relativePath } from "../runtime/paths.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
-import { collectionByteLimit, collectionCharterPath, collectionFileLimit } from "./collection-files.js";
+import { charterFiles, collectionByteLimit, collectionCharterPath, collectionFileLimit } from "./collection-files.js";
 import { collectionName, validateCollectionSource, type CollectionPin } from "./collection-schema.js";
 import { inspectCollectionContents, type VerifiedCollection } from "./collections.js";
 
@@ -194,11 +194,13 @@ export function inspectGitCollection(
   for (const name of names.keys()) {
     if (
       ![collectionCharterPath, "workbench/decision-map.md"].includes(name) &&
+      !name.startsWith(charterFiles) &&
       !name.startsWith("workbench/decisions/")
     )
       continue;
     const record = /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-([0-9A-Z]+)\.md$/.exec(name);
-    const supporting = /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-[0-9A-Z]+\//.test(name);
+    const supporting =
+      name.startsWith(charterFiles) || /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-[0-9A-Z]+\//.test(name);
     if (!record && !supporting && ![collectionCharterPath, "workbench/decision-map.md"].includes(name))
       throw new Error(`${name}: unexpected collection source file`);
     if (record?.[1]) {

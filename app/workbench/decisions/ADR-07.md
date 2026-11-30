@@ -11,6 +11,9 @@ Plans holds the backlog awaiting first approval. Work shows the local execution 
 and outcomes awaiting acceptance together, with approvals holding up started work first. A task awaiting renewed
 approval retains its identity, queue position, and completed work. Keep record browsing separate from this workflow.
 
+Incomplete experiment drafts are available in Plans. Reviews lists complete experiment protocols awaiting approval and
+completed experiment outcomes awaiting review, as described in workbench:ADR-8.
+
 Append newly authorized work, including requested project reviews, to the end of the local queue. Resume eligible
 started work first and preserve queue order within each priority unless the developer directs independent work.
 

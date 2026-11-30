@@ -76,7 +76,6 @@ test("review forms bind the exact version and source while retaining their proje
           path: "workbench/decisions/ADR-00.md",
           digest: "exact-version",
           review_layout: DifferenceLayout.Split,
-          human_written: "no",
           reviewed: "yes",
         },
         children: () => "Confirm",
@@ -97,7 +96,6 @@ test("review forms bind the exact version and source while retaining their proje
     path: "workbench/decisions/ADR-00.md",
     digest: "exact-version",
     review_layout: "split",
-    human_written: "no",
     reviewed: "yes",
   });
 });

@@ -47,33 +47,58 @@ export function policyCompatibilityReceipt(root: string, localRoot = root): stri
 export { compatibilityFindingsPath };
 
 /** Fingerprint current authoritative records, not their upstream pins or generated summaries. */
+export function captureProjectPolicy(root: string, observe: (path: string) => void = () => undefined) {
+  observe(join(root, projectPaths.config));
+  observe(join(root, projectPaths.projects));
+  const scopes = hasCollectionProject(root) ? decisionScopes(root, false) : [];
+  const policies = scopes.map((scope) => {
+    const charter = join(scope.directory, projectPaths.charter);
+    const directory = join(scope.recordsDirectory, "decisions");
+    observe(scope.shared ? join(scope.recordsDirectory, "CHARTER.md") : charter);
+    observe(directory);
+    const decisions = new Map(scope.decisions.map(({ path, contents }) => [path, contents]));
+    return {
+      id: scope.project.id,
+      scopes: scope.appliesTo,
+      charter:
+        !scope.shared && existsSync(charter) ? bytesHash(collectionBytes(scope.directory, projectPaths.charter)) : null,
+      records: existsSync(directory)
+        ? policyFilesHash(collectionWorkingFiles(directory, { observe, decisions }))
+        : hash([]),
+    };
+  });
+  return {
+    digest: hash(policies.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))),
+    // Keep only the metadata needed for namespace checks, never a second copy of every ADR.
+    projects: scopes.map(({ project, shared, appliesTo, recordsDirectory }) => ({
+      project,
+      shared,
+      appliesTo,
+      recordsDirectory,
+    })),
+  };
+}
+
 export function projectPolicyFingerprint(root: string): string {
-  if (!hasCollectionProject(root)) return hash([]);
-  return hash(
-    decisionScopes(root, false)
-      .map((scope) => ({
-        id: scope.project.id,
-        scopes: scope.appliesTo,
-        charter:
-          !scope.shared && existsSync(join(scope.directory, projectPaths.charter))
-            ? bytesHash(collectionBytes(scope.directory, projectPaths.charter))
-            : null,
-        records: existsSync(join(scope.recordsDirectory, "decisions"))
-          ? policyFilesHash(collectionWorkingFiles(join(scope.recordsDirectory, "decisions")))
-          : hash([]),
-      }))
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-  );
+  return captureProjectPolicy(root).digest;
 }
 
 export function policyCompatibility(root: string, localRoot = root) {
+  return assessPolicyCompatibility(root, captureProjectPolicy(root), localRoot);
+}
+
+/** Always resolve local installations, findings and acknowledgments against the captured project. */
+export function assessPolicyCompatibility(
+  root: string,
+  { projects, digest: project }: ReturnType<typeof captureProjectPolicy>,
+  localRoot = root,
+) {
   const local = resolveLocalCollections(localRoot);
   const sources = local
     .map((entry) => ({ id: entry.pin.id, directory: entry.directory, digest: policyFilesHash(entry.files) }))
     .sort((a, b) => a.directory.localeCompare(b.directory));
   const conflicts: string[] = [];
   const seen = new Map<string, string>();
-  const projects = hasCollectionProject(root) ? decisionScopes(root, false) : [];
   for (const source of sources) {
     if (seen.has(source.id) && seen.get(source.id) !== source.digest)
       conflicts.push(`different local copies use namespace '${source.id}'`);
@@ -88,7 +113,6 @@ export function policyCompatibility(root: string, localRoot = root) {
     )
       conflicts.push(`local and project records collide in namespace '${source.id}'; reconcile their adopted copies`);
   }
-  const project = projectPolicyFingerprint(root);
   const localDigest = hash([...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const digest = hash({ project, local: localDigest });
   const receipt = policyCompatibilityReceipt(root, localRoot);
