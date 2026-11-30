@@ -1,4 +1,5 @@
 import { recordCheckActivity } from "./check-coordination.js";
+import { checkTimings, prioritizeMeasured, readySessionPriority, sessionDuration } from "./check-scheduling.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { RetainedProcessLogs } from "../../storage/retained-process-logs.js";
 import type { ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
@@ -114,6 +115,16 @@ export async function runCheckGroups(
   let activeSlots = 0;
   const storageRoot = buildStorageSettings(root).root;
   const checkout = currentExecutionEnvironment().WORKBENCH_LOCAL_CONFIG_ROOT ?? buildCheckout(root);
+  const timings = plan.cleanup
+    ? undefined
+    : checkTimings(storageRoot, checkout, plan, allocation.cpuLimit ?? allocation.availableCpus);
+  const recordTimings =
+    plan.automatic && !options.measure && !options.path && !options.project && options.stage !== "ci";
+  const priority =
+    timings &&
+    readySessionPriority(plan.sessions, dependencies, (session, index) =>
+      sessionDuration(session, widths[index] ?? 1, privateChecks.get(session.directory), timings.estimate),
+    );
   const run = randomUUID();
   const report = new CheckReport(run, plan);
   if (cache) report.result.cache = cache;
@@ -173,7 +184,10 @@ export async function runCheckGroups(
       );
     report.result.finished = new Date().toISOString();
     try {
-      if (owned) writeCheckReport(join(logs, "results.json"), report.result);
+      if (owned) {
+        writeCheckReport(join(logs, "results.json"), report.result);
+        if (recordTimings) timings?.record(report.result);
+      }
     } finally {
       recordReport?.(report.result);
       if (owned)
@@ -195,6 +209,12 @@ export async function runCheckGroups(
   async function execute(index: number, parallelJobs: number): Promise<void> {
     const session = plan.sessions[index];
     if (!session) throw new Error("missing check session");
+    const batches = checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory));
+    const checks = timings ? batches.flatMap((batch) => prioritizeMeasured(batch, timings.estimate)) : session.checks;
+    report.orderChecks(
+      index,
+      checks.map(({ name }) => name),
+    );
     const id = String(index);
     const path = relative(root, session.directory).replaceAll("\\", "/") || ".";
     const label = `${path} (${session.environment})`;
@@ -211,7 +231,7 @@ export async function runCheckGroups(
     const control = new CheckControl(
       token,
       session.checks.length,
-      checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory)).map((batch) => batch.length),
+      batches.map((batch) => batch.length),
       parallelJobs,
     );
     const detailForStep = (text: string) => {
@@ -222,14 +242,14 @@ export async function runCheckGroups(
         tag ? Number(tag[1]) : undefined,
       );
     };
-    const setupStep = session.checks.reduce((last, check, index) => (check.role === "setup" ? index + 1 : last), 0);
+    const setupStep = checks.reduce((last, check, index) => (check.role === "setup" ? index + 1 : last), 0);
     const retained = new RetainedProcessLogs(logPath, errorPath, logFailure);
     const line = (text: string) => {
       if (text.startsWith(checkControlPrefix)) {
         try {
           const event = control.accept(text);
           if (!event || cancellation.cancelled) return;
-          const check = required(session.checks[event.step - 1], "missing controlled check");
+          const check = required(checks[event.step - 1], "missing controlled check");
           const result = report.event(index, event.step, event.event);
           if (event.event === "start")
             recordCheckActivity(checkout, `${label}: ${check.name} (${check.role})`, logPath);
@@ -287,7 +307,7 @@ export async function runCheckGroups(
       await retained.open();
       cancellation.checkpoint();
       const selection: CheckSelection = { ...options };
-      selection.admittedChecks = session.checks.map(({ name, role, maxWorkers }) => ({
+      selection.admittedChecks = checks.map(({ name, role, maxWorkers }) => ({
         name,
         role,
         ...(maxWorkers === undefined ? {} : { maxWorkers }),
@@ -508,6 +528,12 @@ export async function runCheckGroups(
         startLogRun(logs);
         recordCheckActivity(checkout, "Preparing check sessions", logs);
         report.result.logs = logs;
+        const dependenciesReady = (index: number, releasingSetup?: number) =>
+          dependencies[index]?.every(
+            ({ session, phase }) =>
+              complete.has(session) ||
+              (phase === "setup" && (session === releasingSetup || setupComplete.has(session))),
+          ) ?? true;
         const work = async () => {
           try {
             while (pending.size || active.size) {
@@ -515,23 +541,22 @@ export async function runCheckGroups(
                 notifyChange = resolve;
               });
               if (await cancellation.ready()) {
-                for (const index of pending) {
+                const ready = [...pending].filter((index) => dependenciesReady(index));
+                const readyOrder = priority ? prioritizeMeasured(ready, (index) => priority[index]) : ready;
+                for (const index of readyOrder) {
                   if (active.size >= concurrency || activeSlots >= parallelSlots || failures.length || admissionFailed)
                     break;
-                  if (
-                    dependencies[index]?.some(
-                      (dependency) =>
-                        !complete.has(dependency.session) &&
-                        !(dependency.phase === "setup" && setupComplete.has(dependency.session)),
-                    )
-                  )
-                    continue;
 
                   pending.delete(index);
-                  const slots = Math.min(
-                    required(widths[index], "Missing check session width"),
-                    parallelSlots - activeSlots,
-                  );
+                  const width = required(widths[index], "Missing check session width");
+                  const available = parallelSlots - activeSlots;
+                  // A session keeps its grant until it exits. Leave room for work its setup can release.
+                  const reserve =
+                    available > 1 &&
+                    width >= available &&
+                    active.size + 1 < concurrency &&
+                    [...pending].some((next) => dependenciesReady(next, index));
+                  const slots = Math.min(width, available - Number(reserve));
                   activeSlots += slots;
                   active.set(
                     index,

@@ -487,6 +487,10 @@ export function prepareBuildDependencies(
   return prepareOwnedDirectory(paths.storageRoot, paths.dependencies, ".workbench-dependencies.json", paths.identity);
 }
 
+export function prepareCheckResultDirectory(storageRoot: string, directory: string, identity: BuildIdentity): void {
+  prepareOwnedDirectory(storageRoot, directory, markers.checks, identity);
+}
+
 function prepareOwnedDirectory(base: string, directory: string, filename: string, identity: BuildIdentity): boolean {
   ownedPath(base, relative(base, directory).split(sep).join("/"));
   recoverCacheDestinationSync(directory);
