@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 added_at: 2026-11-29T14:47:32.633Z
 ---
 
@@ -19,7 +19,7 @@ cooperative tools continue to borrow slots through the jobserver.
 
 - [x] Configure worker limits for named checks.
 - [x] Measure fresh check runs with `workbench check --measure`.
-- [ ] Use timings from successful gates to start longer ready checks first while respecting prerequisites.
+- [x] Use timings from successful gates to start longer ready checks first while respecting prerequisites.
 
 ## Implementing-agent detail
 
@@ -38,6 +38,9 @@ Named checks use the admitted worker limit for inspection, execution, and cache 
 
 `workbench check --measure` runs the selected checks fresh and reports elapsed time, the available CPU budget, any
 worker ceiling, and sampled peak process-tree memory where supported.
+
+The scheduler uses timings from successful routine gates to prioritize ready checks with the longest remaining
+dependency paths.
 
 ## Verification
 
