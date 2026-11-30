@@ -39,7 +39,9 @@ export const collectionFilesHash = (files: Map<string, Buffer>): string =>
   collectionTreeHash(authoritativeFiles(files));
 /** The publisher's charter is provenance after adoption, never an additional policy authority. */
 export const policyFilesHash = (files: Map<string, Buffer>): string =>
-  collectionFilesHash(new Map([...files].filter(([name]) => name !== collectionCharterPath)));
+  collectionFilesHash(
+    new Map([...files].filter(([name]) => name !== collectionCharterPath && !name.startsWith(charterFiles))),
+  );
 
 export function collectionBytes(directory: string, name: string): Buffer {
   return ownedFileBytes(directory, name, collectionFileLimit);
@@ -51,7 +53,13 @@ export function ownedFileBytes(directory: string, name: string, limit: number): 
 }
 
 /** Project adaptations include additions and removals, not just the original inventory. */
-export function collectionWorkingFiles(directory: string): Map<string, Buffer> {
+export function collectionWorkingFiles(
+  directory: string,
+  options?: {
+    observe: (path: string) => void;
+    decisions: ReadonlyMap<string, string>;
+  },
+): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
   let total = 0;
   const walk = (prefix: string): void => {
@@ -60,10 +68,14 @@ export function collectionWorkingFiles(directory: string): Map<string, Buffer> {
       if (/^\..+\.sw[a-z]$/.test(entry.name)) continue;
       if (entry.isFile() && publicationTarget(entry.name) !== undefined) continue;
       const path = ownedPath(directory, name);
+      options?.observe(path);
       if (entry.isDirectory()) walk(name);
       else {
         if (!entry.isFile()) throw new Error(`${path}: collection contents must be regular files`);
-        const bytes = collectionBytes(directory, name);
+        // Parsed decisions passed UTF-8 validation. Hash those same bytes, including
+        // original line endings, and still enforce the inventory and per-file bounds.
+        const text = options?.decisions.get(path);
+        const bytes = text === undefined ? collectionBytes(directory, name) : Buffer.from(text);
         total += bytes.length;
         if (bytes.length > collectionFileLimit || total > collectionByteLimit || files.size >= collectionEntryLimit)
           throw new Error(`${directory}: collection exceeds acquisition bounds`);

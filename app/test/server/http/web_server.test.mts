@@ -20,8 +20,8 @@ beforeEach(async () => {
   root = servers.project();
   web = await servers.start(root, { port: 0, pollInterval: 50 });
 });
-async function get(path: string) {
-  return readReconciledWebPage(web, path);
+async function get(path: string, layout?: string) {
+  return readReconciledWebPage(web, path, layout);
 }
 
 test("record browsing, full text search, typed filters, offline assets, and source differences", async () => {
@@ -42,7 +42,7 @@ test("record browsing, full text search, typed filters, offline assets, and sour
   expect(task.html).not.toContain("view=edit");
   expect(task.html).not.toContain("view=changes");
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# Working update\n");
-  const diff = await get("/records/demo:ADR-0?view=changes&layout=split");
+  const diff = await get("/records/demo:ADR-0?view=changes", "split");
   expect(diff.html).not.toContain("Compare with committed HEAD");
   expect(parseDOM(diff.html).window.document.querySelector(".document-diff.split")).not.toBeNull();
   expect(diff.html).toContain("Working update");

@@ -22,7 +22,7 @@ be treated as missing records.
 
 Store records under each scope's `workbench/<record-type>/`. Pad the base-36 ID to an even number of digits. Use every
 pair except the final pair as nested directories, and the entire padded ID in `<TYPE-CODE>-<padded-id>.<extension>`.
-Omit leading `00` directory levels; preserve interior `00` pairs. 
+Omit leading `00` directory levels; preserve interior `00` pairs.
 
 Every record type may reference other records. In prose, an omitted scope means the record's own scope; cross-scope
 references name the owner. Structured relationships use fully qualified references. Commands resolve short IDs in the
@@ -30,10 +30,15 @@ selected project scope. Each type defines which relationships impose ordering or
 alone do not establish dependencies. Adopted records retain their collection namespace in the project-owned copy.
 
 For every record type, keep committed supporting files in a sibling directory named after the record's filename without
-its extension. This includes diagrams, wireframes, and evidence needed to review the record. Review snapshots and archives preserve those files with the record. A live
-record may link to an illustration shared with a user guide when the illustration serves as context. Records may also
-link to other records and cite external sources. Neither a record's path nor its supporting directory changes with
-status. Record types separately define storage for acquired and published artifacts.
+its extension. This includes diagrams, wireframes, and evidence needed to review the record. Review snapshots and
+archives preserve those files with the record.
+
+Keep each decision or requirement understandable without following a link. Within the project, link to other records for
+navigation and to the record's own supporting files for details. Embed only the record's own files. When another record
+provides a requirement, state the part that matters here and cite its ID. External links remain available for reference.
+
+Neither a record's path nor its supporting directory changes with status. Record types separately define storage for
+acquired and published artifacts.
 
 Reserve standard metadata fields for the record contract; place project-specific fields under `extensions`.
 

@@ -40,13 +40,12 @@ test("a displayed version can be acknowledged after disk changes; the new diff s
     "---\nsummary: Another pending decision.\n---\n\n# ADR-1: Another review\n\nReview this afterward.\n",
   );
   const web = await fixture.start(root),
-    page = await readReconciledWebPage(web, "/records/demo:ADR-0/review?layout=split");
+    page = await readReconciledWebPage(web, "/records/demo:ADR-0/review", "split");
   const form = {
     csrf: hiddenValue(page.html, "csrf"),
     path,
     digest: hiddenValue(page.html, "digest"),
     reviewed: "yes",
-    review_layout: "split",
   };
   writeFileSync(join(root, path), latest);
   await web.monitor.reconcile(true);
@@ -57,7 +56,7 @@ test("a displayed version can be acknowledged after disk changes; the new diff s
   const response = await postWebForm(web, "/actions/approve", form);
   expect(response.status).toBe(200);
   const location = new URL(((await response.json()) as { redirect: string }).redirect, web.url);
-  expect(location.searchParams.get("layout")).toBe("split");
+  expect(location.searchParams.get("layout")).toBeNull();
   expect(readFileSync(join(root, path), "utf8")).toBe(latest);
   expect(reviewStatus(root, ReviewSource.Working).changes.find((change) => change.path === path)?.approved).toBe(false);
   expect(reviewedBaselines(root).get(path)?.contents).toBe(shown);
@@ -67,9 +66,9 @@ test("a displayed version can be acknowledged after disk changes; the new diff s
   const unknown = await postWebForm(web, "/actions/approve", { ...form, digest: "0".repeat(64) });
   expect(unknown.status).toBe(409);
   const failure = (await unknown.json()) as { recovery: { href: string; label: string } };
-  const refreshed = parseDOM((await readReconciledWebPage(web, failure.recovery.href)).html).window.document;
+  const refreshed = parseDOM((await readReconciledWebPage(web, failure.recovery.href, "split")).html).window.document;
   expect(refreshed.querySelector('input[name="path"]')?.getAttribute("value")).toBe(path);
-  expect(refreshed.querySelector('nav[aria-label="Difference layout"] [aria-current="page"]')?.textContent).toBe(
+  expect(refreshed.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe(
     "Side-by-side",
   );
 });

@@ -27,3 +27,21 @@ export class ComparisonWork {
     return this.remaining() > 0;
   }
 }
+
+/** Keep unchanged edges when edit search runs out of time, including after a worker was descheduled. */
+export function replaceMiddle<T>(before: T[], after: T[], comparator?: (left: T, right: T) => boolean) {
+  const matches = (left: T | undefined, right: T | undefined) =>
+    left !== undefined && right !== undefined && (comparator ? comparator(left, right) : Object.is(left, right));
+  const size = Math.min(before.length, after.length);
+  let start = 0,
+    end = 0;
+  while (start < size && matches(before[start], after[start])) start++;
+  while (end < size - start && matches(before[before.length - end - 1], after[after.length - end - 1])) end++;
+  const part = (value: T[], added = false, removed = false) => ({ value, count: value.length, added, removed });
+  return [
+    part(before.slice(0, start)),
+    part(before.slice(start, before.length - end), false, true),
+    part(after.slice(start, after.length - end), true),
+    part(after.slice(after.length - end)),
+  ].filter((change) => change.count);
+}

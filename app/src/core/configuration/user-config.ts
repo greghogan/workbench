@@ -10,6 +10,11 @@ import { PreparationStore } from "../execution/environments/managed/managed-cont
 import { withCacheLockSync } from "../storage/cache-lock.js";
 
 export const userOptions = {
+  "review.split_lines": {
+    type: "integer",
+    local: false,
+    description: "Changed lines on each side of one replacement before Auto uses side-by-side (default: 6)",
+  },
   "daemon.private_port": {
     type: "integer",
     local: false,
@@ -234,7 +239,12 @@ export function validateUserOption(key: string, value: unknown): asserts key is 
   if (!Object.hasOwn(userOptions, key)) throw new Error(`unknown global option: ${key}`);
   if (key === "execution.gate_wait_seconds" && typeof value === "number" && value > 86400)
     throw new Error("execution.gate_wait_seconds cannot exceed one day");
-  if (key.startsWith("execution.") || key === "daemon.job_limit" || key === "daemon.worker_slots") {
+  if (
+    key === "review.split_lines" ||
+    key.startsWith("execution.") ||
+    key === "daemon.job_limit" ||
+    key === "daemon.worker_slots"
+  ) {
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
       throw new Error(`${key} requires a positive integer`);
     return;
@@ -310,6 +320,7 @@ export function readUserConfig(): Values {
 
 export function userConfigValues(preferences = readUserConfig()): Record<UserOption, UserValue | undefined> {
   return {
+    "review.split_lines": 6,
     "daemon.private_port": 8080,
     "daemon.system_port": 80,
     "daemon.worker_idle_seconds": 3600,

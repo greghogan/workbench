@@ -38,12 +38,11 @@ export function startFileDifferences(session: BrowserSession) {
       if (above) browser.scrollBy(0, copy.getBoundingClientRect().height - height);
       if (new URL(browser.location.href).searchParams.get("path") === current.dataset.filePath) {
         browser.history.replaceState(browser.history.state, "", link.href);
-        for (const choice of document.querySelectorAll<HTMLAnchorElement>('[aria-label="Difference layout"] a')) {
-          const destination = new URL(link.href);
-          const layout = new URL(choice.href).searchParams.get("layout");
-          if (layout) destination.searchParams.set("layout", layout);
-          choice.href = destination.href;
-        }
+        // The form submits a path relative to the project, even under a pinned service mount.
+        const selector = '.diff-layout input[name="destination"]';
+        const destination = document.querySelector<HTMLInputElement>(selector);
+        const next = page.querySelector<HTMLInputElement>(selector);
+        if (destination && next) destination.value = next.value;
       }
       session.clearNotice(Notice.List);
     } catch (error) {

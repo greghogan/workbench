@@ -1,3 +1,4 @@
+import { startReadingReviews } from "./reading-review-client.js";
 import { startFileDifferences } from "./file-diff-client.js";
 import { startCommitFiles } from "./commit-files-client.js";
 import { startLocalTimes } from "./date-time-client.js";
@@ -11,6 +12,7 @@ import { startReferencePreviews } from "./reference-client.js";
 import { startSourceNavigation } from "./source-client.js";
 import { startCardNavigation } from "./card-client.js";
 import { startDiagrams } from "./diagram-client.js";
+import { startDocumentGutters } from "./document-gutter.js";
 
 /** Progressive enhancement controllers share read coordination while retaining distinct resource ownership. */
 interface DraftState {
@@ -43,15 +45,24 @@ function startPage(
   const sources = startSourceNavigation(session);
   const diagrams = startDiagrams(browser);
   const forms = startFormActions(session);
-  const closeLive = startLiveUpdates(session, regions, () => {
-    records.watch();
-    taskTree.watch();
-    commits.watch();
-    differences.watch();
-    sources.refresh();
-    diagrams.watch();
-    forms.watch();
-  });
+  const gutters = startDocumentGutters(browser);
+  const closeReading = startReadingReviews(session, gutters.repaintFor);
+  const closeLive = startLiveUpdates(
+    session,
+    regions,
+    () => {
+      records.watch();
+      taskTree.watch();
+      commits.watch();
+      differences.watch();
+      sources.refresh();
+      diagrams.watch();
+      gutters.watch();
+      forms.watch();
+    },
+    sources.refresh,
+  );
+  const closeAttachments = startAttachments(session);
   const closeReferences = startReferencePreviews(session);
   const closeCards = startCardNavigation(session);
   return () => {
@@ -65,6 +76,9 @@ function startPage(
     commits.close();
     differences.close();
     forms.close();
+    closeReading();
+    gutters.close();
+    closeAttachments();
     closeReferences();
     closeCards();
     diagrams.close();
@@ -90,3 +104,24 @@ export function startBrowser(browser: Browser): () => void {
   };
 }
 if (typeof window !== "undefined") startBrowser(window);
+
+function startAttachments({ browser, document }: BrowserSession) {
+  const toggleAttachment = (event: MouseEvent) => {
+    if (!(event.target instanceof browser.Element)) return;
+    const row = event.target.closest<HTMLElement>("[data-attachment-row]");
+    const pane = row?.nextElementSibling;
+    if (!row || !(pane instanceof browser.HTMLElement)) return;
+    const open = pane.hidden;
+    const top = row.getBoundingClientRect().top;
+    for (const other of document.querySelectorAll<HTMLElement>("[data-attachment-row]")) {
+      const preview = other.nextElementSibling;
+      if (preview instanceof browser.HTMLElement) preview.hidden = other !== row || !open;
+      other.querySelector("button")?.setAttribute("aria-expanded", String(other === row && open));
+    }
+    browser.scrollBy(0, row.getBoundingClientRect().top - top);
+  };
+  document.addEventListener("click", toggleAttachment);
+  return () => {
+    document.removeEventListener("click", toggleAttachment);
+  };
+}

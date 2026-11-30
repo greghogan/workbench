@@ -4,7 +4,7 @@ import MarkdownIt, { type Env, type Token, type MarkdownIt as MarkdownParser } f
 import { dirname, resolve, relative, posix } from "node:path";
 import { splitFrontmatter } from "../../core/records/record-document.js";
 import { yamlMetadata } from "../../core/records/record-metadata.js";
-import type { BrowserRecord } from "../../core/records/record-service.js";
+import { previewLimit, type BrowserRecord } from "../../core/records/record-service.js";
 import type { RecordLookup } from "../../core/records/record-lookup.js";
 import { recordURL, routeURL } from "../routes/locations.js";
 import { Route, type SourceQuery } from "../routes/routes.js";
@@ -13,9 +13,9 @@ import { referenceAttributes } from "./record-links.js";
 import { normalizedNumber } from "../../core/records/record-identity.js";
 import { experimentIsResult } from "../../core/experiments/experiment-workflow.js";
 import { required } from "../../core/runtime/invariants.js";
-import { markdownHeadingId } from "../../core/records/markdown-links.js";
+import { leadingMarkdownTitle, nextHeadingId, markdownDestination } from "../../core/records/markdown-links.js";
 import { diagramView, diagramComparisonView } from "./diagram-view.js";
-import { isDocumentationSvg, isSvg } from "../documents/document-image.js";
+import { isSvg, type SvgSize } from "../documents/document-image.js";
 const documentPrefix = "document-";
 
 export type RenderedImages = Map<string, Set<string>>;
@@ -28,11 +28,29 @@ export type MarkdownRecord = Pick<BrowserRecord, "directory" | "path"> & {
   title?: string;
   scope?: string;
   type?: BrowserRecord["type"];
-  history?: { commit: string; paths: ReadonlySet<string>; location?: (path: string) => string };
+  history?: {
+    commit: string;
+    paths: Pick<ReadonlySet<string>, "has">;
+    location?: (path: string) => string;
+    imageId?: (path: string) => string | undefined;
+  };
   planFiles?: { reference: string; files: ReadonlyMap<string, string>; version?: "approved"; base?: string };
   images?: ReadonlyMap<string, string>;
+  imageSizes?: ReadonlyMap<string, SvgSize>;
   fileSource?: SourceQuery & { workflow?: "1" };
 };
+export function supportingImages(files: readonly { path: string; size: number; digest?: string }[]) {
+  return new Map(
+    files
+      .filter(({ path, size }) => isSvg(path) && size <= previewLimit)
+      .map(({ path, digest }) => [path, digest ?? "1"]),
+  );
+}
+
+export function supportingImageSizes(files: readonly { digest?: string; svg?: SvgSize }[]) {
+  return new Map(files.flatMap(({ digest, svg }) => (digest && svg ? [[digest, svg] as const] : [])));
+}
+
 function planFilePath(record: NonNullable<MarkdownRecord["planFiles"]>, relative: string): string {
   const resolved = posix.normalize(posix.join(record.base ?? "", relative));
   return record.base === undefined ? resolved.replace(/^files\//, "") : resolved;
@@ -54,13 +72,9 @@ export function markdownParser(
     : undefined;
   const imageLocation = (source: string): { url: string; version: string; path?: string } | undefined => {
     if (!record || !source) return;
-    let target: string;
-    try {
-      target = decodeURIComponent(source);
-    } catch {
-      return;
-    }
-    if (/^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(target)) return;
+    const link = markdownDestination(source);
+    if (!link || link.external || !link.path || link.path.startsWith("/")) return;
+    const target = link.path;
     if (record.planFiles) {
       const path = planFilePath(record.planFiles, target);
       const image = record.planFiles.files.get(path);
@@ -77,16 +91,22 @@ export function markdownParser(
           version: image,
         };
     }
-    if (!owner || record.history) return;
-    const path = relative(owner.directory, resolve(record.directory, dirname(record.path), target)).replaceAll(
-      "\\",
-      "/",
-    );
+    const absolute = resolve(record.directory, dirname(record.path), target);
+    if (!owner || owner !== records.owner(absolute)) return;
+    if (record.history) {
+      const path = relative(record.directory, absolute).replaceAll("\\", "/");
+      const version = isSvg(path) && record.history.imageId?.(path);
+      if (version)
+        return {
+          url: routeURL(Route.HistoryFile, { commit: record.history.commit, path, side: "after", image: "1" }),
+          version,
+        };
+      return;
+    }
+    const path = relative(owner.directory, absolute).replaceAll("\\", "/");
     const image = record.images?.get(path);
     if (image)
       return { path, url: routeURL(Route.File, { ...record.fileSource, id: owner.id, path, image }), version: image };
-    if (!owner.archive && !owner.collection && !owner.local && isDocumentationSvg(path))
-      return { url: routeURL(Route.DocumentImage, { path }), version: "live" };
     return undefined;
   };
   parser.core.ruler.after("inline", "record-references", (state) => {
@@ -142,16 +162,14 @@ export function markdownParser(
     }
   });
   const safeLink = (href: string): { href: string; target?: BrowserRecord } | undefined => {
-    if (href.startsWith("#")) return { href: href === "#" ? "#main" : "#" + prefix + href.slice(1) };
-    if (/^(https?:|mailto:)/i.test(href)) return { href };
-    if (!record || /^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith("//")) return undefined;
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(href.split("#")[0] ?? "");
-    } catch {
-      return undefined;
-    }
-    const fragment = href.includes("#") ? "#" + documentPrefix + href.slice(href.indexOf("#") + 1) : "";
+    const link = markdownDestination(href);
+    if (!link) return;
+    if (link.external) return { href };
+    const { path: decoded, anchor } = link;
+    const hash = encodeURIComponent(anchor);
+    if (!decoded) return { href: anchor ? "#" + prefix + hash : "#main" };
+    if (!record) return;
+    const fragment = anchor ? "#" + documentPrefix + hash : "";
     if (record.planFiles) {
       const name = planFilePath(record.planFiles, decoded);
       if (!record.planFiles.files.has(name)) return undefined;
@@ -166,9 +184,11 @@ export function markdownParser(
       };
     }
     const target = resolve(record.directory, dirname(record.path), decoded);
+    const linked = records.path(target);
+    const attachment = records.owner(target);
+    if (!linked && (!owner || owner !== attachment)) return;
     if (record.history) {
       const path = relative(record.directory, target).replaceAll("\\", "/");
-      const linked = records.path(target);
       return record.history.paths.has(path)
         ? {
             href:
@@ -178,20 +198,18 @@ export function markdownParser(
           }
         : undefined;
     }
-    const linked = records.path(target);
     if (linked)
       return {
         href: destination(linked) + fragment,
         target: linked,
       };
-    const owner = records.owner(target);
-    if (owner)
+    if (attachment)
       return {
         href:
           routeURL(Route.File, {
             ...record.fileSource,
-            id: owner.id,
-            path: relative(owner.directory, target).replaceAll("\\", "/"),
+            id: attachment.id,
+            path: relative(attachment.directory, target).replaceAll("\\", "/"),
           }) + fragment,
       };
     return undefined;
@@ -199,10 +217,7 @@ export function markdownParser(
   parser.renderer.rules.heading_open = (tokens, index, options, _environment: unknown, renderer) => {
     const token = tokens[index];
     const text = tokens[index + 1]?.content ?? "";
-    const base = markdownHeadingId(text);
-    const count = headings.get(base) ?? 0;
-    headings.set(base, count + 1);
-    token?.attrSet("id", prefix + (count ? `${base}-${String(count)}` : base));
+    token?.attrSet("id", prefix + nextHeadingId(text, headings));
     return renderer.renderToken(tokens, index, options);
   };
   parser.renderer.rules.link_open = (tokens, index, options, _environment: unknown, renderer) => {
@@ -211,6 +226,7 @@ export function markdownParser(
       const reference = String(token.attrGet("data-record-reference") ?? "");
       const target = reference ? records.record(reference) : undefined;
       const link = target ? { href: destination(target), target } : safeLink(String(token.attrGet("href") ?? ""));
+      if (target) token.attrJoin("class", "record-reference-id");
       token.attrSet("href", link?.href ?? "#unavailable-link");
       if (link?.target)
         for (const [key, value] of Object.entries(referenceAttributes(link.target))) token.attrSet(key, value);
@@ -236,8 +252,18 @@ export function markdownParser(
       versions.add(String(version));
       environment.renderedImages.set(path, versions);
     }
+    const size = typeof version === "string" ? record?.imageSizes?.get(version) : undefined;
     return source
-      ? renderToString(<img src={String(source)} alt={alt} loading="lazy" />)
+      ? renderToString(
+          <img
+            src={String(source)}
+            alt={alt}
+            loading="lazy"
+            data-document-image=""
+            data-image-version={version}
+            {...size}
+          />,
+        )
       : renderToString(<span class="muted">[Image: {alt}]</span>);
   };
   const fence = required(parser.renderer.rules.fence, "Markdown code renderer is unavailable");
@@ -320,11 +346,11 @@ export function markdown(
     }
   }
   const tokens = parser.parse(parts?.body ?? contents, {});
+  const title = leadingMarkdownTitle(tokens);
   let anchor = "";
-  if (tokens[0]?.type === "heading_open" && tokens[0].tag === "h1" && tokens[1]?.content === pageTitle) {
-    const id = markdownHeadingId(tokens[1]?.content ?? "");
+  if (title !== undefined && title === pageTitle) {
+    const id = nextHeadingId(title, headings);
     anchor = renderToString(<span id={prefix + id} />);
-    headings.set(id, 1);
     tokens.splice(0, 3);
   }
   for (const token of tokens)

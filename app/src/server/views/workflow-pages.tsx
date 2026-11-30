@@ -1,3 +1,4 @@
+import { awaitingAgent, openReadingReviews } from "./reading-review.js";
 import type { JSX } from "preact";
 import type { BrowserRecord } from "../../core/records/record-service.js";
 import { TaskBlockerKind, taskStarted } from "../../core/tasks/task-queue.js";
@@ -13,6 +14,7 @@ import { mutationForm } from "./action-forms.js";
 import { badge } from "./components.js";
 import { workflowUpdates } from "../workspace/workflow-updates.js";
 import { normalizedNumber } from "../../core/records/record-identity.js";
+import { experimentPlanRow } from "./experiment-pages.js";
 
 function blockerText(context: ViewContext, message: string, scope?: string) {
   const references = /\b(?:([a-z][a-z0-9_-]*):)?(ADR|TSK|EXP|ENV)-([0-9A-Z]+)\b/g;
@@ -30,11 +32,17 @@ function blockerText(context: ViewContext, message: string, scope?: string) {
   return [...parts, message.slice(offset)];
 }
 
-export function workflowWindow(context: ViewContext, parameters: WorkflowQuery, route: WorkflowRoute) {
+export function workflowWindow(
+  context: ViewContext,
+  parameters: WorkflowQuery,
+  route: WorkflowRoute,
+  agentReviews = false,
+  readingRevision?: string,
+) {
   const view = route === Route.Plans ? "plans" : route === Route.Work ? "work" : "reviews";
-  const revision = workflowUpdates(context, view).key;
+  const revision = workflowUpdates(context, view, readingRevision).key;
   const { scope, selection, all } = context;
-  const page = workflowWindows({ scope, selection, all, revision }, parameters, route);
+  const page = workflowWindows({ scope, selection, all, revision }, parameters, route, agentReviews);
   return <T,>(phase: WorkflowPhase, items: readonly T[], id: (item: T) => string) => {
     const result = page(phase, items, id);
     return {
@@ -67,13 +75,21 @@ function windowList(
     loader: JSX.Element;
   },
   records: BrowserRecord[],
+  experiments: ViewContext["experimentDrafts"],
   headingLevel: 2 | 3 = 3,
 ) {
   return (
     <div data-task-window={window.key} data-task-through={window.through} data-list-revision={window.revision}>
       {window.previous}
-      {taskList(context, records, (record) =>
-        recordList([record], context, headingLevel, (item) => workflowRecordURL(context, item.id)),
+      {taskList(
+        context,
+        records,
+        (record) => recordList([record], context, headingLevel, (item) => workflowRecordURL(context, item.id)),
+        experiments.map((experiment) => (
+          <li data-task-node={experiment.reference} key={experiment.reference}>
+            {experimentPlanRow(context, experiment)}
+          </li>
+        )),
       )}
       {window.loader}
     </div>
@@ -81,29 +97,39 @@ function windowList(
 }
 export function plansPage(context: ViewContext, parameters: WorkflowQuery = {}): string {
   const plans = context.workflowPlans;
-  const windows = workflowWindow(context, parameters, Route.Plans);
-  const window = windows("plans", plans, (record) => record.id);
+  const feedback = openReadingReviews(context, Route.Plans);
+  const { reviews: open, revision: readingRevision } = feedback;
+  const windows = workflowWindow(context, parameters, Route.Plans, open.length > 0, readingRevision);
+  const agent = awaitingAgent(context, windows, feedback);
+  const items = [...plans, ...context.experimentDrafts];
+  const window = windows("plans", items, (record) => ("id" in record ? record.id : record.reference));
   return shell(
     context,
     "Plans",
     "plans",
     <>
       {context.index.snapshot.tasks.problem && <p class="notice">{context.index.snapshot.tasks.problem}</p>}
-      {plans.length ? (
-        windowList(context, window, [...window.visible], 2)
+      {agent}
+      {items.length ? (
+        windowList(
+          context,
+          window,
+          window.visible.filter((row) => "id" in row),
+          window.visible.filter((row) => "draft" in row),
+          2,
+        )
       ) : (
         <p class="empty">No plans in the backlog.</p>
       )}
       <output id="task-loading-status" class="sr-only"></output>
     </>,
-    { workflowList: "plans" },
+    { workflowList: "plans", readingRevision },
   );
 }
 export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): string {
   const window = workflowWindow(context, parameters, Route.Work),
     queue = context.taskQueue;
-  const workIds = new Set(context.workflowWork.map((task) => task.reference));
-  const work = queue.entries.filter((entry) => workIds.has(entry.reference));
+  const work = context.workflowWork;
   const ready = new Set(queue.ready);
   const workWindow = window("work", work, (entry) => entry.reference);
   const queueForm = (operation: QueueOperation, reference: string, children: JSX.Element, target = "") =>
@@ -158,11 +184,12 @@ export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): 
             <ol class="task-queue" data-task-items="">
               {workWindow.visible.map((entry, offset) => {
                 const index = workWindow.start + offset;
-                const task = context.index.taskGraph.require(entry.reference);
-                const blockers = context.index.taskReadiness
-                  .blockers(task)
-                  .filter((blocker) => blocker.kind !== TaskBlockerKind.Active);
-                const status = context.taskState(entry.reference);
+                const status = entry.reference.includes(":EXP-")
+                  ? entry.status === "Running"
+                    ? "Running"
+                    : "Protocol approved"
+                  : context.taskState(entry.reference);
+                const blockers = entry.blockers.filter((blocker) => blocker.kind !== TaskBlockerKind.Active);
                 return (
                   <li key={entry.reference} data-task-node={entry.reference} class="task-queue-row">
                     {orderControls(
@@ -179,7 +206,7 @@ export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): 
                       <p>
                         {status && badge(status)}{" "}
                         {blockers.some((blocker) => blocker.kind !== TaskBlockerKind.Verification) && badge("Blocked")}{" "}
-                        {ready.has(entry.reference) && badge(taskStarted(entry) ? "Ready to resume" : "Ready")}
+                        {!entry.reference.includes(":EXP-") && ready.has(entry.reference) && badge(taskStarted(entry) ? "Ready to resume" : "Ready")}
                       </p>
                       {blockers.length > 0 && (
                         <ul>

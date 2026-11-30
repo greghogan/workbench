@@ -1,7 +1,6 @@
+import { Route } from "../routes/routes.js";
 import type { JSX } from "preact";
-import { projectPath } from "../routes/project-paths.js";
-import { withView } from "../routes/locations.js";
-import { DifferenceLayout } from "../routes/navigation-state.js";
+import { projectPath, comparisonPreferenceForRequest } from "../routes/project-paths.js";
 
 export function linkButton(label: string, href: string, secondary = false): JSX.Element {
   return (
@@ -23,16 +22,19 @@ export function tabs(choices: { label: string; href: string; current: boolean }[
   );
 }
 
-export function diffLayout(base: string, split: boolean): JSX.Element {
+export function diffLayout(): JSX.Element {
+  const { mode: current, controls } = comparisonPreferenceForRequest() ?? { mode: "auto" };
   return (
-    <div class="diff-layout">
-      {tabs(
-        [
-          { label: "Unified", href: withView(base, { layout: DifferenceLayout.Inline }), current: !split },
-          { label: "Side-by-side", href: withView(base, { layout: DifferenceLayout.Split }), current: split },
-        ],
-        "Difference layout",
-      )}
-    </div>
+    <form class="diff-layout" method="post" action={projectPath(Route.ComparisonChoice)}>
+      <input type="hidden" name="csrf" value={controls?.csrf} />
+      <input type="hidden" name="destination" value={controls?.path} />
+      <fieldset class="tabs" aria-label="Difference layout">
+        {(["auto", "unified", "split"] as const).map((mode) => (
+          <button type="submit" name="mode" value={mode} data-diff-layout={mode} aria-pressed={current === mode}>
+            {mode === "auto" ? "Auto" : mode === "split" ? "Side-by-side" : "Unified"}
+          </button>
+        ))}
+      </fieldset>
+    </form>
   );
 }

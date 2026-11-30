@@ -5,6 +5,7 @@ export type SearchType = BrowserRecord["type"] | "";
 export type ViewContext = WorkspaceView & {
   collectionApplication?: import("../projects/collection-service.js").CollectionApplication;
   csrf: string;
+  readingReviews?: import("../review/reading-reviews.js").ReadingReviews;
   refreshing: boolean;
   problem: string;
   requestLocation?: string;
@@ -14,4 +15,8 @@ export type ViewContext = WorkspaceView & {
   projectName?: string;
   demonstration?: boolean;
   collectionDefaults?: { source: string; commit: string };
+};
+
+export type RecordViewContext = ViewContext & {
+  taskHistory: import("./live.js").WorkspaceMonitor["taskHistory"];
 };

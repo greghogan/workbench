@@ -52,6 +52,19 @@ export function startDiagrams(browser: Browser): { watch: () => void; close: () 
     const failed = [...group.diagrams].some((diagram) => diagram.failed),
       complete = group.diagrams.size > 0 && [...group.diagrams].every((diagram) => !!diagram.url),
       graphic = group.mode === View.Diagram && complete && !failed;
+    // Both the graphic and the failure controls can resize a diagram above the reader.
+    let anchor: { element: Element; bottom: number } | undefined;
+    if (browser.scrollY > 0) {
+      for (const root of group.roots) {
+        const element = root.closest("tr") ?? root;
+        const bottom = element.getBoundingClientRect().bottom;
+        if (bottom > 0) {
+          anchor = undefined;
+          break;
+        }
+        if (!anchor || bottom > anchor.bottom) anchor = { element, bottom };
+      }
+    }
     for (const root of group.roots) {
       root.dataset.diagramMode = group.mode;
       const source = root.querySelector<HTMLElement>(":scope > [data-diagram-source]"),
@@ -69,6 +82,10 @@ export function startDiagrams(browser: Browser): { watch: () => void; close: () 
         : group.mode === View.Diagram && !complete
           ? "Rendering diagram…"
           : "";
+    }
+    if (anchor) {
+      const delta = anchor.element.getBoundingClientRect().bottom - anchor.bottom;
+      if (delta) browser.scrollBy(0, delta);
     }
   };
   const fail = (diagram: Diagram) => {
@@ -192,6 +209,17 @@ export function startDiagrams(browser: Browser): { watch: () => void; close: () 
       "aria-label",
       (diagram.element.getAttribute("aria-label") ?? "Diagram") + " " + String(diagram.number),
     );
+    if (diagram.element.closest("[data-reading-content]")) {
+      image.tabIndex = 0;
+      image.setAttribute("role", "button");
+      image.setAttribute("aria-label", "Comment on " + (viewport.getAttribute("aria-label") ?? "diagram"));
+      image.draggable = false;
+      image.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        image.click();
+      });
+    }
     viewport.append(image);
     diagram.element.replaceChildren(viewport);
     present(diagram.group);

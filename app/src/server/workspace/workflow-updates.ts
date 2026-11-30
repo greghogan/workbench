@@ -1,8 +1,7 @@
 import type { BrowserRecord } from "../../core/records/record-service.js";
 import { contentDigest } from "../../core/records/record-service.js";
-import { workflowRecordURL } from "../review/review-navigation.js";
+import { approvalURL, workflowRecordURL } from "../review/review-navigation.js";
 import type { WorkspaceView } from "./workspace-service.js";
-
 export interface WorkflowDecision {
   key: string;
   title: string;
@@ -10,7 +9,7 @@ export interface WorkflowDecision {
   kind: "plan" | "outcome";
 }
 
-export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews") {
+export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews", readingRevision?: string) {
   const plans = context.workflowPlans,
     approvals = context.workflowApprovals,
     outcomes = context.workflowOutcomes;
@@ -21,7 +20,12 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     kind,
   });
   const decisions = [
-    ...approvals.map((record) => describe("plan", record)),
+    ...context.pendingApprovals.map((row): WorkflowDecision => ({
+      key: row.kind + ":" + row.id,
+      title: row.title,
+      href: approvalURL(context, row),
+      kind: "plan",
+    })),
     ...outcomes.map((record) => describe("outcome", record)),
   ];
   if (!page) return { key: "", decisions };
@@ -39,22 +43,25 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     group.record ? state(group.record) : undefined,
     group.changes.map((change) => change.digest),
   ];
+  // Both pages link to agent feedback on the other page. Moving a plan can change
+  // those counts without changing any comment or the reading-store revision.
+  const readingQueues = () => [
+    readingRevision,
+    plans.map(state),
+    context.experimentDrafts,
+    approvals.map(state),
+    context.experimentApprovals,
+  ];
   const visible = {
-    plans: () => plans.map(state),
+    plans: readingQueues,
     work: () => [
       context.taskQueue.entries,
       context.taskQueue.digest,
       context.taskQueue.ready,
-      context.workflowWork.map((task) => [
-        task.reference,
-        task.title,
-        task.parent,
-        context.taskState(task.reference),
-        context.index.taskReadiness.blockers(task),
-      ]),
+      context.workflowWork.map(({ reference }) => [reference, context.taskState(reference)]),
     ],
     reviews: () => [
-      approvals.map(state),
+      ...readingQueues(),
       outcomes.map((record) => [state(record), context.taskDocumentReviews(record.id)]),
       context.standaloneCommitReviews,
       context.commitReviewProblems,
@@ -67,7 +74,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     decisions,
     key: contentDigest(
       JSON.stringify([
-        plans.length,
+        plans.length + context.experimentDrafts.length,
         context.workCount,
         context.pendingReviews,
         [...context.index.subprojectReviewCounts],

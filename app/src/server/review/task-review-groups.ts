@@ -1,6 +1,7 @@
 import { relative } from "node:path";
 import { gitBytes } from "../../core/git/git-snapshot.js";
 import type { TaskRecord } from "../../core/tasks/task-model.js";
+import { canonicalRecordKind } from "../../core/records/record-identity.js";
 import { pendingCommitReviews } from "../../core/review/review-units.js";
 import { redact } from "../../core/diagnostics/diagnostics.mjs";
 import type { ReviewChange } from "../../core/review/review-service.js";
@@ -28,8 +29,55 @@ export function checkoutReviewUnits(root: string, head: string) {
   return { commits, problems };
 }
 
-export function pendingCommitPaths(changes: readonly (ReviewChange & { approved: boolean })[]): string[] {
-  return changes.filter((change) => !change.approved && !change.charter).map((change) => change.path);
+type ReviewFile = ReviewChange & { approved: boolean };
+
+/** Retained units arrive oldest first. Only the newest delivery of the working
+ * baseline leaves the human queue. Never transfer a receipt into committed history. */
+export function pendingDeliveries(
+  history: ReturnType<typeof checkoutReviewUnits>,
+  working: readonly ReviewFile[],
+  status?: (changes: readonly ReviewChange[]) => { changes: readonly ReviewFile[] },
+) {
+  const bases = new Map<string, string>();
+  for (const file of working) {
+    if (!file.approved || file.merge || file.after.startsWith("000000:")) continue;
+    if (isDecision(file.path)) bases.set(file.path, file.before);
+  }
+  // Walk newest first so even A → B → A consumes a baseline exactly once.
+  // Approval stays with its own path and delivery, including when the same object recurs.
+  const deliveries = [];
+  for (let index = history.commits.length - 1; index >= 0; index--) {
+    const unit = history.commits[index];
+    if (!unit) continue;
+    const files = status ? status(unit.changes).changes : unit.changes;
+    const paths: string[] = [];
+    const documents = new Map<string, string>();
+    for (const file of files) {
+      const basis = bases.get(file.path);
+      if (basis !== undefined) {
+        bases.delete(file.path);
+        if (!file.merge && basis === file.after) continue;
+      }
+      if (file.approved) continue;
+      paths.push(file.path);
+      if (isDecision(file.path) && !file.after.startsWith("000000:")) documents.set(file.path, file.after);
+    }
+    deliveries.push({
+      revision: unit.revision,
+      subject: unit.subject,
+      taskPaths: unit.taskPaths,
+      paths,
+      files: paths.length,
+      documents,
+    });
+  }
+  return deliveries.reverse();
+}
+
+export function isDecision(path: string) {
+  if (!path.endsWith(".md") || !path.includes("/ADR-")) return false;
+  const start = path.lastIndexOf("/decisions/");
+  return start >= 0 && canonicalRecordKind(path.slice(start + 1)) === "ADR";
 }
 
 export function reviewTaskPaths(
@@ -89,4 +137,46 @@ export function reviewTaskOwner(
   if (paths.length !== 1) return;
   const task = tasks.get(paths[0] ?? "");
   return task?.metadata.status === "Canceled" ? undefined : task;
+}
+
+/** Only a pending outcome takes over the delivery's individual queue entries. */
+export function groupedDelivery(
+  owner: Pick<TaskRecord, "reference"> | undefined,
+  outcomes: ReadonlySet<string>,
+): boolean {
+  return !!owner && outcomes.has(owner.reference);
+}
+
+// The selector counts the same standalone deliveries and paired working records
+// as the workspace. Keep this projection independent of document rendering.
+export function deliveryQueue<T extends { revision: string; documents: ReadonlyMap<string, string> }>(
+  units: readonly T[],
+  owners: ReadonlyMap<string, Pick<TaskRecord, "reference">>,
+  outcomes: ReadonlySet<string>,
+  working: ReadonlySet<string>,
+) {
+  const pairs = new Map<string, { commit: string; after: string; task?: string }[]>();
+  const standalone: T[] = [];
+  const add = (unit: T, task: string | undefined) => {
+    if (!task) return;
+    for (const [path, after] of unit.documents) {
+      if (!working.has(path)) continue;
+      const versions = pairs.get(path) ?? [];
+      versions.push({ commit: unit.revision, after, ...(outcomes.has(task) ? { task } : {}) });
+      pairs.set(path, versions);
+    }
+  };
+  // Preserve the outcome panel order and the original ordering within a task.
+  const byTask = new Map<string, T[]>();
+  for (const unit of units) {
+    const owner = owners.get(unit.revision);
+    if (owner && groupedDelivery(owner, outcomes)) {
+      const deliveries = byTask.get(owner.reference) ?? [];
+      deliveries.push(unit);
+      byTask.set(owner.reference, deliveries);
+    } else standalone.push(unit);
+  }
+  for (const ref of outcomes) for (const unit of byTask.get(ref) ?? []) add(unit, ref);
+  for (const unit of standalone) add(unit, owners.get(unit.revision)?.reference);
+  return { standalone, pairs };
 }

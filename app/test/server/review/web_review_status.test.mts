@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { requiredExperimentProtocol } from "../../../src/core/records/record-content.ts";
 import { parseDOM } from "../../fixtures/dom.mjs";
 import { webServers, readWebPage, postWebForm, hiddenValue } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
@@ -35,14 +36,11 @@ test("a new record opens as a complete file and gains a comparison only after it
   writeFileSync(join(root, path), "# ADR-1: New decision\n\nRevised complete text.\n");
   await web.monitor.reconcile(true);
   const revised = parseDOM((await readWebPage(web, `/review?path=${path}`)).html).window.document;
-  expect(
-    [...revised.querySelectorAll('nav[aria-label="Difference layout"] a')].map((link) => link.textContent),
-  ).toEqual(["Unified", "Side-by-side"]);
   expect(revised.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
   expect(revised.querySelector(".document-diff del")?.textContent).toContain("Initial");
   expect(revised.querySelector("[data-approve]")?.textContent).toBe("Confirm changes");
   expect(revised.querySelector(`[data-review-file="${path}"] > .file-path`)?.textContent).not.toContain("New file");
-  const previous = parseDOM((await readWebPage(web, "/records/demo:ADR-1/review?layout=split")).html).window.document;
+  const previous = parseDOM((await readWebPage(web, "/records/demo:ADR-1/review", "split")).html).window.document;
   expect(previous.querySelector('[data-diff-side="before"] .document')?.textContent).toContain(
     "Initial complete text.",
   );
@@ -77,11 +75,20 @@ test("record listing review links include supporting changes and disappear only 
   expect(reviewLink(document, "TSK-0")).toBeNull();
   expect(reviewLink(document, "CHARTER")).toBeNull();
   const review = parseDOM((await readWebPage(web, link?.getAttribute("href") ?? "")).html).window.document;
-  expect(review.querySelector("form[data-review]")).toBeNull();
-  const noteLink = review.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
-  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
-  expect(evidence.querySelector('input[name="path"]')?.getAttribute("value")).toBe(note);
+  expect(review.querySelectorAll("form[data-review]")).toHaveLength(1);
+  expect(review.querySelector('form[data-review] input[name="path"]')?.getAttribute("value")).toBe(note);
+  expect(review.querySelector(".experiment-files")?.textContent).toContain("notes.txt");
   const status = await fetch(new URL(review.body.dataset.reviewStatusUrl ?? "", web.url));
+  const refresh = new URL(review.body.dataset.readingNavigationUrl ?? "", web.url);
+  refresh.searchParams.set("documents", "[]");
+  const selection = new URL(review.body.dataset.reviewStatusUrl ?? "", web.url);
+  for (const [key, value] of selection.searchParams) refresh.searchParams.set(key, value);
+  const combined = await fetch(refresh);
+  expect(combined.status).toBe(200);
+  const snapshot = (await combined.json()) as { navigation: string; revision: string };
+  expect(snapshot).toMatchObject({ ...((await status.clone().json()) as object), documents: [] });
+  expect(snapshot.navigation).toEqual(expect.any(String));
+  expect(snapshot.revision).toEqual(expect.any(String));
   expect(await status.json()).toMatchObject({ versions: [{ path: note }] });
   expect([...review.querySelectorAll("[data-review-file] .badge")].map((node) => node.textContent)).not.toContain(
     "Needs review",
@@ -188,11 +195,8 @@ test("record and supporting-file review always show current contents regardless 
   expect(current.querySelectorAll("h1")).toHaveLength(1);
   expect(current.querySelector("h1")?.textContent).toBe("EXP-0: Current protocol title");
   expect(current.querySelector("main")?.textContent).not.toContain("Staged evidence.");
-  const noteLink = current.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
-  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
-  expect(evidence.querySelector("pre.source")?.textContent).toBe("Current evidence.\n");
+  expect(current.querySelector(".experiment-files pre")?.textContent).toBe("Current evidence.\n");
   expect(current.querySelectorAll("form[data-review]")).toHaveLength(1);
-  expect(evidence.querySelectorAll("form[data-review]")).toHaveLength(1);
 });
 
 test("current-file approval ignores invalid staged declarations while the commit gate still rejects them", async () => {
@@ -228,11 +232,11 @@ test("both formatted deletion layouts use the latest review rather than differen
   rmSync(join(root, adr));
   const web = await fixture.start(root);
   for (const layout of ["unified", "split"]) {
-    const page = parseDOM((await readWebPage(web, `/records/demo:ADR-0/review?layout=${layout}`)).html).window.document;
+    const page = parseDOM((await readWebPage(web, `/records/demo:ADR-0/review`, layout)).html).window.document;
     expect(page.querySelector(".document")?.textContent).toContain("Latest acknowledged text to remove.");
     expect(page.querySelector(".document")?.textContent).not.toContain("Keep files authoritative");
     expect(page.querySelector(".document-diff,.source-comparison")).toBeNull();
-    expect(page.querySelector('nav[aria-label="Reviewed file views"],nav[aria-label="Difference layout"]')).toBeNull();
+    expect(page.querySelector('nav[aria-label="Reviewed file views"],[aria-label="Difference layout"]')).toBeNull();
     expect(page.querySelector("[data-review-file] > .file-path .badge")?.textContent).toBe("Deleted file");
     expect(page.querySelector<HTMLButtonElement>("[data-approve]")?.disabled).toBe(false);
     expect(page.querySelector("[data-approve]")?.textContent).toBe("Confirm deletion");
@@ -243,6 +247,21 @@ test("both formatted deletion layouts use the latest review rather than differen
   checkReview(root);
 });
 
+test("numbered experiment protocols keep their ID from the review queue to the approval page", async () => {
+  const root = fixture.project();
+  mkdirSync(join(root, "workbench/experiments"), { recursive: true });
+  writeFileSync(
+    join(root, experiment),
+    "---\nstatus: Planned\nenvironment: null\n---\n\n# EXP-0: Compare adapters\n\n" +
+      requiredExperimentProtocol.map((h) => "## " + h + "\n\nUse the same fixture.\n").join("\n"),
+  );
+  const web = await fixture.start(root);
+  const listing = parseDOM((await readWebPage(web, "/reviews")).html).window.document;
+  const link = listing.querySelector<HTMLAnchorElement>('[data-record-id="demo:EXP-0"] a[data-card-link]');
+  expect(link?.textContent.trim()).toBe("EXP-0: Compare adapters");
+  const page = parseDOM((await readWebPage(web, link?.getAttribute("href") ?? "")).html).window.document;
+  expect(page.querySelector("h1")?.textContent).toBe("EXP-0: Compare adapters");
+});
 test("completed files leave the queue and later edits return them without losing per-file review", async () => {
   const root = fixture.project();
   mkdirSync(join(root, "workbench/experiments/EXP-00"), { recursive: true });
@@ -273,10 +292,9 @@ test("completed files leave the queue and later edits return them without losing
   approve(root, experiment);
   await web.monitor.reconcile(true);
   const remaining = parseDOM((await readWebPage(web, "/records/demo:EXP-0/review")).html).window.document;
-  expect(remaining.querySelector("form[data-review]")).toBeNull();
-  const noteLink = remaining.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
-  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
-  expect(evidence.querySelector<HTMLInputElement>('form[data-review] input[name="path"]')?.value).toBe(note);
+  expect(remaining.querySelectorAll("form[data-review]")).toHaveLength(1);
+  expect(remaining.querySelector('form[data-review] input[name="path"]')?.getAttribute("value")).toBe(note);
+  expect(remaining.querySelector(".experiment-files")?.textContent).toContain("notes.txt");
   approve(root, note);
   await web.monitor.reconcile(true);
   const empty = await queue();
@@ -288,8 +306,9 @@ test("completed files leave the queue and later edits return them without losing
   expect(entries(await queue())).toEqual(["demo:ADR-0", "demo:EXP-0"]);
   writeFileSync(join(root, "workbench/CHARTER.md"), "# Charter\n\nChanged human intent.\n");
   await web.monitor.reconcile(true);
-  expect(entries(await queue())).toEqual(["demo:ADR-0", "demo:EXP-0"]);
-  expect((await readWebPage(web, "/records/demo:CHARTER/review")).response.status).toBe(404);
+  expect(entries(await queue())).toEqual(["demo:CHARTER", "demo:ADR-0", "demo:EXP-0"]);
+  const authorship = await readWebPage(web, "/records/demo:CHARTER/review");
+  expect(authorship.html).toContain("Confirm authorship");
   const charter = parseDOM((await readWebPage(web, "/records/demo:CHARTER?view=edit")).html).window.document;
   expect(charter.querySelector("#record-editor")).not.toBeNull();
 });

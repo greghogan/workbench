@@ -11,7 +11,7 @@ afterEach(() => {
 });
 function fixture(body: string, fetch = vi.fn<typeof globalThis.fetch>()) {
   const dom = new JSDOM(
-    `<!doctype html><body data-revision="one" data-events-url="/notifications?channel=records" data-review-status-url="/versions?focus=current" data-compatibility-status-url="/review-status?compatibility=1" data-inventory-url="/inventory" data-inventory-view="projects"><nav aria-label="Main navigation"></nav><div id="live-status" hidden><span></span><a href="">Refresh</a></div><main>${body}</main></body>`,
+    `<!doctype html><body data-revision="one" data-events-url="/notifications?channel=records" data-review-status-url="/versions?id=demo:ADR-1" data-reading-navigation-url="/versions?navigation=review" data-compatibility-status-url="/review-status?compatibility=1" data-inventory-url="/inventory" data-inventory-view="projects"><nav aria-label="Main navigation"></nav><div id="live-status" hidden><span></span><a href="">Refresh</a></div><main>${body}</main></body>`,
     { url: "http://localhost:8080/collections", pretendToBeVisual: true },
   );
   const window = dom.window;
@@ -79,6 +79,23 @@ const updated = (body: string) =>
     `<!doctype html><body data-revision="two"><nav aria-label="Main navigation"></nav><main>${body}</main></body>`,
   );
 
+test("attachment rows reveal a single preview in place and collapse on repeat", () => {
+  const { document } = fixture(
+    `<table><tbody>${["a", "b"].map((id) => `<tr data-attachment-row><td><button aria-expanded="false">${id}</button></td><td>Added</td></tr><tr id="${id}" hidden><td colspan="2">contents</td></tr>`).join("")}</tbody></table>`,
+  );
+  const [a, b] = document.querySelectorAll<HTMLButtonElement>("[data-attachment-row] button");
+  if (!a || !b) throw new Error("Missing attachment controls");
+  a.click();
+  expect(document.getElementById("a")?.hidden).toBe(false);
+  expect(a.getAttribute("aria-expanded")).toBe("true");
+  b.closest("tr")?.querySelector<HTMLTableCellElement>("td:last-child")?.click();
+  expect(document.getElementById("a")?.hidden).toBe(true);
+  expect(a.getAttribute("aria-expanded")).toBe("false");
+  expect(document.getElementById("b")?.hidden).toBe(false);
+  b.click();
+  expect(document.getElementById("b")?.hidden).toBe(true);
+});
+
 test("card background navigation preserves selection, interactive controls, native links, and cleanup", () => {
   const web = fixture(
     '<article data-card><h2><a data-card-link href="/records/demo:ADR-0">Decision</a></h2><p>Selectable summary text.</p><button>Other action</button></article>',
@@ -124,6 +141,122 @@ test("routine freshness events never change the reading view or announce timesta
   expect(web.document.getElementById("live-status")?.hidden).toBe(true);
   expect(web.fetch).not.toHaveBeenCalled();
   expect(web.document.body.textContent).not.toContain("checked at");
+});
+
+test("workflow counts preserve a draft and only its own document change marks it stale", async () => {
+  const web = fixture(
+    '<form data-editor><span hidden data-live-document="current" data-reading-storage="working" data-reading-target="source.md"></span><textarea>my draft</textarea></form>',
+  );
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=work";
+  const original = web.document.querySelector("textarea");
+  web.fetch.mockResolvedValueOnce(
+    Response.json({
+      navigationRevision: "two",
+      documents: [{ digest: "current" }],
+      navigation: '<nav aria-label="Main navigation">Plans 2 Work 1 Reviews 4</nav>',
+    }),
+  );
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Plans 2 Work 1 Reviews 4");
+  expect(web.document.querySelector("textarea")).toBe(original);
+  expect(original?.value).toBe("my draft");
+  expect(web.document.body.textContent).not.toContain("draft is preserved");
+  web.fetch.mockResolvedValueOnce(Response.json({ navigationRevision: "two", documents: [{ digest: "different" }] }));
+  web.events[0]?.dispatchEvent(new web.window.MessageEvent("revision", { data: "three" }));
+  await expect.poll(() => web.document.body.textContent).toContain("draft is preserved");
+  expect(web.document.querySelector("textarea")).toBe(original);
+  web.close();
+});
+
+test("a file decision and workflow navigation use the same snapshot", async () => {
+  const web = fixture(
+    '<form data-review><input name="path" value="ADR.md"><input name="digest" value="old"><a data-review-refresh hidden>Refresh</a></form>',
+  );
+  web.fetch.mockResolvedValueOnce(
+    Response.json({
+      navigationRevision: "two",
+      documents: [],
+      versions: [],
+      navigation: '<nav aria-label="Main navigation">Reviews 1</nav>',
+    }),
+  );
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 1");
+  expect(web.document.querySelector("[data-review-refresh]")?.hasAttribute("hidden")).toBe(false);
+  expect(web.fetch).toHaveBeenCalledTimes(1);
+  web.close();
+});
+
+test("a long review refreshes navigation once and checks the final document", async () => {
+  const web = fixture(
+    Array.from(
+      { length: 17 },
+      (_, i) =>
+        `<div data-live-document="old" data-reading-storage="working" data-reading-target="file-${String(i)}"></div>`,
+    ).join(""),
+  );
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch
+    .mockResolvedValueOnce(
+      Response.json({
+        revision: "snapshot",
+        navigationRevision: "two",
+        documents: Array.from({ length: 16 }, () => ({ digest: "old" })),
+        navigation: '<nav aria-label="Main navigation">Reviews 1</nav>',
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ revision: "snapshot", navigationRevision: "two", documents: [{ digest: "new" }] }),
+    );
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 1");
+  expect(web.fetch).toHaveBeenCalledTimes(2);
+  expect(web.document.body.textContent).toContain("changed on disk");
+  web.close();
+});
+
+test("immutable documents retain their contents while navigation counts update", async () => {
+  const web = fixture(`<article data-document-source="commit" data-static-document>Historical text</article>
+    <form data-review><input name="review_commit" value="retained"><input name="path" value="ADR.md"></form>`);
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [],
+      navigation: '<nav aria-label="Main navigation">Reviews 3</nav><main>Current text</main>',
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 3");
+  expect(web.document.querySelector("main")).toBe(main);
+  expect(main?.querySelector("[data-static-document]")?.textContent).toBe("Historical text");
+  expect(web.document.getElementById("live-status")?.hidden).toBe(true);
+});
+
+test("a changed binary attachment in a mixed review offers refresh without replacing either document", async () => {
+  const file = (name: string, digest: string) => `<section data-review-file="${name}">
+    <div data-live-document="${digest}" data-reading-target="${name}" data-reading-storage="working">${name}</div>
+    <form data-review><a data-review-refresh hidden>Refresh</a></form></section>`;
+  const web = fixture(file("note.md", "text") + file("evidence.bin", "binary"));
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [{ digest: "text" }, { digest: "changed" }],
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect
+    .poll(
+      () => web.document.querySelector<HTMLElement>('[data-review-file="evidence.bin"] [data-review-refresh]')?.hidden,
+    )
+    .toBe(false);
+  expect(web.document.querySelector<HTMLElement>('[data-review-file="note.md"] [data-review-refresh]')?.hidden).toBe(
+    true,
+  );
+  expect(web.document.querySelector("main")).toBe(main);
 });
 
 test("a navigation count update keeps a rendered diagram and its focused control in place", async () => {
@@ -234,6 +367,7 @@ test("desktop notifications use browser permission after an interaction and dedu
 });
 test("workspace recovery preserves a separately owned draft notice", () => {
   const web = fixture("<form data-editor><textarea>Human draft</textarea></form>");
+  delete web.document.body.dataset.readingNavigationUrl;
   web.change();
   for (const problem of ["temporary read failure", ""])
     web.events[0]?.dispatchEvent(
@@ -245,13 +379,19 @@ test("workspace recovery preserves a separately owned draft notice", () => {
 
 test("a changed on-disk review version preserves the shown form and enabled confirmation", async () => {
   const body =
-    '<form data-action data-review><input name="path" value="ADR.md"><input name="digest" value="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"><input type="hidden" name="reviewed" value="yes"><a href="/review?layout=split" data-review-refresh hidden>Refresh</a><button data-approve type="submit">Confirm</button></form>';
+    '<form data-action data-review><input name="path" value="ADR.md"><input name="digest" value="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"><input type="hidden" name="reviewed" value="yes"><a href="/review" data-review-refresh hidden>Refresh</a><button data-approve type="submit">Confirm</button></form>';
   const web = fixture(body),
     form = web.document.querySelector("form");
   const refresh = form?.querySelector<HTMLAnchorElement>("[data-review-refresh]");
   expect(refresh?.hidden).toBe(true);
   web.fetch.mockResolvedValueOnce(
-    new Response(JSON.stringify({ versions: [{ path: "ADR.md", digest: "b".repeat(64) }] })),
+    new Response(
+      JSON.stringify({
+        navigationRevision: "two",
+        documents: [],
+        versions: [{ path: "ADR.md", digest: "b".repeat(64) }],
+      }),
+    ),
   );
   web.change();
   await vi.waitFor(() => {
@@ -262,14 +402,20 @@ test("a changed on-disk review version preserves the shown form and enabled conf
   expect(web.document.querySelector('input[type="checkbox"]')).toBeNull();
   expect(web.document.querySelector<HTMLButtonElement>("[data-approve]")?.disabled).toBe(false);
   expect(web.events[0]?.url).toBe("/notifications?channel=records");
-  expect(web.fetch.mock.calls[0]?.[0]).toBe("/versions?focus=current");
+  expect(web.fetch.mock.calls[0]?.[0]).toEqual(expect.stringContaining("id=demo%3AADR-1"));
   expect(refresh?.hidden).toBe(false);
-  expect(refresh?.getAttribute("href")).toBe("/review?layout=split");
+  expect(refresh?.getAttribute("href")).toBe("/review");
   expect(web.document.querySelector<HTMLAnchorElement>("#live-status a")?.textContent).toBe("Refresh");
 
   refresh?.focus();
   web.fetch.mockResolvedValueOnce(
-    new Response(JSON.stringify({ versions: [{ path: "ADR.md", digest: "a".repeat(64) }] })),
+    new Response(
+      JSON.stringify({
+        navigationRevision: "two",
+        documents: [],
+        versions: [{ path: "ADR.md", digest: "a".repeat(64) }],
+      }),
+    ),
   );
   web.events[0]?.dispatchEvent(new web.window.MessageEvent("revision", { data: "three" }));
   await vi.waitFor(() => {
@@ -281,11 +427,13 @@ test("a changed on-disk review version preserves the shown form and enabled conf
 
 test("review refresh controls identify only files whose displayed versions changed", async () => {
   const form = (path: string) =>
-    `<form data-action data-review><input name="path" value="${path}"><input name="digest" value="${"a".repeat(64)}"><a href="/review?layout=split" data-review-refresh hidden>Refresh</a><button data-approve type="submit">Confirm</button></form>`;
+    `<form data-action data-review><input name="path" value="${path}"><input name="digest" value="${"a".repeat(64)}"><a href="/review" data-review-refresh hidden>Refresh</a><button data-approve type="submit">Confirm</button></form>`;
   const web = fixture(form("record.md") + form("supporting.md"));
   web.fetch.mockResolvedValueOnce(
     new Response(
       JSON.stringify({
+        navigationRevision: "two",
+        documents: [],
         versions: [
           { path: "record.md", digest: "a".repeat(64) },
           { path: "supporting.md", digest: "b".repeat(64) },
@@ -295,11 +443,11 @@ test("review refresh controls identify only files whose displayed versions chang
   );
   web.change();
   await vi.waitFor(() => {
-    expect(web.document.querySelectorAll("[data-review-refresh]:not([hidden])")).toHaveLength(1);
+    const visible = web.document.querySelectorAll("[data-review-refresh]:not([hidden])");
+    expect(
+      [...visible].map((link) => link.closest("form")?.querySelector('input[name="path"]')?.getAttribute("value")),
+    ).toEqual(["supporting.md"]);
   });
-  const buttons = [...web.document.querySelectorAll<HTMLAnchorElement>("[data-review-refresh]")];
-  expect(buttons[0]?.hidden).toBe(true);
-  expect(buttons[1]?.hidden).toBe(false);
   expect(
     [...web.document.querySelectorAll<HTMLButtonElement>("[data-approve]")].every((button) => !button.disabled),
   ).toBe(true);
@@ -310,7 +458,13 @@ test("unrelated workspace changes do not mark a retained review file as changed"
     '<form data-action data-review><input name="path" value="ADR.md"><input name="digest" value="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"><button data-approve>Confirm review</button></form>';
   const web = fixture(body);
   web.fetch.mockResolvedValueOnce(
-    new Response(JSON.stringify({ versions: [{ path: "ADR.md", digest: "a".repeat(64) }] })),
+    new Response(
+      JSON.stringify({
+        navigationRevision: "two",
+        documents: [],
+        versions: [{ path: "ADR.md", digest: "a".repeat(64) }],
+      }),
+    ),
   );
   web.change();
   await vi.waitFor(() => {
@@ -379,6 +533,36 @@ test("live refresh retains action focus and moves focus to main if its control d
   await vi.waitFor(() => {
     expect(web.document.activeElement?.id).toBe("main");
   });
+});
+
+test.each([true, false])("review notifications during a decision wait for its result (success %s)", async (success) => {
+  const web = fixture(
+    '<form data-action data-review><input name="path" value="ADR.md"><input name="digest" value="old"><button data-approve>Confirm</button></form>',
+  );
+  const form = web.document.querySelector("form");
+  if (!form) throw new Error("Missing confirmation form");
+  const response = deferredResponse();
+  web.fetch
+    .mockReturnValueOnce(response.response)
+    .mockResolvedValueOnce(new Response(JSON.stringify({ navigationRevision: "two", documents: [], versions: [] })));
+  form.dispatchEvent(new web.window.Event("submit", { bubbles: true, cancelable: true }));
+  web.change();
+  expect(web.fetch).toHaveBeenCalledTimes(1);
+  response.finish(
+    success
+      ? new Response(JSON.stringify({ redirect: "/collections#done" }))
+      : new Response(JSON.stringify({ error: "Save failed" }), { status: 409 }),
+  );
+  if (success) {
+    await vi.waitFor(() => {
+      expect(web.window.location.hash).toBe("#done");
+    });
+    expect(web.fetch).toHaveBeenCalledTimes(1);
+  } else {
+    await vi.waitFor(() => {
+      expect(web.fetch.mock.calls[1]?.[0]).toEqual(expect.stringContaining("id=demo%3AADR-1"));
+    });
+  }
 });
 
 test("pending forms lock their submitted version, reject duplicate submission, and restore controls on failure", async () => {
@@ -825,6 +1009,7 @@ test("a rejected save shows its precise cause above the retained-draft warning",
   const web = fixture(
     '<form data-action data-editor><textarea name="contents">Original</textarea><button type="submit">Save draft</button></form>',
   );
+  delete web.document.body.dataset.readingNavigationUrl;
   const form = web.document.querySelector("form"),
     editor = web.document.querySelector("textarea");
   if (!form || !editor) throw new Error("Missing editor fixture");
@@ -992,18 +1177,15 @@ test("live compatibility metadata preserves the presented proposal and retires i
   const web = fixture(
     `<p id="proposal">Original proposed resolution.</p><form data-resolution><input name="policy_digest" value="${policy}"><input name="finding" value="${id}"><button data-approve>Approve resolution</button></form>`,
   );
-  const completed = Promise.withResolvers<undefined>();
-  web.fetch.mockImplementationOnce(() => {
-    completed.resolve(undefined);
-    return Promise.resolve(new Response(JSON.stringify({ policy_digest: policy, findings: [] })));
-  });
+  web.fetch.mockResolvedValueOnce(
+    new Response(JSON.stringify({ navigationRevision: "two", documents: [], policy_digest: policy, findings: [] })),
+  );
   web.change();
-  await completed.promise;
   await vi.waitFor(() => {
     expect(web.document.querySelector<HTMLButtonElement>("[data-approve]")?.disabled).toBe(true);
   });
   expect(web.document.getElementById("proposal")?.textContent).toBe("Original proposed resolution.");
-  expect(web.fetch.mock.calls[0]?.[0]).toContain("/review-status?compatibility=1");
+  expect(web.fetch.mock.calls[0]?.[0]).toEqual(expect.stringContaining("compatibility=1"));
   expect(web.document.getElementById("live-status")?.textContent).toContain("finding changed or was reviewed");
 });
 
@@ -1238,11 +1420,44 @@ test("file diff expansion rejects a mismatched commit and aborts late publicatio
   expect(web.document.querySelector("[data-file-diff]")?.textContent).toContain("Keep source");
 });
 
-test("checkout changes do not replace an immutable commit inspection or discard its expanded context", () => {
-  const web = fixture("<div data-commit-inspection><p>Expanded historical file</p></div>"),
+test("checkout changes do not replace an immutable commit inspection or discard its expanded context", async () => {
+  const web = fixture(
+      "<div data-document-source='commit' data-commit-inspection><p>Expanded historical file</p></div>",
+    ),
     main = web.document.querySelector("main");
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=history";
+  web.fetch.mockResolvedValue(Response.json({ navigationRevision: "new", documents: [] }));
   web.change();
-  expect(web.fetch).not.toHaveBeenCalled();
+  await expect.poll(() => web.fetch.mock.calls.length).toBe(1);
   expect(web.document.querySelector("main")).toBe(main);
   expect(web.document.getElementById("live-status")?.hidden).toBe(true);
+});
+
+test("hidden project tabs release streams after a grace period except for background notifications", () => {
+  vi.useFakeTimers();
+  try {
+    const tabs = Array.from({ length: 5 }, () => fixture("<p>Reading</p>"));
+    for (const [index, tab] of tabs.entries()) {
+      if (index === 0) continue;
+      if (index === 1) {
+        Object.defineProperty(tab.window, "isSecureContext", { value: true });
+        Object.defineProperty(tab.window, "Notification", { value: Object.assign(vi.fn(), { permission: "granted" }) });
+      }
+      Object.defineProperty(tab.document, "visibilityState", { configurable: true, value: "hidden" });
+      tab.document.dispatchEvent(new tab.window.Event("visibilitychange"));
+    }
+    vi.advanceTimersByTime(29000);
+    const streams = () => tabs.map((tab) => tab.events.filter((event) => !event.closed).length);
+    expect(streams()).toEqual([1, 1, 1, 1, 1]);
+    vi.advanceTimersByTime(1001);
+    expect(streams()).toEqual([1, 1, 0, 0, 0]);
+    for (const tab of tabs.slice(1)) {
+      Object.defineProperty(tab.document, "visibilityState", { value: "visible" });
+      tab.document.dispatchEvent(new tab.window.Event("visibilitychange"));
+    }
+    expect(streams()).toEqual([1, 1, 1, 1, 1]);
+    expect(tabs.map((tab) => tab.events.length)).toEqual([1, 1, 2, 2, 2]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

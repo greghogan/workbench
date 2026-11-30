@@ -17,9 +17,9 @@ document rendering. Core navigation and forms remain usable without JavaScript; 
 Ship application assets locally. Accessibility follows workbench:ADR-18, and resource navigation follows
 workbench:ADR-19.
 
-Refresh record views asynchronously when files change, publishing coherent updates and retaining the last usable view
-during refresh or failure. Preserve unsaved user input. Cache measurements refresh independently, without blocking
-navigation or discarding the last usable size estimate. Record editing and acknowledgment follow ADR-6.
+Keep open documents stable until the developer chooses to refresh. Report a newer version without replacing the
+displayed contents or dropping input. Navigation counts, lists, and cache measurements can update independently. Record
+editing and review follow ADR-6.
 
 Present registered projects, subproject hierarchies, and collections as distinct sources. Names and breadcrumbs follow
 registered identities rather than incidental directories. Demonstration mode identifies itself and remains isolated from

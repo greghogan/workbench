@@ -13,6 +13,12 @@ export const timingPhases = [
   "verification",
   "original",
   "reviews",
+  "reviewReceipt",
+  "reviewWorkerStartup",
+  "decisionProcessing",
+  "workspacePublication",
+  "redirect",
+  "reviewWorkerReply",
   "projectDirectory",
   "cacheDiscovery",
   "cacheMeasurement",
@@ -27,6 +33,10 @@ export class RequestTimings {
   ) {}
   record(phase: TimingPhase, ms: number): void {
     this.metrics.phase(phase, ms);
+    this.header(phase, ms);
+  }
+  /** Worker observations have already contributed to the aggregate metrics. */
+  header(phase: TimingPhase, ms: number): void {
     if (!this.response.headersSent)
       this.response.appendHeader("server-timing", `${phase};dur=${Math.max(0, ms).toFixed(2)}`);
   }
@@ -66,6 +76,10 @@ const counters = [
   "actionFailures",
   "refreshAfterMutationFailures",
   "reviewSummaryJobs",
+  "reviewSummaryHits",
+  "reviewSummaryChanges",
+  "reviewSummaryReconciliations",
+  "reviewSummaryBuilds",
   "reviewSummaryDiscards",
   "reviewSummaryFailures",
   "reviewSummaryReuses",

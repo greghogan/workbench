@@ -111,3 +111,17 @@ export function decodeRenameData(input: unknown): RenameData {
     throw new InvalidInput("Incomplete rename recovery");
   return { before: before.reference, after: after.reference, changes };
 }
+
+export interface DeleteData {
+  reference: string;
+  expected: string;
+  tree: string;
+}
+export function decodeDeleteData(input: unknown): DeleteData {
+  const value = record(input, "Invalid plan deletion payload");
+  const reference = parsePlanReference(string(value.reference, "Missing deleted plan")).reference;
+  const expected = string(value.expected, "Missing deletion digest");
+  const tree = string(value.tree, "Missing deleted plan tree");
+  if (!/^[a-f0-9]{64}$/.test(expected) || !objectId(tree)) throw new InvalidInput("Invalid deleted plan version");
+  return { reference, expected, tree };
+}

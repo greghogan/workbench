@@ -394,7 +394,7 @@ export function collectionSupportingFiles(
   let total = 0;
   const walk = (name: string): void => {
     for (const entry of readdirSync(ownedPath(directory, name), { withFileTypes: true })) {
-      if (++entries > 4096) throw new InvalidInput(`${directory}: too many supporting entries`);
+      if (++entries > collectionEntryLimit) throw new InvalidInput(`${directory}: too many supporting entries`);
       const child = `${name}/${entry.name}`;
       if (entry.isDirectory()) walk(child);
       else {
@@ -406,9 +406,10 @@ export function collectionSupportingFiles(
       }
     }
   };
-  if (includeCharter && existsSync(ownedPath(directory, charterFiles.slice(0, -1)))) walk(charterFiles.slice(0, -1));
-  for (const number of decisions) {
-    const name = `workbench/${relativeRecordPath("ADR", number)}`.slice(0, -3);
+  for (const name of [
+    ...(includeCharter ? [charterFiles.slice(0, -1)] : []),
+    ...decisions.map((number) => "workbench/" + relativeRecordPath("ADR", number).slice(0, -3)),
+  ]) {
     if (existsSync(ownedPath(directory, name))) walk(name);
   }
   return files;

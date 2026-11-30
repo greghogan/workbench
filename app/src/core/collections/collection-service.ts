@@ -106,6 +106,7 @@ export async function exportCollection(
       readDecision(project, number, ownedPath(source, name));
       writeAtomic(join(temporary, name), formatted);
     }
+    // A replacement charter must not publish the project's private attachments.
     const supporting = collectionSupportingFiles(source, numbers, charterPath === join(source, collectionCharterPath));
     writeCollectionFiles(temporary, supporting);
     writeAtomic(join(temporary, "workbench/decision-map.md"), collectionDecisionMap(temporary, collection));

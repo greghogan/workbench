@@ -44,6 +44,12 @@ test.each(records)("$path reviews the last acknowledged version in both shared d
   const web = await fixture.start(root);
   const page = parseDOM((await readReconciledWebPage(web, `/review?path=${encodeURIComponent(record.path)}`)).html)
     .window.document;
+  expect(page.querySelector("form[data-reading-form]")).not.toBeNull();
+  if (record.path.includes("/environments/")) {
+    const details = parseDOM((await readReconciledWebPage(web, "/records/demo:ENV-0")).html).window.document;
+    const action = [...details.querySelectorAll("a")].find((link) => link.textContent === "Review environment");
+    expect(action?.getAttribute("href")).toContain("/review?");
+  }
   const diff = page.querySelector(".document-diff");
   expect(diff).not.toBeNull();
   expect(diff?.textContent).toContain("Unchanged document context.");
@@ -55,18 +61,16 @@ test.each(records)("$path reviews the last acknowledged version in both shared d
   );
   expect(diff?.textContent).not.toContain("Committed");
   expect(page.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
-  const layouts = [...page.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Difference layout"] a')];
-  expect(layouts.map((link) => link.textContent)).toEqual(["Unified", "Side-by-side"]);
-  const splitURL = layouts.find((link) => link.textContent === "Side-by-side")?.getAttribute("href");
-  if (!splitURL) throw new Error("Missing side-by-side navigation");
-  const split = parseDOM((await readReconciledWebPage(web, splitURL)).html).window.document;
+  const split = parseDOM(
+    (await readReconciledWebPage(web, `/review?path=${encodeURIComponent(record.path)}`, "split")).html,
+  ).window.document;
   expect(split.querySelector(".document-diff.split")).not.toBeNull();
   const previous = [...split.querySelectorAll('[data-diff-side="before"]')].map((node) => node.textContent).join(" ");
   expect(previous).toContain("Reviewed wording.");
   expect(previous).not.toContain("Current wording.");
   const current = [...split.querySelectorAll('[data-diff-side="after"]')].map((node) => node.textContent).join(" ");
   expect(current).toContain("Current wording.");
-  expect(split.querySelector('nav[aria-label="Difference layout"] [aria-current="page"]')?.textContent).toBe(
+  expect(split.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe(
     "Side-by-side",
   );
   expect(split.querySelector("form[data-review] [data-approve]")?.textContent).toBe("Confirm changes");
