@@ -22,6 +22,7 @@ test("slow commands finish successfully and real failures remain failures", () =
       [
         cli,
         "observe",
+        "--warn-seconds",
         "0.001",
         "--",
         process.execPath,
@@ -33,13 +34,17 @@ test("slow commands finish successfully and real failures remain failures", () =
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(join(temporary, "completed"), "utf8"), "done");
     assert.match(result.stderr, /SLOW suite/);
-    const failed = spawnSync(process.execPath, [cli, "observe", "5", "--", process.execPath, "-e", "process.exit(7)"], {
-      cwd: temporary,
-      encoding: "utf8",
-    });
+    const failed = spawnSync(
+      process.execPath,
+      [cli, "observe", "--warn-seconds", "5", "--", process.execPath, "-e", "process.exit(7)"],
+      {
+        cwd: temporary,
+        encoding: "utf8",
+      },
+    );
     assert.notEqual(failed.status, 0);
     assert.match(failed.stderr, /exit status 7/);
-    const npm = spawnSync(process.execPath, [cli, "observe", "5", "--", "npm", "--version"], {
+    const npm = spawnSync(process.execPath, [cli, "observe", "--warn-seconds", "5", "--", "npm", "--version"], {
       cwd: temporary,
       encoding: "utf8",
     });
