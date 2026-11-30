@@ -58,7 +58,7 @@ export function commitNavigation(
     </ul>
   );
   return (
-    <div class="commit-workspace" data-commit-inspection="">
+    <div class="commit-workspace" data-commit-inspection="" data-document-source="commit">
       <nav class="commit-navigation" aria-label="Changed files">
         <h2 class="commit-navigation-heading">
           {diffIcon("files")}

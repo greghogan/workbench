@@ -6,6 +6,7 @@ import { test } from "vitest";
 import { addProject } from "../../src/cli/project-setup.js";
 import { formatFiles } from "../../src/core/records/formatting.ts";
 import { requiredExperimentProtocol } from "../../src/core/records/record-content.ts";
+import { approveExperimentProtocol, readExperimentProtocol } from "../../src/core/experiments/experiment-plans.ts";
 
 test("scope selection uses the deepest current project; options work on either side of actions", () =>
   fixture(async ({ root, run, runAt, fail }) => {
@@ -82,6 +83,8 @@ test("task, queue, and experiment actions honor shared options without changing 
         .reference,
       "api:EXP-0",
     );
+    assert.match(fail("experiment", "--project", "api", "start", "EXP-0"), /Approve the current experiment protocol/);
+    approveExperimentProtocol(root, "api:EXP-0", readExperimentProtocol(root, "api:EXP-0").digest);
     run("experiment", "--project", "api", "start", "EXP-0");
     assert.match(readFileSync(join(root, "api/workbench/experiments/EXP-00.md"), "utf8"), /status: Running/);
     assert.match(readFileSync(join(root, "workbench/experiments/EXP-00.md"), "utf8"), /status: Planned/);
@@ -113,7 +116,7 @@ test("read-only defaults and invalid write requests are explicit", () =>
     assert.match(fail("citation", "fetch", "0", "--all"), /unknown option.*--all/);
     assert.match(run("citation", "fetch", "--source", "published"), /No citation sources match/);
     assert.match(fail("language", "check"), /too many arguments for .language./);
-    assert.match(fail("record", "add", "experiment", "Trial"), /--protocol/);
+    assert.match(run("record", "add", "experiment", "Trial"), /Created experiment draft demo:experiment\/trial/);
     const before = snapshot(root);
     assert.match(fail("init", "--id", "different"), /already registered/);
     assert.deepEqual(snapshot(root), before);

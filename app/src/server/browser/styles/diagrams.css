@@ -65,3 +65,10 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+[data-reading-content] .diagram-viewport img {
+  cursor: pointer;
+}
+[data-reading-content] [data-diagram-frame][data-reading-active] {
+  outline: 2px solid var(--accent);
+}

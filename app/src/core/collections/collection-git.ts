@@ -8,11 +8,13 @@ import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { gitEnvironment } from "../distribution/update-git.js";
 import { compareRecordNumbers, normalizedNumber, relativeRecordPath } from "../records/record-identity.js";
+import { readGitObjects } from "../git/git-snapshot.js";
 import { required } from "../runtime/invariants.js";
 import { relativePath } from "../runtime/paths.js";
 import { publishSnapshot, derivedDigest } from "./collection-snapshots.js";
 import {
   fileDigest,
+  charterFiles,
   collectionByteLimit,
   collectionEntryLimit,
   collectionCharterPath,
@@ -216,13 +218,25 @@ async function inspectGitCollection(
   };
   const readFiles = (paths: string[]) => {
     const selected = paths.map((path) => [path, objectFor(path)] as const);
-    const objects = new Map<string, Buffer>();
-    let total = 0;
-    for (const [, oid] of selected) {
-      if (!objects.has(oid)) objects.set(oid, repositoryGit(["cat-file", "blob", oid], collectionFileLimit));
-      total += required(objects.get(oid), "Missing collection object").length;
-      if (total > collectionByteLimit) throw new Error("collection exceeds acquisition limits");
-    }
+    const objects = readGitObjects(
+      repository,
+      selected.map(([, oid]) => oid),
+      collectionFileLimit,
+      {
+        requirePresent: true,
+        // Git counts unique objects. Installation counts every path, even identical blobs.
+        selectBySize(sizes) {
+          let bytes = 0;
+          for (const [, oid] of selected) {
+            bytes += required(sizes.get(oid), "Collection object missing");
+            if (bytes > collectionByteLimit) throw new Error("collection exceeds acquisition bounds");
+          }
+          return new Set(sizes.keys());
+        },
+        retainedBytes: collectionByteLimit,
+        readBatch: (args, input, limit) => repositoryGit(args, limit, input),
+      },
+    );
     const files = new Map(
       selected.map(([path, oid]) => [path, required(objects.get(oid), `${path}: collection blob is missing`)]),
     );
@@ -249,14 +263,13 @@ async function inspectGitCollection(
   for (const name of names.keys()) {
     if (
       ![collectionCharterPath, "workbench/decision-map.md"].includes(name) &&
-      !name.startsWith(collectionCharterPath.slice(0, -3) + "/") &&
+      !name.startsWith(charterFiles) &&
       !name.startsWith("workbench/decisions/")
     )
       continue;
     const record = /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-([0-9A-Z]+)\.md$/.exec(name);
     const supporting =
-      name.startsWith(collectionCharterPath.slice(0, -3) + "/") ||
-      /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-[0-9A-Z]+\//.test(name);
+      name.startsWith(charterFiles) || /^workbench\/decisions\/(?:[0-9A-Z]{2}\/)*ADR-[0-9A-Z]+\//.test(name);
     if (!record && !supporting && ![collectionCharterPath, "workbench/decision-map.md"].includes(name))
       throw new Error(`${name}: unexpected collection source file`);
     if (record?.[1]) {

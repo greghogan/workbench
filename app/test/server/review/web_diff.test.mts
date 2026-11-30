@@ -4,6 +4,7 @@ import { parseDOM } from "../../fixtures/dom.mjs";
 import { compareDocuments, reviewAnnotations, textChanges } from "../../../src/server/review/document-comparison.ts";
 import MarkdownIt from "markdown-it";
 import { sourceDiffView } from "../../../src/server/views/diff-view.js";
+import { prepareDocumentComparison } from "../../../src/server/review/document-comparison-model.ts";
 import { markdown } from "../../../src/server/views/markdown-view.js";
 import { RecordLookup } from "../../../src/core/records/record-lookup.ts";
 import { readFileSync } from "node:fs";
@@ -90,6 +91,18 @@ afterEach(() => vi.useRealTimers());
 const render = (before: string, after: string, split = false, pageTitle?: string) =>
   renderToString(sourceDiffView({ before, after, patch: "" }, { records, ...(pageTitle ? { pageTitle } : {}) }, split));
 const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+
+test("leading titles align even when the short title and its following paragraph both change", () => {
+  const document = parseDOM(
+    render("# ADR-15\n\nOld body.\n", "# ADR-15: Ruby\n\nNew content.\n", false, "ADR-15: Ruby"),
+  ).window.document;
+  const headings = document.querySelectorAll(".document-diff h2");
+  expect(headings).toHaveLength(1);
+  expect(headings[0]?.textContent).toBe("ADR-15: Ruby");
+  expect(headings[0]?.querySelector("ins")?.textContent).toBe(": Ruby");
+  expect(headings[0]?.querySelector("del")).toBeNull();
+});
+
 function readable(node: Node): string {
   const content = [...node.childNodes]
     .map((child) => (child.nodeType === 3 ? (child.textContent ?? "") : readable(child)))
@@ -560,6 +573,29 @@ test("edited heading links resolve against the heading shown in each column", ()
   expect(document.querySelector('[data-diff-side="after"] a')?.getAttribute("href")).toBe("#" + after.id);
 });
 
+test.each([false, true])("metadata lists highlight only changed references (%s)", (split) => {
+  const lookup = new RecordLookup(
+    [0, 1, 2, 3].map((number) => ({
+      ...decision(String(number)),
+      id: "demo:TSK-" + String(number),
+      type: "TSK" as const,
+    })),
+  );
+  const task = (ids: number[]) =>
+    `---\ndepends_on:\n${ids.map((id) => "  - demo:TSK-" + String(id)).join("\n")}\n---\n\nBody.\n`;
+  const before = task([0, 1, 2]);
+  const after = task([0, 1, 3]);
+  const document = parseDOM(renderToString(sourceDiffView({ before, after, patch: "" }, { records: lookup }, split)))
+    .window.document;
+  const links = (selector: string) =>
+    [...document.querySelectorAll(".metadata-field " + selector)].map((node) => node.textContent);
+  expect(links("del a")).toEqual(["demo:TSK-2"]);
+  expect(links("ins a")).toEqual(["demo:TSK-3"]);
+  expect(links("a[data-record-reference='demo:TSK-0']")).toHaveLength(split ? 2 : 1);
+  expect(projection(document, "before", split)).toBe(expected(before));
+  expect(projection(document, "after", split)).toBe(expected(after));
+});
+
 test("added and removed metadata, including structured values, remains visible on its own side", () => {
   const before =
     "---\nsummary: Keep context.\nagent_instruction: Old instruction.\nextensions: { owner: team, flags: [a, b] }\n---\n\nBody.\n";
@@ -728,4 +764,72 @@ test("document anchors do not collide with interface controls and record section
   ]);
   expect(document.querySelector("article a")?.getAttribute("href")).toBe("#document-main");
   expect(document.querySelectorAll("article a")[1]?.getAttribute("href")).toBe("/records/demo:ADR-1#document-main");
+});
+
+test("reused comparisons isolate renderer edits and follow changed reference targets", () => {
+  const parser = new MarkdownIt();
+  let target = "/one";
+  parser.core.ruler.push("set-link", (state) => {
+    for (const token of state.tokens)
+      for (const child of token.children ?? []) if (child.type === "link_open") child.attrSet("href", target);
+  });
+  const compare = () =>
+    compareDocuments("See [guide](original)", "See [guide](original) now", undefined, { parser, reuse: true });
+  const link = () =>
+    compare()
+      .rows.flatMap((row) => row.current.flatMap((token) => token.children ?? []))
+      .find((token) => token.type === "link_open");
+  const first = link();
+  expect(first?.attrGet("href")).toBe("/one");
+  first?.attrSet("href", "/mutated");
+  expect(link()?.attrGet("href")).toBe("/one");
+  target = "/two";
+  expect(link()?.attrGet("href")).toBe("/two");
+});
+
+test.each([false, true])("metadata list edits preserve repetitions, moves and empty lists (%s)", (split) => {
+  for (const [oldList, newList] of [
+    [[], ["A"]],
+    [["A", "B"], ["B"]],
+    [
+      ["A", "B", "A"],
+      ["B", "A", "A"],
+    ],
+    [
+      ["A", "B"],
+      ["B", "C", "A"],
+    ],
+  ] as const) {
+    const source = (values: readonly string[]) => "---\nextensions: " + JSON.stringify(values) + "\n---\n\nSummary.\n";
+    const before = source(oldList),
+      after = source(newList);
+    const html = parseDOM(render(before, after, split)).window.document;
+    expect(projection(html, "before", split)).toBe(expected(before));
+    expect(projection(html, "after", split)).toBe(expected(after));
+  }
+});
+
+test("one edited release artifact keeps its unchanged neighbor outside the markup", () => {
+  const source = (size: number) =>
+    `---\nartifacts:\n  - { file: fixed.zip, bytes: 3 }\n  - { file: app.zip, bytes: ${String(size)} }\n---\n\nNotes.\n`;
+  const doc = parseDOM(render(source(7), source(8), false)).window.document;
+  expect(doc.querySelector(".metadata-field del")?.textContent).toContain("app.zip");
+  expect(doc.querySelector(".metadata-field ins")?.textContent).toContain("app.zip");
+  expect(doc.querySelector(".metadata-field del")?.textContent).not.toContain("fixed.zip");
+});
+
+test("metadata comparisons keep matching ends when there is no edit budget left", () => {
+  const source = (entry: string) => "---\nlabels: [stable, " + entry + ", end]\n---\n\nOverview.\n";
+  const result = prepareDocumentComparison({ before: source("obsolete"), after: source("current") }, undefined, {
+    budget: { now: () => 0, milliseconds: 0, maxEdits: 0 },
+  });
+  expect(result.rows[0]?.entries?.map((part) => part.value)).toEqual([["stable"], ["obsolete"], ["current"], ["end"]]);
+});
+
+test("a spent comparison budget preserves unchanged blocks around a replacement", () => {
+  const result = compareDocuments("Context.\n\nOld.\n\nStable.", "Context.\n\nNew.\n\nStable.", undefined, {
+    budget: { now: () => 0, milliseconds: 0, maxEdits: 0 },
+  });
+  expect(result.coarse).toBe(true);
+  expect(result.rows.map((row) => row.changed)).toEqual([false, true, true, false]);
 });

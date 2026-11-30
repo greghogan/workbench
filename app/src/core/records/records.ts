@@ -1,23 +1,15 @@
 import { relative } from "node:path";
 import { recordInventory, readInventoryRecords, projectRecordFileExists } from "./archive-store.js";
-import { existsSync } from "node:fs";
-import { parseDocument, stringify as yamlStringify } from "yaml";
+import { stringify as yamlStringify } from "yaml";
 import { citationValidationErrors, readCitation } from "../citations/citation-record.js";
-import { readText } from "../runtime/files.js";
 import { required } from "../runtime/invariants.js";
 import { readProjects } from "../projects/project-configuration.js";
 import { createRecord } from "./record-creation.js";
-import {
-  parseProseRecord,
-  recordDocument,
-  renderProseRecord,
-  splitFrontmatter,
-  terminalTask,
-} from "./record-document.js";
+import { recordDocument, renderProseRecord, terminalTask } from "./record-document.js";
 import { parseReference } from "./record-files.js";
 import { kinds, type Kind } from "./record-identity.js";
 import { parseRelease } from "./releases.js";
-import { requiredExperimentProtocol, section, proseRecordErrors } from "./record-content.js";
+import { proseRecordErrors } from "./record-content.js";
 
 function title(value: string | undefined): string {
   if (!value?.trim() || /[\r\n]/.test(value)) throw new Error("record title must be one nonempty line");
@@ -67,37 +59,6 @@ export async function addRecord(
       supporting: { "acquisition.yaml": yamlStringify({ sources: [] }) },
     };
   });
-}
-
-export async function createExperiment(
-  root: string,
-  recordTitle: string,
-  protocolPath: string,
-  projectId?: string,
-): Promise<string> {
-  const recordName = title(recordTitle);
-  const protocol = readText(protocolPath);
-  parseProseRecord(protocol, protocolPath);
-  const frontmatter = parseDocument(required(splitFrontmatter(protocol), "expected splitFrontmatter(protocol)").yaml);
-  frontmatter.set("status", "Planned");
-  const header = `---\n${frontmatter.toString()}---\n\n`;
-  const { metadata, body } = recordDocument(
-    "EXP",
-    header + required(splitFrontmatter(protocol), "expected splitFrontmatter(protocol)").body,
-    protocolPath,
-  );
-  if (metadata.environment && !existsSync(parseReference(root, metadata.environment).path))
-    throw new Error(`environment record not found: ${metadata.environment}`);
-  for (const heading of requiredExperimentProtocol) {
-    if (!section(body, heading)) throw new Error(`${protocolPath}: missing or empty ## ${heading}`);
-  }
-  return createRecord(
-    root,
-    "EXP",
-    projectId,
-    (number) =>
-      `${header}# EXP-${number}: ${recordName}\n\n${body}\n\n## Execution provenance\n\n## Evidence\n\n## Decision\n`,
-  );
 }
 
 function validateContent(

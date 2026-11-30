@@ -1,11 +1,21 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../../fixtures/adoption.mjs";
 import { committedReview } from "../../../src/core/review/review-units.ts";
 import { retainedAcknowledgments } from "../../../src/core/review/review-retention.ts";
 import { reviewChangeDigest } from "../../../src/core/review/review-snapshot.ts";
+import {
+  approveCapturedReviews,
+  maintainReviewReceipts,
+  mergeAcknowledgments,
+  readReviewApprovals,
+  reviewChangeStatus,
+  reviewReceipt,
+  ReviewSource,
+} from "../../../src/core/review/review-service.ts";
+import { required } from "../../../src/core/runtime/invariants.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -64,4 +74,93 @@ test("receipt retention recognizes exact root, merge, mode, deletion and literal
     new Set(actual.map(reviewChangeDigest)),
   );
   expect(retainedAcknowledgments(root, [])).toEqual(new Set());
+
+  for (const [head, changes] of [
+    [discarded, discardedChanges],
+    [initial, rootChanges],
+    [revised, revisions],
+  ] as const) {
+    const change = required(
+      changes.find((entry) => entry.path === path),
+      "Missing policy change",
+    );
+    approveCapturedReviews(root, { head, files: [{ change }], source: ReviewSource.Staged }, false);
+  }
+  const confirmed = (revision: string) =>
+    committedReview(root, revision).changes.find((change) => change.path === path)?.approved;
+  expect(confirmed(discarded)).toBe(true);
+  maintainReviewReceipts(root);
+  expect(confirmed(discarded)).toBe(false);
+  expect(confirmed(initial)).toBe(true);
+  expect(confirmed(revised)).toBe(true);
+
+  const receipt = reviewReceipt(root);
+  const saved = readReviewApprovals(receipt);
+  const current = required(
+    [...saved.values()].find((entry) => entry.latest),
+    "Missing latest acknowledgment",
+  );
+  const older = [...saved.values()].filter((entry) => !entry.latest).length;
+  for (let index = older; index < 4096; index++) {
+    const change = { ...current.change, after: `100644:${index.toString(16).padStart(40, "0")}` };
+    saved.set(reviewChangeDigest(change), {
+      change,
+      approval: { ...current.approval, head: discarded },
+      latest: false,
+    });
+  }
+  writeFileSync(receipt, mergeAcknowledgments(saved, []));
+  const replacement = required(
+    modeChanges.find((entry) => entry.path === path),
+    "Missing mode change",
+  );
+  approveCapturedReviews(root, { head: mode, files: [{ change: replacement }], source: ReviewSource.Staged }, false);
+  expect(confirmed(initial)).toBe(true);
+  expect(confirmed(revised)).toBe(true);
+  expect(confirmed(mode)).toBe(true);
+  expect(readReviewApprovals(receipt).size).toBeLessThan(10);
+
+  writeFileSync(receipt, "{unreadable");
+  expect(() => {
+    approveCapturedReviews(
+      root,
+      { head: revised, files: [{ change: replacement }], source: ReviewSource.Staged },
+      false,
+    );
+  }).toThrow(/Cannot update document review state/);
+  expect(readFileSync(receipt, "utf8")).toBe("{unreadable");
+});
+
+test("folding a confirmed edit into an addition explains the previous result without approving the new comparison", () => {
+  const root = mkdtempSync(join(tmpdir(), "wb-review-baseline-"));
+  temporary.push(root);
+  git(root, "init", "-q");
+  const edit = {
+    path: "workbench/decisions/ADR-01.md",
+    before: "100644:" + "a".repeat(40),
+    after: "100644:" + "b".repeat(40),
+    charter: false,
+  };
+  const inspect = reviewChangeStatus(
+    root,
+    join(root, "receipt"),
+    new Map([
+      [
+        reviewChangeDigest(edit),
+        { change: edit, approval: { approved_at: "2026-01-01T00:00:00Z", human_written_charter: false } },
+      ],
+    ]),
+  );
+  const { changes } = inspect([
+    edit,
+    { ...edit, before: "" },
+    { ...edit, path: "workbench/decisions/ADR-02.md" },
+    { ...edit, after: "100644:" + "c".repeat(40) },
+  ]);
+  expect(changes.map((change) => [change.approved, !!change.previouslyConfirmedResult])).toEqual([
+    [true, false],
+    [false, true],
+    [false, false],
+    [false, false],
+  ]);
 });

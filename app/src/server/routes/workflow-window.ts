@@ -13,11 +13,20 @@ export function workflowWindows(
   context: Pick<ViewContext, "revision" | "scope" | "selection" | "all">,
   parameters: WorkflowQuery,
   route: WorkflowRoute,
+  agentReviews = false,
 ) {
   const problem = (status: 400 | 409, message: string) =>
     new WebError(status, message, { recovery: { href: sourceURL(context, route), label: "Refresh workflow" } });
   const phases: readonly WorkflowPhase[] =
-    route === Route.Plans ? ["plans"] : route === Route.Work ? ["work"] : ["approvals", "reviews"];
+    route === Route.Plans
+      ? agentReviews || parameters.phase === "agent"
+        ? ["agent", "plans"]
+        : ["plans"]
+      : route === Route.Work
+        ? ["work"]
+        : agentReviews || parameters.phase === "agent"
+          ? ["agent", "approvals", "reviews"]
+          : ["approvals", "reviews"];
   if (parameters.phase && !phases.includes(parameters.phase))
     throw problem(400, "Select a phase from this workflow page");
   if (parameters.cursor_revision && parameters.cursor_revision !== context.revision)

@@ -66,3 +66,7 @@ export function executingToolPin(distribution: string): ToolPin | undefined {
   }
   return packaged ?? specificationPin(process.env.WORKBENCH_EXECUTING_SPEC);
 }
+
+export function workbenchCommand(root: string) {
+  return selfHostedCheckout(root) ? "./bin/workbench" : "workbench";
+}

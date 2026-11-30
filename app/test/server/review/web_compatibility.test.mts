@@ -78,9 +78,13 @@ test("reported incompatibilities join document reviews; approval records a resol
   const document = parseDOM(page.html).window.document;
   expect(document.querySelector("main")?.textContent).toContain(proposed.proposed_resolution);
   expect(document.querySelector('a[href*="/records/hostrules:ADR-0"]')).not.toBeNull();
-  const choices = [...document.querySelectorAll<HTMLButtonElement>(".actions button")];
-  expect(choices.map((button) => button.textContent)).toEqual(["Dismiss finding", "Approve resolution"]);
-  expect(choices.map((button) => button.classList.contains("secondary"))).toEqual([true, false]);
+  // Each choice must submit the decision shown to the reviewer.
+  expect(document.querySelector('form:has(input[name="decision"][value="dismiss"]) button')?.textContent).toBe(
+    "Dismiss finding",
+  );
+  expect(document.querySelector('form:has(input[name="decision"][value="approve"]) button')?.textContent).toBe(
+    "Approve resolution",
+  );
   const finding = hiddenValue(page.html, "finding");
   const response = await postWebForm(web, "/actions/policy-resolution", {
     csrf: hiddenValue(page.html, "csrf"),

@@ -1,6 +1,12 @@
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type Token } from "markdown-it";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 const parser = new MarkdownIt({ html: true });
+
+export function leadingMarkdownTitle(tokens: readonly Token[]): string | undefined {
+  return tokens[0]?.type === "heading_open" && tokens[0].tag === "h1" && tokens[1]?.type === "inline"
+    ? tokens[1].content
+    : undefined;
+}
 
 export function markdownHeadingId(text: string): string {
   return text
@@ -10,6 +16,40 @@ export function markdownHeadingId(text: string): string {
     .replace(/[^\p{L}\p{N}_\s-]/gu, "")
     .replace(/\s+/g, "-")
     .replace(/^-|-$/g, "");
+}
+
+/** A literal "name-1" can also be the second occurrence of "name". Reserve both. */
+export function nextHeadingId(text: string, used: Map<string, number>): string {
+  const base = markdownHeadingId(text);
+  let suffix = used.get(base) ?? 1;
+  let id = base;
+  while (used.has(id)) id = base + "-" + String(suffix++);
+  used.set(base, suffix);
+  if (id !== base) used.set(id, 1);
+  return id;
+}
+
+export function markdownAnchors(contents: string): Set<string> {
+  const used = new Map<string, number>();
+  const tokens = parser.parse(contents, {});
+  for (const [index, token] of tokens.entries()) {
+    if (token.type === "heading_open") nextHeadingId(tokens[index + 1]?.content ?? "", used);
+  }
+  return new Set(used.keys());
+}
+
+/** Separate URL delimiters before decoding. Encoded # and ? are filename characters. */
+export function markdownDestination(href: string) {
+  if (/^(?:https?:\/\/|mailto:)/i.test(href)) return { external: true } as const;
+  const hash = href.indexOf("#");
+  try {
+    const path = decodeURIComponent(href.slice(0, hash < 0 ? undefined : hash).split("?")[0] ?? "");
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || /[\\\0]/.test(path)) return;
+    const anchor = hash < 0 ? "" : decodeURIComponent(href.slice(hash + 1)).toLowerCase();
+    return { external: false, path, anchor } as const;
+  } catch {
+    return;
+  }
 }
 
 /** Encode a filesystem path as one Markdown link destination, without inventing a fragment or query. */
@@ -26,14 +66,20 @@ export function markdownLabel(value: string): string {
 }
 
 /** CommonMark resolves reference definitions and excludes code examples and comments. */
-export function markdownLinks(contents: string): string[] {
+export function markdownLinks(contents: string): { target: string; image: boolean }[] {
   return parser.parse(contents, {}).flatMap((block) =>
     (block.children ?? []).flatMap((token) => {
-      const href =
-        token.type === "link_open" ? token.attrGet("href") : token.type === "image" ? token.attrGet("src") : null;
-      return typeof href === "string" && href ? [href] : [];
+      const image = token.type === "image";
+      const target = image ? token.attrGet("src") : token.type === "link_open" ? token.attrGet("href") : null;
+      return typeof target === "string" && target ? [{ target, image }] : [];
     }),
   );
+}
+
+export function markdownImages(contents: string): string[] {
+  return markdownLinks(contents)
+    .filter(({ image }) => image)
+    .map(({ target }) => target);
 }
 
 /** Literal examples are source text, not links or task steps to interpret and rewrite. */

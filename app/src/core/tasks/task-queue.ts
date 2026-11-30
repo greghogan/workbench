@@ -4,7 +4,7 @@ import { withConfigurationSnapshot } from "../configuration/configuration-snapsh
 import { withRepositoryReads } from "../git/repository-reads.js";
 import { TaskExecution, decodeQueue, type TaskQueueEntry, type TaskQueue } from "./task-queue-state.js";
 export { TaskExecution, decodeQueue, type TaskQueueEntry, type TaskQueue } from "./task-queue-state.js";
-import { readWorkGraph, workReference } from "./planning/work-plans.js";
+import { planTransferMessage, readWorkGraph, workReference } from "./planning/work-plans.js";
 import { parsePlanReference, type PlanIdentity } from "./planning/plan-model.js";
 import { planClaim, readPlanOperations } from "./planning/plan-operation-store.js";
 import { capturePlanningRefs } from "./planning/plan-git.js";
@@ -98,7 +98,7 @@ export function taskNeedsPlanApproval(task: TaskRecord): boolean {
   return (
     task.metadata.status === "Planned" ||
     task.approval?.current === false ||
-    !!(task.planning && (!task.planning.approved || task.planning.problem))
+    !!(task.planning && (!task.planning.approved || !!task.planning.problem || !!task.planning.implementation))
   );
 }
 export const TaskBlockerKind = {
@@ -183,7 +183,7 @@ export class TaskReadiness {
       reasons.push({ kind, message, ...(reference ? { reference } : {}) });
     if (task.planning?.problem) add(TaskBlockerKind.State, task.planning.problem);
     if ((task.planning || task.approval) && taskNeedsPlanApproval(task))
-      add(TaskBlockerKind.State, "Review and approve the current plan");
+      add(TaskBlockerKind.State, planTransferMessage(task) ?? "Review and approve the current plan");
     if (task.metadata.status !== "Approved" && !task.acceptanceNeedsReview)
       add(TaskBlockerKind.State, `Task is ${task.metadata.status.toLowerCase()}`);
     if (hasCurrentAcceptance(task) || task.metadata.status === "Canceled") return reasons;
