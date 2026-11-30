@@ -397,6 +397,7 @@ toolchain = false
 
 [[check]]
 name = "TypeScript lint"
+max_workers = 4
 ci.toolchain = false
 role = "lint"
 parallel = true

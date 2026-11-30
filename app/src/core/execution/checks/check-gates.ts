@@ -14,6 +14,7 @@ import {
   type CheckPhaseObserver,
   type CheckRunResult,
 } from "./check-report.js";
+import { readChecks } from "./check-configuration.js";
 import { inspectChecks, listChecks, runChecks, type CheckInspectionOptions } from "./checks.js";
 import { validate } from "../../records/validation.js";
 import { releaseAfterFailure } from "../../storage/cache-lock.js";
@@ -96,7 +97,12 @@ async function executeGate(
     throw new Error(
       "role selection applies only to check; commit and push gates require their complete configured checks",
     );
-  const focused = (options.role?.length ?? 0) > 0 || (options.excludeRole?.length ?? 0) > 0;
+  if (options.maxWorkers !== undefined && options.checkName === undefined)
+    throw new Error("--max-workers requires --check");
+  const named =
+    options.checkName === undefined ? undefined : readChecks(root).find(({ name }) => name === options.checkName);
+  const focused =
+    (options.role?.length ?? 0) > 0 || (options.excludeRole?.length ?? 0) > 0 || options.checkName !== undefined;
   const prepared = options.offline ?? currentExecutionEnvironment().WORKBENCH_OFFLINE === "1";
   const combined = mode === "check" && !focused && !prepared && options.stage === undefined;
   const linuxOffline =
@@ -104,6 +110,8 @@ async function executeGate(
     mode !== "pre-push" &&
     options.network !== CheckNetwork.Online &&
     !options.extended &&
+    !named?.online &&
+    !(named && connectedOperations.has(named.role)) &&
     !options.role?.some((role) => connectedOperations.has(role));
   const offline = prepared || linuxOffline;
   if (offline) {
