@@ -35,6 +35,7 @@ export interface CheckDefinition {
   extended?: boolean;
   online?: boolean;
   parallel?: boolean;
+  max_workers?: number;
   requires_setup?: boolean;
   requires_build?: string[];
   environment?: string;
