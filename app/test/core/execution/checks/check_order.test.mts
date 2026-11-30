@@ -1,7 +1,7 @@
 import { fixtureExecutablePin } from "../../../fixtures/project-pin.mts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "smol-toml";
 import { afterEach, expect, test, vi } from "vitest";
@@ -132,6 +132,42 @@ test.each(
 )("invalid ordering %j fails before selection or execution", (ordering) => {
   const root = fixture(ordering);
   expect(() => readChecks(root)).toThrow(/check_order/);
+});
+
+test.runIf(availableParallelism() >= 2)("wide parent checks leave a slot for the root released by setup", async () => {
+  const root = fixture([{ root: "a", after: ".", phase: "setup" }]);
+  vi.stubEnv("WORKBENCH_CONFIG_HOME", join(root, "preferences"));
+  vi.stubEnv("WORKBENCH_MAX_JOBS", "2");
+  vi.stubEnv("WORKBENCH_CPU_BUDGET", "2");
+  const config = readConfig(root);
+  for (const entry of config.check ?? []) {
+    if (entry.name === ". test") {
+      entry.command = [process.execPath, "await-child.cjs"];
+      entry.role = "lint";
+      entry.parallel = true;
+    }
+    if (entry.name === "a test")
+      entry.command = [process.execPath, "-e", `require("node:fs").writeFileSync("ready", "")`];
+  }
+  config.check?.push({
+    path: ".",
+    role: "lint",
+    name: "second parent lint",
+    command: [process.execPath, "--version"],
+    parallel: true,
+  });
+  delete config.check_order;
+  writeFileSync(join(root, "workbench/config.toml"), stringify(config));
+  writeFileSync(
+    join(root, "await-child.cjs"),
+    `const fs = require("node:fs");
+     (async () => {
+       const timer = setTimeout(() => process.exit(1), 8000);
+       while (!fs.existsSync("a/ready")) await new Promise(resolve => setTimeout(resolve, 20));
+       clearTimeout(timer);
+     })();`,
+  );
+  await expect(runChecks(root, { path: [".", "a"], environment: "native", cache: false })).resolves.toBeUndefined();
 });
 
 test("refresh plans derive their own dependency graph without mutating the original plan", () => {
