@@ -280,11 +280,15 @@ alone does not establish that a native command is using the selected Nix/Guix to
 
 Guix uses `manifest.scm` in each check root. Its `channels.scm` completely replaces the project-root default when
 present; otherwise Guix uses the project-root pin. Both Nix modes need `flake.nix` and `flake.lock`: `nix` uses the host
-CLI, while `nix-docker` uses Docker and the pinned `checks.nix_docker_image`. The latter is an explicit check/CI mode,
+CLI, while `nix-docker` uses Docker and the pinned `checks.nix_docker_image`. Setting `checks.environment` or `ci.environments` to use `nix-docker` with
+`workbench config set` also writes the image digest if the project has none. A native project needs no image pin.
+`nix-docker` is an explicit check/CI mode,
 rather than an interactive development selection. Docker checks use an ephemeral project copy; checks with the same root
-and environment share one session, preserving setup results. Copies omit dependency and build caches; the Nix store is
-cached in a Docker volume keyed by the image digest. Each root's owned build cache is mounted separately, with host
-ownership restored after execution. Temporary Git snapshot checks discard their build caches on completion. Each root's
+and environment share one session, preserving setup results. Copies omit dependency and build caches. The `nix-docker`
+check runner uses its own Docker volume keyed by the bootstrap image digest. It opens a temporary Nix development
+shell. Garbage collection inside that volume can reclaim check dependencies, which the next check must acquire again.
+Each root's owned build cache is mounted separately, with host ownership restored after execution. Temporary Git
+snapshot checks discard their build caches on completion. Each root's
 `coverage/` reports are exported back to the checkout, including on check failure. Explicit build, release, and
 formatting runs therefore require native, Guix, direct Nix, or a Dev Container. Environment pin updates remain
 human-initiated.
@@ -562,6 +566,10 @@ or invocation.
 Use `--measure` for a fresh run with command timings and sampled peak process-tree RSS where supported. The JSON
 report includes start and finish times and distinguishes the available CPU budget, the configured worker ceiling, and any worker count reported by the tool. Compare the full fresh gate after
 saving a local change. A named trial leaves successful-gate maintenance to the full gate.
+
+Successful ordinary gates record durations in the checkout’s check cache. Among ready work, workbench gives longer
+measured dependency paths priority, accounting for successors that can start as soon as setup finishes. It preserves
+serial barriers and configured order for ties and independent checks without timings.
 
 ## Daily commands
 

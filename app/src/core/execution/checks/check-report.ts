@@ -137,6 +137,17 @@ export class CheckReport {
       logIssues: [],
     };
   }
+  orderChecks(group: number, names: readonly string[]): void {
+    const checks = this.groups[group];
+    if (checks?.length !== names.length) throw new Error("Unknown report group");
+    if (checks.every((check, index) => check.name === names[index])) return;
+    const byName = new Map(checks.map((check) => [check.name, check]));
+    this.groups[group] = names.map((name) => {
+      const check = byName.get(name);
+      if (!check) throw new Error("Unknown report check");
+      return check;
+    });
+  }
   event(group: number, step: number, event: CheckEvent): CheckResult {
     const check = this.groups[group]?.[step - 1];
     if (!check) throw new Error("Unknown report check");
