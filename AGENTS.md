@@ -32,9 +32,9 @@ human review is optional at the discretion of the agent.
   reasons, distinguishing agent choices from human direction. Update the owning task records in every retained commit
   delivering task work.
 
-- [workbench:ADR-8](workbench/decisions/ADR-08.md): Obtain human review of completed experiments, environment records,
-  and their supporting files before commit. Before recommending rejection, evaluate plausible improvements to the
-  candidate's design and implementation.
+- [workbench:ADR-8](workbench/decisions/ADR-08.md): Obtain human approval of the experiment protocol before running it.
+  Obtain human review of completed experiments, environment records, and their supporting files before commit. Evaluate
+  plausible improvements before recommending rejection.
 
 - [workbench:ADR-A](workbench/decisions/ADR-0A.md): Use the project's declared tool and dependency pins; enable broad
   applicable strict checks and do not weaken them to make changes pass.

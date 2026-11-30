@@ -1,13 +1,15 @@
-import { spawn } from "node:child_process";
+import { withRepositoryReads } from "./repository-reads.js";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { gitBytes } from "./git-snapshot.js";
 import { gitLayout, gitAncestor, gitRevision } from "./refs.js";
 import { checkFinalizationCheckouts, finalizationBranch, finalizationCheckouts } from "./finalization-refs.js";
 import { finalizationPlan, finalizeHistory, resumePreparedFinalization } from "./finalization.js";
 import { resumePreparedSigning } from "./sign-history.js";
-import { repositoryStatePath } from "./repository-state.js";
+import { repositoryStateDirectory, repositoryStatePath } from "./repository-state.js";
 import { distributionRoot } from "../projects/project-context.js";
 import { gitEnvironment } from "../distribution/update-git.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
@@ -53,8 +55,12 @@ function requestBranch(root: string): string | undefined {
 }
 
 function requestState(root: string, branch: string) {
+  return branchRequest(repositoryStatePath(root, requestDirectory), branch);
+}
+
+function branchRequest(directory: string, branch: string) {
   const key = createHash("sha256").update(branch).digest("hex"),
-    path = repositoryStatePath(root, requestDirectory, `${key}.json`);
+    path = join(directory, `${key}.json`);
   const store = new BoundedState<Request | undefined>(
     () => path,
     16 * 1024,
@@ -228,17 +234,64 @@ export function resumeFinalization(root: string): void {
   }
 }
 
+const git = promisify(execFile);
+
+/** A wake is only a hint. Resolve the branch and the shared directory together,
+ * without blocking the listener. The child rechecks the actual checkout. */
+async function currentRequest(root: string) {
+  const { stdout } = await git(
+    "git",
+    [
+      "-C",
+      root,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+      "--symbolic-full-name",
+      "--verify",
+      "--quiet",
+      "HEAD",
+    ],
+    {
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
+    },
+  ).catch((error: unknown) => {
+    // Unborn branches have no history to finalize.
+    if (error instanceof Error && "code" in error && error.code === 1) return { stdout: "" };
+    throw error;
+  });
+  if (!stdout) return;
+  const lines = stdout.trimEnd().split(process.platform === "win32" ? /\r?\n/ : /\n/);
+  const branch = lines.pop(),
+    common = lines.join("\n");
+  if (branch === "HEAD") return;
+  if (!branch?.startsWith("refs/heads/") || !isAbsolute(common))
+    throw new StateConflict("Cannot inspect the finalization checkout");
+  return branchRequest(repositoryStateDirectory(common, requestDirectory), branch);
+}
+
+export type ActiveFinalizations = Map<string, { finished: Promise<void>; retry: boolean }>;
+
 /** The launch handshake lets snapshot-based Git hooks release their executable once the child has loaded it. */
 export async function wakeFinalization(
   root: string,
-  track?: (closed: Promise<void>) => void,
+  active?: ActiveFinalizations,
   cliPath?: string,
   owner?: ProcessLock,
+  gitOperationFinished = false,
 ): Promise<void> {
   try {
-    if (!existsSync(repositoryStatePath(root, requestDirectory))) return;
-    const branch = finalizationBranch(root);
-    if (!branch || !existsSync(requestState(root, branch).path)) return;
+    const state = await currentRequest(root);
+    if (!state) return;
+    const { path, store } = state;
+    const running = active?.get(path);
+    if (running) {
+      // A completed Git operation may unblock this same generation.
+      running.retry ||= gitOperationFinished;
+      return;
+    }
+    const request = store.read();
+    if (!request) return;
     const distribution = distributionRoot(root);
     await new Promise<void>((ready, reject) => {
       owner?.beforeSpawn();
@@ -252,7 +305,7 @@ export async function wakeFinalization(
             WORKBENCH_DISTRIBUTION_ROOT: distribution,
             WORKBENCH_LOCAL_CONFIG_ROOT: root,
           },
-          detached: !track,
+          detached: !active,
           stdio: ["ignore", "ignore", "ignore", "ipc"],
         });
       } catch (error) {
@@ -266,7 +319,7 @@ export async function wakeFinalization(
         child.kill();
         throw error;
       }
-      if (owner || track) {
+      if (owner || active) {
         const closed = new Promise<void>((done) => {
           const closed = () => {
             try {
@@ -282,12 +335,28 @@ export async function wakeFinalization(
             if (child.pid === undefined) closed();
           });
         });
-        track?.(closed);
+        if (active) {
+          // The request path identifies the repository and branch across linked
+          // checkouts. The child drains newer generations until it settles one.
+          // Check once more after exit to cover the handoff race.
+          const run = { finished: closed, retry: false };
+          active.set(path, run);
+          run.finished = closed.then(async () => {
+            active.delete(path);
+            try {
+              const next = store.read();
+              if (next && (next.generation !== request.generation || run.retry))
+                await wakeFinalization(root, active, cliPath, owner);
+            } catch (error) {
+              deferred(root, error);
+            }
+          });
+        }
       }
       const release = () => {
         clearTimeout(timer);
         if (child.connected) child.disconnect();
-        if (!track) child.unref();
+        if (!active) child.unref();
       };
       const timer = setTimeout(() => {
         release();
@@ -312,19 +381,22 @@ export async function wakeFinalization(
   }
 }
 
-export function requestAutomaticFinalization(
-  root: string,
-  trigger?: FinalizationTrigger,
-  wake: (directory: string) => Promise<void> = wakeFinalization,
-): void {
+/** Persist first. Browser decisions return the affected checkouts to the
+ * listener, which owns child lifetime and can combine wakeups with refresh. */
+export function queueAutomaticFinalization(root: string, trigger?: FinalizationTrigger): string[] {
   try {
-    const branches = new Set(queueFinalization(root, trigger));
-    if (!branches.size) return;
-    if (!trigger?.revision) void wake(root);
-    else
-      for (const { directory, branch } of finalizationCheckouts(root))
-        if (branch && branches.has(branch)) void wake(directory);
+    const branches = new Set(withRepositoryReads(() => queueFinalization(root, trigger)));
+    if (!branches.size) return [];
+    if (!trigger?.revision) return [root];
+    return finalizationCheckouts(root).flatMap(({ directory, branch }) =>
+      branch && branches.has(branch) ? [directory] : [],
+    );
   } catch (error) {
     deferred(root, error);
+    return [];
   }
+}
+
+export function requestAutomaticFinalization(root: string, trigger?: FinalizationTrigger): void {
+  for (const directory of queueAutomaticFinalization(root, trigger)) void wakeFinalization(directory);
 }

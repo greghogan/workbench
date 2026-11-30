@@ -7,6 +7,7 @@ import { recordTaskImplementation, taskImplementationPath } from "../../../src/c
 import { taskDecisionPath } from "../../../src/core/tasks/task-decisions.ts";
 import { changeTaskQueue, taskQueuePath } from "../../../src/core/tasks/task-queue.ts";
 import { readTaskGraph } from "../../../src/core/tasks/task-model.ts";
+import { DocumentReviewStore, documentReviewKey } from "../../../src/core/review/document-reviews.ts";
 import { git } from "../../fixtures/adoption.mjs";
 import { webFixture } from "../../fixtures/web.mjs";
 const roots: string[] = [];
@@ -36,16 +37,30 @@ test("relocation retains local state and a fresh clone at the old path starts wi
   const implementation = taskImplementationPath(root);
   if (!implementation) throw new Error("Missing evidence catalogue");
   const original = readFileSync(implementation, "utf8");
+  const review = {
+    unit: "working:main",
+    target: "workbench/tasks/TSK-00.md",
+    title: "Deliver work",
+    scope: "demo",
+    collection: "",
+    location: "/records/demo:TSK-0",
+    contents: "The draft for the original checkout.",
+    seen: 100,
+  };
+  const draft = new DocumentReviewStore(root).begin(review);
+  const key = documentReviewKey(review);
   renameSync(root, moved);
   await relocateConsumingProject(root, moved);
   expect(taskQueuePath(moved)).toBe(queue);
   expect(taskDecisionPath(moved)).toBe(decisions);
   expect(taskImplementationPath(moved)).toBe(implementation);
   expect(readFileSync(implementation, "utf8")).toBe(original);
+  expect(new DocumentReviewStore(moved).draft(key)).toEqual(draft);
 
   git(moved, "clone", "-q", ".", root);
   await registerConsumingProject(root);
   expect(taskQueuePath(root)).not.toBe(queue);
   expect(taskDecisionPath(root)).not.toBe(decisions);
   expect(taskImplementationPath(root)).not.toBe(implementation);
+  expect(new DocumentReviewStore(root).draft(key)).toBeUndefined();
 });

@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { projectPaths } from "../../projects/project-paths.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
 import { spawnSync } from "node:child_process";
 import { readPlanOperations } from "./plan-operation-store.js";
@@ -14,8 +17,9 @@ import { gitWorktrees } from "../../git/worktrees.js";
 
 export function planningCheckouts(root: string): string[] {
   return gitWorktrees(root)
-    .filter(({ bare }) => !bare)
-    .map(({ directory }) => directory);
+    .filter(({ bare, prunable }) => !bare && !prunable)
+    .map(({ directory }) => directory)
+    .filter((directory) => existsSync(join(directory, projectPaths.projects)));
 }
 /** Uncertainty retains history. Cleanup never contacts or deletes a remote branch. */
 export function pruneEmptyPlanning(root: string): boolean {

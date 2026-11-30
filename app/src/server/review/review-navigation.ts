@@ -52,20 +52,25 @@ export function reviewRowLocation(context: WorkspaceView, row: ReviewRow): strin
   return commitLocation(context, { commit, path }, undefined, task);
 }
 
+export function approvalURL(
+  context: WorkspaceView,
+  row: WorkspaceView["pendingApprovals"][number],
+  layout?: DifferenceLayout,
+) {
+  switch (row.kind) {
+    case "plan":
+      return workflowRecordURL(context, row.id, layout);
+    case "experiment":
+      return sourceURL(context, routeURL(Route.Plan, { id: row.id }));
+    case "compatibility":
+      return reviewLocation(context, { compatibility: true });
+  }
+}
+
 function reviewSteps(context: WorkspaceView, layout?: DifferenceLayout) {
-  const steps: { id: string; title: string; task?: string; href: () => string }[] = context.workflowApprovals.map(
-    (record) => ({
-      id: record.id,
-      title: record.title,
-      href: () => workflowRecordURL(context, record.id, layout),
-    }),
+  const steps: { id: string; title: string; task?: string; href: () => string }[] = context.pendingApprovals.map(
+    (row) => ({ id: row.id, title: row.title, href: () => approvalURL(context, row, layout) }),
   );
-  if (context.compatibilityNeedsHumanReview)
-    steps.push({
-      id: "compatibility",
-      title: "Policy compatibility",
-      href: () => reviewLocation(context, { compatibility: true }),
-    });
   for (const scope of reviewScopes(context))
     for (const { rows } of scope.panels)
       for (const row of rows) {

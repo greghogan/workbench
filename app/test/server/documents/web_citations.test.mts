@@ -194,7 +194,7 @@ test("original source viewing blocks automatic connections, preserves explicit l
   const document = url().replace("/document?", "/original?").replace("source=published", "source=web");
   const wrapper = await fetch(document);
   const view = parseDOM(await wrapper.text()).window.document;
-  expect(view.title).toBe("Original citation · Workbench");
+  expect(view.title).toBe("demo · Original citation");
   const frame = view.querySelector("iframe");
   expect(frame?.getAttribute("sandbox")).not.toContain("allow-scripts");
   expect(frame?.getAttribute("sandbox")).not.toContain("allow-same-origin");

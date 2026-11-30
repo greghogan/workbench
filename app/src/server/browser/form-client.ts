@@ -13,7 +13,7 @@ export function startFormActions(session: BrowserSession): { watch: () => void; 
   };
   const input = (event: Event) => {
     if (!(event.target instanceof browser.Element)) return;
-    const form = event.target.closest<HTMLFormElement>("main form");
+    const form = event.target.closest<HTMLFormElement>("main form:not([data-reading-form])");
     if (form) {
       form.dataset.unsavedForm = "";
       session.formDraft = true;
@@ -94,8 +94,21 @@ export function startFormActions(session: BrowserSession): { watch: () => void; 
         return;
       }
       session.dirty = false;
-      session.pendingActions.delete(form);
-      browser.location.assign(result.redirect);
+      const destination = result.redirect;
+      session.navigate(form, () => {
+        const next = new URL(destination, browser.location.href);
+        if (
+          form.hasAttribute("data-review-prepare") &&
+          next.origin === browser.location.origin &&
+          next.pathname === browser.location.pathname
+        ) {
+          // Preparation can finish after the reader has scrolled. Reload the same history entry.
+          browser.history.replaceState(browser.history.state, "", next.href);
+          browser.location.reload();
+          return;
+        }
+        browser.location.assign(destination);
+      });
     } catch (error) {
       if (session.isStopped()) return;
       session.notify(
@@ -105,25 +118,26 @@ export function startFormActions(session: BrowserSession): { watch: () => void; 
       );
       document.getElementById("live-status")?.focus();
     } finally {
-      session.pendingActions.delete(form);
       form.removeAttribute("aria-busy");
       for (const action of restore) action();
+      session.finishAction(form);
     }
   };
   const submitted = (event: SubmitEvent) => {
     void submit(event);
   };
   const unload = (event: BeforeUnloadEvent) => {
-    if (session.dirty || session.pendingActions.size) event.preventDefault();
+    if (session.dirty || session.pendingActions.size || document.querySelector("main form[data-unsaved-form]"))
+      event.preventDefault();
   };
   document.addEventListener("input", input);
   document.addEventListener("submit", submitted);
   browser.addEventListener("beforeunload", unload);
   const watch = () => {
-    const preparation = document.querySelector<HTMLFormElement>("form[data-review-prepare]");
+    const preparation = document.querySelector<HTMLFormElement>("form[data-review-prepare]:not([hidden] *)");
     if (preparation)
       browser.queueMicrotask(() => {
-        if (session.isStopped() || !preparation.isConnected) return;
+        if (session.isStopped() || !preparation.isConnected || preparation.closest("[hidden]")) return;
         const version = preparation.action + "?" + fields(preparation).toString();
         if (version === attemptedPreparation) return;
         attemptedPreparation = version;

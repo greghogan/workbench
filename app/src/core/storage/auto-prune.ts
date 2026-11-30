@@ -54,6 +54,7 @@ import { cacheOperationsDirectory, inspectCacheOperations } from "./cache-operat
 import { cacheGenerationIdentity } from "./cache-plan-identity.js";
 import { userDirectory } from "./storage.js";
 import { inspectToolCacheActivity } from "../toolchains/tool-cache-lock.js";
+import { maintainReviewReceipts } from "../review/review-service.js";
 
 function newerPatch(newer: string, older: string): boolean {
   const a = newer.split("."),
@@ -118,6 +119,14 @@ function maintenanceFailure(error: unknown): void {
     );
   } catch {
     /* Diagnostic storage failures cannot change a completed quality gate's outcome. */
+  }
+}
+
+function pruneReviewReceipts(root: string): void {
+  try {
+    if (userConfigValues()["cache.auto_prune"] !== false) maintainReviewReceipts(root);
+  } catch (error) {
+    if (!(error instanceof CacheBusy)) maintenanceFailure(error);
   }
 }
 export async function maintainAfterSuccessfulChecks(
@@ -276,6 +285,7 @@ export async function pruneAfterGate(
 ): Promise<"skipped" | "finished" | "failed"> {
   signal?.throwIfAborted();
   if (userConfigValues()["cache.auto_prune"] === false) return "skipped";
+  pruneReviewReceipts(root);
   // Prepared image and store protection also depends on external managers' live state.
   if (refreshArtifacts) await autoPrunePreparedImages(root, undefined, signal);
   await maintenanceCheckpoint(signal);
@@ -346,6 +356,7 @@ function retentionProtection(root: string, references: ReturnType<typeof inspect
 
 /** Maintenance is independent of the successful gate, including configuration and registry failures. */
 export async function autoPrune(root: string): Promise<"skipped" | "finished" | "failed"> {
+  pruneReviewReceipts(root);
   await autoPrunePreparedImages(root);
   return (await scanCaches(root, Date.now())).outcome;
 }

@@ -1,3 +1,4 @@
+import { repositoryLocation } from "../git/repository-reads.js";
 import { spawnSync } from "node:child_process";
 import { reviewAuthorityPath } from "../review/review-authority.js";
 import { gitOperationMarkers, gitReferenceInputs } from "../git/refs.js";
@@ -31,7 +32,7 @@ export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
-): { indexPath: string; receiptPath: string } {
+): { branch: string | undefined; indexPath: string; receiptPath: string } {
   let headPath = "",
     indexPath = "",
     receiptPath = "";
@@ -44,6 +45,7 @@ export function observeGitInputs(
     "info/exclude",
     "info/attributes",
     "workbench/review.json",
+    "workbench/review-preparation.json",
     ...gitOperationMarkers,
   ];
   const paths = reviewGit(root, ["rev-parse", ...names.flatMap((name) => ["--git-path", name])])
@@ -56,6 +58,7 @@ export function observeGitInputs(
         ? required(paths[index], "Missing Git input path")
         : reviewGit(root, ["rev-parse", "--git-path", name]).trim(),
     );
+    if (name.startsWith("workbench/")) repositoryLocation(root, name, () => path);
     observe(path);
     if (name === "HEAD") headPath = path;
     if (name === "index") indexPath = path;
@@ -109,10 +112,18 @@ export function observeGitInputs(
   }
   for (const path of [ignore, attributes]) if (path && path !== gitNullConfiguration) observe(resolve(root, path));
   observe(reviewAuthorityPath(root));
-  const branch =
+  let branch =
     headPath && existsSync(headPath)
       ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
       : undefined;
+  // Reftable publishes the real HEAD in its tables; the on-disk HEAD is a placeholder.
+  if (branch === "refs/heads/.invalid") {
+    for (const path of gitReferenceInputs(root, [])) observe(path);
+    const head = spawnSync("git", ["-C", root, "symbolic-ref", "--quiet", "HEAD"], { encoding: "utf8" });
+    if (head.error || (head.status !== 0 && head.status !== 1)) throw new Error("cannot inspect Git HEAD");
+    branch = head.status === 0 ? head.stdout.trim() : undefined;
+    return { branch, indexPath, receiptPath };
+  }
   for (const path of gitReferenceInputs(root, branch ? [branch] : [])) observe(path);
-  return { indexPath, receiptPath };
+  return { branch: branch?.startsWith("refs/heads/") ? branch : undefined, indexPath, receiptPath };
 }

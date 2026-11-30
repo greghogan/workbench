@@ -27,7 +27,11 @@ export function withReceiptRetention<T>(prune: () => T, keep: () => T): T {
 const pair = (path: string, before: string, after: string) => JSON.stringify([path, before, after]);
 
 /** Retention proves existing consent is still needed; it neither creates nor extends consent. */
-export function retainedAcknowledgments(root: string, candidates: readonly ReviewChange[], head?: string): Set<string> {
+export function retainedAcknowledgments(
+  root: string,
+  candidates: readonly ReviewChange[],
+  heads?: string[],
+): Set<string> {
   const retained = new Set<string>();
   if (!candidates.length) return retained;
   const mergeDigests = new Set<string>();
@@ -44,7 +48,7 @@ export function retainedAcknowledgments(root: string, candidates: readonly Revie
       paths.add(change.path);
     }
   }
-  const commits = retainedProvisionalVersions(root, head);
+  const commits = retainedProvisionalVersions(root, heads);
   const revisions = commits.filter(({ parents }) => parents.length < 2).map(({ commit }) => commit);
   const batch = new Array<string>();
   let size = 0;
