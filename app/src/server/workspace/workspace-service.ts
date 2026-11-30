@@ -1,4 +1,14 @@
+import { metadataObservation } from "../../core/runtime/file-identity.js";
+import { searchRecordCandidates } from "./record-search.js";
+import { orderRecords, type recordKey } from "../routes/record-listing.js";
+import { createHash } from "node:crypto";
+import { WeightedCache } from "../../core/storage/weighted-cache.js";
 import { withRepositoryReads } from "../../core/git/repository-reads.js";
+import {
+  protocolState,
+  experimentProtocolSummaries,
+  type ExperimentProtocolSummary,
+} from "../../core/experiments/experiment-plans.js";
 import {
   checkoutReviewUnits,
   pendingCommitPaths,
@@ -7,7 +17,7 @@ import {
   workingReviewTaskOwners,
 } from "../review/task-review-groups.js";
 import { taskLifecycle, TaskLifecycle, taskPhase, TaskPhase } from "../../core/tasks/task-workflow.js";
-import { observeTaskVerifications, treeTasks } from "../../core/tasks/task-snapshot.js";
+import { observeTaskVerifications } from "../../core/tasks/task-snapshot.js";
 import { reviewRecordGroups } from "../../core/review/review-units.js";
 import { readPlanOperations } from "../../core/tasks/planning/plan-operation-store.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
@@ -17,7 +27,7 @@ import {
   planningBrowserRecord,
   type PlanningRecord,
 } from "../../core/tasks/planning/planning-read-model.js";
-import { taskRecordState } from "./task-state.js";
+import { applyRetainedDeliveries, coversTasks, retainedDeliveries, taskRecordState } from "./task-state.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
 import { pendingRecordOutputs } from "../../core/review/review-preparation-state.js";
 import { existingParentResolver } from "./input-watch.js";
@@ -28,7 +38,6 @@ import { withConfigurationSnapshot } from "../../core/configuration/configuratio
 import { taskImplementationPath } from "../../core/tasks/task-implementations.js";
 import { taskDecisionPath } from "../../core/tasks/task-decisions.js";
 import {
-  latestTaskReviews,
   taskFileChanges,
   taskPlanFiles,
   taskReviewedVersion,
@@ -36,7 +45,8 @@ import {
 } from "../../core/tasks/task-approvals.js";
 import { terminalTask } from "../../core/records/record-document.js";
 import {
-  policyCompatibility,
+  captureProjectPolicy,
+  assessPolicyCompatibility,
   policyCompatibilityReceipt,
   compatibilityFindingsPath,
   type PolicyCompatibilityReport,
@@ -50,7 +60,7 @@ import {
   TaskReadiness,
   type TaskQueue,
 } from "../../core/tasks/task-queue.js";
-import { GitSnapshot, gitBytes } from "../../core/git/git-snapshot.js";
+import { GitSnapshot, gitBytes, readGitObjects } from "../../core/git/git-snapshot.js";
 import { reviewText } from "../../core/review/review-snapshot.js";
 import { inputStamp, observeGitInputs, WorkspaceInputChanged } from "../../core/projects/workspace-inputs.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -78,6 +88,7 @@ import {
 import { RecordLookup } from "../../core/records/record-lookup.js";
 import {
   reviewedBaselines,
+  readReviewApprovals,
   reviewFileContents,
   ReviewSource,
   reviewStatus,
@@ -90,19 +101,23 @@ import { CollectionComparisons, type CollectionComparison } from "../review/coll
 import { acquireComparison, type ComparisonResult, type ReviewBaseline } from "../review/comparison-result.js";
 import { ReviewQueue, reviewCollection, type ReviewSection } from "../review/review-queue.js";
 import { reviewScopes } from "../review/review-layout.js";
-import { isSvg } from "../documents/document-image.js";
+import { isSvg, svgSize, type SvgSize } from "../documents/document-image.js";
 import { ownedFileBytes } from "../../core/collections/collection-files.js";
 
+type RecordBody =
+  | { state: "loaded"; contents: string; object?: string }
+  | { state: "deferred"; object?: string }
+  | { state: "unavailable"; error: string };
+
 export interface RecordDocument {
-  contents: string;
+  body: RecordBody;
   digest: string;
-  error: string;
-  files: { path: string; size: number }[];
+  files: { path: string; size: number; digest?: string; svg?: SvgSize }[];
   reviewed: ComparisonResult;
   baseline: ReviewBaseline;
   taskFiles?: TaskApprovalView["files"];
   taskImages?: {
-    previous: Map<string, { digest: string; contents: string }>;
+    previous: Map<string, { digest: string; contents: string; svg?: SvgSize }>;
     current: Map<string, string>;
   };
   modeChange?: { before: string; after: string };
@@ -129,6 +144,7 @@ export interface WorkspaceSnapshot {
   retainedSize: number;
   compatibility: { report: PolicyCompatibilityReport | null; error: string };
   tasks: WorkspaceTasks;
+  experiments: ExperimentProtocolSummary[];
   root: string;
   projects: Project[];
   revision: string;
@@ -136,6 +152,7 @@ export interface WorkspaceSnapshot {
   records: BrowserRecord[];
   collections: { pin: CollectionPin; local: boolean; directory: string; localScope?: LocalCollectionScope }[];
   review: ReturnType<typeof reviewStatus>;
+  branch?: string;
   commitReviews: { revision: string; subject: string; paths: string[]; files: number; taskPaths: string[] }[];
   commitReviewProblems?: ReturnType<typeof checkoutReviewUnits>["problems"];
   documents: Map<string, RecordDocument>;
@@ -159,49 +176,56 @@ export interface ReviewGroup {
 
 /** Shared read model for interfaces. Publication replaces a complete snapshot and its indexes together. */
 export class WorkspaceIndex {
-  private readonly searchable = new Map<string, string>();
-  private searchBytes = 0;
+  private readonly groupedCommitPaths = new WeakMap<
+    readonly string[],
+    ReturnType<WorkspaceIndex["groupCommitPaths"]>
+  >();
+  readonly commitsByTask = new Map<string, WorkspaceSnapshot["commitReviews"]>();
+  readonly taskStates: ReadonlyMap<string, TaskLifecycle>;
   private scopedReviewCounts?: ReadonlyMap<string, number>;
   readonly hierarchy: ProjectHierarchy;
   readonly taskGraph: TaskGraph;
   readonly taskReadiness: TaskReadiness;
   readonly taskQueue: ReturnType<typeof inspectQueue>;
   readonly references: RecordLookup;
+  readonly recordKeys: ReadonlyMap<string, ReturnType<typeof recordKey>>;
+  readonly orderedRecords: BrowserRecord[];
   readonly sources: string[];
   readonly reviews: ReviewQueue;
   readonly reviewTaskOwners: ReadonlyMap<string, TaskRecord>;
   readonly workingReviewOwners: ReadonlyMap<string, TaskRecord>;
   private readonly reviewScopeOrder: ReadonlyMap<string, number>;
+  private readonly bodies: WeightedCache<string>;
   constructor(
     readonly snapshot: WorkspaceSnapshot,
     previous?: WorkspaceIndex,
   ) {
-    if (previous?.snapshot.root === snapshot.root)
-      for (const [id, text] of previous.searchable) {
-        const current = snapshot.documents.get(id),
-          old = previous.snapshot.documents.get(id);
-        if (current && !current.error && current.digest === old?.digest) {
-          this.searchable.set(id, text);
-          this.searchBytes += Buffer.byteLength(text);
-        }
-      }
+    this.bodies = previous?.snapshot.root === snapshot.root ? previous.bodies : new WeightedCache(8 * 1024 ** 2);
     this.hierarchy = new ProjectHierarchy(snapshot.projects);
     this.reviewScopeOrder = new Map(this.hierarchy.ordered().map((project, position) => [project.id, position]));
     this.taskGraph = workGraph(snapshot.tasks.records, snapshot.tasks.plans);
     this.taskReadiness = new TaskReadiness(this.taskGraph, snapshot.tasks.queue);
     this.taskQueue = inspectQueue(this.taskReadiness);
+    this.taskStates = new Map(
+      this.taskGraph.tasks.map((task) => [
+        task.reference,
+        taskLifecycle(task, this.taskReadiness.entries.get(task.reference)),
+      ]),
+    );
     this.workingReviewOwners = workingReviewTaskOwners(
       (snapshot.tasks.problem ? [] : snapshot.tasks.records).filter(
-        (task) =>
-          !task.archived &&
-          taskLifecycle(task, this.taskReadiness.entries.get(task.reference)) === TaskLifecycle.AwaitingAcceptance,
+        (task) => !task.archived && this.taskStates.get(task.reference) === TaskLifecycle.AwaitingAcceptance,
       ),
     );
     const taskPaths = reviewTasksByPath(snapshot.root, snapshot.tasks.records);
     this.reviewTaskOwners = new Map(
       (snapshot.tasks.problem ? [] : snapshot.commitReviews).flatMap((unit) => {
         const task = unit.paths.length ? reviewTaskOwner(unit.taskPaths, taskPaths) : undefined;
-        return task ? [[unit.revision, task] as const] : [];
+        if (!task) return [];
+        const commits = this.commitsByTask.get(task.reference) ?? [];
+        commits.push(unit);
+        this.commitsByTask.set(task.reference, commits);
+        return [[unit.revision, task] as const];
       }),
     );
     const adaptations = new Map(
@@ -229,6 +253,9 @@ export class WorkspaceIndex {
         ),
       );
     this.references = new RecordLookup(records.values());
+    const { ordered, keys } = orderRecords(records.values());
+    this.recordKeys = keys;
+    this.orderedRecords = ordered;
     this.sources = [
       ...new Set([
         ...snapshot.collections.map((collection) => collection.pin.id),
@@ -250,25 +277,31 @@ export class WorkspaceIndex {
     return record && !record.local && record.path === path ? record : undefined;
   }
 
-  matches(record: BrowserRecord, query: string): boolean {
-    const metadata = [record.id, record.title, record.summary, record.status].join(" ").toLowerCase();
-    if (metadata.includes(query)) return true;
+  recordDocument(record: BrowserRecord): RecordDocument | undefined {
     const document = this.snapshot.documents.get(record.id);
-    if (document?.error) return false;
-    const plan = this.taskGraph.byReference.get(record.id),
-      contents = document?.contents ?? (plan?.planning ? plan.contents : undefined);
-    if (contents === undefined) return false;
-    const saved = this.searchable.get(record.id);
-    if (saved !== undefined) return saved.includes(query);
-    const text = contents.toLowerCase();
-    const bytes = Buffer.byteLength(text);
-    // Search acceleration is disposable and bounded independently of the acquired snapshot.
-    if (this.searchBytes + bytes <= 8 * 1024 * 1024) {
-      this.searchable.set(record.id, text);
-      this.searchBytes += bytes;
+    if (document?.body.state !== "deferred") return document;
+    const key = document.digest;
+    const { object } = document.body;
+    let contents = this.bodies.get(key);
+    if (contents === undefined) {
+      const bytes = object
+        ? readGitObjects(this.snapshot.root, [object], previewLimit).get(object)
+        : recordBytes(record);
+      if (!bytes || contentDigest(bytes) !== document.digest)
+        throw new StateConflict("Record changed since the workspace snapshot. Refresh to read the current version.");
+      contents = bytes.toString("utf8");
+      this.bodies.set(key, contents, contents.length * 2 + key.length * 2);
     }
-    return text.includes(query);
+    return {
+      ...document,
+      body: { state: "loaded", contents, ...(object ? { object } : {}) },
+      reviewed:
+        record.type === "ADR" && document.baseline.kind === "commit"
+          ? acquireComparison(() => ({ before: contents, after: contents }))
+          : document.reviewed,
+    };
   }
+
   reviewChange(path: string) {
     return this.reviews.byPath.get(path);
   }
@@ -279,6 +312,13 @@ export class WorkspaceIndex {
     return this.hierarchy.recordOwner(path);
   }
   commitReviewGroups(paths: readonly string[]) {
+    const existing = this.groupedCommitPaths.get(paths);
+    if (existing) return existing;
+    const groups = this.groupCommitPaths(paths);
+    this.groupedCommitPaths.set(paths, groups);
+    return groups;
+  }
+  private groupCommitPaths(paths: readonly string[]) {
     return reviewRecordGroups(paths)
       .map((group) => ({
         group,
@@ -334,9 +374,11 @@ export class WorkspaceIndex {
   }
 }
 export class WorkspaceView {
+  private scopedTasks?: ReturnType<WorkspaceView["selectTaskReviews"]>;
+  private scopedCommits?: ReturnType<WorkspaceView["selectCommitReviews"]>;
+  private commitsByRecord?: Map<string, WorkspaceView["commitReviews"][number]>;
   readonly records: BrowserRecord[];
   readonly selectedRecords: BrowserRecord[];
-  private readonly searchableRecords: BrowserRecord[];
   readonly reviewGroups: ReviewGroup[];
   readonly comparison: CollectionComparison | undefined;
   private readonly workflowScopes: ReadonlySet<string>;
@@ -347,12 +389,7 @@ export class WorkspaceView {
     readonly all: boolean,
   ) {
     this.records = [...index.references.values()];
-    this.searchableRecords = this.records.filter(
-      (record) =>
-        (all && !record.collection) ||
-        (selection ? record.collection && record.scope === selection : !record.collection && record.scope === scope),
-    );
-    this.selectedRecords = this.searchableRecords.filter((record) => !record.id.includes(":plan/"));
+    this.selectedRecords = this.records.filter((record) => !record.id.includes(":plan/") && this.recordInScope(record));
     this.workflowScopes = new Set(
       index.snapshot.projects
         .filter((project) => all || index.hierarchy.lineage(project).some((ancestor) => ancestor.id === scope))
@@ -372,6 +409,9 @@ export class WorkspaceView {
   }
   get review() {
     return this.index.snapshot.review;
+  }
+  get workingReadingUnit(): string {
+    return "working:" + (this.index.snapshot.branch ?? this.index.snapshot.review.head);
   }
   get collections() {
     return this.index.snapshot.collections;
@@ -448,8 +488,7 @@ export class WorkspaceView {
       );
   }
   taskState(reference: string): TaskLifecycle | undefined {
-    const task = this.index.taskGraph.byReference.get(reference);
-    return task ? taskLifecycle(task, this.index.taskReadiness.entries.get(reference)) : undefined;
+    return this.index.taskStates.get(reference);
   }
   taskHasDelivery(reference: string): boolean {
     return this.index.taskGraph.byReference.get(reference)?.committedDelivery === true;
@@ -467,6 +506,35 @@ export class WorkspaceView {
           (left.addedAt ?? "").localeCompare(right.addedAt ?? "") ||
           left.id.localeCompare(right.id),
       );
+  }
+  get experimentProtocols() {
+    return this.index.snapshot.experiments.filter((experiment) => this.includesWorkflow(experiment.scope));
+  }
+  get experimentDrafts() {
+    return this.experimentProtocols.filter((experiment) => protocolState(experiment) === "Draft");
+  }
+  get experimentApprovals() {
+    return this.experimentProtocols.filter((experiment) => protocolState(experiment) === "Awaiting approval");
+  }
+  /** This order is shared by the list, its navigation arrows and notifications. */
+  get pendingApprovals() {
+    return [
+      ...this.workflowApprovals.map((record) => ({
+        kind: "plan" as const,
+        id: record.id,
+        title: record.title,
+        record,
+      })),
+      ...(this.compatibilityNeedsHumanReview
+        ? [{ kind: "compatibility" as const, id: "compatibility", title: "Policy compatibility" }]
+        : []),
+      ...this.experimentApprovals.map((experiment) => ({
+        kind: "experiment" as const,
+        id: experiment.reference,
+        title: experiment.title,
+        experiment,
+      })),
+    ];
   }
   get workflowOutcomes() {
     const outcomes = this.taskReviews.filter((item) => item.decision === "outcome").map((item) => item.record);
@@ -499,6 +567,10 @@ export class WorkspaceView {
     );
   }
   get taskReviews() {
+    this.scopedTasks ??= this.selectTaskReviews();
+    return this.scopedTasks;
+  }
+  private selectTaskReviews() {
     const prepared = this.index.snapshot.tasks;
     const tasks = (prepared.problem ? [] : this.index.taskGraph.tasks).flatMap<{
       record: BrowserRecord;
@@ -516,6 +588,17 @@ export class WorkspaceView {
     return tasks;
   }
   get commitReviews() {
+    this.scopedCommits ??= this.selectCommitReviews();
+    return this.scopedCommits;
+  }
+  private selectCommitReviews() {
+    if (this.all && !this.selection)
+      return this.index.snapshot.commitReviews
+        .filter(({ paths }) => paths.length)
+        .map((unit) => ({
+          ...unit,
+          groups: this.index.commitReviewGroups(unit.paths),
+        }));
     return this.index.snapshot.commitReviews
       .map((unit) => ({
         ...unit,
@@ -524,7 +607,7 @@ export class WorkspaceView {
           if (record) return this.includesWorkflow(record.scope, record.collection ? record.scope : undefined);
           if (this.selection) return path.startsWith(`workbench/collections/${this.selection}/`);
           if (this.all || !this.scope || this.scope === this.projects[0]?.id) return true;
-          const scope = this.index.snapshot.projects.find((project) => project.id === this.scope);
+          const scope = this.selectedProject;
           return !!scope && path.startsWith(`${scope.path === "." ? "" : scope.path + "/"}workbench/`);
         }),
       }))
@@ -541,17 +624,24 @@ export class WorkspaceView {
     );
   }
   taskDocumentReviews(reference: string) {
-    return this.index.snapshot.commitReviews
-      .filter((unit) => this.index.reviewTaskOwners.get(unit.revision)?.reference === reference)
-      .map((unit) => ({
-        revision: unit.revision,
-        subject: unit.subject,
-        groups: this.index.commitReviewGroups(unit.paths),
-      }));
+    return (this.index.commitsByTask.get(reference) ?? []).map((unit) => ({
+      revision: unit.revision,
+      subject: unit.subject,
+      groups: this.index.commitReviewGroups(unit.paths),
+    }));
   }
   commitReviewFor(path: string) {
-    const prefix = path.slice(0, -3) + "/";
-    return this.commitReviews.find((unit) => unit.paths.some((member) => member === path || member.startsWith(prefix)));
+    if (!this.commitsByRecord) {
+      const entries = new Map<string, WorkspaceView["commitReviews"][number]>();
+      for (const unit of this.commitReviews) {
+        for (const group of unit.groups) {
+          if (!entries.has(group.path)) entries.set(group.path, unit);
+          for (const member of group.paths) if (!entries.has(member)) entries.set(member, unit);
+        }
+      }
+      this.commitsByRecord = entries;
+    }
+    return this.commitsByRecord.get(path);
   }
   hasPendingReview(path: string): boolean {
     return this.index.reviews.pendingPaths.has(path) || this.commitReviewFor(path) !== undefined;
@@ -568,26 +658,43 @@ export class WorkspaceView {
           count + scope.panels.reduce((total, panel) => total + (panel.task ? 1 : panel.rows.length), 0),
         0,
       ) +
-      this.workflowApprovals.length +
-      this.commitReviewProblems.length +
-      (this.compatibilityNeedsHumanReview ? 1 : 0)
+      this.pendingApprovals.length +
+      this.commitReviewProblems.length
     );
   }
 
-  searchRecords({ type, scope, query }: { type: string; scope: string; query: string }): BrowserRecord[] {
+  private recordInScope(record: BrowserRecord): boolean {
+    if (this.all) return !record.collection;
+    return record.scope === (this.selection || this.scope) && record.collection === Boolean(this.selection);
+  }
+
+  async searchRecords(
+    { type, scope, query }: { type: string; scope: string; query: string },
+    readBodies: (references: string[], query: string) => Promise<string[]>,
+  ): Promise<BrowserRecord[]> {
     const normalized = query.toLowerCase();
-    return (normalized ? this.searchableRecords : this.selectedRecords).filter(
+    const candidates = this.index.orderedRecords.filter(
       (record) =>
         (!type || type === record.type) &&
         (!scope || scope === record.scope) &&
-        (!normalized || this.index.matches(record, normalized)),
+        this.recordInScope(record) &&
+        (normalized || !record.id.includes(":plan/")),
     );
+    if (!normalized) return candidates;
+    const { metadata, bodies } = searchRecordCandidates(candidates, normalized);
+    const matches = new Set([...metadata, ...(await readBodies(bodies, normalized))]);
+    return candidates.filter(({ id }) => matches.has(id));
   }
-  document(id: string): RecordDocument {
-    const document = this.index.snapshot.documents.get(id);
+  document(id: string): Omit<RecordDocument, "body"> & { contents: string } {
+    const record = this.index.references.exact(id);
+    const document = record && this.index.recordDocument(record);
     if (!document) throw new MissingResource("record not found");
-    if (document.error) throw new StateConflict(document.error);
-    return document;
+    if (document.body.state !== "loaded")
+      throw new StateConflict(
+        document.body.state === "unavailable" ? document.body.error : "Record contents are unavailable",
+      );
+    const { body, ...metadata } = document;
+    return { ...metadata, contents: body.contents };
   }
   reviewDocument(change: ReviewChange & { digest: string }): ReviewDocument {
     const document = this.index.snapshot.reviewDocuments.get(change.digest);
@@ -602,9 +709,40 @@ export class WorkspaceView {
   }
 }
 
+interface ObservedGit {
+  inputs: Set<string>;
+  layout: ReturnType<typeof observeGitInputs>;
+  active: boolean;
+  at: number;
+}
+
+/** A task write replaces its file and generated map. Directory timestamps change,
+ * but the catalog observes the charter and each protected record root independently. */
+function taskWriteInputs(snapshot: WorkspaceSnapshot, decisions: string, queue: string) {
+  const writable = new Set([decisions, queue]);
+  for (const task of snapshot.tasks.records) {
+    if (task.archived) continue;
+    writable.add(task.path);
+    writable.add(dirname(task.path));
+  }
+  for (const project of snapshot.projects) writable.add(join(snapshot.root, project.path, "workbench"));
+  return writable;
+}
+
+type Acquisition = Exclude<ReturnType<WorkspaceCollector["observeInputs"]>, { snapshot: WorkspaceSnapshot }>;
+
+interface ObservedPolicy {
+  inputs: ReadonlySet<string>;
+  capture: ReturnType<typeof captureProjectPolicy>;
+}
+
 /** Synchronous acquisition belongs to a dedicated worker, never the listener or a renderer. */
 export class WorkspaceCollector {
   private operationActive = false;
+  private finalizationInputs = "";
+  get finalizationRevision(): string {
+    return this.finalizationInputs;
+  }
   get gitOperationActive(): boolean {
     return this.operationActive;
   }
@@ -615,9 +753,11 @@ export class WorkspaceCollector {
         snapshot: WorkspaceSnapshot;
         stamps: Map<string, string>;
         supportInputs: Map<string, ReadonlySet<string>>;
-        supportDigests: Map<string, string>;
+        catalogInputs: Set<string>;
+        taskComparisons: Map<string, string>;
         hashes: Map<string, { algorithm: string; hash: string }>;
-        receiptPath: string;
+        policy?: ObservedPolicy;
+        git: ObservedGit;
         acquiredAt: number;
       }
     | undefined;
@@ -627,37 +767,107 @@ export class WorkspaceCollector {
         at: number;
         baselines: ReturnType<typeof reviewedBaselines>;
         historical: ReturnType<typeof checkoutReviewUnits>;
+        deliveries?: ReturnType<typeof retainedDeliveries>;
       }
     | undefined;
   constructor(private readonly root: string) {
     this.catalog = new RecordCatalog(root);
   }
+  private partition = 0;
+  /** Background probes rotate through record files. Watch events and explicit
+   * refreshes bypass this sample, and the one-minute complete check still applies. */
+  poll(): WorkspaceSnapshot {
+    const previous = this.previous;
+    if (!previous || previous.stamps.size <= 128) return this.collect();
+    const paths = new Set(previous.git.inputs);
+    paths.add(previous.git.layout.receiptPath);
+    paths.add(taskDecisionPath(this.root));
+    paths.add(taskQueuePath(this.root));
+    const selected = this.partition++ % 4;
+    let i = 0;
+    for (const path of previous.stamps.keys()) if (i++ % 4 === selected) paths.add(path);
+    return this.collect(false, [...paths]);
+  }
   collect(fresh = false, changed: readonly string[] = []): WorkspaceSnapshot {
     return withRepositoryReads(() => withConfigurationSnapshot(() => this.acquire(fresh, changed)));
   }
   private acquire(fresh: boolean, changed: readonly string[]): WorkspaceSnapshot {
+    const pass = this.observeInputs(fresh, changed);
+    if (pass.snapshot) return pass.snapshot;
+    const catalog = this.acquireRecords(pass);
+    const review = this.acquireReview(pass, catalog);
+    const tasks = this.acquireTasks(pass, catalog, review);
+    return this.publish(pass, catalog, review, tasks);
+  }
+  private observeInputs(fresh: boolean, changed: readonly string[]) {
+    const metadata = metadataObservation();
     const previous = this.previous;
-    const dirty = new Set(changed.filter((path) => previous?.stamps.has(path)));
+    // Keep preflight observations only for paths still present in the new snapshot.
+    // The independent final read below rejects edits made while rebuilding it.
+    const preflight = new Map<string, string>();
+    const inspect = (path: string) => {
+      const stamp = preflight.get(path) ?? inputStamp(path, metadata);
+      preflight.set(path, stamp);
+      return stamp;
+    };
+    const dirty = new Set<string>();
     let receiptOnly = false;
-    if (!fresh && previous && Date.now() - previous.acquiredAt < 60_000) {
-      for (const [path, stamp] of previous.stamps) {
-        if (inputStamp(path) !== stamp) dirty.add(path);
-        if (dirty.size > 1) break;
+    let taskOnly = false;
+    if (!fresh && previous) {
+      // Watch events can miss remote edits. At the safety deadline inspect every
+      // recorded path and rediscover nested plan refs, even on a hinted request.
+      const due = Date.now() - previous.acquiredAt >= 60_000;
+      const candidates =
+        !due && changed.length ? new Set(changed.flatMap((path) => [path, dirname(path)])) : previous.stamps.keys();
+      for (const path of candidates) {
+        const stamp = previous.stamps.get(path);
+        if (stamp !== undefined && inspect(path) !== stamp) dirty.add(path);
+        if (!changed.length && dirty.size > 1) break;
       }
-      if (!dirty.size) return previous.snapshot;
-      receiptOnly = dirty.size === 1 && dirty.has(previous.receiptPath);
+      if (!dirty.size) {
+        if (!due) return { snapshot: previous.snapshot };
+        const prior = previous.snapshot;
+        if (
+          !prior.tasks.problem &&
+          !prior.tasks.errors.size &&
+          !prior.records.some((record) => record.previewError) &&
+          ![...prior.documents.values()].some(
+            (document) => document.body.state === "unavailable" || document.citation?.error,
+          ) &&
+          !prior.compatibility.error &&
+          !prior.commitReviewProblems?.length &&
+          planningInputs(this.root).every((path) => previous.stamps.get(path) === inspect(path))
+        ) {
+          previous.acquiredAt = Date.now();
+          return { snapshot: prior };
+        }
+      }
+      // Reusing a protected comparison requires checking every prior input, even
+      // if the watcher only reported a task. Rebuild the task inventory below.
+      if (!due && dirty.size) {
+        const receipt = previous.git.layout.receiptPath;
+        const edits = taskWriteInputs(previous.snapshot, taskDecisionPath(this.root), taskQueuePath(this.root));
+        receiptOnly = dirty.has(receipt);
+        taskOnly = !receiptOnly;
+        for (const [path, stamp] of previous.stamps) {
+          if (inspect(path) === stamp) continue;
+          if (path !== receipt) receiptOnly = false;
+          if (!edits.has(path)) taskOnly = false;
+          if (!receiptOnly && !taskOnly) break;
+        }
+      }
     }
     const observed = new Map<string, string>();
     if (receiptOnly && previous) {
       for (const [path, stamp] of previous.stamps) {
-        if (path !== previous.receiptPath) observed.set(path, stamp);
+        if (path !== previous.git.layout.receiptPath) observed.set(path, stamp);
       }
     }
     const ignoreDirectories = new Set<string>();
     const observeOne = (path: string) => {
       let stamp = observed.get(path);
       if (stamp === undefined) {
-        stamp = inputStamp(path);
+        stamp = preflight.get(path) ?? inputStamp(path, metadata);
         observed.set(path, stamp);
       }
       return stamp;
@@ -696,17 +906,58 @@ export class WorkspaceCollector {
       observe(join(base, "index.toml"));
       observe(join(base, "AGENTS.md"));
     }
-    const gitPaths = new Set<string>();
-    const observeGitPath = (path: string) => {
-      observe(path);
-      gitPaths.add(path);
+    // Conditional includes and in-progress operations can change Git's inputs.
+    // Reuse their locations only while the entire observation is still current.
+    const priorGit = previous?.git;
+    let gitInputs: ObservedGit;
+    if (
+      !fresh &&
+      priorGit &&
+      Date.now() - priorGit.at < 60_000 &&
+      [...priorGit.inputs].every((path) => previous.stamps.get(path) === inspect(path))
+    ) {
+      gitInputs = priorGit;
+      for (const path of priorGit.inputs) observe(path);
+    } else {
+      const inputs = new Set<string>();
+      let active = false;
+      const layout = observeGitInputs(
+        this.root,
+        (path) => {
+          observe(path);
+          inputs.add(path);
+        },
+        (path) => {
+          if (observed.get(path) !== "missing") active = true;
+        },
+      );
+      gitInputs = { inputs, layout, active, at: Date.now() };
+    }
+    const unchanged = (path: string) => !fresh && !dirty.has(path) && previous?.stamps.get(path) === observeOne(path);
+    return {
+      metadata,
+      previous,
+      observed,
+      observe,
+      unchanged,
+      fresh,
+      gitInputs,
+      receiptOnly,
+      taskOnly,
+      planOperations,
     };
-    let gitOperationActive = false;
-    const { indexPath: gitIndex, receiptPath } = observeGitInputs(this.root, observeGitPath, (path) => {
-      if (observed.get(path) !== "missing") gitOperationActive = true;
-    });
+  }
+
+  private acquireRecords(pass: Acquisition) {
+    const { metadata, previous, observe, unchanged, fresh, receiptOnly, taskOnly } = pass;
     const projects = readProjects(this.root);
     const collections = resolveCollections(this.root);
+    // Local collection manifests also cover files outside the rendered ADRs.
+    for (const collection of collections) {
+      if (!collection.local) continue;
+      observe(join(collection.directory, "workbench/collection.toml"));
+      for (const path of collection.files.keys()) observe(join(collection.directory, path));
+    }
     const git = new GitSnapshot(this.root, { staged: false });
     const committedRecords = new Set([...git.committed.keys()].map((path) => join(this.root, path)));
     const oldRecords = new Map(previous?.snapshot.records.map((record) => [record.id, record]));
@@ -720,45 +971,89 @@ export class WorkspaceCollector {
       )
         return undefined;
       const document = previous?.snapshot.documents.get(record.id);
-      return document?.error ? undefined : document;
+      return document?.body.state === "unavailable" ? undefined : document;
     };
-    const unchanged = (path: string) => !fresh && !dirty.has(path) && previous?.stamps.get(path) === observeOne(path);
-    const bodies = new Map<string, { contents: string; digest: string }>();
-    const captureBody = (record: BrowserRecord) => {
+    const bodies = new Map<string, { contents: string; digest: string; object?: string }>();
+    const captureBody = (record: BrowserRecord, captured?: Buffer) => {
       const saved = bodies.get(record.id);
       if (saved) return saved;
       const old = oldDocument(record);
       const value =
-        old && !fresh && (record.archive || unchanged(join(record.directory, record.path)))
-          ? { contents: old.contents, digest: old.digest }
+        old?.body.state === "loaded" && !fresh && (record.archive || unchanged(join(record.directory, record.path)))
+          ? { contents: old.body.contents, digest: old.digest, ...(old.body.object ? { object: old.body.object } : {}) }
           : (() => {
-              const bytes = recordBytes(record);
-              return { contents: bytes.toString("utf8"), digest: contentDigest(bytes) };
+              const bytes = captured ?? recordBytes(record);
+              const oid =
+                !record.archive && record.directory === this.root ? git.committed.get(record.path)?.oid : undefined;
+              const exact =
+                oid &&
+                createHash(oid.length === 64 ? "sha256" : "sha1")
+                  .update(`blob ${String(bytes.length)}\0`)
+                  .update(bytes)
+                  .digest("hex") === oid;
+              return {
+                contents: bytes.toString("utf8"),
+                digest: contentDigest(bytes),
+                ...(exact ? { object: oid } : {}),
+              };
             })();
       bodies.set(record.id, value);
       return value;
     };
-    const records = this.catalog.records(
-      collections,
-      observe,
-      committedRecords,
-      (record) => captureBody(record).contents,
-    );
+    const reuse = (receiptOnly || taskOnly) && previous?.snapshot.review.head === git.head ? previous : undefined;
+    const catalogInputs = new Set<string>();
+    const track = (path: string) => {
+      catalogInputs.add(path);
+      observe(path);
+    };
+    // Replaying discovery inputs is essential: a later add or removal must
+    // still invalidate the inventory even if this pass skipped enumeration.
+    if (reuse) {
+      const taskRoots = projects.map((project) => join(this.root, project.path, "workbench", "tasks") + sep);
+      for (const path of reuse.catalogInputs)
+        if (receiptOnly || !taskRoots.some((root) => path.startsWith(root))) track(path);
+    }
+    const records =
+      receiptOnly && reuse
+        ? reuse.snapshot.records.map((record) => ({ ...record }))
+        : this.catalog.records(
+            collections,
+            track,
+            committedRecords,
+            (record, captured) => captureBody(record, captured).contents,
+            { inspect: metadata, ...(reuse ? { stable: reuse.snapshot.records } : {}) },
+          );
+    return { projects, collections, git, oldDocument, captureBody, records, catalogInputs, reuse };
+  }
+
+  private acquireReview(pass: Acquisition, catalog: ReturnType<WorkspaceCollector["acquireRecords"]>) {
+    const { previous, observe, observed, unchanged, fresh, gitInputs, metadata } = pass;
+    const { indexPath: gitIndex, receiptPath } = gitInputs.layout;
+    const { collections, git, oldDocument, captureBody, records, reuse } = catalog;
     const primaryReviewPaths = new Set(records.map((record) => record.path));
     const hashes = new Map<string, { algorithm: string; hash: string }>();
-    const reuse = receiptOnly && previous?.snapshot.review.head === git.head ? previous : undefined;
+    // Supporting files discovered by Git may be outside the rendered catalog.
+    if (reuse) for (const path of reuse.hashes.keys()) observe(path);
+    const approvals = readReviewApprovals(receiptPath);
+    const statusFor = reviewChangeStatus(this.root, receiptPath, approvals);
     const status = reuse
       ? {
           ...reuse.snapshot.review,
-          ...reviewChangeStatus(this.root, receiptPath)(reuse.snapshot.review.changes),
+          ...statusFor(reuse.snapshot.review.changes),
         }
-      : reviewStatus(this.root, ReviewSource.Working, git, (path, algorithm, read) => {
-          observe(path);
-          const old = previous?.hashes.get(path);
-          const hash = old?.algorithm === algorithm && unchanged(path) ? old.hash : read();
-          hashes.set(path, { algorithm, hash });
-          return hash;
-        });
+      : reviewStatus(
+          this.root,
+          ReviewSource.Working,
+          git,
+          (path, algorithm, read) => {
+            observe(path);
+            const old = previous?.hashes.get(path);
+            const hash = old?.algorithm === algorithm && unchanged(path) ? old.hash : read();
+            hashes.set(path, { algorithm, hash });
+            return hash;
+          },
+          statusFor,
+        );
     const review = {
       ...status,
       changes: status.changes.map((change) => ({ ...change, digest: presentedReviewDigest(change, status.head) })),
@@ -786,7 +1081,7 @@ export class WorkspaceCollector {
     const historyKey = contentDigest(
       JSON.stringify([
         head,
-        [...gitPaths]
+        [...gitInputs.inputs]
           .filter((path) => path !== gitIndex && path !== receiptPath)
           .map((path) => [path, observed.get(path)]),
       ]),
@@ -794,7 +1089,10 @@ export class WorkspaceCollector {
     const savedHistory =
       !fresh && this.history?.key === historyKey && Date.now() - this.history.at < 60_000 ? this.history : undefined;
     const receiptChanged = !unchanged(receiptPath);
-    const baselines = !receiptChanged && savedHistory ? savedHistory.baselines : reviewedBaselines(this.root, head);
+    const baselines =
+      !receiptChanged && savedHistory
+        ? savedHistory.baselines
+        : reviewedBaselines(this.root, head, undefined, approvals);
     const baselineFor = (path: string): ReviewBaseline => {
       const saved = baselines.get(path);
       return saved
@@ -817,15 +1115,33 @@ export class WorkspaceCollector {
     const supportDigests = new Map<string, string>();
     for (const record of records) {
       if (!record.archive) observe(join(record.directory, record.path));
-      let contents = "",
+      const mayDefer =
+        (record.archive !== undefined || record.type !== "TSK") &&
+        !currentModes.has(record.path) &&
+        !baselines.has(record.path);
+      let lazy = false,
+        object: string | undefined,
+        contents = "",
         digest = "",
         error = "",
         reviewedComparison = acquireComparison(() => null),
         baseline: ReviewBaseline = { kind: "new" },
         files: RecordDocument["files"] = [];
       try {
-        ({ contents, digest } = captureBody(record));
         const old = oldDocument(record);
+        if (
+          mayDefer &&
+          old?.body.state === "deferred" &&
+          !fresh &&
+          (record.archive || unchanged(join(record.directory, record.path)))
+        ) {
+          digest = old.digest;
+          object = old.body.object;
+          lazy = true;
+        } else {
+          ({ contents, digest, object } = captureBody(record));
+          lazy = mayDefer && (record.archive !== undefined || object !== undefined);
+        }
         const tracked = previous?.supportInputs.get(record.id);
         if (!fresh && old && tracked && [...tracked].every(unchanged)) {
           files = old.files;
@@ -833,19 +1149,32 @@ export class WorkspaceCollector {
           for (const path of tracked) observe(path);
         } else {
           const tracked = new Set<string>();
-          files = supportingFiles(record, (path) => {
-            observe(path);
-            tracked.add(path);
-          });
+          files = supportingFiles(
+            record,
+            (path) => {
+              observe(path);
+              tracked.add(path);
+            },
+            metadata,
+          );
           supportInputs.set(record.id, tracked);
         }
         // The browser previews bounded files. Compare their bytes when an input stamp changes.
-        for (const file of files) {
-          if (record.archive || file.size > previewLimit) continue;
+        const previousFiles = new Map(old?.files.map((file) => [file.path, file]));
+        files = files.map((file) => {
+          if (record.archive || file.size > previewLimit) return file;
           const path = join(record.directory, file.path);
-          const saved = unchanged(path) ? previous?.supportDigests.get(path) : undefined;
-          supportDigests.set(path, saved ?? contentDigest(ownedFileBytes(record.directory, file.path, previewLimit)));
-        }
+          const saved = unchanged(path) ? previousFiles.get(file.path) : undefined;
+          if (saved?.digest) {
+            supportDigests.set(path, saved.digest);
+            return saved;
+          }
+          const contents = ownedFileBytes(record.directory, file.path, previewLimit);
+          const digest = contentDigest(contents);
+          const svg = isSvg(file.path) ? svgSize(contents) : undefined;
+          supportDigests.set(path, digest);
+          return { ...file, digest, ...(svg ? { svg } : {}) };
+        });
       } catch (cause) {
         error = String(cause);
       }
@@ -853,7 +1182,9 @@ export class WorkspaceCollector {
         baseline = baselineFor(record.path);
         reviewedComparison =
           baseline.kind === "commit" && !currentModes.has(record.path)
-            ? acquireComparison(() => ({ before: contents, after: contents }))
+            ? lazy
+              ? acquireComparison(() => null)
+              : acquireComparison(() => ({ before: contents, after: contents }))
             : compareCurrent(record.path, contents);
       }
       const beforeMode = baselines.get(record.path)?.mode ?? git.committed.get(record.path)?.mode;
@@ -881,11 +1212,14 @@ export class WorkspaceCollector {
           record.citationPresence = { error: message };
         }
       }
-      charge(contents, JSON.stringify(reviewedComparison), citation ? JSON.stringify(citation) : "");
+      charge(lazy ? undefined : contents, JSON.stringify(reviewedComparison), citation ? JSON.stringify(citation) : "");
       documents.set(record.id, {
-        contents,
+        body: error
+          ? { state: "unavailable", error }
+          : lazy
+            ? { state: "deferred", ...(object ? { object } : {}) }
+            : { state: "loaded", contents, ...(object ? { object } : {}) },
         digest,
-        error,
         reviewed: reviewedComparison,
         ...(modeChange ? { modeChange } : {}),
         baseline,
@@ -923,6 +1257,21 @@ export class WorkspaceCollector {
       }
       try {
         const old = !fresh ? previous?.snapshot.reviewDocuments.get(change.digest) : undefined;
+        // The change digest covers both file versions. The reader's baseline
+        // can advance independently when a review is acknowledged.
+        if (
+          old &&
+          !old.lazy &&
+          !old.error &&
+          old.reviewed.state === "available" &&
+          !receiptChanged &&
+          savedHistory &&
+          old.baseline.kind === baselineFor(change.path).kind
+        ) {
+          charge(old.before, old.after, old.baselineContents, JSON.stringify(old.reviewed));
+          reviewDocuments.set(change.digest, old);
+          continue;
+        }
         const { before: prior, after: current } =
           old && !old.error && !old.lazy
             ? old
@@ -959,114 +1308,215 @@ export class WorkspaceCollector {
         });
       }
     }
-    let compatibility: WorkspaceSnapshot["compatibility"];
-    try {
-      compatibility = { report: policyCompatibility(this.root), error: "" };
-    } catch (error) {
-      compatibility = { report: null, error: error instanceof Error ? error.message : String(error) };
-    }
+    return {
+      review,
+      documents,
+      reviewDocuments,
+      comparisons,
+      removedReviews,
+      hashes: reuse?.hashes ?? hashes,
+      supportInputs,
+      supportDigests,
+      historyKey,
+      savedHistory,
+      baselines,
+      baselineFor,
+      compareCurrent,
+      statusFor,
+      charge,
+    };
+  }
+
+  private acquireTasks(
+    pass: Acquisition,
+    catalog: ReturnType<WorkspaceCollector["acquireRecords"]>,
+    reviewState: ReturnType<WorkspaceCollector["acquireReview"]>,
+  ) {
+    const { observe, planOperations } = pass;
+    const { records, git, captureBody, reuse } = catalog;
+    const { charge, documents, baselineFor, compareCurrent, savedHistory, statusFor } = reviewState;
+    const head = git.head;
+    const taskComparisons = new Map<string, string>();
+    // Approval and comparison need the same bytes, but a large backlog
+    // must not keep every attachment resident until the end of the pass.
+    const fileSets = new WeightedCache<ReturnType<typeof taskPlanFiles>>(8 * 1024 ** 2);
+    const byPath = new Map(
+      records
+        .filter((record) => record.type === "TSK")
+        .map((record) => [join(record.directory, record.path), record.id]),
+    );
+    const readFiles: typeof taskPlanFiles = (root, task) => {
+      const document = documents.get(byPath.get(task.path) ?? "");
+      const inventory = document?.body.state === "unavailable" ? undefined : document?.files;
+      if (inventory?.length === 0) return [];
+      const cached = fileSets.get(task.path);
+      if (cached) return cached;
+      const files = taskPlanFiles(root, task, inventory);
+      fileSets.set(task.path, files, retainedBytes(files, 8 * 1024 ** 2) + task.path.length * 2);
+      return files;
+    };
     const plans = readPlanningRecords(this.root, planOperations);
     for (const plan of plans) charge(plan.contents, plan.approval?.contents);
+    const { reviews: taskReviews, ...state } = taskRecordState(
+      this.root,
+      records
+        .filter((record) => record.type === "TSK")
+        .map((record) => ({
+          reference: record.id,
+          path: join(record.directory, record.path),
+          archived: !!record.archive,
+          archiveOid: record.archive?.oid,
+          read: () => {
+            const document = documents.get(record.id);
+            if (!document) throw new Error("Task document unavailable");
+            const { body } = document;
+            if (body.state === "unavailable") throw new Error(body.error);
+            return body.state === "deferred" ? captureBody(record).contents : body.contents;
+          },
+        })),
+      readFiles,
+    );
     const tasks: WorkspaceTasks = {
-      ...taskRecordState(
-        this.root,
-        records
-          .filter((record) => record.type === "TSK")
-          .map((record) => ({
-            reference: record.id,
-            path: join(record.directory, record.path),
-            archived: !!record.archive,
-            read: () => {
-              const document = documents.get(record.id);
-              if (!document || document.error) throw new Error(document?.error ?? "Task document unavailable");
-              return document.contents;
-            },
-          })),
-      ),
+      ...state,
       plans,
       decisionsRequired: readConfig(this.root).review?.task_approvals === true,
       queue: readTaskQueue(this.root),
     };
     observeTaskVerifications(this.root, tasks.records, tasks.queue.entries, observe);
-    const taskReviews = tasks.problem ? undefined : latestTaskReviews(this.root);
     for (const task of tasks.records) {
       charge(task.approval?.contents);
       if (task.archived || (terminalTask.has(task.metadata.status) && !task.acceptanceNeedsReview)) continue;
       const document = documents.get(task.reference);
       if (!document) continue;
-      const decision = taskReviews?.get(task.reference),
+      const decision = tasks.problem ? undefined : taskReviews?.get(task.reference),
         path = relative(this.root, task.path).replaceAll("\\", "/");
       if (!decision) {
         document.baseline = baselineFor(path);
         if (document.baseline.kind !== "new") document.reviewed = compareCurrent(path, task.contents);
         continue;
       }
+      const key = contentDigest(JSON.stringify([path, decision, task.reviewDigest]));
+      const old =
+        reuse?.taskComparisons.get(task.reference) === key ? reuse.snapshot.documents.get(task.reference) : undefined;
       document.baseline = { kind: "review", approvedAt: decision.updated };
-      document.reviewed = acquireComparison(() => {
-        const prior = taskReviewedVersion(this.root, task, decision);
-        if (!prior) throw new Error("The previous task review is recorded, but its contents are unavailable.");
-        const files = taskPlanFiles(this.root, task);
-        document.taskFiles = taskFileChanges(prior.files, files);
-        const base = path.slice(0, -3) + "/";
-        const imageFiles = (files: typeof prior.files) =>
-          files.filter(({ name, contents }) => isSvg(name) && Buffer.byteLength(contents, "base64") <= previewLimit);
-        const previous = new Map(
-          imageFiles(prior.files).map(
-            ({ name, contents }) =>
-              [base + name, { digest: contentDigest(Buffer.from(contents, "base64")), contents }] as const,
-          ),
-        );
-        const current = new Map(
-          imageFiles(files).map(
-            ({ name, contents }) => [base + name, contentDigest(Buffer.from(contents, "base64"))] as const,
-          ),
-        );
-        if (previous.size || current.size) document.taskImages = { previous, current };
-        return { before: prior.contents, after: task.contents };
-      });
+      if (old?.reviewed.state === "available") {
+        document.reviewed = old.reviewed;
+        if (old.taskFiles) document.taskFiles = old.taskFiles;
+        if (old.taskImages) document.taskImages = old.taskImages;
+      } else
+        document.reviewed = acquireComparison(() => {
+          const prior = taskReviewedVersion(this.root, task, decision, readFiles);
+          if (!prior) throw new Error("The previous task review is recorded, but its contents are unavailable.");
+          const files = readFiles(this.root, task);
+          document.taskFiles = taskFileChanges(prior.files, files);
+          const base = path.slice(0, -3) + "/";
+          const imageFiles = (files: typeof prior.files) =>
+            files.filter(({ name, contents }) => isSvg(name) && Buffer.byteLength(contents, "base64") <= previewLimit);
+          const previous = new Map(
+            imageFiles(prior.files).map(({ name, contents }) => {
+              const bytes = Buffer.from(contents, "base64");
+              const svg = svgSize(bytes);
+              return [base + name, { digest: contentDigest(bytes), contents, ...(svg ? { svg } : {}) }] as const;
+            }),
+          );
+          const current = new Map(
+            imageFiles(files).map(
+              ({ name, contents }) => [base + name, contentDigest(Buffer.from(contents, "base64"))] as const,
+            ),
+          );
+          if (previous.size || current.size) document.taskImages = { previous, current };
+          return { before: prior.contents, after: task.contents };
+        });
+      taskComparisons.set(task.reference, key);
       charge(JSON.stringify(document.reviewed), JSON.stringify(document.taskFiles));
       for (const image of document.taskImages?.previous.values() ?? []) charge(image.contents);
     }
     const historical = savedHistory?.historical ?? checkoutReviewUnits(this.root, head);
-    const statusFor = reviewChangeStatus(this.root, receiptPath);
     const commitReviews = historical.commits.map(({ changes, ...unit }) => {
       const paths = pendingCommitPaths(statusFor(changes).changes);
       return { ...unit, paths, files: paths.length };
     });
+    let deliveries = savedHistory?.deliveries;
     if (head && tasks.records.length) {
       try {
-        const retained = treeTasks(this.root, head);
-        const completeHistory =
-          gitBytes(this.root, ["rev-parse", "--is-shallow-repository"]).toString().trim() === "false";
-        const pending = new Set(historical.commits.flatMap((unit) => unit.taskPaths));
-        for (const task of tasks.records) {
-          const record = retained.get(task.reference);
-          if (!record) continue;
-          if (record.status === "Approved" || record.status === "Accepted") {
-            task.previouslyApproved = true;
-            task.committedDelivery = true;
-          }
-          if (
-            record.status === "Accepted" &&
-            task.metadata.status === "Accepted" &&
-            record.digest === task.digest &&
-            completeHistory &&
+        if (!deliveries || !coversTasks(deliveries, tasks.records)) {
+          const complete =
             !historical.problems.length &&
-            !pending.has(record.path) &&
-            (task.archived || record.outcome() === task.reviewDigest)
-          ) {
-            task.finalized = true;
-          }
+            gitBytes(this.root, ["rev-parse", "--is-shallow-repository"]).toString().trim() === "false";
+          const pending = new Set(historical.commits.flatMap((unit) => unit.taskPaths));
+          deliveries = retainedDeliveries(this.root, head, tasks.records, (path) => complete && !pending.has(path));
         }
+        applyRetainedDeliveries(tasks.records, deliveries);
       } catch {
-        // A missing or unreadable retained version leaves the outcome accepted without confirmation of finalization.
+        // Unreadable history cannot establish finalization. Retry on the next acquisition.
+        deliveries = undefined;
       }
+    }
+
+    return { plans, tasks, taskComparisons, deliveries, historical, commitReviews };
+  }
+
+  private publish(
+    pass: Acquisition,
+    catalog: ReturnType<WorkspaceCollector["acquireRecords"]>,
+    reviewState: ReturnType<WorkspaceCollector["acquireReview"]>,
+    taskState: ReturnType<WorkspaceCollector["acquireTasks"]>,
+  ): WorkspaceSnapshot {
+    const { previous, observe, unchanged, observed, gitInputs } = pass;
+    const { projects, collections, git, records, captureBody, catalogInputs } = catalog;
+    const {
+      review,
+      documents,
+      reviewDocuments,
+      comparisons,
+      removedReviews,
+      hashes,
+      supportInputs,
+      supportDigests,
+      historyKey,
+      savedHistory,
+      baselines,
+    } = reviewState;
+    const { plans, tasks, taskComparisons, deliveries, historical, commitReviews } = taskState;
+    const { branch } = gitInputs.layout,
+      head = git.head;
+    let policy: ObservedPolicy | undefined;
+    let compatibility: WorkspaceSnapshot["compatibility"];
+    try {
+      if (previous?.policy && [...previous.policy.inputs].every(unchanged)) {
+        policy = previous.policy;
+      } else {
+        const inputs = new Set<string>();
+        const capture = captureProjectPolicy(this.root, (path) => {
+          observe(path);
+          inputs.add(path);
+        });
+        policy = { inputs, capture };
+      }
+      compatibility = { report: assessPolicyCompatibility(this.root, policy.capture), error: "" };
+    } catch (error) {
+      compatibility = { report: null, error: error instanceof Error ? error.message : String(error) };
     }
     const reviewPreparation = {
       width: readConfig(this.root).markdown?.wrap_width ?? 120,
       pendingOutputs: [...pendingRecordOutputs(this.root, observe)],
       files: new Map(),
     };
+    const experiments = experimentProtocolSummaries(
+      this.root,
+      records
+        .filter(
+          (record) =>
+            record.type === "EXP" &&
+            record.status === "Planned" &&
+            !record.local &&
+            !record.collection &&
+            !record.archive &&
+            !record.previewError,
+        )
+        .map((record) => ({ id: record.id, read: () => captureBody(record).contents })),
+      observe,
+    );
     const existingParent = existingParentResolver();
     const directories = new Set<string>([join(this.root, "workbench")]);
     for (const path of observed.keys()) directories.add(existingParent(path));
@@ -1085,22 +1535,26 @@ export class WorkspaceCollector {
       commitReviewProblems: historical.problems,
       compatibility,
       tasks,
+      experiments,
       root: this.root,
       projects,
+      ...(branch ? { branch } : {}),
       revision: contentDigest(
         JSON.stringify({
           compatibility,
           head,
+          branch,
           commitReviews,
           commitReviewProblems: historical.problems,
           projects,
           collections: collectionViews,
           review: review.changes.map((change) => [change.digest, change.approved]),
           records,
+          experiments,
           documents: [...documents].map(([id, document]) => [
             id,
             document.digest,
-            document.error,
+            document.body.state === "unavailable" ? document.body.error : "",
             document.baseline,
             document.modeChange,
             document.taskFiles,
@@ -1159,15 +1613,38 @@ export class WorkspaceCollector {
     snapshot.retainedSize = retainedBytes(snapshot, 64 * 1024 * 1024);
     if (snapshot.retainedSize > 64 * 1024 * 1024)
       throw new Error("workspace browser snapshot exceeds 64 MiB; use the CLI for this workspace");
-    this.history = { key: historyKey, at: savedHistory?.at ?? Date.now(), baselines, historical };
-    this.operationActive = gitOperationActive;
+    this.history = {
+      key: historyKey,
+      at: savedHistory?.at ?? Date.now(),
+      baselines,
+      historical,
+      ...(deliveries ? { deliveries } : {}),
+    };
+    // Only history, review authority and policy inputs can unblock a pending
+    // finalization. Git operation completion is also signalled independently.
+    this.finalizationInputs = contentDigest(
+      JSON.stringify([
+        head,
+        branch,
+        observed.get(gitInputs.layout.receiptPath),
+        observed.get(taskDecisionPath(this.root)),
+        compatibility.report?.status,
+        review.changes.some((change) => change.approved),
+        tasks.records
+          .filter((task) => task.metadata.status === "Accepted")
+          .map((task) => [task.reference, task.acceptanceNeedsReview]),
+      ]),
+    );
+    this.operationActive = gitInputs.active;
     this.previous = {
       snapshot,
       stamps: snapshot.inputs,
       supportInputs,
-      supportDigests,
-      hashes: reuse?.hashes ?? hashes,
-      receiptPath,
+      ...(policy ? { policy } : {}),
+      hashes,
+      catalogInputs,
+      taskComparisons,
+      git: gitInputs,
       acquiredAt: Date.now(),
     };
     return snapshot;

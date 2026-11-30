@@ -30,7 +30,7 @@ interface EditableFields {
   [Route.PlanSave]: { contents: "area" };
   [Route.PlanRename]: { name: "text" };
   [Route.QueueChange]: { detail: "text" };
-  [Route.Save]: { contents: "area" };
+  [Route.Save]: { contents: "area"; human_written: "confirmation" };
   [Route.CreateCharter]: { contents: "area"; human_written: "confirmation" };
   [Route.Preview]: { id: "select"; source: "text"; commit: "text"; collection: "text"; visibility: "select" };
   [Route.ProjectAdd]: { path: "text" };

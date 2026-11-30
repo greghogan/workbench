@@ -1,7 +1,19 @@
 import { lstatSync, statSync } from "node:fs";
-export function inputStamp(path: string): string {
+export const fileMetadata = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+
+/** A read-only pass may share metadata. Reads that open a file and the final
+ * consistency check still inspect the actual filesystem. */
+export function metadataObservation() {
+  const entries = new Map<string, ReturnType<typeof fileMetadata>>();
+  return (path: string) => {
+    if (!entries.has(path)) entries.set(path, fileMetadata(path));
+    return entries.get(path);
+  };
+}
+
+export function inputStamp(path: string, inspect = fileMetadata): string {
   try {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
+    const stat = inspect(path);
     if (!stat) return "missing";
     const target = stat.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false }) : undefined;
     return JSON.stringify([

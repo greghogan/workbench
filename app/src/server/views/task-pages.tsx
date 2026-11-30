@@ -31,8 +31,9 @@ export function taskList(
   records: BrowserRecord[],
   render: (record: BrowserRecord) => JSX.Element | null = (record) =>
     recordList([record], context, 3, (item) => workflowRecordURL(context, item.id)),
+  extra: JSX.Element[] = [],
 ): JSX.Element {
-  if (context.index.snapshot.tasks.problem) return recordList(records, context);
+  if (context.index.snapshot.tasks.problem && !extra.length) return recordList(records, context);
   const item = (node: ReturnType<typeof taskTree>[number]): JSX.Element => (
     <li data-task-node={node.record.id} key={node.record.id}>
       {node.parent && (
@@ -47,6 +48,7 @@ export function taskList(
   return (
     <ul class="task-tree" data-task-items="">
       {taskTree(context, records).map(item)}
+      {extra}
     </ul>
   );
 }

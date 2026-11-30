@@ -1,10 +1,15 @@
+import {
+  createExperimentDraft,
+  approveExperimentProtocol,
+  readExperimentProtocol,
+} from "../../../src/core/experiments/experiment-plans.ts";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, renameSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { reserveRecordNumber } from "../../../src/core/records/record-sequences.ts";
-import { createExperiment } from "../../../src/core/records/records.ts";
+
 import { requiredExperimentProtocol } from "../../../src/core/records/record-content.ts";
 import { scan } from "../../../src/core/records/record-files.ts";
 import { parse } from "smol-toml";
@@ -65,7 +70,9 @@ test("experiment creation identifies unowned supporting files and preserves them
       "---\nstatus: Planned\nenvironment: null\n---\n\n# Draft protocol\n\n" +
         requiredExperimentProtocol.map((heading) => `## ${heading}\n\nDeclared comparison.\n`).join("\n"),
     );
-    await expect(createExperiment(root, "Compare candidates", protocol, "fixture")).rejects.toThrow(
+    const draft = await createExperimentDraft(root, "Compare candidates", "fixture", readFileSync(protocol, "utf8"));
+    const approve = () => approveExperimentProtocol(root, draft, readExperimentProtocol(root, draft).digest);
+    expect(approve).toThrow(
       `supporting directory has no owning record '${owner}'. Move prepared files outside record directories`,
     );
     expect(readFileSync(join(supporting, "measurements.json"), "utf8")).toBe(evidence);
@@ -73,7 +80,7 @@ test("experiment creation identifies unowned supporting files and preserves them
     expect(existsSync(join(root, "workbench/state.toml"))).toBe(false);
     const prepared = join(root, "prepared-evidence");
     renameSync(supporting, prepared);
-    expect(await createExperiment(root, "Compare candidates", protocol, "fixture")).toBe(owner);
+    expect(approve()).toBe("fixture:EXP-0");
     renameSync(prepared, supporting);
     expect(scan(root, "EXP")).toEqual([{ number: "0", path: owner }]);
     expect(readFileSync(join(supporting, "measurements.json"), "utf8")).toBe(evidence);

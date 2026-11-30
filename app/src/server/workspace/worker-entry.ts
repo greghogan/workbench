@@ -13,7 +13,7 @@ function startApplicationWorker(): boolean {
   else if ("workbenchProjectReviews" in input && input.workbenchProjectReviews === true) serveProjectReviewWorker();
   else if ("workbenchProjectDirectory" in input && input.workbenchProjectDirectory === true)
     serveProjectDirectoryWorker();
-  else if ("workbenchReview" in input) void serveReviewWorker(input.workbenchReview);
+  else if ("workbenchReview" in input) serveReviewWorker(input.workbenchReview);
   else if ("workbenchWorkspace" in input && typeof input.workbenchWorkspace === "string")
     serveWorkspaceWorker(input.workbenchWorkspace);
   else return false;
