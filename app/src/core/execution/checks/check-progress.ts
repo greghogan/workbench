@@ -116,6 +116,19 @@ export class CheckProgress {
     this.updateRefresh();
     this.draw();
   }
+  activity(id: string, writes: [number, number][]): void {
+    const group = this.active.get(id);
+    if (this.interactive || this.closed || this.stopping || !group) return;
+    const byStep = new Map(writes.map(([step, time]) => [`${id}:${String(step)}`, time]));
+    for (const [key, task] of group.tasks) {
+      const elapsed = this.now() - task.started;
+      if (elapsed < 60_000) continue;
+      const last = byStep.get(key);
+      this.message(
+        `Still running ${group.label}: ${task.label} (${runtime(elapsed)}; ${last === undefined ? "no captured output" : `last output ${new Date(last).toISOString()}`})`,
+      );
+    }
+  }
   finishGroup(id: string, label: string, failed: boolean | "cancelled"): void {
     if (this.closed) return;
     const group = this.active.get(id);
