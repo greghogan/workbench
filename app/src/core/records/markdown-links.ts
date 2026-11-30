@@ -1,6 +1,12 @@
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type Token } from "markdown-it";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 const parser = new MarkdownIt({ html: true });
+
+export function leadingMarkdownTitle(tokens: readonly Token[]): string | undefined {
+  return tokens[0]?.type === "heading_open" && tokens[0].tag === "h1" && tokens[1]?.type === "inline"
+    ? tokens[1].content
+    : undefined;
+}
 
 export function markdownHeadingId(text: string): string {
   return text
@@ -32,6 +38,15 @@ export function markdownLinks(contents: string): string[] {
       const href =
         token.type === "link_open" ? token.attrGet("href") : token.type === "image" ? token.attrGet("src") : null;
       return typeof href === "string" && href ? [href] : [];
+    }),
+  );
+}
+
+export function markdownImages(contents: string): string[] {
+  return parser.parse(contents, {}).flatMap((block) =>
+    (block.children ?? []).flatMap((token) => {
+      const source = token.type === "image" ? token.attrGet("src") : null;
+      return typeof source === "string" && source ? [source] : [];
     }),
   );
 }

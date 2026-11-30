@@ -5,13 +5,15 @@ import { webServers, readReconciledWebPage, postWebForm, hiddenValue } from "../
 import { git, provider } from "../../fixtures/adoption.mjs";
 import { applyCollection, previewCollection } from "../../../src/server/projects/collection-service.ts";
 import { parseDOM } from "../../fixtures/dom.mjs";
+import { reviewStatus, ReviewSource } from "../../../src/core/review/review-service.ts";
+import { checkReview } from "../../../src/core/review/review-check.ts";
 
 const servers = webServers();
-test("an empty project guides a human through charter creation without staging or approval", async () => {
+test("charter creation records human authorship without staging", async () => {
   const root = servers.project(),
     path = join(root, "workbench/CHARTER.md");
-  const staged = git(root, "show", ":workbench/CHARTER.md");
-  rmSync(path);
+  git(root, "rm", "-q", "workbench/CHARTER.md");
+  git(root, "commit", "-qm", "Fixture without a charter");
   const web = await servers.start(root);
   const home = await readReconciledWebPage(web, "/");
   const landing = parseDOM(home.html).window.document;
@@ -40,18 +42,59 @@ test("an empty project guides a human through charter creation without staging o
     {
       csrf,
       project: "demo",
-      contents: text,
+      contents: text.replaceAll("\n", "\r\n"),
       human_written: "yes",
     },
     { Accept: "text/html" },
   );
   expect(saved.status).toBe(303);
   expect(readFileSync(path, "utf8")).toBe(text);
-  expect(git(root, "show", ":workbench/CHARTER.md")).toBe(staged);
-  expect(existsSync(join(root, ".git/workbench/review.json"))).toBe(false);
+  expect(git(root, "diff", "--cached", "--name-only")).toBe("");
+  git(root, "add", "workbench/CHARTER.md");
+  expect(() => {
+    checkReview(root);
+  }).not.toThrow();
   expect((await readReconciledWebPage(web, "/charter/new?project=demo")).response.status).toBe(409);
   expect((await readReconciledWebPage(web, "/records/demo:CHARTER")).html).toContain("Human fixture charter");
   expect((await readReconciledWebPage(web, "/")).html).toContain("Human fixture charter");
+});
+test("a charter written on disk can be attested in the editor without changing it", async () => {
+  const root = servers.project(),
+    path = join(root, "workbench/CHARTER.md"),
+    text = "# Human charter edit\n\nMaintain local records.\n";
+  writeFileSync(path, text);
+  const web = await servers.start(root);
+  const read = await readReconciledWebPage(web, "/records/demo:CHARTER");
+  const editLink = [...parseDOM(read.html).window.document.querySelectorAll("a")].find(
+    (link) => link.textContent.trim() === "Open the editor to confirm authorship.",
+  );
+  expect(editLink).toBeDefined();
+  const editor = await readReconciledWebPage(web, editLink?.getAttribute("href") ?? "");
+  const form = {
+    csrf: hiddenValue(editor.html, "csrf"),
+    id: "demo:CHARTER",
+    expected: hiddenValue(editor.html, "expected"),
+    contents: text,
+  };
+  expect((await postWebForm(web, "/actions/save", form)).status).toBe(400);
+  expect(existsSync(join(root, ".git/workbench/review.json"))).toBe(false);
+  expect((await postWebForm(web, "/actions/save", { ...form, human_written: "yes" })).status).toBe(200);
+  expect(readFileSync(path, "utf8")).toBe(text);
+  expect(reviewStatus(root, ReviewSource.Working).changes).toEqual([
+    expect.objectContaining({ path: "workbench/CHARTER.md", approved: true }),
+  ]);
+  expect((await readReconciledWebPage(web, "/records/demo:CHARTER")).html).not.toContain(
+    "Open the editor to confirm authorship.",
+  );
+
+  const changed = "# A later edit\n";
+  writeFileSync(path, changed);
+  expect((await postWebForm(web, "/actions/save", { ...form, human_written: "yes" })).status).toBe(409);
+  expect(readFileSync(path, "utf8")).toBe(changed);
+  git(root, "add", "workbench/CHARTER.md");
+  expect(() => {
+    checkReview(root);
+  }).toThrow(/attest to charter authorship/);
 });
 test("concurrent charter creation preserves the external file and the submitted draft", async () => {
   const root = servers.project(),

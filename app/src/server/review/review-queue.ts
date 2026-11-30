@@ -4,7 +4,7 @@ import { compareRecordNumbers, normalizedNumber } from "../../core/records/recor
 import { reviewOwner, reviewRecordIdentity } from "./review-membership.js";
 import type { BrowserRecord } from "../../core/records/record-service.js";
 import type { ReviewGroup, WorkspaceSnapshot } from "../workspace/workspace-service.js";
-import { needsReview, type ReviewPreparation } from "./review-state.js";
+import { reviewableChanges, needsReview, type ReviewPreparation } from "./review-state.js";
 
 export interface ReviewSection {
   key: string;
@@ -45,7 +45,7 @@ export class ReviewQueue {
     scopeForPath: (path: string) => Project | undefined,
   ) {
     this.scopes = hierarchy.projects.map((project) => project.path);
-    const reviewable = changes.filter((change) => !change.charter);
+    const reviewable = reviewableChanges(changes);
     this.byPath = new Map(reviewable.map((change) => [change.path, change]));
     for (const change of reviewable) {
       const path = this.owner(change.path);
@@ -58,7 +58,7 @@ export class ReviewQueue {
         record: recordAt(path),
         changes: [],
         collection,
-        scope: collection ? "" : (scopeForPath(path)?.id ?? ""),
+        scope: collection ? "" : scope,
         pending: 0,
       };
       group.changes.push(change);

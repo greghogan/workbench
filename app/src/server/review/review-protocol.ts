@@ -6,8 +6,15 @@ import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { validation, type Validation } from "../../core/runtime/validation.js";
 
 export type ReviewRequest = { root: string } & (
+  | { operation: "plan-decision"; reference: string; expected: string; revise: boolean }
   | { operation: typeof WebAction.ReviewPrepare; path: string; task?: { reference: string; expected: string } }
-  | { operation: typeof WebAction.Review; version: PresentedReview; digest: string; humanWritten: boolean }
+  | {
+      operation: typeof WebAction.Review;
+      version: PresentedReview;
+      digest: string;
+      humanWritten: boolean;
+      commit?: string;
+    }
   | {
       operation: typeof WebAction.Task;
       reference: string;
@@ -41,10 +48,8 @@ export function decodeReviewRequest(value: unknown): ReviewRequest {
       );
   };
   switch (value.operation) {
+    case "plan-decision":
     case WebAction.Task: {
-      fields("reference", "expected", "state", "reason");
-      const state = taskStatuses.find((status) => "state" in value && value.state === status);
-      check(state, "state", "must be a task state");
       check(
         "reference" in value &&
           typeof value.reference === "string" &&
@@ -58,6 +63,20 @@ export function decodeReviewRequest(value: unknown): ReviewRequest {
         "expected",
         "must identify the inspected task version",
       );
+      if (value.operation === "plan-decision") {
+        fields("reference", "expected", "revise");
+        check("revise" in value && typeof value.revise === "boolean", "revise", "must be a boolean");
+        return {
+          root,
+          operation: value.operation,
+          reference: value.reference,
+          expected: value.expected,
+          revise: value.revise,
+        };
+      }
+      fields("reference", "expected", "state", "reason");
+      const state = taskStatuses.find((status) => "state" in value && value.state === status);
+      check(state, "state", "must be a task state");
       check("reason" in value && typeof value.reason === "string", "reason", "must be text");
       return {
         root,
@@ -109,8 +128,14 @@ export function decodeReviewRequest(value: unknown): ReviewRequest {
         };
       }
       return { root, operation: value.operation, path: value.path };
-    case WebAction.Review:
-      fields("version", "digest", "humanWritten");
+    case WebAction.Review: {
+      fields("version", "digest", "humanWritten", "commit");
+      const commit = "commit" in value ? value.commit : undefined;
+      check(
+        commit === undefined || (typeof commit === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit)),
+        "commit",
+        "must identify a commit",
+      );
       check(
         "digest" in value && typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest),
         "digest",
@@ -122,9 +147,11 @@ export function decodeReviewRequest(value: unknown): ReviewRequest {
         root,
         operation: value.operation,
         version: decodePresentedReview(value.version),
+        ...(commit ? { commit } : {}),
         digest: value.digest,
         humanWritten: value.humanWritten,
       };
+    }
     case WebAction.PolicyResolution: {
       fields("policyDigest", "finding", "outcome");
       check(
