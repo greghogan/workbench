@@ -1,3 +1,4 @@
+import { positiveInteger } from "./cpu-budget.mjs";
 import { projectPaths } from "../../projects/project-paths.js";
 import { ownedPath, registeredRootPath } from "../../runtime/paths.js";
 import { existsSync, lstatSync } from "node:fs";
@@ -29,6 +30,8 @@ export interface ConfiguredCheck {
   extended: boolean;
   online: boolean;
   parallel?: boolean;
+  maxWorkers?: number;
+  workerLimitSource?: "project" | "checkout" | "invocation";
   requiresSetup: boolean;
   requiresBuild?: string[];
   coverage: ReturnType<typeof checkPolicy>["coverage"];
@@ -101,6 +104,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
           "extended",
           "online",
           "parallel",
+          "max_workers",
           "requires_setup",
           "requires_build",
           "environment",
@@ -117,6 +121,10 @@ function configuredChecks(root: string): ConfiguredCheck[] {
     const role = entry.role;
     if (!validRole.test(role)) throw new Error(`check '${entry.name}' has an invalid role`);
     commandArguments(entry.command, `check '${entry.name}'`);
+    const maxWorkers =
+      entry.max_workers === undefined
+        ? undefined
+        : positiveInteger(entry.max_workers, `check '${entry.name}' max_workers`);
     const policy = checkPolicy(entry);
     if (
       typeof policy.ciTargets?.toolchain === "string" &&
@@ -168,6 +176,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
       directory,
       location: entry.path ?? project.id,
       warnSeconds: entry.warn_seconds,
+      ...(maxWorkers === undefined ? {} : { maxWorkers, workerLimitSource: "project" as const }),
       environment: selectedEnvironment,
       dockerImage,
       source: sources.get(entry.name) ?? `project: ${projectSource}`,
