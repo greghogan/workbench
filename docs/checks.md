@@ -535,7 +535,7 @@ requires each included package's declared SPDX expression in `[licenses].allow` 
 policy covers dependencies included in Workbench's distributed executable; it is not a license audit of system packages
 or every development dependency.
 
-### Worker limits
+### Worker limits and timings
 
 Set `max_workers` in a check definition to supply a project default. To tune a checkout, use `workbench/local.toml`
 and key the overrides by the exact names shown by `workbench check --list`.
@@ -549,7 +549,7 @@ and key the overrides by the exact names shown by `workbench check --list`.
 Try a temporary limit with the named check and its prerequisites.
 
 ```sh
-workbench check --check "TypeScript tests" --max-workers 16
+workbench check --check "TypeScript tests" --max-workers 16 --measure --report /tmp/coverage-16.json
 ```
 
 A temporary limit takes precedence over the checkout override and the project default. Workbench caps it at the
@@ -558,6 +558,10 @@ Independent checks may still overlap, and cooperative tools use their jobserver 
 receive the worker flag when running without Workbench jobserver grants. Set a single limit for commands that support
 their own parallelism flag. The check plan shows the effective limit and whether it came from the project, checkout,
 or invocation.
+
+Use `--measure` for a fresh run with command timings and sampled peak process-tree RSS where supported. The JSON
+report includes start and finish times and distinguishes the available CPU budget, the configured worker ceiling, and any worker count reported by the tool. Compare the full fresh gate after
+saving a local change. A named trial leaves successful-gate maintenance to the full gate.
 
 ## Daily commands
 
