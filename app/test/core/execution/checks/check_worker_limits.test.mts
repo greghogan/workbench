@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { expect, test, vi } from "vitest";
 import { stageFixtures } from "../../../fixtures/check-stages.mjs";
@@ -59,8 +59,22 @@ test.runIf(availableParallelism() >= 2)(
     run();
     expect(events()).toEqual(["setup", "2"]);
     clear();
-    run("--max-workers", "1");
+    const report = join(root, "measurement.json");
+    run("--max-workers", "1", "--measure", "--report", report);
     expect(events()).toEqual(["setup", "1"]);
+    expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject({
+      success: true,
+      runs: [
+        {
+          checks: [
+            { name: "Setup" },
+            { name: "Fixture lint", details: [{ kind: "measurement", workerCeiling: 1, cpuBudget: 2 }] },
+          ],
+        },
+      ],
+    });
+    const measured = JSON.parse(readFileSync(report, "utf8")) as { phases: { name: string }[] };
+    expect(measured.phases.map((phase) => phase.name)).not.toContain("Cache maintenance");
     clear();
     run("--max-workers", "32");
     expect(events()).toEqual(["setup", "2"]);

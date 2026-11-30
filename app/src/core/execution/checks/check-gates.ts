@@ -98,6 +98,7 @@ async function executeGate(
     );
   if (options.maxWorkers !== undefined && options.checkName === undefined)
     throw new Error("--max-workers requires --check");
+  if (options.measure && options.list) throw new Error("--measure requires execution");
   const named =
     options.checkName === undefined ? undefined : readChecks(root).find(({ name }) => name === options.checkName);
   const focused =

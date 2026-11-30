@@ -702,10 +702,20 @@ async function runConfiguredChecks(
                     WORKBENCH_CHECK_MAX_WORKERS: String(maxWorkers),
                   }).map(([key, value]) => `${key}=${value}`);
             const invocation = wrap(entry.name, vars.length ? ["env", ...vars, ...setup] : setup, workerPipe);
+            const ceiling = worker?.limit ?? maxWorkers;
             const observed =
-              entry.warnSeconds === undefined
-                ? invocation
-                : [...launcher, "observe", String(entry.warnSeconds), "--", ...invocation];
+              options.measure || entry.warnSeconds !== undefined
+                ? [
+                    ...launcher,
+                    "observe",
+                    ...(entry.warnSeconds === undefined ? [] : ["--warn-seconds", String(entry.warnSeconds)]),
+                    ...(options.measure
+                      ? ["--budget", String(budget), ...(ceiling === undefined ? [] : ["--ceiling", String(ceiling)])]
+                      : []),
+                    "--",
+                    ...invocation,
+                  ]
+                : invocation;
             const execution = checkCommand(observed, worker).map(quote).join(" ");
             const presentCoverage = entry.role === "coverage";
             const collector = presentCoverage
