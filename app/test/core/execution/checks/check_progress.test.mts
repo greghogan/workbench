@@ -63,8 +63,9 @@ test("interactive progress replaces active rows without erasing earlier output",
   expect(lines.join("\n")).toContain("Rust: coverage");
   progress.event("a", "Python", 1, "lint", "pass");
   progress.finishGroup("a", "Python", false);
-  expect(lines.join("\n")).toContain("Passed Python: lint (0.0s)");
-  expect(lines.filter((line) => !line.startsWith("[1/3]")).join("\n")).not.toContain("Python:");
+  const finished = "[1/3] Passed Python: lint (0.0s)";
+  expect(lines).toContain(finished);
+  expect(lines.filter((line) => line !== finished).join("\n")).not.toContain("Python:");
   expect(lines.join("\n")).toContain("Rust: coverage");
   expect(lines.filter(Boolean).at(-1)).toBe("Elapsed [0.0s]");
   progress.event("b", "Rust", 1, "coverage", "pass");
@@ -78,7 +79,7 @@ test("interactive progress replaces active rows without erasing earlier output",
   progress.close(true);
   expect(lines.filter(Boolean)).toEqual([
     "Earlier validation passed.",
-    "[1/3] Passed Python: lint (0.0s)",
+    finished,
     "[2/3] Passed Rust: coverage (0.0s)",
     "  Coverage vs HEAD: lines 100% (0.00 pp)",
     "[3/3] Passed Rust: docs (0.0s)",
@@ -99,6 +100,7 @@ test("redirected output prints lifecycle events once without terminal cursor con
   expect(progress.completed).toBe(1);
   expect(chunks.join("").match(/Passed Python: test/g)).toHaveLength(1);
   expect(chunks.join("")).toContain("Starting Python");
+  expect(chunks.join("").split("\n")).toContain("Running Python: test");
   expect(chunks.join("")).toContain("Completed Python");
 });
 
@@ -153,7 +155,7 @@ test("diagnostic output temporarily removes the tracker and restores pending upd
   expect(lines.filter(Boolean)).toEqual([]);
   progress.resume();
   expect(lines[0]).toBe("Deferred diagnostic");
-  expect(lines.join("\n")).toContain("[1/3] Passed Python: test");
+  expect(lines).toContain("[1/3] Passed Python: test (0.0s)");
   expect(lines.filter(Boolean).at(-1)).toBe("Elapsed [0.0s]");
   progress.finishGroup("a", "Python", false);
   progress.close(false);
@@ -283,4 +285,26 @@ test("cancellation clears active rows and stops animation and late progress even
     "Cancelled Python: test (1.3s)",
     "Stopped 0/3 checks in 2.3s.",
   ]);
+});
+
+test("plain heartbeats show only long-running active checks and their latest captured output", () => {
+  const { progress, chunks, advance } = screen(false);
+  progress.startGroup("g", "demo");
+  progress.event("g", "demo", 1, "types", "start");
+  progress.event("g", "demo", 2, "coverage", "start");
+  progress.event("g", "demo", 1, "types", "pass");
+  progress.activity("g", []);
+  expect(chunks.join("")).not.toContain("Still running");
+  advance(60_000);
+  progress.activity("g", [
+    [1, 123],
+    [2, 456],
+  ]);
+  expect(chunks.at(-1)).toContain("coverage (1m 00s; last output 1970-01-01T00:00:00.456Z)");
+  progress.activity("g", []);
+  expect(chunks.at(-1)).toContain("no captured output");
+  progress.event("g", "demo", 2, "coverage", "pass");
+  const size = chunks.length;
+  progress.activity("g", [[2, 789]]);
+  expect(chunks).toHaveLength(size);
 });
