@@ -16,6 +16,7 @@ export const CheckMessage = {
   Failure: "workbench-check-failure",
   LogError: "workbench-check-log-error",
   Logs: "workbench-check-logs",
+  Activity: "workbench-check-activity",
   BuildProducts: "workbench-check-build-products",
   Phase: "workbench-check-phase",
 } as const;
@@ -30,6 +31,7 @@ export const retainedCheckFile = (value: unknown): value is string =>
 export type CheckWorkerMessage =
   | { type: typeof CheckMessage.Ready | typeof CheckMessage.Cancel }
   | { type: typeof CheckMessage.Failure | typeof CheckMessage.LogError; error: DiagnosticError }
+  | { type: typeof CheckMessage.Activity; writes: [number, number][] }
   | { type: typeof CheckMessage.BuildProducts; products: [string, string][] }
   | { type: typeof CheckMessage.Phase; phase: CheckPhase }
   | { type: typeof CheckMessage.Logs; directory: string; files: string[]; errors: DiagnosticError[] };
@@ -39,6 +41,26 @@ export function readCheckMessage(value: unknown): CheckWorkerMessage | undefined
     case CheckMessage.Ready:
     case CheckMessage.Cancel:
       return { type: value.type };
+    case CheckMessage.Activity: {
+      if (!("writes" in value) || !Array.isArray(value.writes)) return;
+      const writes: [number, number][] = [];
+      for (const pair of value.writes) {
+        if (!Array.isArray(pair) || pair.length !== 2) return;
+        const [step, time] = pair as unknown[];
+        if (
+          typeof step !== "number" ||
+          !Number.isSafeInteger(step) ||
+          step < 1 ||
+          typeof time !== "number" ||
+          !Number.isFinite(time) ||
+          time < 0 ||
+          time > 8.64e15
+        )
+          return;
+        writes.push([step, time]);
+      }
+      return { type: value.type, writes };
+    }
     case CheckMessage.Phase: {
       if (!("phase" in value) || !isRecord(value.phase)) return;
       const { name, started, durationMs, status } = value.phase;
