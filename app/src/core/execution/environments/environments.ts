@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readConfig } from "../../projects/project-configuration.js";
 import { readToml, readText } from "../../runtime/files.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
+import { isRecord } from "../../runtime/values.mjs";
 import { localUserFields, localUserOptionKeys, validateUserOption } from "../../configuration/user-config.js";
 import type { DevelopmentProfile, Workspace } from "../../artifacts/profile-schema.js";
 import type { LogCompressionPreference } from "../../diagnostics/diagnostic-contract.mjs";
@@ -41,7 +42,7 @@ export function localConfiguration(
   workspace?: Workspace;
   storage?: { external?: boolean; root?: string };
   collections?: { directories?: string[] };
-  execution?: { cpus_per_job?: number; max_jobs?: number };
+  execution?: { cpus_per_job?: number; max_jobs?: number; check_workers?: Record<string, number> };
   logs?: { check_max_age_days?: number; check_max_bytes?: number; compression?: LogCompressionPreference };
 } {
   // Git's staged-tree gate reads the preference from its owning working checkout.
@@ -55,6 +56,7 @@ export function localConfiguration(
     checks: ["environment"],
     development: ["profile", "workspace"],
     ...localUserFields,
+    execution: [...(localUserFields.execution ?? []), "check_workers"],
   };
   for (const [key, value] of Object.entries(config)) {
     if (
@@ -66,6 +68,16 @@ export function localConfiguration(
     )
       throw new Error(`${path}: unknown local configuration section or option`);
   }
+  const execution = config.execution as Record<string, unknown> | undefined;
+  const workers = execution?.check_workers;
+  if (
+    workers !== undefined &&
+    (!isRecord(workers) ||
+      Object.entries(workers).some(
+        ([name, count]) => !name.trim() || typeof count !== "number" || !Number.isSafeInteger(count) || count < 1,
+      ))
+  )
+    throw new Error(`${path}: execution.check_workers must map check names to positive integers`);
   const environment = (config.checks as { environment?: unknown } | undefined)?.environment;
   const profile = (config.development as { profile?: unknown } | undefined)?.profile;
   const workspace = (config.development as { workspace?: unknown } | undefined)?.workspace;
