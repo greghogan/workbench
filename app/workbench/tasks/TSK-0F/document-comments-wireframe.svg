@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 1396" role="img" aria-labelledby="title description">
+  <title id="title">Draft and submit a document review</title>
+  <desc id="description">A unified plan comparison shows underlined passages, an inline editor, and a saved comment. The gutter on the right marks removals in red, additions in green, and commented passages in amber. Whole-document comments and review actions sit below the document. Submitting opens Reviews with the new handoff at the top.</desc>
+  <defs>
+    <style>
+      text {font-family: "DejaVu Sans", sans-serif; fill: #222b3d; font-size: 16px}
+      .caption, .label {font-size: 15px; font-weight: 700}
+      .caption, .meta {fill: #566379}
+      .meta {font-size: 14px}
+      .title {font-size: 27px; font-weight: 700}
+      .heading {font-size: 19px; font-weight: 700}
+      .link {fill: #4358a8}
+      .active {font-weight: 700; fill: #4358a8}
+      .added {fill: #166149}
+      .removed {fill: #96363d}
+      .white {fill: #fff}
+      .panel, .button {fill: #fff; stroke: #dce1e8}
+      .input {fill: #fff; stroke: #aab4c3}
+      .primary {fill: #4358a8}
+    </style>
+  </defs>
+  <rect width="1100" height="1396" fill="#f6f7f9"/>
+
+  <text x="47" y="39" class="caption">Drafting a review on a plan diff</text>
+  <text x="47" y="76" class="meta">demo / Reviews</text>
+  <text x="47" y="114" class="title">Install the notebook indexing service</text>
+  <text x="47" y="147" class="meta">index-service</text>
+  <rect x="153" y="127" width="147" height="27" rx="14" fill="#fff9e8" stroke="#d9be7d"/>
+  <text x="226.5" y="146" text-anchor="middle" class="meta">Awaiting approval</text>
+
+  <rect x="47" y="170" width="34" height="583" rx="6" class="panel"/>
+  <path d="m67 454-7 8 7 8" fill="none" stroke="#aab4c3" stroke-width="2"/>
+  <rect x="1019" y="170" width="34" height="583" rx="6" class="panel"/>
+  <path d="m1033 454 7 8-7 8" fill="none" stroke="#4358a8" stroke-width="2"/>
+  <rect x="89" y="170" width="922" height="583" rx="10" class="panel"/>
+  <path d="M89 226h922" stroke="#dce1e8"/>
+  <rect x="101" y="181" width="190" height="35" rx="6" class="button"/>
+  <rect x="105" y="185" width="75" height="27" rx="5" fill="#edf0fc" stroke="#4358a8"/>
+  <text x="142.5" y="204" text-anchor="middle" class="label active">Unified</text>
+  <text x="234" y="204" text-anchor="middle" class="label">Side-by-side</text>
+  <rect x="932" y="181" width="66" height="35" rx="6" class="button"/>
+  <text x="965" y="204" text-anchor="middle" class="label">Edit</text>
+
+  <text x="113" y="263" class="heading">Review summary</text>
+  <text x="113" y="294">Run the indexer as a background service so notebook search stays current after sign-in.</text>
+
+  <text x="113" y="340" class="heading">Worker lifetime</text>
+  <rect x="110" y="353" width="328" height="24" rx="3" fill="#fdecef"/>
+  <text x="113" y="371" class="removed">Retire an idle worker after 30 minutes.</text>
+  <rect x="110" y="386" width="328" height="24" rx="3" fill="#e8f5eb"/>
+  <text x="113" y="404" class="added">Retire an idle worker after 60 minutes.</text>
+  <path d="M113 410h309" stroke="#4358a8"/>
+  <rect x="129" y="424" width="858" height="57" rx="6" fill="#fff" stroke="#4358a8"/>
+  <text x="175" y="459">What happens to an index update that is still running?</text>
+  <circle cx="150" cy="445" r="13" class="button"/>
+  <path d="m146 441 8 8m0-8-8 8" fill="none" stroke="#566379" stroke-width="1.5"/>
+
+  <text x="113" y="523">Start a replacement worker on the next request.</text>
+  <path d="M113 528h394" stroke="#4358a8"/>
+  <rect x="129" y="543" width="858" height="137" rx="6" fill="#fff" stroke="#4358a8"/>
+  <rect x="142" y="556" width="831" height="66" rx="6" class="input"/>
+  <text x="154" y="581">Should the first request wait for the worker to be ready?</text>
+  <rect x="747" y="634" width="82" height="34" rx="6" class="button"/>
+  <text x="788" y="656" text-anchor="middle" class="label">Cancel</text>
+  <rect x="840" y="634" width="133" height="34" rx="6" class="primary"/>
+  <text x="906.5" y="656" text-anchor="middle" class="label white">Add comment</text>
+
+  <text x="113" y="717" class="heading">Verification</text>
+  <text x="113" y="740">Exercise idle shutdown and confirm the next request starts a worker.</text>
+
+  <g aria-label="Right-side gutter for removals, additions, and comments">
+    <rect x="994" y="240" width="12" height="499" rx="2" fill="#f1f3f6"/>
+    <rect x="994" y="360" width="4" height="18" fill="#d88f98"/>
+    <rect x="998" y="390" width="4" height="18" fill="#9ac0a4"/>
+    <rect x="1002" y="390" width="4" height="18" fill="#ddc18b"/>
+    <rect x="1002" y="510" width="4" height="18" fill="#ddc18b"/>
+  </g>
+
+  <text x="47" y="787" class="label">Whole-document comments</text>
+  <rect x="47" y="800" width="1006" height="70" rx="6" class="input"/>
+  <rect x="414" y="885" width="128" height="38" rx="6" class="button"/>
+  <text x="478" y="909" text-anchor="middle" class="label">Clear review</text>
+  <rect x="552" y="885" width="134" height="38" rx="6" class="primary"/>
+  <text x="619" y="909" text-anchor="middle" class="label white">Submit review</text>
+
+  <path d="M550 950v53m-6-6 6 6 6-6" fill="none" stroke="#aab4c3" stroke-width="2"/>
+  <text x="47" y="1048" class="caption">Reviews page after submission</text>
+  <text x="47" y="1078" class="meta">demo</text>
+  <text x="47" y="1114" class="title">Reviews</text>
+
+  <text x="47" y="1163" class="heading">Awaiting agent</text>
+  <rect x="861" y="1139" width="192" height="36" rx="6" class="button"/>
+  <text x="957" y="1162" text-anchor="middle" class="label">Copy all instructions</text>
+  <rect x="47" y="1187" width="1006" height="114" rx="10" class="panel"/>
+  <text x="70" y="1211" class="active">Install the notebook indexing service</text>
+  <text x="70" y="1236" class="meta">2 comments · Nov 30, 14:32</text>
+  <rect x="70" y="1252" width="151" height="35" rx="6" class="button"/>
+  <text x="145.5" y="1274" text-anchor="middle" class="label">Copy instruction</text>
+  <rect x="232" y="1252" width="125" height="35" rx="6" class="button"/>
+  <text x="294.5" y="1274" text-anchor="middle" class="label">Close review</text>
+
+  <text x="47" y="1333" class="heading">Awaiting approval</text>
+  <rect x="47" y="1345" width="1006" height="41" rx="8" class="panel"/>
+  <text x="70" y="1372" class="link">Install the notebook indexing service</text>
+</svg>

@@ -425,6 +425,21 @@ test("a revised accepted prerequisite can renew approval without reopening its d
   changeTaskQueue(root, { action: "implemented", reference: "TSK-0", detail: "Verified restart recovery." });
   await web.monitor.reconcileAfterChange();
 
+  const review = parseDOM((await readWebPage(web, prerequisitePage)).html).window.document;
+  expect(review.querySelector("main")?.textContent).toContain("No changes since the last review.");
+  expect(review.querySelector("main")?.textContent).toContain("restart recovery");
+  expect(review.querySelector(".document-diff")).toBeNull();
+  expect(review.querySelector(acceptance)).not.toBeNull();
+
+  writeFileSync(prerequisite, revisedPlan + "\n## Implementation account\n\nConfirmed the restart test result.\n");
+  git(root, "add", prerequisite);
+  git(root, "commit", "-qm", "Record the verified result");
+  await web.monitor.reconcileAfterChange();
+  const changed = parseDOM((await readWebPage(web, prerequisitePage)).html).window.document;
+  expect(changed.querySelector(".document-diff")?.textContent).toContain("Confirmed the restart test result.");
+  expect([...changed.querySelectorAll(".document-diff ins")].map((node) => node.textContent).join(" ")).not.toContain(
+    "restart recovery",
+  );
   const blocked = parseDOM((await readWebPage(web, dependentPage)).html).window.document;
   expect(blocked.querySelector(acceptance)).toBeNull();
   expect(blocked.querySelector('[aria-label="Task actions"] .notice')?.textContent.trim()).toBe(

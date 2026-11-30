@@ -1,5 +1,5 @@
-import { EventEmitter } from "node:events";
-import type { Worker } from "node:worker_threads";
+import { EventEmitter, once } from "node:events";
+import { MessagePort, type Worker } from "node:worker_threads";
 import { afterEach, expect, test, vi } from "vitest";
 import { WorkspaceMonitor } from "../../../src/server/workspace/live.ts";
 import { WorkspaceCollector } from "../../../src/server/workspace/workspace-service.ts";
@@ -215,6 +215,44 @@ test.each(["failure", "shutdown"])("queued fresh callers settle during worker %s
     const results = await outcomes;
     expect(results).toHaveLength(2);
     expect(results.every((result) => result.status === (outcome === "failure" ? "rejected" : "fulfilled"))).toBe(true);
+  } finally {
+    await monitor.close();
+  }
+});
+
+test("cancelled searches retain their admission until the worker closes its reply port", async () => {
+  const worker = new ControlledWorker();
+  const monitor = new WorkspaceMonitor(fixtures.project(), 100000, undefined, () => worker as unknown as Worker);
+  try {
+    const controller = new AbortController();
+    const searches = Array.from({ length: 4 }, async () =>
+      monitor.search("revision", ["project:ADR-1"], "phrase", controller.signal),
+    );
+    const rejected = Promise.allSettled(searches);
+    const calls = worker.postMessage.mock.calls.slice(-4);
+    const replies = calls.map(([request]) => {
+      if (!request || typeof request !== "object" || !("search" in request)) throw new Error("Missing search request");
+      const search = request.search;
+      if (!search || typeof search !== "object" || !("reply" in search) || !(search.reply instanceof MessagePort))
+        throw new Error("Missing search reply port");
+      return search.reply;
+    });
+    const first = replies.shift();
+    if (!first) throw new Error("Missing first search");
+    const cancel = once(first, "message");
+    controller.abort();
+    await expect(cancel).resolves.toEqual(["cancel"]);
+    for (const result of await rejected) {
+      if (result.status !== "rejected") throw new Error("Cancelled search fulfilled");
+      const reason: unknown = result.reason;
+      expect(reason).toMatchObject({ name: "AbortError" });
+    }
+    await expect(monitor.search("revision", ["project:ADR-1"], "phrase")).rejects.toMatchObject({ status: 503 });
+    first.close();
+    await vi.waitFor(() => {
+      expect(worker.listenerCount("exit")).toBe(4);
+    });
+    for (const reply of replies) reply.close();
   } finally {
     await monitor.close();
   }
