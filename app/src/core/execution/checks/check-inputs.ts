@@ -20,7 +20,7 @@ import { nativeCheckEnvironment, checkConfigurationFiles, checkBaseEnvironment }
 import { nativeTools } from "../../toolchains/native/native-assets.js";
 import { NativeToolUnavailable, toolProbes } from "../../toolchains/tool-probes.js";
 import { resolveCheckCommand } from "../../toolchains/toolchains.js";
-import { checkExecution } from "./check-resources.js";
+import { checkExecution, effectiveCheckWorkers } from "./check-resources.js";
 import { buildCheckout, buildPaths, buildStorageSettings } from "../../artifacts/builds.js";
 import { localConfiguration } from "../environments/environments.js";
 import type { CheckPlan, CheckSelection } from "./check-plan.js";
@@ -493,11 +493,14 @@ function checkInputObservation(
       .map((path) => [path, digest(path)]),
     [process.platform, process.arch, release(), hostname(), cpus()[0]?.model, process.versions],
   ];
-  const shared = memoize(() => ({
-    host: host(),
-    preferences: [localConfiguration(root), buildStorageSettings(root)],
-    distribution,
-  }));
+  const shared = memoize(() => {
+    const { execution, ...local } = localConfiguration(root);
+    const preferences = {
+      ...local,
+      execution: { cpus_per_job: execution?.cpus_per_job, max_jobs: execution?.max_jobs },
+    };
+    return { host: host(), preferences: [preferences, buildStorageSettings(root)], distribution };
+  });
   const base = memoize((path: string) => checkBaseEnvironment(path, path));
   const distribution = distributionRoot(root);
   const coveragePath = (directory: string) => slash(relative(root, join(directory, "coverage/coverage-summary.json")));
@@ -719,7 +722,14 @@ async function configuredFingerprint(
         const path = resolve(session.directory, argument);
         if (existsSync(path) && statSync(path).isFile()) binary(path, session.directory, env);
       }
-      return [check.name, check.role, check.command.map(normalize), check.warnSeconds ?? null, check.requiresSetup];
+      return [
+        check.name,
+        check.role,
+        check.command.map(normalize),
+        check.warnSeconds ?? null,
+        check.requiresSetup,
+        effectiveCheckWorkers(check, allocation.cpuLimit ?? allocation.availableCpus) ?? null,
+      ];
     });
     return [slash(relative(root, session.directory)) || ".", session.environment, commands, toolVersions];
   });

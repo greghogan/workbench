@@ -105,7 +105,7 @@ export async function withCachedChecks(
   const freshOnly =
     (options.role?.length ?? 0) > 0 ||
     (options.excludeRole?.length ?? 0) > 0 ||
-    options.checkNames !== undefined ||
+    options.checkName !== undefined ||
     ci ||
     // Extended checks may probe host services and disposable environments outside the source fingerprint.
     plan.sessions.some((session) =>

@@ -38,9 +38,10 @@ without reserving CPUs for a group. Dependencies and setup readiness still deter
 runs remain serial. On a 32-CPU machine with `max_jobs = 8`, up to eight ready groups can run, including the project
 root when its ordering permits overlap with examples.
 
-Ordinary checks leave tool worker controls unset. An explicit `execution.cpus_per_job`, `WORKBENCH_CPUS`, or inherited
+Checks use tool-default worker counts when no ceiling is selected. An explicit `execution.cpus_per_job`, `WORKBENCH_CPUS`, or inherited
 `WORKBENCH_CPU_BUDGET` limits supported tool workers; it does not reserve CPUs or reduce the group limit by dividing
-cores by that worker count. The available inherited allocation still bounds the number of active groups.
+cores by that worker count. A check can set its own worker ceiling within those limits. The available inherited
+allocation still bounds the number of active groups.
 
 The group limit counts local check sessions. When the installed system service is available, it also admits native check
 commands and isolated environment sessions against a machine-wide limit shared by projects and OS accounts. The service
