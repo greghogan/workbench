@@ -1,13 +1,14 @@
 import { Writable } from "node:stream";
 import { readLog } from "../../../../src/core/storage/logs/log-reader.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stringify } from "smol-toml";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { planChecks } from "../../../../src/core/execution/checks/check-plan.ts";
 import { readChecks } from "../../../../src/core/execution/checks/check-configuration.ts";
 import { inspectChecks } from "../../../../src/core/execution/checks/checks.ts";
+import { materializeScopedAcquisitionSource } from "../../../../src/core/execution/checks/check-acquisition.ts";
 import {
   CheckReport,
   writeCheckReport,
@@ -174,6 +175,52 @@ test("prepare selects working or staged inputs and leaves both source versions u
     expect(existsSync(join(root, "dependency"))).toBe(false);
   }
 }, 30_000);
+
+test.skipIf(process.platform === "win32")(
+  "scoped acquisition identity follows inputs and ignores unrelated edits",
+  () => {
+    const { root, config, save } = fixture();
+    config.check = [
+      {
+        name: "Acquire fixture",
+        role: "acquire",
+        command: [process.execPath, "step.cjs"],
+        input_groups: ["dependency"],
+      },
+    ];
+    save();
+    writeFileSync(
+      join(root, "workbench/automation.toml"),
+      stringify({ input_groups: { dependency: { paths: ["package.lock", "step.cjs"] } } }),
+    );
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    git("init", "-q");
+    const lock = join(root, "package.lock");
+    const source = join(root, "main.ts");
+    writeFileSync(lock, "initial dependencies");
+    writeFileSync(source, "initial application");
+    const capture = (name: string) => {
+      git("add", "--", "workbench", "package.lock", "main.ts", "step.cjs", "service", "web");
+      const destination = join(root, name);
+      mkdirSync(destination);
+      const result = materializeScopedAcquisitionSource(root, git("write-tree"), destination, {
+        environment: "native",
+      });
+      expect(result).toMatchObject({ fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) as unknown });
+      expect(existsSync(join(destination, "main.ts"))).toBe(false);
+      return result;
+    };
+    const initial = capture("initial");
+    writeFileSync(source, "changed application");
+    expect(capture("source-edit")).toEqual(initial);
+    writeFileSync(lock, "changed dependencies");
+    expect(capture("lock-edit")).not.toEqual(initial);
+  },
+);
 
 test("quiet integration checks show progress and retain detailed output", async () => {
   const { root, config, save } = fixture();
