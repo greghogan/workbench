@@ -77,16 +77,13 @@ export function inlineCommitFiles(
     batch = selection.batches[batchNumber];
   if (!batch || (query.batch !== undefined && (!/^\d+$/.test(query.batch) || batchNumber === 0)))
     throw new WebError(400, "Invalid file diff continuation");
-  const split = query.layout === "split",
-    contents = historyPreviewBlobs(context.root, [...batch.blobs], filePreviewByteLimit, batchBudget.blobBytes),
+  const contents = historyPreviewBlobs(context.root, [...batch.blobs], filePreviewByteLimit, batchBudget.blobBytes),
     rendered = new Set(batch.files),
-    page = (values: RouteQuery<typeof Route.History>) =>
-      location({ commit: revision, layout: split ? "split" : "unified", ...values }),
+    page = (values: RouteQuery<typeof Route.History>) => location({ commit: revision, ...values }),
     next = selection.batches[batchNumber + 1] ? page({ batch: String(batchNumber + 1) }) : undefined,
     diff = (file: HistoryFile) =>
       commitFileDiff(file, file.before && contents.get(file.before.oid), file.after && contents.get(file.after.oid), {
         commit: revision,
-        split,
         deferred: !rendered.has(file),
         automatic: !rendered.has(file) && selection.automatic.has(file),
         location: page,
@@ -99,7 +96,7 @@ export function inlineCommitFiles(
     );
   return (
     <section aria-label="Changed files">
-      <div class="actions">{diffLayout(page({}), split)}</div>
+      <div class="actions">{diffLayout()}</div>
       <div id="commit-file-list" data-commit={revision} data-file-diff-batch={next}>
         {changes.map((file) => {
           const mode = fileModeChange(file.before?.mode ?? "000000", file.after?.mode ?? "000000");

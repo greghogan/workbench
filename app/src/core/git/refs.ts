@@ -126,7 +126,11 @@ export function gitRefFormat(root: string): "files" | "reftable" {
 }
 
 /** Watch the published ref inputs for the active backend, including the linked checkout's own stack. */
-export function gitReferenceInputs(root: string, prefixes: readonly string[]): string[] {
+export function gitReferenceInputs(
+  root: string,
+  prefixes: readonly string[],
+  observedRefs?: Iterable<string>,
+): string[] {
   if (
     prefixes.some(
       (ref) =>
@@ -140,13 +144,15 @@ export function gitReferenceInputs(root: string, prefixes: readonly string[]): s
   if (backend === "reftable")
     return [...new Set([common, checkout])].map((path) => join(path, "reftable", "tables.list"));
   const directories = prefixes.filter((ref) => ref.endsWith("/"));
-  const refs = directories.length
-      ? gitBytes(root, ["for-each-ref", "--format=%(refname)", ...directories])
-          .toString()
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-      : [],
+  const refs =
+      observedRefs ??
+      (directories.length
+        ? gitBytes(root, ["for-each-ref", "--format=%(refname)", ...directories])
+            .toString()
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+        : []),
     paths = new Set([join(common, "packed-refs")]);
   for (const ref of [...prefixes, ...refs]) {
     if (!ref.startsWith("refs/") || ref.split("/").some((part) => part === ".."))

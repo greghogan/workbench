@@ -1,3 +1,4 @@
+import { createExperiment } from "./experiment.mts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,7 +15,7 @@ import {
   type CitationStatus,
 } from "../../src/core/citations/citations.ts";
 import { formatFiles } from "../../src/core/records/formatting.ts";
-import { addRecord, createExperiment } from "../../src/core/records/records.ts";
+import { addRecord } from "../../src/core/records/records.ts";
 import { addRelease } from "../../src/core/records/releases.ts";
 import { synchronize } from "../../src/core/records/sync.ts";
 

@@ -17,13 +17,13 @@ const expansionLines = 20;
 export const fileDisplayLineLimit = 10000;
 
 /** jsdiff owns matching; this model only numbers literal lines and chooses visible context. */
-export function compareFileLines(before: string, after: string) {
+export function compareFileLines(before: string, after: string, timeout?: number) {
   const sections: FileSection[] = [];
   let oldOffset = 0,
     newOffset = 0,
     oldLine = 1,
     newLine = 1;
-  const changes = diffLines(before, after, { maxEditLength: 4000 });
+  const changes = diffLines(before, after, { maxEditLength: 4000, ...(timeout === undefined ? {} : { timeout }) });
   for (const part of changes ?? [
     { removed: true, value: before },
     { added: true, value: after },

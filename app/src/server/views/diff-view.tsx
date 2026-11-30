@@ -1,3 +1,5 @@
+import { splitComparison } from "../review/comparison-preference.js";
+import { compareFileLines } from "../review/file-comparison.js";
 import { isTimestamp } from "../presentation/date-time.js";
 import { prepareDocumentComparison } from "../review/document-comparison-model.js";
 import type { ComponentChildren, JSX } from "preact";
@@ -6,7 +8,7 @@ import type { SourceDifference } from "../review/diff.js";
 import { isDeepStrictEqual } from "node:util";
 import { metadataLabel } from "../../core/records/record-metadata.js";
 import type { RecordLookup } from "../../core/records/record-lookup.js";
-import { metadataSection, metadataValue } from "./record-content.js";
+import { metadataSection, metadataValue, metadataList } from "./record-content.js";
 import { markdownParser, markdownTokens, type MarkdownRecord, type RenderedImages } from "./markdown-view.js";
 import { reviewAnnotations, type TextPart } from "../review/document-comparison.js";
 import type { ComparisonResult } from "../review/comparison-result.js";
@@ -71,7 +73,7 @@ function separated(parts: TextPart[]): ComponentChildren {
 export function sourceDiffView(
   difference: SourceDifference | null | undefined,
   context: DifferenceContext,
-  split = false,
+  override?: boolean,
 ): JSX.Element {
   if (!difference) return <p class="empty">No changes.</p>;
   const parser = markdownParser(context.record, context.records),
@@ -84,8 +86,9 @@ export function sourceDiffView(
     rows: metadataRows,
     sameMetadata,
   } = prepareDocumentComparison(difference, context.pageTitle, { parser, previousParser: previous });
+  const split = override ?? splitComparison(() => compareFileLines(old.body, next.body, 20));
   for (const renderer of [parser, previous, current]) reviewAnnotations(renderer);
-  const rows = metadataRows.map(({ key, before, after, same, parts }) => {
+  const rows = metadataRows.map(({ key, before, after, same, parts, entries }) => {
     const value = (side: "unified" | "previous" | "current") => {
       const present =
         side === "previous"
@@ -96,6 +99,15 @@ export function sourceDiffView(
       if (!present) return null;
       let content: ComponentChildren;
       if (same) content = metadataValue(after, context.records);
+      else if (entries)
+        content = (
+          <ul>
+            {entries.map(({ added, removed, value }) => {
+              if ((added && side === "previous") || (removed && side === "current")) return null;
+              return metadataList(value, context.records, 0, added ? "ins" : removed ? "del" : undefined);
+            })}
+          </ul>
+        );
       else if (parts && !isTimestamp(before) && !isTimestamp(after))
         content = (
           <span class="metadata-text">
@@ -135,7 +147,11 @@ export function sourceDiffView(
         </section>
       );
     };
-    return { unified: value("unified"), previous: value("previous"), current: value("current") };
+    return {
+      unified: split ? null : value("unified"),
+      previous: split ? value("previous") : null,
+      current: split ? value("current") : null,
+    };
   });
   const modeChanges = (difference.patch ? parsePatch(difference.patch) : []).flatMap((patch) => {
     const description = fileModeChange(patch.oldMode, patch.newMode);
@@ -165,36 +181,51 @@ export function sourceDiffView(
         <p class="notice">Frontmatter comments also changed.</p>
       )}
       {compared.referencesChanged && <p class="notice">Reference definitions changed.</p>}
-      <section class={classes} aria-label="Document differences" tabIndex={scrollIndex}>
-        {split ? (
-          <table class="document-diff-table">
-            <thead class="column-labels">
-              <tr>
-                <th scope="col" aria-label="Previous">
-                  <span class="sr-only">Previous</span>
-                </th>
-                <th scope="col" aria-label="Current">
-                  <span class="sr-only">Current</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {blocks.map((row) => (
+      <div class="document-comparison-body">
+        <section class={classes} aria-label="Document differences" tabIndex={scrollIndex}>
+          {split ? (
+            <table class="document-diff-table">
+              <thead class="column-labels">
                 <tr>
-                  <td data-diff-side="before">{row.previous}</td>
-                  <td data-diff-side="after">{row.current}</td>
+                  <th scope="col" aria-label="Previous">
+                    <span class="sr-only">Previous</span>
+                  </th>
+                  <th scope="col" aria-label="Current">
+                    <span class="sr-only">Current</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          blocks.map((row) => row.unified)
-        )}
-      </section>
+              </thead>
+              <tbody>
+                {blocks.map((row) => (
+                  <tr>
+                    <td data-diff-side="before">{row.previous}</td>
+                    <td data-diff-side="after">{row.current}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            blocks.map((row) => row.unified)
+          )}
+        </section>
+        <div class="document-gutter-slot">
+          <div class="document-gutter" hidden>
+            <canvas aria-hidden="true" tabIndex={-1} />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={0}
+              aria-label="Document position"
+              aria-orientation="vertical"
+            />
+          </div>
+        </div>
+      </div>
     </section>
   );
 }
-export function comparisonView(result: ComparisonResult, context: DifferenceContext, split = false): JSX.Element {
+export function comparisonView(result: ComparisonResult, context: DifferenceContext, split?: boolean): JSX.Element {
   return result.state === "unavailable" ? (
     <p class="notice">Source differences unavailable: {result.problem}</p>
   ) : (

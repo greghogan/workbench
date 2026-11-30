@@ -49,7 +49,7 @@ test.each(["unified", "split"])(
     git(root, "commit", "-qm", "Diagram baseline");
     writeFileSync(join(root, path), document(source.replace("Toolchain", "Prepared toolchain")));
     const web = await fixture.start(root);
-    const page = parseDOM((await readReconciledWebPage(web, "/records/demo:ADR-0/review?layout=" + layout)).html).window
+    const page = parseDOM((await readReconciledWebPage(web, "/records/demo:ADR-0/review", layout)).html).window
       .document;
     expect(page.querySelector(".document-diff")?.textContent).toContain("Prepared toolchain");
     expect(page.querySelector(".document-diff del")?.textContent).toContain("Toolchain");
@@ -71,8 +71,7 @@ test.each([true, false])("one-sided diagrams preserve exact source without an em
   git(root, "commit", "-qm", "Diagram baseline");
   writeFileSync(join(root, path), added ? document(source) : without);
   const web = await fixture.start(root);
-  const page = parseDOM((await readReconciledWebPage(web, "/records/demo:ADR-0/review?layout=split")).html).window
-    .document;
+  const page = parseDOM((await readReconciledWebPage(web, "/records/demo:ADR-0/review", "split")).html).window.document;
   const cells = page.querySelectorAll(".document-diff td");
   expect(page.querySelectorAll("[data-diagram-frame]")).toHaveLength(1);
   expect(page.querySelector<HTMLTemplateElement>(".document-diff template")?.content.textContent).toBe(source);

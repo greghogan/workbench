@@ -1,23 +1,20 @@
 import { expect, test } from "vitest";
 import { recordURL, routeURL, withView } from "../../../src/server/routes/locations.js";
-import { DifferenceLayout } from "../../../src/server/routes/navigation-state.js";
 import { withProjectPaths } from "../../../src/server/routes/project-paths.js";
 import { Route } from "../../../src/server/routes/routes.js";
 
 test("view transitions preserve decoded record identity, source, comparison, fragment, and project prefix", () => {
   const url = withProjectPaths("/projects/fixture", () => {
-    const start = recordURL("scope:ADR-0", { collection: "patterns", view: "changes", baseline: "upstream" });
-    return new URL(withView(start + "#purpose", { layout: DifferenceLayout.Split }), "http://localhost");
+    const start = recordURL("scope:ADR-0", { collection: "patterns", view: "changes", baseline: "reviewed" });
+    return new URL(withView(start + "#purpose", { baseline: "upstream" }), "http://localhost");
   });
   expect(url.pathname).toBe("/projects/fixture/records/scope:ADR-0");
   expect(Object.fromEntries(url.searchParams)).toEqual({
     collection: "patterns",
     view: "changes",
     baseline: "upstream",
-    layout: "split",
   });
   expect(url.hash).toBe("#purpose");
-  expect(withView("/review", { layout: DifferenceLayout.Inline })).toBe("/review?layout=unified");
 });
 test("route parameters are encoded once without allowing file names to replace query fields", () => {
   const path = "workbench/experiments/EXP-00/a & b?#.txt";
@@ -51,22 +48,18 @@ test("global routes retain their ownership inside a project request, including q
 test("route contracts share method, scope, and bounded decoded query choices", async () => {
   const { routeContracts, decodeRouteQuery } = await import("../../../src/server/routes/routes.ts");
   expect(routeContracts[Route.WorkspaceRetry]).toMatchObject({ scope: "project", methods: ["POST"] });
-  expect(decodeRouteQuery(Route.Review, new URLSearchParams("layout=split"))).toEqual({
-    layout: "split",
-  });
-  expect(() => decodeRouteQuery(Route.Review, new URLSearchParams("layout=unknown"))).toThrow("Unknown route");
+  expect(() => decodeRouteQuery(Route.Review, new URLSearchParams("view=unknown"))).toThrow("Unknown route");
   expect(() => decodeRouteQuery(Route.Record, new URLSearchParams("id=first&id=second"))).toThrow("Repeated route");
   expect(() => decodeRouteQuery(Route.Records, new URLSearchParams({ q: "x".repeat(513) }))).toThrow("Invalid route");
 });
 
 test("resource identities and explicit default choices survive transitions; malformed or duplicated identities fail", async () => {
   const { knownRoute, decodeRequest } = await import("../../../src/server/routes/routes.ts");
-  const start = recordURL("scope:ADR-7", { layout: DifferenceLayout.Inline });
-  expect(withView(start, { view: "edit" })).toBe("/records/scope:ADR-7?layout=unified&view=edit");
+  const start = recordURL("scope:ADR-7", { baseline: "reviewed" });
+  expect(withView(start, { view: "edit" })).toBe("/records/scope:ADR-7?baseline=reviewed&view=edit");
   expect(knownRoute("/records/scope:ADR-7/review")).toBe(Route.Review);
-  expect(decodeRequest("/records/scope:ADR-7/review", new URLSearchParams("layout=unified"))?.query).toEqual({
+  expect(decodeRequest("/records/scope:ADR-7/review", new URLSearchParams())?.query).toEqual({
     id: "scope:ADR-7",
-    layout: "unified",
   });
   expect(() => decodeRequest("/records/scope:ADR-7", new URLSearchParams("id=other:ADR-0"))).toThrow(
     "Repeated record identity",

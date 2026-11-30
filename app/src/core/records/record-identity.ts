@@ -50,3 +50,26 @@ export function relativeRecordPath(kind: Kind, number: string): string {
   const pairs = padded.match(/.{2}/g) ?? [];
   return posix.join(detail(kind).directory, ...pairs.slice(0, -1), `${kind}-${padded}.${detail(kind).extension}`);
 }
+
+/** Canonical identity is shared by tree classification and supporting-file ownership. */
+export function canonicalRecordKind(path: string): Kind | undefined {
+  return kinds.find((kind) => {
+    const number = new RegExp(`/${kind}-([0-9A-Z]+)\\.${detail(kind).extension}$`).exec(`/${path}`)?.[1];
+    return number !== undefined && relativeRecordPath(kind, number) === path;
+  });
+}
+
+const recordExtensions = new Set(kinds.map((kind) => detail(kind).extension));
+
+/** Paths are relative to the registered record directory, including in imported collections. */
+export function relativeRecordOwner(name: string): string | undefined {
+  if (name.startsWith("CHARTER/")) return "CHARTER.md";
+  if (name === "CHARTER.md" || canonicalRecordKind(name)) return name;
+  for (let boundary = name.lastIndexOf("/"); boundary > 0; boundary = name.lastIndexOf("/", boundary - 1)) {
+    for (const extension of recordExtensions) {
+      const candidate = name.slice(0, boundary) + "." + extension;
+      if (canonicalRecordKind(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}

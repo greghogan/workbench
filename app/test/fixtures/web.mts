@@ -68,14 +68,21 @@ export function webServers() {
     },
   };
 }
-export async function readReconciledWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string) {
+export async function readReconciledWebPage(
+  web: Awaited<ReturnType<typeof startWebServer>>,
+  path: string,
+  layout?: string,
+) {
   await web.monitor.reconcileAfterChange();
-  return readWebPage(web, path);
+  return readWebPage(web, path, layout);
 }
 
 /** Use the server's ordinary request path; tests reconcile explicitly after direct fixture mutations. */
-export async function readWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string) {
-  const response = await fixtureRequest(web.url + path);
+export async function readWebPage(web: Awaited<ReturnType<typeof startWebServer>>, path: string, layout?: string) {
+  const response = await fixtureRequest(
+    web.url + path,
+    layout ? { headers: { Cookie: "workbench-layout=" + layout } } : {},
+  );
   return { response, html: await response.text() };
 }
 

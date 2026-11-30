@@ -1,11 +1,21 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { ReviewInventory } from "../../../src/server/projects/review-inventory.ts";
+import * as queue from "../../../src/core/tasks/task-queue.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
 import { webServers, readReconciledWebPage, postWebForm } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { parseDOM } from "../../fixtures/dom.mjs";
 import { changeExperimentStatus, readExperiment } from "../../../src/core/experiments/experiment-workflow.ts";
+import {
+  discardExperimentDraft,
+  approveExperimentProtocol,
+  createExperimentDraft,
+  readExperimentProtocol,
+  saveExperimentDraft,
+} from "../../../src/core/experiments/experiment-plans.ts";
 import { readTaskQueue } from "../../../src/core/tasks/task-queue.ts";
+import { taskDigest } from "../../../src/core/tasks/task-model.ts";
 import { requiredExperimentProtocol } from "../../../src/core/records/record-content.ts";
 import { reviewStatus, ReviewSource } from "../../../src/core/review/review-service.ts";
 import { checkReview } from "../../../src/core/review/review-check.js";
@@ -28,14 +38,19 @@ const evidence =
   "\n## Execution provenance\n\nLocal synthetic fixture.\n\n## Evidence\n\nNo conclusive difference.\n\n## Decision\n\nInconclusive; retain the baseline.\n";
 const changes = (source: ReviewSource = ReviewSource.Working) =>
   reviewStatus(root, source).changes.filter((change) => change.path.includes("/experiments/"));
+const approve = () => approveExperimentProtocol(root, "demo:EXP-0", readExperimentProtocol(root, "demo:EXP-0").digest);
 
-test("plans and refinements need no approval; completed records and supporting evidence require review", () => {
+test("protocol approval and review of completed evidence are separate decisions", () => {
   const queue = readTaskQueue(root);
   const support = join(root, "workbench/experiments/EXP-00/measurements.json");
   mkdirSync(join(root, "workbench/experiments/EXP-00"));
   writeFileSync(support, '{"samples":[1,2,3]}\n');
   syncMaps(root);
   expect(changes()).toEqual([]);
+  expect(() => {
+    changeExperimentStatus(root, "EXP-0", "Running");
+  }).toThrow(/Approve the current experiment protocol/);
+  approve();
   changeExperimentStatus(root, "EXP-0", "Running");
   expect(syncMaps(root, true)).toEqual([]);
   expect(readFileSync(join(root, "workbench/experiment-map.md"), "utf8")).toContain("(Running)");
@@ -43,6 +58,12 @@ test("plans and refinements need no approval; completed records and supporting e
     path,
     readFileSync(path, "utf8").replace("Declared protocol.", "Evaluate a more representative design."),
   );
+  expect(() => {
+    changeExperimentStatus(root, "EXP-0", "Inconclusive");
+  }).toThrow(/Approve the current experiment protocol/);
+  changeExperimentStatus(root, "EXP-0", "Planned");
+  approve();
+  changeExperimentStatus(root, "EXP-0", "Running");
   expect(() => {
     changeExperimentStatus(root, "EXP-0", "Inconclusive");
   }).toThrow(/Execution provenance/);
@@ -73,9 +94,10 @@ test("execution validates protocol completeness and stale requests cannot overwr
   writeFileSync(path, original.replace("## Hypothesis\n\nDeclared protocol.", "## Hypothesis\n"));
   expect(() => {
     changeExperimentStatus(root, "EXP-0", "Running");
-  }).toThrow(/protocol requires ## Hypothesis/);
+  }).toThrow(/protocol sections: Hypothesis/);
   expect(readExperiment(root, "EXP-0").metadata.status).toBe("Planned");
   writeFileSync(path, original);
+  approve();
   const planned = readExperiment(root, "EXP-0");
   changeExperimentStatus(root, "EXP-0", "Running", planned.digest);
   const current = readFileSync(path, "utf8");
@@ -87,7 +109,7 @@ test("execution validates protocol completeness and stale requests cannot overwr
   expect(readFileSync(path, "utf8")).toBe(current);
 });
 
-test("agent execution needs no plan approval and the browser only reviews the completed outcome", async () => {
+test("the browser approves a numbered protocol and reviews the completed outcome independently", async () => {
   const web = await servers.start(root);
   const initial = parseDOM((await readReconciledWebPage(web, "/records?type=EXP")).html).window.document;
   expect(initial.querySelector("main")?.textContent).toContain("Compare parsers");
@@ -96,7 +118,18 @@ test("agent execution needs no plan approval and the browser only reviews the co
   ).not.toContain("Compare parsers");
   const page = parseDOM((await readReconciledWebPage(web, "/records/demo:EXP-0")).html).window.document;
   expect(page.querySelector('form[action$="/actions/task-state"]')).toBeNull();
-  expect(page.body.textContent).not.toContain("Approve plan");
+  const protocolURL = [...page.querySelectorAll("a")]
+    .find((link) => link.textContent === "Review protocol")
+    ?.getAttribute("href");
+  if (!protocolURL) throw new Error("Missing protocol review link");
+  const protocolPage = parseDOM((await readReconciledWebPage(web, protocolURL)).html).window.document;
+  const protocol = protocolPage.querySelector<HTMLFormElement>('form[action$="/actions/plan-approve"]');
+  if (!protocol) throw new Error("Missing protocol approval");
+  const fieldsFor = (form: HTMLFormElement) =>
+    Object.fromEntries(
+      [...form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')].map((input) => [input.name, input.value]),
+    );
+  expect((await postWebForm(web, protocol.getAttribute("action") ?? "", fieldsFor(protocol))).status).toBe(200);
   changeExperimentStatus(root, "EXP-0", "Running", readExperiment(root, "EXP-0").digest);
   expect(readExperiment(root, "EXP-0").metadata.status).toBe("Running");
   writeFileSync(path, readFileSync(path, "utf8") + evidence);
@@ -112,9 +145,7 @@ test("agent execution needs no plan approval and the browser only reviews the co
   const review = parseDOM((await readReconciledWebPage(web, reviewURL)).html).window.document;
   const approval = review.querySelector<HTMLFormElement>("form[data-review]");
   if (!approval) throw new Error("Missing outcome review");
-  const fields = Object.fromEntries(
-    [...approval.querySelectorAll<HTMLInputElement>('input[type="hidden"]')].map((input) => [input.name, input.value]),
-  );
+  const fields = fieldsFor(approval);
   const completed = readExperiment(root, "EXP-0");
   const transition = await postWebForm(web, "/actions/task-state", {
     csrf: fields.csrf ?? "",
@@ -136,6 +167,7 @@ test("agent execution needs no plan approval and the browser only reviews the co
 });
 
 test("reopening a committed conclusion preserves its evidence and cannot remove the review requirement", () => {
+  approve();
   changeExperimentStatus(root, "EXP-0", "Running");
   writeFileSync(path, readFileSync(path, "utf8") + evidence);
   changeExperimentStatus(root, "EXP-0", "Rejected");
@@ -148,4 +180,77 @@ test("reopening a committed conclusion preserves its evidence and cannot remove 
   expect(() => {
     checkReview(root);
   }).toThrow(/human review/);
+});
+
+test("a named draft enters Reviews when complete and receives an ID only after the inspected protocol is approved", async () => {
+  const reference = await createExperimentDraft(root, "Compare schedulers");
+  const web = await servers.start(root);
+  const main = async (url: string) =>
+    parseDOM((await readReconciledWebPage(web, url)).html).window.document.querySelector("main");
+  expect((await main("/plans"))?.textContent).toContain("Compare schedulers");
+  expect((await main("/reviews"))?.textContent).not.toContain("Compare schedulers");
+  const draft = readExperimentProtocol(root, reference);
+  expect(() => approveExperimentProtocol(root, reference, draft.digest)).toThrow(/Complete the experiment protocol/);
+  const numberedPath = join(root, "workbench/experiments/EXP-01.md");
+  expect(existsSync(numberedPath)).toBe(false);
+
+  await expect(
+    saveExperimentDraft(root, reference, readExperiment(root, "EXP-0").digest, draft.contents),
+  ).rejects.toThrow(/draft changed/);
+  const parts = readFileSync(path, "utf8").replace("Compare parsers", "Compare schedulers");
+  await saveExperimentDraft(root, reference, taskDigest(draft.contents), parts);
+  expect((await main("/reviews"))?.textContent).toContain("Compare schedulers");
+  expect((await main("/plans"))?.textContent).not.toContain("Compare schedulers");
+  expect(() => approveExperimentProtocol(root, reference, draft.digest)).toThrow(/protocol changed/);
+  expect(existsSync(numberedPath)).toBe(false);
+
+  const current = readExperimentProtocol(root, reference);
+  expect(approveExperimentProtocol(root, reference, current.digest)).toBe("demo:EXP-1");
+  expect(() => readExperimentProtocol(root, reference)).toThrow(/not found/);
+  changeExperimentStatus(root, "EXP-1", "Running");
+  expect(readExperiment(root, "EXP-1").metadata.status).toBe("Running");
+});
+
+test("protocol counts track incomplete records, drafts and interrupted publication", async () => {
+  const reader = new ReviewInventory(root);
+  const original = readFileSync(path, "utf8");
+  const count = (await reader.collect()).count;
+  expect(count).toBeGreaterThan(0);
+  writeFileSync(path, original.replace("Declared protocol.", ""));
+  expect((await reader.collect()).count).toBe(count - 1);
+  const reference = await createExperimentDraft(root, "Second protocol", undefined, original);
+  expect((await reader.collect()).count).toBe(count);
+  const draft = readExperimentProtocol(root, reference);
+  const interrupt = vi.spyOn(queue, "publishTaskTransition").mockImplementationOnce(() => {
+    throw new Error("Publication interrupted");
+  });
+  try {
+    expect(() => approveExperimentProtocol(root, reference, draft.digest)).toThrow("Publication interrupted");
+  } finally {
+    interrupt.mockRestore();
+  }
+  expect(() => {
+    discardExperimentDraft(root, reference, taskDigest(draft.contents));
+  }).toThrow(/interrupted/);
+  expect(approveExperimentProtocol(root, reference, draft.digest)).toBe("demo:EXP-1");
+  expect(readExperimentProtocol(root, "demo:EXP-1").approved).toBe(true);
+  expect((await reader.collect()).count).toBe(count - 1);
+});
+
+test("a draft cannot lose evidence, ambiguous sections or a concurrent edit", async () => {
+  const original = readFileSync(path, "utf8");
+  for (const [suffix, error] of [
+    [evidence, /evidence/],
+    ["## Workload\n\nChanged.", /Duplicate/],
+    [evidence + "\n## Extra assumptions\n", /before/],
+  ] as const)
+    await expect(createExperimentDraft(root, "New draft", undefined, original + suffix)).rejects.toThrow(error);
+  const ref = await createExperimentDraft(root, "New draft");
+  const digest = taskDigest(readExperimentProtocol(root, ref).contents);
+  await saveExperimentDraft(root, ref, digest, original);
+  expect(() => {
+    discardExperimentDraft(root, ref, digest);
+  }).toThrow(/changed/);
+  discardExperimentDraft(root, ref, taskDigest(readExperimentProtocol(root, ref).contents));
+  expect(() => readExperimentProtocol(root, ref)).toThrow(/not found/);
 });

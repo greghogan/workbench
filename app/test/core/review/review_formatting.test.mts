@@ -110,7 +110,7 @@ test.each([false, true])(
     expect(queue.querySelector("h1")?.textContent).toBe("Reviews");
     expect(readFileSync(path, "utf8")).toBe(contents);
     const pending = parseDOM(
-      (await readReconciledWebPage(web, "/review?path=workbench%2Fdecisions%2FADR-00.md&layout=split")).html,
+      (await readReconciledWebPage(web, "/review?path=workbench%2Fdecisions%2FADR-00.md", "split")).html,
     ).window.document;
     const preparation = pending.querySelector<HTMLFormElement>("form[data-review-prepare]");
     if (!preparation) throw new Error("Missing review preparation");
@@ -127,7 +127,7 @@ test.each([false, true])(
     const response = await postWebForm(web, preparation.getAttribute("action") ?? "", preparationFields);
     expect(response.status).toBe(200);
     const result = (await response.json()) as { redirect: string };
-    expect(result.redirect).toContain("layout=split");
+    expect(result.redirect).not.toContain("layout=");
     expect(readFileSync(path, "utf8")).toBe(formatted);
     const initial = parseDOM((await readReconciledWebPage(web, result.redirect)).html).window.document;
     const form = initial.querySelector<HTMLFormElement>("form[data-review]");
@@ -274,7 +274,6 @@ test("invalid preparation targets are rejected before admitting a worker or writ
       [{ path: "workbench/config.toml" }, 400],
       [{ path: "workbench/decisions/ADR-00/evidence.md" }, 400],
       [{ path: "../outside.md" }, 400],
-      [{ path: "workbench/CHARTER.md", review_layout: "invalid" }, 400],
       [{ path: "workbench/CHARTER.md", review_view: "invalid" }, 400],
     ] as const) {
       const response = await postWebForm(web, "/actions/review-prepare", { csrf, ...values });

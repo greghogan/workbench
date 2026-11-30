@@ -1,3 +1,4 @@
+import { comparisonCookie } from "./browser-scenario.mjs";
 import { criterionEvidence } from "../../../../scripts/accessibility-criteria.mjs";
 import axe from "axe-core";
 import type { AxeResults } from "axe-core";
@@ -38,7 +39,7 @@ export async function accessibilityEvidence(
       ["record", base + "/records/demo:ADR-0"],
       ["edit", base + "/records/demo:ADR-0?view=edit"],
       ["inline-diff", base + "/records/demo:ADR-0?view=changes"],
-      ["split-diff", base + "/records/demo:ADR-0?view=changes&layout=split"],
+      ["split-diff", base + "/records/demo:ADR-0?view=changes"],
       ["citation", base + "/records/demo:CIT-0"],
       ["charter", base + "/records/demo:CHARTER"],
       ["task", base + "/records/demo:TSK-0"],
@@ -48,6 +49,7 @@ export async function accessibilityEvidence(
       ["review", base + "/review?path=workbench/decisions/ADR-00.md"],
       ["collections", base + "/collections"],
     ] as const) {
+      await comparisonCookie(page, base, state === "split-diff" ? "split" : "unified");
       await page.goto(location);
       await scan(state);
     }
@@ -91,7 +93,8 @@ export async function accessibilityEvidence(
       "320 pixel reading view overflows",
     );
     await scan("narrow-reflow");
-    await page.goto(base + "/records/demo:ADR-0/review?layout=split");
+    await comparisonCookie(page, base, "split");
+    await page.goto(base + "/records/demo:ADR-0/review");
     assert(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       "320 pixel split review overflows",

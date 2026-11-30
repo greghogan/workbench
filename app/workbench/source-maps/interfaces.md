@@ -69,7 +69,7 @@ Commands adapt the shared core to terminal workflows; configuration and diagnost
 - `src/cli/query-command.ts`: preserves literal query text after the command-line "--" separator.
 - `src/cli/main.ts`, `src/cli/program.ts`: separates worker dispatch from command registration and owns CLI composition.
 - `src/cli/help.ts`: groups and orders command discovery around user workflows.
-- `src/cli/review.ts`, `src/core/execution/checks/test-timing.ts`: binds human acknowledgment to captured current-file
+- `src/cli/review.ts`, `src/cli/review-commands.ts`, `src/core/execution/checks/test-timing.ts`: binds human acknowledgment to captured current-file
   contents independently of staging; app/src/core/execution/checks/test-timing.ts reports advisory suite timing.
 - `src/core/review/review-policy.ts`: isolates staged policies for compatibility inspection and acknowledgment
   independently of human record approval.
@@ -88,6 +88,8 @@ Commands adapt the shared core to terminal workflows; configuration and diagnost
 - `src/core/review/review-service.ts`: Inspects working and staged changes, merges independent per-file human
   acknowledgments, and retains the latest reviewed record contents for comparison without making current-file approval
   depend on staged declarations.
+- `src/core/review/review-workflow.ts`: Selects open document comments for the same scope and workflow in the browser
+  and CLI.
 - `src/core/records/record-lookup.ts`: Builds snapshot-owned indexes for normalized identities, absolute record paths,
   and owned supporting-file roots, preserving source boundaries and lookup precedence.
 - `src/core/storage/browser-evidence.ts`: Owns binary artifact manifests and producer lifetimes separately from fixture

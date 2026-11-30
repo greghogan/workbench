@@ -16,7 +16,6 @@ import { tabs } from "../../../src/server/views/render-links.js";
 import { decodeInventoryPatch } from "../../../src/server/cache/inventory-protocol.js";
 import { mutationForm } from "../../../src/server/views/action-forms.js";
 import { Route } from "../../../src/server/routes/routes.js";
-import { DifferenceLayout } from "../../../src/server/routes/navigation-state.js";
 import { withProjectPaths } from "../../../src/server/routes/project-paths.js";
 import type { InventoryView } from "../../../src/server/cache/inventory-service.js";
 
@@ -75,8 +74,6 @@ test("review forms bind the exact version and source while retaining their proje
         fields: {
           path: "workbench/decisions/ADR-00.md",
           digest: "exact-version",
-          review_layout: DifferenceLayout.Split,
-          human_written: "no",
           reviewed: "yes",
         },
         children: () => "Confirm",
@@ -96,8 +93,6 @@ test("review forms bind the exact version and source while retaining their proje
     record_all: "0",
     path: "workbench/decisions/ADR-00.md",
     digest: "exact-version",
-    review_layout: "split",
-    human_written: "no",
     reviewed: "yes",
   });
 });

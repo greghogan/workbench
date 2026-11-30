@@ -29,7 +29,7 @@ export function checkoutReviewUnits(root: string, head: string) {
 }
 
 export function pendingCommitPaths(changes: readonly (ReviewChange & { approved: boolean })[]): string[] {
-  return changes.filter((change) => !change.approved && !change.charter).map((change) => change.path);
+  return changes.filter((change) => !change.approved).map((change) => change.path);
 }
 
 export function reviewTaskPaths(
@@ -89,4 +89,9 @@ export function reviewTaskOwner(
   if (paths.length !== 1) return;
   const task = tasks.get(paths[0] ?? "");
   return task?.metadata.status === "Canceled" ? undefined : task;
+}
+
+/** Only a pending outcome takes over the delivery's individual queue entries. */
+export function groupedDelivery(owner: TaskRecord | undefined, outcomes: ReadonlySet<string>): boolean {
+  return !!owner && outcomes.has(owner.reference);
 }

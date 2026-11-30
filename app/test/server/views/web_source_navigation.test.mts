@@ -48,7 +48,7 @@ test("the sidebar lists a real project hierarchy and collections without a selec
     web = await fixtures.start(root);
   const { html } = await readWebPage(web, "/records?scope=graphmp&type=ADR");
   const document = parseDOM(html, { url: web.url }).window.document;
-  expect(document.title).toBe("ADR records · Workbench");
+  expect(document.title).toBe("GraphAI · GraphMP · ADR records");
   const sources = document.querySelector("[data-source-navigation]");
   expect(sources?.textContent).not.toMatch(/examples|languages|typescript|packages|compute|need review/);
   const parent = sources?.querySelector('a[href*="scope=graphmp"]')?.closest("li");
@@ -288,25 +288,18 @@ test("explicit review refresh exposes invalid declarations as caller errors inst
   expect(body).toContain("unknown_field");
   expect(body).not.toContain("Internal operation failed");
 });
-test("invalid record types and difference layouts identify caller errors", async () => {
+test("invalid record types identify caller errors", async () => {
   const web = await fixtures.start(fixtures.project());
-  for (const path of [
-    "/records?type=UNKNOWN",
-    "/records/demo:ADR-0?view=changes&layout=UNKNOWN",
-    "/records/demo:ADR-0?layout=UNKNOWN",
-  ])
-    expect((await readWebPage(web, path)).response.status).toBe(400);
+  for (const path of ["/records?type=UNKNOWN"]) expect((await readWebPage(web, path)).response.status).toBe(400);
 });
 test("review view changes preserve an all-sources queue", async () => {
   const root = nestedProject();
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# ADR-0: Revised root\n");
   const web = await fixtures.start(root);
-  const page = parseDOM((await readWebPage(web, "/review?path=workbench/decisions/ADR-00.md&layout=split")).html, {
+  const page = parseDOM((await readWebPage(web, "/review?path=workbench/decisions/ADR-00.md", "split")).html, {
     url: web.url,
   }).window.document;
-  for (const link of page.querySelectorAll<HTMLAnchorElement>(
-    '[aria-label="Reviewed file views"] a,[aria-label="Difference layout"] a',
-  )) {
+  for (const link of page.querySelectorAll<HTMLAnchorElement>('[aria-label="Reviewed file views"] a')) {
     expect(new URL(link.href).searchParams.has("all")).toBe(false);
     expect(new URL(link.href).searchParams.has("review_source")).toBe(false);
   }

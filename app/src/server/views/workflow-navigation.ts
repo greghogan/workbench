@@ -3,7 +3,6 @@ import { taskPhase, TaskPhase } from "../../core/tasks/task-workflow.js";
 import { recordURL, routeURL } from "../routes/locations.js";
 import { sourceURL } from "../routes/sources.js";
 import { Route } from "../routes/routes.js";
-import type { DifferenceLayout } from "../routes/navigation-state.js";
 import { pendingReviewNeighbors, workflowRecordURL } from "../review/review-navigation.js";
 import type { ViewContext } from "../workspace/view-context.js";
 import type { Breadcrumb } from "./breadcrumbs.js";
@@ -44,7 +43,7 @@ export function taskTree(context: ViewContext, records: readonly BrowserRecord[]
   }
   return roots;
 }
-export function taskWorkflowNavigation(context: ViewContext, id: string, layout?: DifferenceLayout) {
+export function taskWorkflowNavigation(context: ViewContext, id: string) {
   const task = context.index.taskGraph.byReference.get(id);
   const entry = context.index.taskReadiness.entries.get(id);
   const phase = task && taskPhase(task, entry);
@@ -53,7 +52,7 @@ export function taskWorkflowNavigation(context: ViewContext, id: string, layout?
   const route = phase === TaskPhase.Plans ? Route.Plans : phase === TaskPhase.Work ? Route.Work : Route.Reviews;
   const parents = [workflowParent(context, route)];
   if (phase === TaskPhase.Reviews)
-    return { phase, active: "review" as const, parents, ...pendingReviewNeighbors(context, id, layout) };
+    return { phase, active: "review" as const, parents, ...pendingReviewNeighbors(context, id) };
   const ordered: BrowserRecord[] = [];
   const flatten = (nodes: TaskNode[]) => {
     for (const node of nodes) {
@@ -89,11 +88,7 @@ export function tasksParent(context: ViewContext): Breadcrumb {
   return { label: "Tasks", href: sourceURL(context, routeURL(Route.Records, { type: "TSK" })) };
 }
 
-export function recordWorkflowNavigation(
-  context: ViewContext,
-  record: Pick<BrowserRecord, "id" | "type">,
-  layout?: DifferenceLayout,
-) {
-  if (context.workflow && record.type === "TSK") return taskWorkflowNavigation(context, record.id, layout);
+export function recordWorkflowNavigation(context: ViewContext, record: Pick<BrowserRecord, "id" | "type">) {
+  if (context.workflow && record.type === "TSK") return taskWorkflowNavigation(context, record.id);
   return undefined;
 }

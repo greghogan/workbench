@@ -56,7 +56,10 @@ test("named plan approval catches a prerequisite removed after the page was pres
   const web = await servers.start(root);
   const page = "/plans/demo:plan%2Fservice";
   const approve = 'form[action$="/actions/plan-approve"]';
-  const original = workflowForm((await readWebPage(web, page)).html, approve);
+  const viewed = (await readWebPage(web, page)).html;
+  const events = (document: Document) => new URL(document.body.dataset.eventsUrl ?? "", web.url).searchParams;
+  expect(events(parseDOM(viewed).window.document).get("decision")).toBe(plan.reference);
+  const original = workflowForm(viewed, approve);
 
   rmSync(prerequisite);
   await web.monitor.reconcileAfterChange();
@@ -65,11 +68,14 @@ test("named plan approval catches a prerequisite removed after the page was pres
   const blocked = parseDOM((await readWebPage(web, page)).html).window.document;
   expect(blocked.querySelector("main")?.textContent).toContain("Referenced work is unavailable: demo:TSK-0");
   expect(blocked.querySelector(approve)).toBeNull();
+  expect(events(blocked).has("decision")).toBe(false);
 
   writeFileSync(prerequisite, contents);
   await web.monitor.reconcileAfterChange();
   const restored = workflowForm((await readWebPage(web, page)).html, approve);
-  expect((await postWebForm(web, restored.path, restored.values)).status).toBe(200);
+  const response = await postWebForm(web, restored.path, restored.values);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("server-timing")).toContain("decisionProcessing;dur=");
   expect(readPlan(root, plan).approval?.current).toBe(true);
 });
 
@@ -112,10 +118,12 @@ test("task approval diffs show the retained plan and reject supporting files cha
   expect(diffText(".document-diff del")).toContain("Human-readable");
   expect(diffText(".document-diff ins")).toContain("Automatic");
   expect(document.querySelector('[aria-label="Record views"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Difference layout"] [aria-current]')?.textContent).toBe("Unified");
-  const split = parseDOM((await readWebPage(web, page + "?layout=split")).html).window.document;
+  expect(document.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe("Auto");
+  const split = parseDOM((await readWebPage(web, page, "split")).html).window.document;
   expect(split.querySelector(".document-diff.split")).not.toBeNull();
-  expect(split.querySelector('[aria-label="Difference layout"] [aria-current]')?.textContent).toBe("Side-by-side");
+  expect(split.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe(
+    "Side-by-side",
+  );
   expect(
     parseDOM((await readWebPage(web, "/reviews")).html).window.document.querySelector("main")?.textContent,
   ).toContain("Work 0");
@@ -152,7 +160,7 @@ test("task approval diffs show the retained plan and reject supporting files cha
   unowned.searchParams.set("path", "workbench/unowned.svg");
   writeFileSync(join(root, "workbench/unowned.svg"), initialSvg);
   expect((await readWebPage(web, unowned.pathname + unowned.search)).response.status).toBe(404);
-  const splitPlan = parseDOM((await readWebPage(web, page + "?layout=split")).html).window.document;
+  const splitPlan = parseDOM((await readWebPage(web, page, "split")).html).window.document;
   expect(splitPlan.querySelector('[data-diff-side="before"] del img[alt="Initial layout"]')).not.toBeNull();
   expect(splitPlan.querySelector('[data-diff-side="after"] ins img[alt="Recovery layout"]')).not.toBeNull();
   approve = workflowForm(viewed.html, 'form[action$="/actions/task-state"]:has(input[name="state"][value="Approved"])');
@@ -262,7 +270,7 @@ test("named plans remain durable drafts through browser editing, approval diffs,
   expect((await postWebForm(web, edit.path, { ...edit.values, contents: revised })).status).toBe(200);
   expect((await postWebForm(web, edit.path, { ...edit.values, contents: "Stale overwrite" })).status).toBe(409);
   expect(git(root, "rev-list", "--count", "future")).toBe("1");
-  viewed = await readWebPage(web, page + "?view=changes&layout=split");
+  viewed = await readWebPage(web, page + "?view=changes", "split");
   const document = parseDOM(viewed.html).window.document;
   expect(document.querySelector(".document-diff.split")?.textContent).toContain("all users");
   approve = workflowForm(viewed.html, 'form[action$="/actions/plan-approve"]');
@@ -325,7 +333,7 @@ test("named plan reviews display sandboxed SVGs from their saved and approved Gi
   const page = "/plans/demo:plan%2Flayout";
   const read = parseDOM((await readWebPage(web, page + "?view=read")).html).window.document;
   expect(read.querySelector('.document img[alt="Service flow"]')).not.toBeNull();
-  const diffResponse = await readWebPage(web, page + "?view=changes&layout=split");
+  const diffResponse = await readWebPage(web, page + "?view=changes", "split");
   expect(diffResponse.response.status).toBe(200);
   const diff = parseDOM(diffResponse.html).window.document;
   expect(diff.querySelector('[aria-label="Supporting file changes"]')).toBeNull();
@@ -389,9 +397,7 @@ test.each([false, true])(
       path = join(root, "workbench/tasks/TSK-00.md");
     if (saved) savePlanDraft(root, identity, contents);
     else writeFileSync(path, contents);
-    const page = saved
-      ? "/plans/demo:plan%2Fservice?layout=split&scope=demo"
-      : "/records/demo:TSK-0?layout=split&workflow=1&scope=demo";
+    const page = saved ? "/plans/demo:plan%2Fservice?scope=demo" : "/records/demo:TSK-0?workflow=1&scope=demo";
     const current = () => (saved ? readPlan(root, identity).contents : readFileSync(path, "utf8"));
     const original = current(),
       staged = git(root, "write-tree"),
@@ -423,7 +429,7 @@ test.each([false, true])(
     const response = await postWebForm(web, prepare.path, prepare.values);
     expect(response.status, await response.clone().text()).toBe(200);
     const next = new URL(((await response.json()) as { redirect: string }).redirect, web.url);
-    expect(next.searchParams.get("layout")).toBe("split");
+    expect(next.searchParams.get("layout")).toBeNull();
     expect(next.searchParams.get("scope")).toBe("demo");
     expect(current()).toBe(await formatDocument(later, "plan.md", 60));
     const ready = parseDOM((await readWebPage(web, next.pathname + next.search)).html).window.document;

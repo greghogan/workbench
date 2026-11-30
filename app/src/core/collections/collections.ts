@@ -20,6 +20,7 @@ import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath } from "../runtime/paths.js";
 import { userDirectory } from "../storage/storage.js";
 import {
+  charterFiles,
   collectionByteLimit,
   collectionBytes,
   collectionCharterPath,
@@ -197,7 +198,7 @@ export function inspectCollectionContents(
   )
     throw new InvalidInput(`${directory}: expected distinct exported decisions`);
   const allowed = new Set([collectionCharterPath, "workbench/decision-map.md"]);
-  const supportingDirectories: string[] = [];
+  const supportingDirectories: string[] = [charterFiles];
   for (const number of manifest.decisions) {
     if (typeof number !== "string" || normalizedNumber(number) !== number)
       throw new InvalidInput(`${directory}: invalid exported decision identity`);
@@ -421,7 +422,11 @@ export function selectInstalledCollections(
 }
 
 /** Supporting files inherit their selected record's ownership and acquisition bounds. */
-export function collectionSupportingFiles(directory: string, decisions: string[]): Map<string, Buffer> {
+export function collectionSupportingFiles(
+  directory: string,
+  decisions: string[],
+  includeCharter = true,
+): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
   let entries = 0;
   let total = 0;
@@ -439,8 +444,10 @@ export function collectionSupportingFiles(directory: string, decisions: string[]
       }
     }
   };
-  for (const number of decisions) {
-    const name = `workbench/${relativeRecordPath("ADR", number)}`.slice(0, -3);
+  for (const name of [
+    ...(includeCharter ? [charterFiles.slice(0, -1)] : []),
+    ...decisions.map((number) => "workbench/" + relativeRecordPath("ADR", number).slice(0, -3)),
+  ]) {
     if (existsSync(ownedPath(directory, name))) walk(name);
   }
   return files;

@@ -104,16 +104,22 @@ export function recordList(
     <p class="empty">No matching records.</p>
   );
 }
+export function metadataList(
+  values: readonly unknown[],
+  records: RecordLookup,
+  depth = 0,
+  mark?: "ins" | "del",
+): JSX.Element[] {
+  return values.map((entry) => {
+    const item = metadataValue(entry, records, depth + 1);
+    const Tag = mark;
+    return <li>{Tag ? <Tag>{item}</Tag> : item}</li>;
+  });
+}
+
 export function metadataValue(value: unknown, records: RecordLookup, depth = 0): JSX.Element {
   if (depth > 8) return <span>Nested metadata exceeds the display depth limit.</span>;
-  if (Array.isArray(value))
-    return (
-      <ul>
-        {value.map((entry: unknown) => (
-          <li>{metadataValue(entry, records, depth + 1)}</li>
-        ))}
-      </ul>
-    );
+  if (Array.isArray(value)) return <ul>{metadataList(value, records, depth)}</ul>;
   if (value !== null && typeof value === "object")
     return (
       <dl>

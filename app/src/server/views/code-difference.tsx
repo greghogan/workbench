@@ -1,3 +1,4 @@
+import { splitComparison } from "../review/comparison-preference.js";
 import type { ComponentChildren, JSX } from "preact";
 import { codeTokens, codeRange } from "./code-highlighting.js";
 import { diffIcon } from "./diff-icons.js";
@@ -12,7 +13,7 @@ export interface FileDifferenceOptions {
 export function codeDifference(
   before: string | undefined,
   after: string | undefined,
-  split: boolean,
+  override?: boolean,
   path = "",
   options: FileDifferenceOptions = {},
 ): JSX.Element {
@@ -29,6 +30,7 @@ export function codeDifference(
   if (exceedsLines(before ?? "") || exceedsLines(after ?? ""))
     return <p class="notice">This file has too many lines for an interactive diff. Download the file to inspect it.</p>;
   const comparison = compareFileLines(before ?? "", after ?? ""),
+    split = override ?? splitComparison(() => comparison),
     context = fileContext(options.context);
   const old = codeTokens(before ?? "", path),
     current = codeTokens(after ?? "", path);

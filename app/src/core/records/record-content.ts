@@ -1,3 +1,4 @@
+import { InvalidInput } from "../runtime/input-errors.js";
 import { recordDocument, recordTitle, type ProseKind } from "./record-document.js";
 import MarkdownIt from "markdown-it";
 const parser = new MarkdownIt({ html: true });
@@ -10,30 +11,63 @@ export const requiredExperimentProtocol = [
   "Workload",
   "Evaluation rule",
 ];
-export function section(contents: string, heading: string): boolean {
+export const experimentEvidenceSections = ["Execution provenance", "Evidence", "Decision"] as const;
+
+/** Use top-level Markdown headings only. A heading in a code sample cannot end the protocol. */
+function sections(contents: string) {
+  const result: { name: string; start: number; filled: boolean }[] = [];
   const tokens = parser.parse(contents, {});
-  const index = tokens.findIndex(
-    (token, index) =>
-      token.type === "heading_open" &&
-      token.tag === "h2" &&
-      token.level === 0 &&
-      tokens[index + 1]?.content === heading,
-  );
-  if (index < 0) return false;
-  for (let position = index + 3; position < tokens.length; position++) {
-    const token = tokens[position];
+  let current: (typeof result)[number] | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
     if (!token) continue;
     if (token.type === "heading_open") {
-      if (token.level === 0 && Number(token.tag.slice(1)) <= 2) return false;
-      position += 2;
+      if (token.level === 0 && token.tag === "h1") current = undefined;
+      if (token.level === 0 && token.tag === "h2") {
+        current = { name: tokens[i + 1]?.content ?? "", start: token.map?.[0] ?? 0, filled: false };
+        result.push(current);
+      }
+      i += 2;
     } else if (
-      (token.type === "html_block" ? token.content.split(/<!--[\s\S]*?-->/g) : [token.content]).some(
-        (fragment) => fragment.trim().length > 0,
-      )
+      current &&
+      (token.type === "html_block" ? token.content.replace(/<!--[\s\S]*?-->/g, " ") : token.content).trim()
     )
-      return true;
+      current.filled = true;
   }
-  return false;
+  return result;
+}
+
+export function section(contents: string, heading: string): boolean {
+  return sections(contents).some((item) => item.name === heading && item.filled);
+}
+
+/** Only the trailing outcome can change while retaining approval of the protocol. */
+export function experimentSections(body: string) {
+  const headings = sections(body);
+  const outcome = new Set<string>(experimentEvidenceSections);
+  const seen = new Set<string>();
+  const filled = new Set<string>();
+  let end: number | undefined;
+  for (const { name, start, filled: hasText } of headings) {
+    if (outcome.has(name)) end ??= start;
+    else if (end !== undefined) throw new InvalidInput("Place protocol sections before the experiment outcome");
+    if ((outcome.has(name) || requiredExperimentProtocol.includes(name)) && seen.has(name))
+      throw new InvalidInput("Duplicate experiment section: " + name);
+    seen.add(name);
+    if (hasText) filled.add(name);
+  }
+  const select = (names: readonly string[]) => names.filter((name) => !filled.has(name));
+  return {
+    protocol: (end === undefined ? body : body.split(/\r?\n/).slice(0, end).join("\n")).trimEnd(),
+    missing: select(requiredExperimentProtocol),
+    missingEvidence: select(experimentEvidenceSections),
+    hasEvidence:
+      end !== undefined &&
+      body
+        .split(/\r?\n/)
+        .slice(end)
+        .some((line) => line.trim() && !/^## (Execution provenance|Evidence|Decision)\s*$/.test(line)),
+  };
 }
 
 export function proseRecordErrors(kind: ProseKind, number: string, path: string, contents: string): string[] {
@@ -41,11 +75,10 @@ export function proseRecordErrors(kind: ProseKind, number: string, path: string,
   const { metadata, body } = recordDocument(kind, contents, path);
   recordTitle(kind, number, contents);
   if (kind === "EXP") {
-    for (const heading of requiredExperimentProtocol)
-      if (!section(body, heading)) errors.push(`${path}: missing or empty ## ${heading}`);
+    const parsed = experimentSections(body);
+    for (const heading of parsed.missing) errors.push(`${path}: missing or empty ## ${heading}`);
     if (["Accepted", "Rejected", "Inconclusive"].includes(metadata.status ?? ""))
-      for (const heading of ["Execution provenance", "Evidence", "Decision"])
-        if (!section(body, heading)) errors.push(`${path}: completed experiment needs ## ${heading}`);
+      for (const heading of parsed.missingEvidence) errors.push(`${path}: completed experiment needs ## ${heading}`);
   }
   if (kind === "ENV" && !section(body, "Hardware configuration"))
     errors.push(`${path}: missing or empty ## Hardware configuration`);

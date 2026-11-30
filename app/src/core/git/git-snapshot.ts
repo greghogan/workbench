@@ -138,6 +138,8 @@ export function readCommitTrees(root: string, revisions: readonly string[]): Map
 interface GitBlobOptions {
   retainedBytes?: number;
   omitOversized?: boolean;
+  /** Choose exact object IDs after the size query, before reading any bodies. */
+  selectBySize?: (sizes: ReadonlyMap<string, number>) => ReadonlySet<string>;
   requirePresent?: boolean;
   readBatch?: (args: string[], input: string) => Buffer;
 }
@@ -190,6 +192,7 @@ function readGitObjectBatch(
     objectId.test(single) &&
     !options.readBatch &&
     !options.omitOversized &&
+    !options.selectBySize &&
     options.retainedBytes === undefined &&
     Number.isSafeInteger(maximum) &&
     maximum >= 0 &&
@@ -251,6 +254,10 @@ function readGitObjectBatch(
     )
       throw new Error("Invalid or oversized Git blob");
     recordObject(request, oid, size);
+  }
+  if (options.selectBySize) {
+    const include = options.selectBySize(sizes);
+    for (const id of sizes.keys()) if (!include.has(id)) sizes.delete(id);
   }
   if (
     options.retainedBytes !== undefined &&

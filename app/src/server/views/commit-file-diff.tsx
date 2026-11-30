@@ -8,7 +8,7 @@ export function commitFileDiff(
   after: Buffer | undefined,
   options: {
     commit: string;
-    split: boolean;
+
     context?: string;
     loaded?: boolean;
     deferred?: boolean;
@@ -21,7 +21,7 @@ export function commitFileDiff(
       options.location({
         commit: options.commit,
         path: file.path,
-        layout: options.split ? "split" : "unified",
+
         load: "1",
         ...(context ? { context } : {}),
       });
@@ -44,7 +44,7 @@ export function commitFileDiff(
         historyComparison(before, after, {
           purpose: "file",
           path: file.path,
-          split: options.split,
+
           tooLarge,
           ...(options.context ? { context: options.context } : {}),
           location,

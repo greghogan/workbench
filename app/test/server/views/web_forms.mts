@@ -1,7 +1,6 @@
 import { mutationForm } from "../../../src/server/views/action-forms.js";
 import { routeURL } from "../../../src/server/routes/locations.js";
 import { Route } from "../../../src/server/routes/routes.js";
-import { DifferenceLayout } from "../../../src/server/routes/navigation-state.js";
 
 /** Compile-only contract fixtures; ordinary typechecking verifies every expected rejection. */
 export function webFormContracts(): void {
@@ -9,15 +8,13 @@ export function webFormContracts(): void {
   const fields = {
     path: "workbench/decisions/ADR-00.md",
     digest: "exact",
-    review_layout: DifferenceLayout.Inline,
-    human_written: "no" as const,
     reviewed: "yes" as const,
   };
   const review = { action: Route.Approve, fields, csrf: "session", context, children: () => null };
   mutationForm(review);
   const missingDigest = {
     ...review,
-    fields: { path: fields.path, review_layout: fields.review_layout },
+    fields: { path: fields.path },
   };
   // @ts-expect-error Reviews require the exact displayed version.
   mutationForm(missingDigest);

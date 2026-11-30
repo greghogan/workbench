@@ -14,9 +14,9 @@ beforeEach(() => {
   root = servers.project();
   web = undefined;
 });
-async function get(path: string) {
+async function get(path: string, layout?: string) {
   web ??= await servers.start(root, { port: 0 });
-  return readReconciledWebPage(web, path);
+  return readReconciledWebPage(web, path, layout);
 }
 const recordIds = (html: string) =>
   [...parseDOM(html).window.document.querySelectorAll("[data-record-id]")].map((element) =>
@@ -57,7 +57,7 @@ test("project records and each collection have separate browsing and a unified r
   expect(reviewIds(queue.html)).toContain("company:ADR-0");
   const collectionQueue = await get("/reviews?collection=company");
   expect(collectionQueue.response.status).toBe(200);
-  expect(reviewIds(collectionQueue.html)).toEqual(["company:ADR-0"]);
+  expect(reviewIds(collectionQueue.html)).toEqual(["company:CHARTER", "company:ADR-0"]);
   expect((await get("/records?collection=missing")).response.status).toBe(404);
 });
 
@@ -123,9 +123,7 @@ test("upstream adaptations remain visible after commit, with separate HEAD and u
   expect(removed.response.status).toBe(200);
   expect(removed.html).toContain("Removed from collection");
   expect(removed.html).toContain("Side-by-side");
-  const removedHead = await get(
-    "/records/company:ADR-0?collection=company&view=changes&baseline=reviewed&layout=split",
-  );
+  const removedHead = await get("/records/company:ADR-0?collection=company&view=changes&baseline=reviewed", "split");
   expect(removedHead.html).toContain("Reviewed record → current file");
   expect(parseDOM(removedHead.html).window.document.querySelector(".document-diff.split")).not.toBeNull();
   expect((await get("/records/company:ADR-0?collection=company&view=source")).response.status).toBe(400);
@@ -148,7 +146,7 @@ test("adopted ADRs can be edited in the browser while preserving upstream and re
   expect(readFileSync(join(source.directory, "workbench/decisions/ADR-00.md"), "utf8")).toBe(original);
   expect((await postWebForm(web, target, { ...fields, contents: original })).status).toBe(409);
   expect(readFileSync(path, "utf8")).toBe(contents);
-  const diff = parseDOM((await get("/records/company:ADR-0?view=changes&layout=split")).html).window.document;
+  const diff = parseDOM((await get("/records/company:ADR-0?view=changes", "split")).html).window.document;
   expect(diff.querySelector(".document-diff.split")).not.toBeNull();
   expect(diff.querySelectorAll(".document-diff ins,.document-diff del").length).toBeGreaterThan(0);
   expect(diff.body.textContent).toContain("Adapted");

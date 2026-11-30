@@ -4,7 +4,7 @@ import type { BrowserRecord } from "../../core/records/record-service.js";
 import { terminalTask } from "../../core/records/record-document.js";
 import { WebError } from "../http/errors.js";
 import { recordURL } from "./locations.js";
-import { differenceLayout, DifferenceLayout, type ComparisonBaseline, type DocumentView } from "./navigation-state.js";
+import { type ComparisonBaseline, type DocumentView } from "./navigation-state.js";
 import type { ViewContext } from "../workspace/view-context.js";
 
 export function referencedRecords(contents: string, records: RecordLookup): BrowserRecord[] {
@@ -14,11 +14,7 @@ export function referencedRecords(contents: string, records: RecordLookup): Brow
 }
 
 type RecordView = DocumentView;
-function removedDecisionModel(
-  context: ViewContext,
-  parameters: RouteQuery<typeof Route.Record>,
-  layout: DifferenceLayout,
-) {
+function removedDecisionModel(context: ViewContext, parameters: RouteQuery<typeof Route.Record>) {
   const decision =
     context.comparison?.state === "compared"
       ? context.comparison.decisions.find((item) => item.id === parameters.id && item.status === "removed")
@@ -35,7 +31,6 @@ function removedDecisionModel(
     decision,
     view,
     baseline,
-    split: layout === DifferenceLayout.Split,
     path: "workbench/collections/" + context.selection + "/" + decision.path,
     base: recordURL(decision.id, { collection: context.selection }),
   };
@@ -44,9 +39,8 @@ export type RemovedDecisionModel = ReturnType<typeof removedDecisionModel>;
 
 /** Validate capability and comparison choices before composing any record markup. */
 export function recordPageModel(context: ViewContext, parameters: RouteQuery<typeof Route.Record>) {
-  const layout = differenceLayout(parameters);
   const record = context.index.references.exact(parameters.id ?? "");
-  if (!record) return removedDecisionModel(context, parameters, layout);
+  if (!record) return removedDecisionModel(context, parameters);
   const document = context.document(record.id);
   const compared =
     context.comparison?.state === "compared"
@@ -67,13 +61,13 @@ export function recordPageModel(context: ViewContext, parameters: RouteQuery<typ
   const views: { value: RecordView; label: string }[] = taskComparison
     ? [{ value: "changes", label: "Diff" }]
     : [{ value: "read", label: "Read" }];
-  if (record.type === "ADR" && !record.local && (reviewed || upstream))
-    views.push({ value: "changes", label: "Changes" });
+  const reviewableRecord = !record.local && (record.type === "ADR" || record.type === "EXP");
+  if (reviewableRecord && (reviewed || upstream)) views.push({ value: "changes", label: "Changes" });
   if (record.editable) views.push({ value: "edit", label: "Edit" });
   const requested = parameters.view ?? (taskComparison ? "changes" : "read");
   if (requested === "edit" && !record.editable) throw new WebError(400, "this record is read only");
-  if (requested === "changes" && ((record.type !== "ADR" && !task) || record.local))
-    throw new WebError(400, "source differences are available for project-owned ADRs and tasks");
+  if (requested === "changes" && !(reviewableRecord || (task && !record.local)))
+    throw new WebError(400, "source differences are available for ADRs and project tasks and experiments");
   const view = requested === "changes" ? "changes" : views.find((choice) => choice.value === requested)?.value;
   if (!view) throw new WebError(400, "unknown record view");
   const state = recordViewState(record, view, parameters, upstream);
@@ -90,7 +84,6 @@ export function recordPageModel(context: ViewContext, parameters: RouteQuery<typ
         : { state: "available" as const, difference: null },
     upstream: compared ? { before: compared.before ?? "", after: compared.after ?? "" } : undefined,
     related: referencedRecords(document.contents, context.index.references),
-    split: layout === DifferenceLayout.Split,
   };
 }
 type RecordViewState =
