@@ -17,7 +17,7 @@ cooperative tools continue to borrow slots through the jobserver.
 ## Delivery checklist
 
 - [x] Configure worker limits for named checks.
-- [ ] Measure fresh check runs with `workbench check --measure`.
+- [x] Measure fresh check runs with `workbench check --measure`.
 - [ ] Use timings from successful gates to start longer ready checks first while respecting prerequisites.
 
 ## Implementing-agent detail
@@ -41,3 +41,6 @@ checkout-local limit and confirm that unrelated checks retain their reusable res
 ## Implementation account
 
 Named checks use the admitted worker limit for inspection, execution, and cache identity.
+
+`workbench check --measure` runs the selected checks fresh and reports elapsed time, the available CPU budget, any
+worker ceiling, and sampled peak process-tree memory where supported.
