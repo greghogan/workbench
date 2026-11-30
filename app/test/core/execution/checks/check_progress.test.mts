@@ -284,3 +284,25 @@ test("cancellation clears active rows and stops animation and late progress even
     "Stopped 0/3 checks in 2.3s.",
   ]);
 });
+
+test("plain heartbeats show only long-running active checks and their latest captured output", () => {
+  const { progress, chunks, advance } = screen(false);
+  progress.startGroup("g", "demo");
+  progress.event("g", "demo", 1, "types", "start");
+  progress.event("g", "demo", 2, "coverage", "start");
+  progress.event("g", "demo", 1, "types", "pass");
+  progress.activity("g", []);
+  expect(chunks.join("")).not.toContain("Still running");
+  advance(60_000);
+  progress.activity("g", [
+    [1, 123],
+    [2, 456],
+  ]);
+  expect(chunks.at(-1)).toContain("coverage (1m 00s; last output 1970-01-01T00:00:00.456Z)");
+  progress.activity("g", []);
+  expect(chunks.at(-1)).toContain("no captured output");
+  progress.event("g", "demo", 2, "coverage", "pass");
+  const size = chunks.length;
+  progress.activity("g", [[2, 789]]);
+  expect(chunks).toHaveLength(size);
+});

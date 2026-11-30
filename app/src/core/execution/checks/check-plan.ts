@@ -29,6 +29,7 @@ export interface CheckSelection {
   role?: string[];
   checkName?: string;
   maxWorkers?: number;
+  measure?: boolean;
   excludeRole?: string[];
   report?: string;
   stage?: string;
