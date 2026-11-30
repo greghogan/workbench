@@ -535,6 +535,30 @@ requires each included package's declared SPDX expression in `[licenses].allow` 
 policy covers dependencies included in Workbench's distributed executable; it is not a license audit of system packages
 or every development dependency.
 
+### Worker limits
+
+Set `max_workers` in a check definition to supply a project default. To tune a checkout, use `workbench/local.toml`
+and key the overrides by the exact names shown by `workbench check --list`.
+
+```toml
+[execution.check_workers]
+"TypeScript tests" = 12
+"TypeScript lint" = 4
+```
+
+Try a temporary limit with the named check and its prerequisites.
+
+```sh
+workbench check --check "TypeScript tests" --max-workers 16
+```
+
+A temporary limit takes precedence over the checkout override and the project default. Workbench caps it at the
+available or inherited per-command budget and passes it to supported tools. This is a worker ceiling for one check.
+Independent checks may still overlap, and cooperative tools use their jobserver grants. Direct Make and Ninja checks
+receive the worker flag when running without Workbench jobserver grants. Set a single limit for commands that support
+their own parallelism flag. The check plan shows the effective limit and whether it came from the project, checkout,
+or invocation.
+
 ## Daily commands
 
 `languages/<id>/automation.toml` defines each language's reusable commands under `[[command]]`, including gate checks

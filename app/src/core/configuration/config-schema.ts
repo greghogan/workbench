@@ -297,6 +297,7 @@ const commandFields = {
   extended: boolean,
   online: boolean,
   parallel: boolean,
+  max_workers: integer,
   requires_setup: boolean,
   requires_build: array(text),
   environment: text,
