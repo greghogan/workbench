@@ -501,7 +501,8 @@ node scripts/check-consumers.mjs --language c --language cpp --output /tmp/workb
 node scripts/check-consumers.mjs --artifacts dist
 ```
 
-Without `--artifacts`, the runner prepares a private package from the current source. It records the tested archive's
+Without `--artifacts`, the runner packages a private Git snapshot of the current source, including uncommitted files.
+It records the tested archive's
 SHA-256, original source-manifest SHA-256, platform, Node version, suite/case/command lifecycle states and timings,
 application-check reports, and complete redacted logs under `build/consumer-integration/run-*/`. Version 3
 `results.json` checkpoints running work and records primary and cleanup failures separately. Its `installations` section
@@ -612,6 +613,7 @@ Workbench release** as a JSON object whose keys are the complete `.sig` filename
 base64-encoded signature bytes. Supply that object as the `archive_signatures` input alongside the Checks run ID.
 
 The workflow revalidates the same run's proof and verifies every signature against its archive before upload.
+Push the reviewed version tag pointing to the tested revision before dispatching the publication workflow.
 Reuse the same signatures on retries. Each configured native release target produces an npm-installable
 `workbench-VERSION-OS-ARCH.tar.gz`. macOS and Windows also offer a ZIP of the same package contents.
 Each archive requires Node and has its own detached signature.

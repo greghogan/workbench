@@ -191,8 +191,7 @@ export function retainedReviewHeads(root: string, head = gitRevision(root, "HEAD
 export function retainedProvisionalCommits(root: string): string[] {
   return retainedProvisionalVersions(root).map(({ commit }) => commit);
 }
-export function retainedProvisionalVersions(root: string, head?: string) {
-  const heads = retainedReviewHeads(root, head);
+export function retainedProvisionalVersions(root: string, heads = retainedReviewHeads(root)) {
   return heads.length ? markedHistory(root, heads) : [];
 }
 

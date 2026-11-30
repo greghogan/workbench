@@ -60,6 +60,18 @@ afterEach(() => vi.useRealTimers());
 const render = (before: string, after: string, split = false, pageTitle?: string) =>
   renderToString(sourceDiffView({ before, after, patch: "" }, { records, ...(pageTitle ? { pageTitle } : {}) }, split));
 const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+
+test("leading titles align even when the short title and its following paragraph both change", () => {
+  const document = parseDOM(
+    render("# ADR-15\n\nOld body.\n", "# ADR-15: Ruby\n\nNew content.\n", false, "ADR-15: Ruby"),
+  ).window.document;
+  const headings = document.querySelectorAll(".document-diff h2");
+  expect(headings).toHaveLength(1);
+  expect(headings[0]?.textContent).toBe("ADR-15: Ruby");
+  expect(headings[0]?.querySelector("ins")?.textContent).toBe(": Ruby");
+  expect(headings[0]?.querySelector("del")).toBeNull();
+});
+
 function readable(node: Node): string {
   const content = [...node.childNodes]
     .map((child) => (child.nodeType === 3 ? (child.textContent ?? "") : readable(child)))

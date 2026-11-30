@@ -59,6 +59,7 @@ function review(value: unknown): void {
 function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   const data = object(value);
   strings(data, ["root", "revision", "collectedAt"]);
+  check(data.branch === undefined || text(data.branch));
   check(bytes(data.retainedSize) && Number(data.retainedSize) <= 64 * 1024 * 1024, "retainedSize");
   check(text(data.collectedAt) && Number.isFinite(Date.parse(data.collectedAt)));
   const compatibility = object(data.compatibility);
@@ -120,6 +121,10 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
     if (record.archive !== undefined) {
       const archive = object(record.archive);
       strings(archive, ["repository", "revision", "path"]);
+      check(
+        archive.oid === undefined ||
+          (typeof archive.oid === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(archive.oid)),
+      );
       check(text(archive.revision) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(archive.revision));
       check(!record.editable && !record.local && !record.collection);
       check(archive.repository === data.root && archive.path === record.path && record.directory === data.root);
@@ -215,6 +220,11 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   entries(data.documents, (value) => {
     const document = object(value);
     strings(document, ["contents", "digest", "error"]);
+    check(
+      document.object === undefined ||
+        (typeof document.object === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(document.object)),
+    );
+    check(document.lazy === undefined || document.lazy === true);
     reviewBaseline(document.baseline);
     comparison(document.reviewed);
     if (document.taskFiles !== undefined)
@@ -225,6 +235,7 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
     list(document.files, (value) => {
       const file = object(value);
       check(text(file.path) && bytes(file.size));
+      if (file.digest !== undefined) check(text(file.digest));
     });
     if (document.modeChange !== undefined) strings(object(document.modeChange), ["before", "after"]);
     if (document.citation !== undefined) {
