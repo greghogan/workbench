@@ -77,6 +77,8 @@ shipped-browser workflows exercise the assembled interface separately from domai
 - `src/server/browser/client.ts`, `src/server/browser/assets.ts`, `src/server/browser/asset-manifest.ts`: Enhance
   server-rendered pages with live updates, protected drafts, and browser actions; the asset module is generated from
   browser TypeScript and authored CSS by the tooling build.
+- `src/server/browser/reading-review-client.ts`: Manages review drafts, unsent input, and comment submission.
+  `src/server/browser/reading-review-passages.ts` handles browser selection and places annotations on the displayed diff.
 - `src/server/workspace/live.ts`: Reconciles filesystem changes and Git state, watches relevant directories, and reports
   revisions.
 - `src/server/workspace/workflow-updates.ts`, `src/server/browser/workflow-notifications.ts`: Limit live refresh to

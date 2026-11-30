@@ -29,7 +29,9 @@ test("receipt alternatives follow acknowledgment order even when clocks move bac
     [reviewChangeDigest(third.change), third],
   ]);
   const before = structuredClone(existing);
-  const merged = JSON.parse(mergeAcknowledgments(existing, [fourth], fourth.approval.head)) as {
+  const merged = JSON.parse(
+    mergeAcknowledgments(existing, [fourth], { head: fourth.approval.head, retained: new Set() }),
+  ) as {
     changes: { after: string }[];
     alternatives: { change: { after: string } }[];
   };

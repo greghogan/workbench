@@ -82,8 +82,8 @@ export function newCharterPage(
         children: (controls) => (
           <>
             <p>
-              Write your project's purpose and boundaries in your own words. Saving creates the working file; it does
-              not stage, approve or commit it.
+              Write your project's purpose and boundaries in your own words. Creating the charter also records your
+              authorship for the text you submit.
             </p>
             {draft && (
               <p class="notice error" role="alert">

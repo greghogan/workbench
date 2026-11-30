@@ -126,6 +126,49 @@ test("routine freshness events never change the reading view or announce timesta
   expect(web.document.body.textContent).not.toContain("checked at");
 });
 
+test("immutable documents retain their contents while navigation counts update", async () => {
+  const web = fixture("<article data-static-document>Historical text</article>");
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [],
+      navigation: '<nav aria-label="Main navigation">Reviews 3</nav><main>Current text</main>',
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 3");
+  expect(web.document.querySelector("main")).toBe(main);
+  expect(main?.textContent).toBe("Historical text");
+  expect(web.document.getElementById("live-status")?.hidden).toBe(true);
+});
+
+test("a changed binary attachment in a mixed review offers refresh without replacing either document", async () => {
+  const file = (name: string, digest: string) => `<section data-review-file="${name}">
+    <div data-live-document="${digest}" data-reading-target="${name}" data-reading-storage="working">${name}</div>
+    <form data-review><a data-review-refresh hidden>Refresh</a></form></section>`;
+  const web = fixture(file("note.md", "text") + file("evidence.bin", "binary"));
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [{ digest: "text" }, { digest: "changed" }],
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect
+    .poll(
+      () => web.document.querySelector<HTMLElement>('[data-review-file="evidence.bin"] [data-review-refresh]')?.hidden,
+    )
+    .toBe(false);
+  expect(web.document.querySelector<HTMLElement>('[data-review-file="note.md"] [data-review-refresh]')?.hidden).toBe(
+    true,
+  );
+  expect(web.document.querySelector("main")).toBe(main);
+});
+
 test("a navigation count update keeps a rendered diagram and its focused control in place", async () => {
   const diagram = (source: string) => renderToString(diagramView(source));
   const original = diagram("flowchart LR\nA --> B");
@@ -1238,11 +1281,13 @@ test("file diff expansion rejects a mismatched commit and aborts late publicatio
   expect(web.document.querySelector("[data-file-diff]")?.textContent).toContain("Keep source");
 });
 
-test("checkout changes do not replace an immutable commit inspection or discard its expanded context", () => {
+test("checkout changes do not replace an immutable commit inspection or discard its expanded context", async () => {
   const web = fixture("<div data-commit-inspection><p>Expanded historical file</p></div>"),
     main = web.document.querySelector("main");
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=history";
+  web.fetch.mockResolvedValue(Response.json({ navigationRevision: "new", documents: [] }));
   web.change();
-  expect(web.fetch).not.toHaveBeenCalled();
+  await expect.poll(() => web.fetch.mock.calls.length).toBe(1);
   expect(web.document.querySelector("main")).toBe(main);
   expect(web.document.getElementById("live-status")?.hidden).toBe(true);
 });
