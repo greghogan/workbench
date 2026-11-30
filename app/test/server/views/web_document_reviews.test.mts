@@ -1,0 +1,339 @@
+import { agentInstruction } from "../../../src/server/review/reading-reviews.ts";
+import { required } from "../../../src/core/runtime/invariants.ts";
+import { expect, test } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  DocumentReviewStore,
+  commentListVersion,
+  documentReviewKey,
+  readingVersion,
+  reviewHash,
+} from "../../../src/core/review/document-reviews.ts";
+import { hiddenValue, postWebForm, readReconciledWebPage, readWebPage, webServers } from "../../fixtures/web.mjs";
+import { parseDOM } from "../../fixtures/dom.mjs";
+import { git } from "../../fixtures/adoption.mjs";
+import { planIdentity } from "../../../src/core/tasks/planning/plan-model.ts";
+import { savePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
+import { renamePlan } from "../../../src/core/tasks/planning/plan-rename.ts";
+import { readPlan } from "../../../src/core/tasks/planning/planning-store.ts";
+
+const fixture = webServers();
+const adr = "/records/demo:ADR-0/review?layout=unified&scope=demo";
+const action = "/actions/document-review";
+
+function reviewFields(html: string) {
+  const form = parseDOM(html).window.document.querySelector<HTMLFormElement>("[data-reading-form]");
+  expect(form, /<main[\s\S]*?<\/main>/.exec(html)?.at(0)?.slice(0, 1500) ?? html.slice(0, 600)).not.toBeNull();
+  const fields = Object.fromEntries(
+    [...(form?.querySelectorAll("input") ?? [])].map((input) => [input.name, input.value]),
+  );
+  return fields;
+}
+
+test("a stale draft saves the presented version and survives a listener restart", async () => {
+  const root = fixture.project();
+  let web = await fixture.start(root);
+  const path = join(root, "workbench/decisions/ADR-00.md");
+  const write = (word: string) => {
+    writeFileSync(
+      path,
+      "---\nsummary: Keep files authoritative.\n---\n\n# ADR-0: Files\n\nKeep the " + word + " version.\n",
+    );
+  };
+  write("first");
+  let page = await readReconciledWebPage(web, adr);
+  expect(page.response.status, page.html).toBe(200);
+  const start = await postWebForm(web, action, { ...reviewFields(page.html), operation: "start" });
+  expect(start.status).toBe(200);
+  page = await readWebPage(web, adr);
+  const fields = reviewFields(page.html);
+  const id = required(fields.draft, "Missing draft ID");
+  expect(await start.json()).toMatchObject({ mode: { id, version: fields.version } });
+  const active = parseDOM(page.html).window.document;
+  expect(active.querySelector("[hidden] form[data-review]")).not.toBeNull();
+  const posted = {
+    ...fields,
+    operation: "add-passage",
+    passage_comment: "Explain the first version.",
+    passage: JSON.stringify({ quote: "Keep the first version.", side: "after", occurrence: 1 }),
+  };
+  expect((await postWebForm(web, action, posted)).status).toBe(200);
+  expect((await postWebForm(web, action, { ...fields, operation: "clear" })).status).toBe(409);
+  expect((await postWebForm(web, action, { ...fields, operation: "submit" })).status).toBe(409);
+  const commented = parseDOM((await readWebPage(web, adr)).html).window.document;
+  const commentId = required(
+    commented.querySelector<HTMLButtonElement>("button[name=remove_comment]")?.value,
+    "Missing comment ID",
+  );
+  expect((await postWebForm(web, action, { ...fields, remove_comment: commentId })).status).toBe(409);
+  const edited = { edit_comment: commentId, edited_comment: "Explain the original first version." };
+  expect((await postWebForm(web, action, { ...fields, ...edited })).status).toBe(409);
+  const added = reviewFields((await readWebPage(web, adr)).html);
+  expect((await postWebForm(web, action, { ...added, ...edited })).status).toBe(200);
+  const charter = await readWebPage(web, "/records/demo:CHARTER");
+  expect((await postWebForm(web, action, { ...reviewFields(charter.html), operation: "start" })).status).toBe(200);
+  write("second");
+  await web.close();
+  web = await fixture.start(root);
+  page = await readReconciledWebPage(web, adr);
+  expect(page.html).toContain("This draft covers an earlier presentation.");
+  expect(page.html).toContain("Explain the original first version.");
+  const submit = { ...reviewFields(page.html), operation: "submit" };
+  const result = await postWebForm(web, action, submit);
+  expect(result.status, await result.clone().text()).toBe(200);
+  const first: unknown = await result.json();
+  expect(first).toEqual({ kind: "submitted", instruction: agentInstruction([id]), redirect: "/reviews?scope=demo" });
+  expect(await (await postWebForm(web, action, submit)).json()).toEqual(first);
+  const store = new DocumentReviewStore(root);
+  expect(store.open().map(({ id }) => id)).toEqual([id]);
+  const visible = parseDOM((await readWebPage(web, adr)).html).window.document;
+  expect(visible.querySelector(".document-diff del")?.textContent).toBe("first");
+  expect(visible.querySelector(".document-diff ins")?.textContent).toBe("second");
+  expect(visible.querySelector("form[data-review]")?.textContent).toContain("Confirm changes");
+  const charterDraft = reviewFields((await readWebPage(web, "/records/demo:CHARTER")).html);
+  expect(charterDraft.draft).toBeTruthy();
+  const clear = await postWebForm(web, action, { ...charterDraft, operation: "clear" });
+  expect(clear.status).toBe(200);
+  expect(await clear.json()).toMatchObject({ mode: null });
+  expect(store.open()).toHaveLength(1);
+  const list = (await readWebPage(web, "/reviews?scope=demo")).html;
+  expect(list).toContain("Awaiting agent");
+  expect(list).toContain("Copy all instructions");
+  expect(list).toContain(id);
+  store.close(id);
+  expect((await readWebPage(web, "/reviews")).html).not.toContain("Copy all instructions");
+  expect(store.get(id).comments).toEqual([
+    expect.objectContaining({
+      text: edited.edited_comment,
+      passage: { quote: "Keep the first version.", side: "after", occurrence: 1 },
+    }),
+  ]);
+}, 20_000);
+
+test("an empty reading comparison preserves the record confirmation action", async () => {
+  const root = fixture.project();
+  writeFileSync(
+    join(root, "workbench/decisions/ADR-00.md"),
+    "---\nsummary: Keep files authoritative.\n---\n\n# ADR-0: Files\n\nKeep Markdown files authoritative.\n",
+  );
+  const web = await fixture.start(root);
+  let page = await readWebPage(web, adr);
+  expect((await postWebForm(web, action, { ...reviewFields(page.html), operation: "start" })).status).toBe(200);
+  page = await readWebPage(web, adr);
+  expect(await (await postWebForm(web, action, { ...reviewFields(page.html), operation: "submit" })).json()).toEqual({
+    kind: "submitted",
+    redirect: "/reviews?scope=demo",
+  });
+  page = await readWebPage(web, adr);
+  expect(page.html).toContain("No changes since the last review.");
+  expect(page.html).toContain("Confirm changes");
+  const form = parseDOM(page.html).window.document.querySelector<HTMLFormElement>("form[data-review]");
+  expect(form).not.toBeNull();
+  const fields = Object.fromEntries(
+    [...(form?.querySelectorAll("input") ?? [])].map((input) => [input.name, input.value]),
+  );
+  expect(fields.csrf).toBe(hiddenValue(page.html, "csrf"));
+  expect((await postWebForm(web, "/actions/approve", fields)).status).toBe(200);
+  expect(new DocumentReviewStore(root).open()).toEqual([]);
+}, 20_000);
+
+test("reading a returning version advances the baseline and identical branches keep separate drafts", async () => {
+  const root = fixture.project();
+  const path = join(root, "workbench/decisions/ADR-00.md");
+  const web = await fixture.start(root);
+  const initialBranch = git(root, "branch", "--show-current");
+  const text = (version: string) =>
+    `---\nsummary: Keep files authoritative.\n---\n\n# ADR-0: Files\n\nReading version ${version}.\n`;
+  const store = new DocumentReviewStore(root);
+  let key = "";
+  for (const version of ["A", "B", "A"]) {
+    writeFileSync(path, text(version));
+    const current = reviewFields((await readReconciledWebPage(web, adr)).html);
+    const started = await postWebForm(web, action, { ...current, operation: "start" });
+    expect(started.status).toBe(200);
+    const fields = reviewFields((await readWebPage(web, adr)).html);
+    key = required(fields.key, "Missing review key");
+    expect((await postWebForm(web, action, { ...fields, operation: "submit" })).status).toBe(200);
+    expect(store.presentation(key).baseline?.contents).toBe(text(version));
+  }
+  const current = reviewFields((await readWebPage(web, adr)).html);
+  expect((await postWebForm(web, action, { ...current, operation: "start" })).status).toBe(200);
+  git(root, "switch", "-qc", "same-tree");
+  const other = reviewFields((await readReconciledWebPage(web, adr)).html);
+  expect(other.key).not.toBe(key);
+  expect(other.draft).toBe("");
+  git(root, "switch", "-q", initialBranch);
+  expect(reviewFields((await readReconciledWebPage(web, adr)).html).draft).toBe(store.draft(key)?.id);
+}, 20_000);
+
+test("retains an exact working image before any browser request and after a listener restart", async () => {
+  const root = fixture.project();
+  const record = "workbench/decisions/ADR-00.md",
+    image = "workbench/decisions/ADR-00/example.svg";
+  const page = "/records/demo:ADR-0";
+  mkdirSync(join(root, "workbench/decisions/ADR-00"));
+  const body = "---\nsummary: Keep files authoritative.\n---\n\n# ADR-0: Files\n\n![An example](ADR-00/example.svg)\n";
+  const before = '<svg xmlns="http://www.w3.org/2000/svg"><text>Original</text></svg>';
+  writeFileSync(join(root, record), body);
+  writeFileSync(join(root, image), before);
+  let web = await fixture.start(root);
+  const presented = await readReconciledWebPage(web, page);
+  const originalUrl = required(
+    parseDOM(presented.html).window.document.querySelector('img[alt="An example"]')?.getAttribute("src"),
+    "Missing image preview",
+  );
+  expect((await postWebForm(web, action, { ...reviewFields(presented.html), operation: "start" })).status).toBe(200);
+  writeFileSync(join(root, image), before.replace("Original", "Replacement"));
+  const current = await readReconciledWebPage(web, page);
+  expect((await postWebForm(web, action, { ...reviewFields(current.html), operation: "submit" })).status).toBe(200);
+  await web.close();
+  web = await fixture.start(root);
+  const imageResponse = await readWebPage(web, originalUrl);
+  expect(imageResponse.response.status).toBe(200);
+  expect(imageResponse.html).toBe(before);
+}, 20_000);
+
+test("copies every scoped open review even when an entry is on a later page", async () => {
+  const root = fixture.project();
+  mkdirSync(join(root, "app/workbench"), { recursive: true });
+  writeFileSync(join(root, "app/workbench/CHARTER.md"), "# Charter\n\nApplication.\n");
+  writeFileSync(
+    join(root, "workbench/projects.toml"),
+    '[[project]]\nid="demo"\npath="."\n[[project]]\nid="child"\npath="app"\n',
+  );
+  const store = new DocumentReviewStore(root);
+  const open: string[] = [];
+  for (let i = 0; i < 132; i++) {
+    const version = {
+      unit: "working",
+      target: "document-" + String(i),
+      title: "Document " + String(i),
+      scope: i === 1 ? "demo" : "child",
+      collection: "",
+      location: "/",
+      contents: "Commented text.",
+      seen: Date.now(),
+    };
+    store.begin(version);
+    const key = documentReviewKey(version);
+    const draft = required(store.draft(key), "Missing review draft");
+    store.update(
+      key,
+      { id: draft.id, version: readingVersion(draft.version), commentsVersion: commentListVersion([]) },
+      {
+        action: "submit",
+        comments: [{ text: "Question?", version: reviewHash(version.contents) }],
+      },
+    );
+    if (i === 0) store.close(draft.id);
+    else if (i !== 1) open.push(draft.id);
+  }
+  const web = await fixture.start(root);
+  const main = parseDOM((await readWebPage(web, "/reviews?scope=child")).html).window.document;
+  const list = main.querySelector('[aria-label="Awaiting agent"]');
+  expect(list?.querySelectorAll("[data-task-node]").length).toBeLessThan(open.length);
+  const form = list?.querySelector("form:has(input[value=copy-all])");
+  expect(form).not.toBeNull();
+  const fields = Object.fromEntries(
+    [...(form?.querySelectorAll("input") ?? [])].map((input) => [input.name, input.value]),
+  );
+  const copy = await postWebForm(web, action, fields);
+  expect(copy.status).toBe(200);
+  const result = await copy.text();
+  const batch = required(/--batch ([a-f0-9]{64})/.exec(result)?.[1], "Missing copied handoff ID");
+  expect(
+    store
+      .getBatch(batch)
+      .map(({ id }) => id)
+      .toSorted(),
+  ).toEqual(open.toSorted());
+  expect(store.open()).toHaveLength(open.length + 1);
+  store.close(required(open[0], "Missing first review"));
+  expect(
+    store
+      .getBatch(batch)
+      .map(({ id }) => id)
+      .toSorted(),
+  ).toEqual(open.toSorted());
+}, 20_000);
+
+test("reading the previous version of a supporting document leaves the current version unread", async () => {
+  const root = fixture.project();
+  const path = "workbench/decisions/ADR-00/notes.md";
+  mkdirSync(join(root, "workbench/decisions/ADR-00"));
+  writeFileSync(join(root, path), "# Previous notes\n\nPrevious evidence.\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Add supporting notes");
+  writeFileSync(join(root, path), "# Current notes\n\nCurrent evidence.\n");
+  const web = await fixture.start(root);
+  const link = "/review?path=" + encodeURIComponent(path);
+  const previous = await readReconciledWebPage(web, link + "&view=previous");
+  expect(previous.response.status).toBe(200);
+  expect(previous.html).toContain("Previous evidence.");
+  const start = await postWebForm(web, action, { ...reviewFields(previous.html), operation: "start" });
+  expect(start.status).toBe(200);
+  const draft = reviewFields((await readWebPage(web, link + "&view=previous")).html);
+  expect(
+    (
+      await postWebForm(web, action, {
+        ...draft,
+        operation: "submit",
+        comment: "Reviewing the previous notes as a whole.",
+        passage_comment: "Why was this changed?",
+        passage: JSON.stringify({ quote: "Previous evidence.", side: "before", occurrence: 1 }),
+      })
+    ).status,
+  ).toBe(200);
+  const store = new DocumentReviewStore(root);
+  expect(store.presentation(required(draft.key, "Missing review key")).baseline).toBeUndefined();
+  const submitted = store.get(required(draft.draft, "Missing draft ID"));
+  expect(submitted.comments.map(({ version }) => version)).toEqual([
+    submitted.version.digest,
+    submitted.version.digest,
+  ]);
+  expect(submitted.version.digest).toBe(reviewHash("# Previous notes\n\nPrevious evidence.\n"));
+  const current = await readWebPage(web, link + "&view=current");
+  expect(current.html).toContain("Current evidence.");
+  expect(current.html).toContain("Confirm changes");
+}, 20_000);
+
+test("a named plan keeps its reading baseline when renamed, and a retained commit keeps its own baseline", async () => {
+  const root = fixture.project();
+  const before = planIdentity("demo", "service");
+  const after = planIdentity("demo", "listener");
+  const contents = "---\nstatus: Planned\n---\n\n# Run a listener\n\nService notes.\n";
+  savePlanDraft(root, before, contents);
+  const path = "workbench/decisions/ADR-00.md";
+  const historical = "---\nsummary: Keep files authoritative.\n---\n\n# ADR-0: Files\n\nCommitted review version.\n";
+  writeFileSync(join(root, path), historical);
+  git(root, "add", path);
+  git(root, "commit", "-qm", "Keep decision change\n\nWorkbench-Provisional: true");
+  const revision = git(root, "rev-parse", "HEAD");
+  writeFileSync(join(root, path), historical.replace("Committed review", "Working review"));
+  const web = await fixture.start(root);
+  const markRead = async (url: string, comment = "") => {
+    const displayed = await readWebPage(web, url);
+    expect(displayed.response.status).toBe(200);
+    expect((await postWebForm(web, action, { ...reviewFields(displayed.html), operation: "start" })).status).toBe(200);
+    const active = reviewFields((await readWebPage(web, url)).html);
+    expect((await postWebForm(web, action, { ...active, operation: "submit", comment })).status).toBe(200);
+    return required(active.key, "Missing document key");
+  };
+  const oldPlan = "/plans/" + encodeURIComponent(before.reference);
+  await markRead(oldPlan, "Is the listener local?");
+  renamePlan(root, before, after, readPlan(root, before).digest);
+  await web.monitor.reconcileAfterChange();
+  const renamedPlan = "/plans/" + encodeURIComponent(after.reference);
+  expect((await readWebPage(web, renamedPlan)).html).toContain("No changes since the last review.");
+  const queue = parseDOM((await readWebPage(web, "/reviews")).html).window.document;
+  expect(queue.querySelector('[aria-label="Awaiting agent"] h3 a')?.getAttribute("href")).toBe(renamedPlan);
+  const history = "/history?commit=" + revision + "&path=" + encodeURIComponent(path);
+  const historicalKey = await markRead(history);
+  const currentKey = await markRead(adr);
+  const store = new DocumentReviewStore(root);
+  expect(store.open()[0]?.version.location).toBe(oldPlan);
+  expect(historicalKey).not.toBe(currentKey);
+  expect(store.presentation(historicalKey).baseline?.contents).toBe(historical);
+  expect(store.presentation(currentKey).baseline?.contents).toContain("Working review version.");
+}, 20_000);

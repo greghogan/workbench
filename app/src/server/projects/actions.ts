@@ -99,7 +99,12 @@ export class WebActions {
       this.operations.delete(work);
     }
   }
-  async run(path: string, form: URLSearchParams, preparation?: ReviewTarget): Promise<ActionResult> {
+  async run(
+    path: string,
+    form: URLSearchParams,
+    preparation?: ReviewTarget,
+    reviewTiming?: (timing: import("../review/review-worker.js").ReviewWorkerTiming) => void,
+  ): Promise<ActionResult> {
     const definition = actionDefinition(path);
     if (!definition) throw new WebError(404, "Action not found.");
     if (this.closed) throw new WebError(503, "record operations are stopping");
@@ -308,7 +313,7 @@ export class WebActions {
           )
         )
           throw new StateConflict("The selected commit does not contain this reviewed version");
-        await this.operation("review", () =>
+        const timing = await this.operation("review", () =>
           this.reviewRunner({
             root: this.root,
             operation: WebAction.Review,
@@ -317,6 +322,7 @@ export class WebActions {
             humanWritten: form.get("human_written") === "yes",
           }),
         );
+        if (timing) reviewTiming?.(timing);
         requestAutomaticFinalization(this.root, commit ? { revision: commit } : undefined, this.resumeFinalization);
         if (commit) return result(routeURL(Route.History, { commit }));
         return result(Route.Reviews);

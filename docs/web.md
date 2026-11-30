@@ -263,10 +263,40 @@ and keyboard focus survive loading and refresh. Continuation links also work wit
 
 Restart the service after rebuilding or updating Workbench to activate the new server code.
 
-Ordinary reading views update while preserving scroll position and keyboard focus where possible. An open editor,
-review, or collection proposal instead shows a change notice and preserves its displayed contents. Refresh explicitly to
-inspect the latest version. A disconnected live connection reports its state and reconnects automatically. Periodic
-filesystem reconciliation recovers missed file-change notifications.
+An open document, editor, or collection proposal keeps its displayed contents when files change. Use **Refresh** in the
+change notice to inspect the latest version. Workflow lists and counts can update while the document stays in place.
+A disconnected live connection reports its state and reconnects automatically. Periodic filesystem reconciliation
+recovers missed file-change notifications.
+
+### Document comments
+
+Select **Start review** in the center of the document toolbar. The **Unified** and **Side-by-side** controls stay on
+the left. Finish selecting text to open a comment box beside the passage, or use **Whole-document comments** below the
+document. To comment on an image within the document, identify it by name or caption in that box. Passage anchors stay
+underlined after selection clears. Hover or focus a note to emphasize its passage when notes overlap. **Add comment**
+saves a passage note beside its text while keeping the document open. Click a saved draft note to edit it in place,
+then choose **Save comment** or **Cancel**. Use the circled **×** to remove a saved note. **Cancel** in the passage
+editor discards that unsaved note.
+**Clear review** discards the draft in place. If another tab changes the draft, refresh to see the saved comments
+before adding, editing, clearing, or submitting. Unsent text stays with the tab where you wrote it.
+
+**Submit review** saves the version you read, with or without comments, and includes any text still in either comment
+box. The next comparison uses the latest version you reviewed or confirmed for that document in the same task or
+standalone review. Confirm record changes, approve a plan, or accept an outcome through its usual action.
+
+When a document or displayed supporting file changes, **Refresh** loads the new version. A draft stays with the
+earlier version until you select **Review this version**. Saved comments keep their original passages. Open a
+supporting file from the review page to inspect and confirm it separately.
+If the original passage can't be placed in the displayed version, its draft comment appears below the document with
+the original passage. Working and planned SVGs linked from a document can be kept with the version you read, within
+the review preview size limit. Retained commit reviews use images from their recorded Git revisions.
+
+Submitting returns you to Reviews and copies a single-line instruction when the review contains comments. Paste it
+into your agent chat. **Awaiting agent** at the top of Reviews can copy an individual instruction or all open
+instructions in the selected scope, including when the initial copy fails. Use **Close review** to remove a submitted
+entry from the open list while keeping it retrievable by ID. Agents read it with `workbench review comments ID` and
+mark it addressed with `workbench review addressed ID`. For a large list, the copied instruction uses a single
+`workbench review comments --batch ID` command for the reviews selected when you copied it.
 
 ## Edit charters and decisions
 
@@ -300,7 +330,7 @@ reviewed record** to inspect changes since the automatic review baseline. Compar
 without fetching. Unavailable originals leave normal reading usable and explain the explicit fetch and refresh steps.
 
 Formatted comparisons include frontmatter values and identify comment or reference-definition changes. Wide comparisons
-scroll within the document panel. Other record types do not have a dedicated diff view.
+scroll within the document panel.
 
 While a form is submitting, its text stays selectable but cannot be edited until the response arrives. Failed requests
 restore the controls and retain the draft. Completing one form does not discard unsaved entries in another; the page

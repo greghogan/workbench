@@ -1,3 +1,5 @@
+import { InvalidInput } from "../core/runtime/input-errors.js";
+import { DocumentReviewStore } from "../core/review/document-reviews.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { Command, CommanderError, Help, Option } from "commander";
 import { existsSync, realpathSync } from "node:fs";
@@ -304,6 +306,24 @@ export function createCLI(root: string = projectRoot()) {
     .option("--commit <revision>", "Review protected files in one retained commit")
     .action((options: { commit?: string }) => reviewInteractively(root, undefined, options.commit));
   registerAgentReviewCommands(review, root);
+  review
+    .command("comments")
+    .description("Read submitted document comments by review ID")
+    .argument("[id...]")
+    .option("--batch <id>", "Read all reviews in a copied handoff")
+    .action((ids: string[], options: { batch?: string }) => {
+      const store = new DocumentReviewStore(root);
+      if (Boolean(ids.length) === Boolean(options.batch)) throw new InvalidInput("Supply review IDs or one batch ID");
+      console.log(JSON.stringify(options.batch ? store.getBatch(options.batch) : store.getMany(ids), null, 2));
+    });
+  review
+    .command("addressed")
+    .description("Mark a document review as addressed")
+    .argument("<id>")
+    .action((id: string) => {
+      new DocumentReviewStore(root).close(id);
+      console.log("Marked review addressed.");
+    });
   review
     .command("check", { hidden: true })
     .argument("<repository>", "Owning checkout for the staged review receipt")

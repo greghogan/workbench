@@ -8,6 +8,7 @@ import type { DocumentView, DifferenceLayout, ViewState, ReviewView } from "./na
 import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { ActionEffect, WebAction } from "../../core/diagnostics/diagnostics.mjs";
 import type { ReviewTarget } from "../review/review-request.js";
+import type { PageKey } from "../workspace/view-context.js";
 export const Route = {
   Projects: "/projects",
   Caches: "/caches",
@@ -64,6 +65,7 @@ export const Route = {
   Save: "/actions/save",
   Approve: "/actions/approve",
   ReviewPrepare: "/actions/review-prepare",
+  DocumentReview: "/actions/document-review",
   Apply: "/actions/collection-apply",
   Preview: "/actions/collection-preview",
 } as const;
@@ -125,7 +127,7 @@ export interface SourceQuery {
   all?: "1";
 }
 export interface WorkflowQuery extends SourceQuery {
-  phase?: "plans" | "work" | "approvals" | "reviews";
+  phase?: "plans" | "work" | "agent" | "approvals" | "reviews";
   after?: string;
   before?: string;
   through?: string;
@@ -199,8 +201,18 @@ export interface RouteQueries {
     reason?: string;
     file?: string;
   };
-  [Route.HistoryFile]: { commit: string; path: string; side: "before" | "after" };
-  [Route.ReviewStatus]: { id?: string; path?: string; compatibility?: "1" };
+  [Route.HistoryFile]: { commit: string; path: string; side: "before" | "after"; image?: "1" };
+  [Route.ReviewStatus]: SourceQuery & {
+    id?: string;
+    path?: string;
+    compatibility?: "1";
+    document?: string;
+    storage?: "plan" | "working";
+    documents?: string;
+    navigation_revision?: string;
+    navigation?: PageKey;
+    task_status?: TaskLifecycle;
+  };
   [Route.Review]: SourceQuery & {
     compatibility?: "1";
     id?: string;
@@ -298,7 +310,7 @@ const workflowQuery = {
   collection: bounded(1024),
   scope: bounded(1024),
   all: oneOf(["1"]),
-  phase: oneOf(["plans", "work", "approvals", "reviews"]),
+  phase: oneOf(["plans", "work", "agent", "approvals", "reviews"]),
   after: bounded(4096),
   before: bounded(4096),
   through: bounded(4096),
@@ -337,7 +349,7 @@ export const routeContracts: RouteContracts = {
   [Route.HistoryFile]: {
     scope: "project",
     methods: ["GET"],
-    query: { commit: bounded(1024), path: bounded(4096), side: oneOf(["before", "after"]) },
+    query: { commit: bounded(1024), path: bounded(4096), side: oneOf(["before", "after"]), image: oneOf(["1"]) },
   },
   [Route.PlanCancel]: {
     scope: "project",
@@ -518,6 +530,7 @@ export const routeContracts: RouteContracts = {
     query: {},
     action: { operation: WebAction.CreateCharter, effect: ActionEffect.Applied },
   },
+  [Route.DocumentReview]: { operation: "review.document", scope: "project", methods: ["POST"], query: {} },
   [Route.WorkspaceRetry]: { operation: "workspace.retry", scope: "project", methods: ["POST"], query: {} },
   [Route.Record]: {
     scope: "project",
@@ -561,6 +574,15 @@ export const routeContracts: RouteContracts = {
       compatibility: oneOf(["1"]),
       id: bounded(1024),
       path: bounded(4096),
+      document: bounded(4096),
+      storage: oneOf(["plan", "working"]),
+      documents: bounded(8192),
+      navigation_revision: bounded(64),
+      navigation: oneOf(["", ...recordTypes, "records", "review", "collections", "plans", "work"]),
+      task_status: oneOf(taskLifecycles),
+      scope: bounded(1024),
+      collection: bounded(1024),
+      all: oneOf(["1"]),
     },
   },
   [Route.Review]: {

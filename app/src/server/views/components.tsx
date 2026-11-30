@@ -141,7 +141,13 @@ export function confirmation(name: string, label: string): JSX.Element {
 
 export function panel(
   contents: ComponentChildren,
-  options: { heading?: string; tabs?: ComponentChildren; tools?: ComponentChildren } = {},
+  options: {
+    heading?: string;
+    tabs?: ComponentChildren;
+    tools?: ComponentChildren;
+    center?: ComponentChildren;
+    layout?: JSX.Element | null;
+  } = {},
 ): JSX.Element {
   return (
     <section class="panel">
@@ -150,7 +156,14 @@ export function panel(
           <h2>{options.heading}</h2>
         </div>
       )}
-      {options.tools ? (
+      {options.center || options.layout ? (
+        <div class="panel-controls document-toolbar">
+          <div class="panel-controls-start">{options.layout ?? options.tabs}</div>
+          <div class="panel-controls-center">{options.center}</div>
+          <div class="panel-controls-end">{options.tools}</div>
+          {options.layout && options.tabs && <div class="panel-controls-tabs">{options.tabs}</div>}
+        </div>
+      ) : options.tools ? (
         <div class="panel-controls">
           {options.tabs}
           {options.tools}

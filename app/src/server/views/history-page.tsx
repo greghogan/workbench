@@ -1,5 +1,6 @@
+import { readingReview } from "./reading-review.js";
+import { reviewCollection } from "../review/review-queue.js";
 import { RecordLookup } from "../../core/records/record-lookup.js";
-import { isUtf8 } from "node:buffer";
 import { renderToString } from "preact-render-to-string";
 import {
   historyBlobSizes,
@@ -13,7 +14,7 @@ import { historicalRecords } from "../review/historical-records.js";
 import { recordPane } from "./record-pane.js";
 import { committedReview } from "../../core/review/review-units.js";
 import { presentedReviewDigest, reviewedBaselines, type ReviewChange } from "../../core/review/review-service.js";
-import { reviewFileLimit } from "../../core/review/review-snapshot.js";
+import { reviewFileLimit, reviewText } from "../../core/review/review-snapshot.js";
 import { fileModeChange } from "./diff-view.js";
 import { panel, submitButton, badge } from "./components.js";
 import { shell } from "./page-frame.js";
@@ -174,9 +175,7 @@ export function historyPage(
       : historyFilePreviews(context.root, file, maximum),
     tooLarge =
       mergeFiles?.tooLarge ?? ((!!file.before && before === undefined) || (!!file.after && after === undefined)),
-    binary = [...(mergeFiles?.parents ?? [before]), after].some(
-      (bytes) => bytes !== undefined && (bytes.includes(0) || !isUtf8(bytes)),
-    ),
+    binary = [...(mergeFiles?.parents ?? [before]), after].some((bytes) => bytes !== undefined && !reviewText(bytes)),
     markdownFile = selectedPath.endsWith(".md") && !binary && !tooLarge,
     historical = protectedReview
       ? historicalRecords(context.root, after ? unit.revision : (unit.parents[0] ?? unit.revision), () =>
@@ -193,6 +192,7 @@ export function historyPage(
       history: {
         commit: after ? unit.revision : (unit.parents[0] ?? unit.revision),
         paths: historical.paths,
+        imageId: (path: string) => (after ? files.logicalAfter : files.logicalBefore).get(path)?.oid,
         ...(task ? { location: (path: string) => location({ commit: unit.revision, path }) } : {}),
       },
     },
@@ -207,6 +207,26 @@ export function historyPage(
       review && change && !merge
         ? reviewedBaselines(context.root, review.head, selectedPath).get(selectedPath)
         : undefined;
+  const reading =
+    protectedReview && markdownFile && !merge
+      ? readingReview(
+          context,
+          {
+            unit: "commit:" + unit.revision,
+            target: selectedPath,
+            title: context.index.recordAt(selectedPath)?.title ?? selectedPath,
+            scope: taskRecord?.scope ?? context.index.recordAt(selectedPath)?.scope ?? context.scope,
+            collection: reviewCollection(selectedPath),
+            contents: after?.toString("utf8") ?? before?.toString("utf8") ?? "",
+            ...((reviewed?.contents ?? before?.toString("utf8")) !== undefined
+              ? { previous: reviewed?.contents ?? before?.toString("utf8") ?? "" }
+              : {}),
+          },
+          reviewed?.approvedAt,
+          false,
+          after === undefined ? "previous" : "comparison",
+        )
+      : undefined;
   const digest = review && change ? presentedReviewDigest(change, review.head) : "";
   if (reviewing && review)
     versions.retainBatch(
@@ -250,6 +270,106 @@ export function historyPage(
           next: next ? { href: location({ ...next, layout }) } : undefined,
           label: "changed file",
         };
+  const comparison = protectedReview ? (
+    merge && mergeFiles ? (
+      tooLarge ? (
+        <p class="notice">
+          Review the complete comparison with <code>workbench review --commit {unit.revision.slice(0, 12)}</code>.
+        </p>
+      ) : (
+        <>
+          {merge.parents.every(({ file }) => file !== change.after) && (
+            <p>The merge result differs from every parent.</p>
+          )}
+          {merge.parents.map(({ file }, index) => {
+            const parent = unit.parents[index] ?? "";
+            const mode = fileModeChange(reviewEntry(file).mode, reviewEntry(change.after).mode);
+            return (
+              <section key={index}>
+                <h2>
+                  Parent {index + 1} <code>{parent.slice(0, 12)}</code>
+                </h2>
+                {file === change.after ? (
+                  <p>Matches the merge result.</p>
+                ) : (
+                  <>
+                    {mode && <p>{mode}</p>}
+                    {historyComparison(mergeFiles.parents[index], after, {
+                      purpose: "record",
+                      path: selectedPath,
+                      record,
+                      references: historical.references,
+                      split,
+                    })}
+                  </>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )
+    ) : reading?.baseline !== undefined && reading.baseline === (after?.toString("utf8") ?? "") ? (
+      <p class="notice">No changes since the last review.</p>
+    ) : (
+      historyComparison(
+        reading?.baseline !== undefined
+          ? Buffer.from(reading.baseline)
+          : reviewed
+            ? Buffer.from(reviewed.contents)
+            : before,
+        after,
+        {
+          purpose: "record",
+          path: selectedPath,
+          record,
+          ...(unit.parents[0] && !reading?.baseline && !reviewed
+            ? {
+                previousRecord: {
+                  ...record,
+                  history: {
+                    ...record.history,
+                    commit: unit.parents[0],
+                    paths: files.logicalBefore,
+                    imageId: (path: string) => files.logicalBefore.get(path)?.oid,
+                  },
+                },
+              }
+            : {}),
+          references: historical.references,
+          split,
+          tooLarge,
+        },
+      )
+    )
+  ) : null;
+  const confirmation =
+    reviewing &&
+    mutationForm({
+      action: Route.Approve,
+      context,
+      csrf: context.csrf,
+      class: "review-action",
+      fields: {
+        path: selectedPath,
+        digest,
+        review_commit: unit.revision,
+        ...(query.task ? { review_task: query.task } : {}),
+        review_layout: split ? "split" : "unified",
+        reviewed: "yes",
+        human_written: change.charter ? "yes" : "no",
+      },
+      children: () =>
+        submitButton(
+          merge
+            ? "Confirm merge changes"
+            : !file.after
+              ? "Confirm deletion"
+              : !file.before
+                ? "Confirm new file"
+                : "Confirm changes",
+          { approve: true },
+        ),
+    });
   return shell(
     context,
     reviewing ? recordTitle : title,
@@ -277,57 +397,10 @@ export function historyPage(
       {protectedReview ? (
         <div class="review-document">
           {recordPane(
-            panel(
-              merge && mergeFiles ? (
-                tooLarge ? (
-                  <p class="notice">
-                    Review the complete comparison with{" "}
-                    <code>workbench review --commit {unit.revision.slice(0, 12)}</code>.
-                  </p>
-                ) : (
-                  <>
-                    {merge.parents.every(({ file }) => file !== change.after) && (
-                      <p>The merge result differs from every parent.</p>
-                    )}
-                    {merge.parents.map(({ file }, index) => {
-                      const parent = unit.parents[index] ?? "";
-                      const mode = fileModeChange(reviewEntry(file).mode, reviewEntry(change.after).mode);
-                      return (
-                        <section key={index}>
-                          <h2>
-                            Parent {index + 1} <code>{parent.slice(0, 12)}</code>
-                          </h2>
-                          {file === change.after ? (
-                            <p>Matches the merge result.</p>
-                          ) : (
-                            <>
-                              {mode && <p>{mode}</p>}
-                              {historyComparison(mergeFiles.parents[index], after, {
-                                purpose: "record",
-                                path: selectedPath,
-                                record,
-                                references: historical.references,
-                                split,
-                              })}
-                            </>
-                          )}
-                        </section>
-                      );
-                    })}
-                  </>
-                )
-              ) : (
-                historyComparison(reviewed ? Buffer.from(reviewed.contents) : before, after, {
-                  purpose: "record",
-                  path: selectedPath,
-                  record,
-                  references: historical.references,
-                  split,
-                  tooLarge,
-                })
-              ),
-              { tools: !tooLarge && !binary && (merge || (before && after && !same)) ? diffLayout(base, split) : null },
-            ),
+            panel(reading ? reading.wrap(comparison) : comparison, {
+              center: reading?.start,
+              layout: !tooLarge && !binary && (merge || (before && after && !same)) ? diffLayout(base, split) : null,
+            }),
             navigation,
           )}
         </div>
@@ -382,35 +455,8 @@ export function historyPage(
           )}
         </div>
       )}
-      {reviewing &&
-        mutationForm({
-          action: Route.Approve,
-          context,
-          csrf: context.csrf,
-          class: "review-action",
-          fields: {
-            path: selectedPath,
-            digest,
-            review_commit: unit.revision,
-            ...(query.task ? { review_task: query.task } : {}),
-            review_layout: split ? "split" : "unified",
-            reviewed: "yes",
-            human_written: change.charter ? "yes" : "no",
-          },
-          children: () =>
-            submitButton(
-              merge
-                ? "Confirm merge changes"
-                : !file.after
-                  ? "Confirm deletion"
-                  : !file.before
-                    ? "Confirm new file"
-                    : "Confirm changes",
-              {
-                approve: true,
-              },
-            ),
-        })}
+      {reading?.form}
+      {reading ? reading.whenNotReviewing(confirmation) : confirmation}
     </>,
     { parents: trail },
   );

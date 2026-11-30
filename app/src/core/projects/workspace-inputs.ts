@@ -12,8 +12,9 @@ export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
-): { indexPath: string; receiptPath: string } {
-  let indexPath = "",
+): { headPath: string; indexPath: string; receiptPath: string } {
+  let headPath = "",
+    indexPath = "",
     receiptPath = "";
   const names = [
     "HEAD",
@@ -37,6 +38,7 @@ export function observeGitInputs(
         : reviewGit(root, ["rev-parse", "--git-path", name]).trim(),
     );
     observe(path);
+    if (name === "HEAD") headPath = path;
     if (name === "index") indexPath = path;
     if (name === "workbench/review.json") receiptPath = path;
     if (gitOperationMarkers.includes(name)) observeOperation?.(path);
@@ -85,5 +87,5 @@ export function observeGitInputs(
   );
   observe(reviewAuthorityPath(root));
   for (const path of gitReferenceInputs(root, ["refs/heads/", "refs/remotes/"])) observe(path);
-  return { indexPath, receiptPath };
+  return { headPath, indexPath, receiptPath };
 }

@@ -30,11 +30,17 @@ function blockerText(context: ViewContext, message: string, scope?: string) {
   return [...parts, message.slice(offset)];
 }
 
-export function workflowWindow(context: ViewContext, parameters: WorkflowQuery, route: WorkflowRoute) {
+export function workflowWindow(
+  context: ViewContext,
+  parameters: WorkflowQuery,
+  route: WorkflowRoute,
+  agentReviews = false,
+  readingRevision?: string,
+) {
   const view = route === Route.Plans ? "plans" : route === Route.Work ? "work" : "reviews";
-  const revision = workflowUpdates(context, view).key;
+  const revision = workflowUpdates(context, view, readingRevision).key;
   const { scope, selection, all } = context;
-  const page = workflowWindows({ scope, selection, all, revision }, parameters, route);
+  const page = workflowWindows({ scope, selection, all, revision }, parameters, route, agentReviews);
   return <T,>(phase: WorkflowPhase, items: readonly T[], id: (item: T) => string) => {
     const result = page(phase, items, id);
     return {

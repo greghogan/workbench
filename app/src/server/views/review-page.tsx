@@ -1,3 +1,4 @@
+import { readingReview } from "./reading-review.js";
 import type { ComponentChildren, JSX } from "preact";
 import { badge, panel, submitButton } from "./components.js";
 import { diffLayout, tabs as viewTabs } from "./render-links.js";
@@ -182,6 +183,29 @@ function fileReview(
     view,
     split,
   } = model;
+  const previousText = document.baselineContents ?? before?.toString("utf8");
+  const oldOnly = view === "previous";
+  const owner = context.index.reviews.byOwner.get(context.index.reviewOwnerPath(path));
+  const task = owner && context.workingReviewOwner(owner);
+  const reading =
+    presentation.kind !== "binary"
+      ? readingReview(
+          context,
+          {
+            unit: context.workingReadingUnit,
+            target: path,
+            title: heading,
+            scope: task?.reference.split(":")[0] ?? owner?.scope ?? context.scope,
+            collection: owner?.collection ?? "",
+            contents: after?.toString("utf8") ?? previousText ?? "",
+            ...(oldOnly && after !== undefined ? { previousOnly: true as const } : {}),
+            ...(previousText === undefined ? {} : { previous: previousText }),
+          },
+          document.baseline.kind === "review" ? document.baseline.approvedAt : undefined,
+          true,
+          oldOnly ? "previous" : presentation.kind === "diff" ? "comparison" : "current",
+        )
+      : undefined;
   const modeDescription = fileModeChange(beforeMode, afterMode);
   const modeChange = modeDescription && (
     <p class="file-path" data-file-mode="">
@@ -277,12 +301,27 @@ function fileReview(
   });
   const documentPanel = panel(
     <>
-      {body}
+      {reading
+        ? reading.wrap(
+            reading.baseline === undefined ? (
+              body
+            ) : reading.baseline === (after?.toString("utf8") ?? "") ? (
+              <p class="notice">No changes since the last review.</p>
+            ) : (
+              sourceDiffView(
+                { before: reading.baseline, after: after?.toString("utf8") ?? "" },
+                { record, records: context.index.references, pageTitle: heading },
+                split,
+              )
+            ),
+          )
+        : body}
       {files}
     </>,
     {
+      center: reading?.start,
       tabs: presentation.kind === "diff" || choices.length < 2 ? null : tabs,
-      tools: presentation.kind === "diff" ? diffLayout(withView(base, { view: "diff" }), split) : null,
+      layout: presentation.kind === "diff" ? diffLayout(withView(base, { view: "diff" }), split) : null,
     },
   );
   return (
@@ -298,7 +337,8 @@ function fileReview(
       </p>
       {modeChange}
       {navigation ? recordPane(documentPanel, navigation) : documentPanel}
-      {model.canApprove && form}
+      {reading?.form}
+      {model.canApprove && (reading ? reading.whenNotReviewing(form) : form)}
     </section>
   );
 }

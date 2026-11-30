@@ -1,3 +1,5 @@
+import { agentInstruction, ReadingReviews } from "../review/reading-reviews.js";
+import { openReadingReviews, readingReviewResponse } from "../views/reading-review.js";
 import { taskOperationPage } from "../views/task-operation-page.js";
 import { historyFile } from "../../core/git/history.js";
 import { historyPage } from "../views/history-page.js";
@@ -68,11 +70,12 @@ import {
   reviewPage,
 } from "../views/pages.js";
 import { projectPath, withProjectPaths } from "../routes/project-paths.js";
-import { requestUnavailablePage } from "../views/page-frame.js";
+import { renderWorkspaceNavigation, requestUnavailablePage } from "../views/page-frame.js";
 import { type ViewContext } from "../workspace/view-context.js";
 import { decodeWorkerFailure, errorResponse, isCanceledRead } from "./error-response.js";
 import { RequestTimings, WebMetrics } from "./observability.js";
 import { workflowUpdates } from "../workspace/workflow-updates.js";
+import { liveReadingDigest, readingStatuses } from "../review/reading-status.js";
 
 interface WebOptions {
   bundles?: RuntimeBundles;
@@ -89,6 +92,7 @@ interface WebOptions {
 }
 export async function startWebServer(root: string, options: WebOptions = {}) {
   const { host, port } = localEndpoint(options);
+  const readingReviews = new ReadingReviews(root);
   const csrf = randomBytes(32).toString("hex");
   const metrics = new WebMetrics();
   const generation = options.bundles ? undefined : new WorkerGeneration(root);
@@ -105,7 +109,9 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
     if (!monitor.index) return;
     try {
       const selected = monitor.index.select(sourceSelection(query));
-      return withProjectPaths(options.basePath ?? "", () => workflowUpdates(selected, query.workflow));
+      return withProjectPaths(options.basePath ?? "", () =>
+        workflowUpdates(selected, query.workflow, readingReviews.store.openRevision()),
+      );
     } catch (error) {
       if (error instanceof MissingResource) return;
       throw error;
@@ -144,6 +150,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
     if (!monitor.index) throw new WebError(503, "Workspace snapshot is not available.");
     return Object.assign(monitor.index.select(sourceSelection(parameters)), {
       csrf,
+      readingReviews,
       workflow: "workflow" in parameters,
       requestLocation: requestLocation ?? Route.Charters,
       reviewTarget: {
@@ -263,6 +270,8 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             "x-accel-buffering": "no",
           });
           response.write(`event: revision\ndata: ${monitor.revision}\n\n`);
+          if (query.workflow === "reviews")
+            response.write(`event: reading-reviews\ndata: ${readingReviews.store.openRevision()}\n\n`);
           clients.set(response, { query, workflow: workflowFor(query) });
           response.on("close", () => {
             clients.delete(response);
@@ -321,9 +330,18 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
               sendSandboxedSvg(response, Buffer.from(previous.contents, "base64"));
               return;
             }
+            const saved =
+              index &&
+              readingReviews.retainedImage(index.select({}).workingReadingUnit, record.path, path, query.image);
+            if (saved) {
+              sendSandboxedSvg(response, saved);
+              return;
+            }
             if (
               !document.files.some((entry) => entry.path === path && entry.size <= previewLimit) ||
-              (query.image !== "1" && document.taskImages?.current.get(path) !== query.image)
+              (query.image !== "1" &&
+                !document.files.some((entry) => entry.path === path && entry.digest === query.image) &&
+                document.taskImages?.current.get(path) !== query.image)
             )
               throw new WebError(404, "supporting image not found");
             const bytes = recordBytes(file);
@@ -374,20 +392,15 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
           (all !== "1" && !!scope && !monitor.index?.snapshot.projects.some((project) => project.id === scope)) ||
           (!!collection && !monitor.index?.sources.includes(collection));
         const missingRecord = route === Route.Record && !!id && !monitor.index?.references.exact(id);
-        if (
-          missingSource ||
-          missingRecord ||
-          route === Route.NewCharter ||
-          route === Route.Review ||
-          route === Route.Reviews ||
-          (route === Route.Record && query.view === "edit")
-        )
+        if (route === Route.Review || (route === Route.Record && query.view === "edit"))
+          await timings.measure("workspace", () => monitor.reconcileAfterChange());
+        else if (missingSource || missingRecord || route === Route.NewCharter || route === Route.Reviews)
           await timings.measure("workspace", () => monitor.reconcile());
         if (response.destroyed) return;
         const selected = context(
           route === Route.Review || route === Route.History
             ? { ...(scope ? { scope } : {}), ...(collection ? { collection } : {}), ...(all === "1" ? { all } : {}) }
-            : route === Route.ReviewStatus
+            : route === Route.ReviewStatus && !query.document && query.navigation === undefined
               ? {}
               : query,
           url.pathname + url.search,
@@ -403,6 +416,14 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             const file = historyFile(root, query.commit ?? "", query.path ?? ""),
               entry = query.side === "before" ? file.before : file.after;
             if (!entry) throw new WebError(404, "Historical file version not found");
+            if (query.image) {
+              if (!isSvg(file.path) || !["100644", "100755"].includes(entry.mode))
+                throw new WebError(404, "Historical image not found");
+              const bytes = readGitObjects(root, [entry.oid], previewLimit, { omitOversized: true }).get(entry.oid);
+              if (!bytes) throw new WebError(404, "Historical image is unavailable for preview");
+              sendSandboxedSvg(response, bytes);
+              return;
+            }
             sendGitDownload(response, root, entry.oid, file.path);
             return;
           }
@@ -424,15 +445,20 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             const entry = (query.version === "approved" ? plan.approval?.entries : plan.entries)?.get(
               planningPaths.files + filePath,
             );
-            if (!entry) throw new WebError(404, "Plan supporting file not found");
             if (query.image !== undefined && query.download !== "1") {
-              if (!isSvg(filePath) || entry.oid !== query.image)
-                throw new WebError(404, "This version of the plan image is unavailable");
+              if (!isSvg(filePath)) throw new WebError(404, "Plan image is unavailable for preview");
+              const saved = readingReviews.retainedImage("plan", plan.reference, filePath, query.image);
+              if (saved) {
+                sendSandboxedSvg(response, saved);
+                return;
+              }
+              if (entry?.oid !== query.image) throw new WebError(404, "This version of the plan image is unavailable");
               const bytes = readGitObjects(root, [entry.oid], previewLimit).get(entry.oid);
               if (!bytes) throw new WebError(404, "Plan image is unavailable for preview");
               sendSandboxedSvg(response, bytes);
               return;
             }
+            if (!entry) throw new WebError(404, "Plan supporting file not found");
             if (
               query.download === "1" ||
               ![".md", ".markdown", ".txt", ".json", ".toml", ".yaml", ".yml"].includes(extname(filePath).toLowerCase())
@@ -471,6 +497,34 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             page = taskReviewPreparationPage(selected, query.id ?? "", query) ?? recordPage(selected, query);
             break;
           case Route.ReviewStatus: {
+            if (query.navigation !== undefined) {
+              if (query.document || query.storage || query.compatibility || query.id || query.path)
+                throw new WebError(400, "Select navigation or review status");
+              const navigation = renderWorkspaceNavigation(selected, query.navigation, query.task_status);
+              if (query.documents !== undefined) {
+                const navigationRevision = contentDigest(navigation);
+                send(
+                  response,
+                  200,
+                  "application/json",
+                  JSON.stringify({
+                    navigationRevision,
+                    ...(navigationRevision === query.navigation_revision ? {} : { navigation }),
+                    documents: readingStatuses(selected, query.documents),
+                  }),
+                );
+                return;
+              }
+              send(response, 200, "text/html; charset=utf-8", navigation);
+              return;
+            }
+            if (query.document || query.storage) {
+              if (!query.document || !query.storage || query.compatibility || query.id || query.path)
+                throw new WebError(400, "Select one document to check for changes");
+              const digest = liveReadingDigest(selected, query.storage, query.document);
+              send(response, 200, "application/json", JSON.stringify({ digest }));
+              return;
+            }
             if (query.compatibility) {
               if (query.id || query.path) throw new WebError(400, "Select compatibility or a document review");
               const assessment = selected.compatibility.report?.assessment;
@@ -544,6 +598,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
           case Route.QueueChange:
           case Route.Approve:
           case Route.ReviewPrepare:
+          case Route.DocumentReview:
           case Route.PolicyResolution:
           case Route.CreateCharter:
           case Route.Apply:
@@ -577,6 +632,38 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
       form = await readForm(request);
       requireRunning();
       if (form.get("csrf") !== csrf) throw new WebError(403, "invalid browser review session; refresh this page");
+      if (route === Route.DocumentReview) {
+        if (form.get("operation") === "copy-all") {
+          const source = sourceSelection({
+            scope: form.get("scope") ?? "",
+            collection: form.get("collection") ?? "",
+            ...(form.get("all") === "1" ? { all: "1" } : {}),
+          });
+          const open = openReadingReviews(context(source));
+          if (open.revision !== form.get("reading_revision"))
+            throw new StateConflict("The open review list changed. Refresh it before copying instructions.");
+          if (!open.reviews.length) throw new StateConflict("No reviews are awaiting an agent.");
+          const batch = readingReviews.store.saveBatch(open.reviews.map(({ id }) => id));
+          const instruction = agentInstruction({ batch });
+          if (request.headers.accept?.includes("application/json"))
+            send(response, 200, "application/json", JSON.stringify({ kind: "instruction", instruction }));
+          else send(response, 200, "text/plain; charset=utf-8", instruction + "\n");
+          return;
+        }
+        const result = readingReviews.action(form);
+        if (result.kind === "closed" || result.kind === "submitted") broadcastReadingReviews();
+        if (request.headers.accept?.includes("application/json")) {
+          send(response, 200, "application/json", JSON.stringify(readingReviewResponse(result)));
+        } else {
+          const referer = request.headers.referer && new URL(request.headers.referer);
+          const redirect =
+            (result.kind === "submitted" ? result.redirect : undefined) ??
+            (referer && referer.origin === origin ? referer.pathname + referer.search : projectPath(Route.Reviews));
+          response.writeHead(303, { location: redirect });
+          response.end();
+        }
+        return;
+      }
       if (route === Route.WorkspaceRetry) {
         await monitor.retry();
         const redirect = projectPath(Route.Charters);
@@ -626,7 +713,14 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
       try {
         const actionPath = url.pathname,
           actionForm = form;
-        result = await timings.measure("action", () => actions.run(actionPath, actionForm, preparation));
+        result = await timings.measure("action", () =>
+          actions.run(actionPath, actionForm, preparation, (review) => {
+            timings.record("reviewReceipt", review.receipt);
+            timings.record("reviewRetention", review.retention);
+            timings.record("reviewWorkerStartup", review.startup);
+            timings.record("reviewWorkerExit", review.exit);
+          }),
+        );
       } catch (error) {
         metrics.count("actionFailures");
         const rejected =
@@ -740,7 +834,9 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
           JSON.stringify({
             redirect: projectPath(result.redirect, options.basePath),
             ...(reviewSavedWithoutRefresh
-              ? { notice: "Confirmation saved. The refreshed review is temporarily unavailable." }
+              ? {
+                  notice: "Confirmation saved. The refreshed review is temporarily unavailable.",
+                }
               : {}),
           }),
         );
@@ -894,6 +990,20 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
   };
   monitor.on("freshness", freshness);
 
+  let readingRevision = readingReviews.store.openRevision();
+  function broadcastReadingReviews() {
+    const next = readingReviews.store.openRevision();
+    if (next === readingRevision) return;
+    readingRevision = next;
+    for (const [response, subscription] of clients) {
+      if (subscription.query.workflow !== "reviews" || slowClient(response)) continue;
+      response.write(`event: reading-reviews\ndata: ${next}\n\n`);
+    }
+  }
+  const readingPoll = setInterval(() => {
+    if ([...clients.values()].some(({ query }) => query.workflow === "reviews")) broadcastReadingReviews();
+  }, 1000);
+  readingPoll.unref();
   const heartbeat = setInterval(() => {
     for (const response of clients.keys()) {
       if (!slowClient(response)) response.write(": keepalive\n\n");
@@ -904,6 +1014,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
     if (options.listen !== false) await listenLocal(server, host, port);
   } catch (error) {
     clearInterval(heartbeat);
+    clearInterval(readingPoll);
     await settleCleanup([() => monitor.close(), () => generation?.close()], error);
     throw error;
   }
@@ -931,6 +1042,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
         "stopping; admitted actions will drain",
       );
       clearInterval(heartbeat);
+      clearInterval(readingPoll);
       await settleCleanup([
         () => actions.close(),
         () => monitor.close(),

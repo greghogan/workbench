@@ -10,7 +10,7 @@ export interface WorkflowDecision {
   kind: "plan" | "outcome";
 }
 
-export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews") {
+export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews", readingRevision?: string) {
   const plans = context.workflowPlans,
     approvals = context.workflowApprovals,
     outcomes = context.workflowOutcomes;
@@ -54,6 +54,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
       ]),
     ],
     reviews: () => [
+      readingRevision,
       approvals.map(state),
       outcomes.map((record) => [
         state(record),
