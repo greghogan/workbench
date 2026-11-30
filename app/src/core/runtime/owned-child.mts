@@ -46,6 +46,7 @@ export interface OwnedChildOptions {
     wait(pid: number, signal: AbortSignal): Promise<void>;
   };
   output?: (stdout: Readable, stderr: Readable) => void;
+  onSpawn?: (pid: number) => void;
 }
 export function processCancellation() {
   const controller = new AbortController();
@@ -331,6 +332,7 @@ export async function runOwnedChild(
   try {
     try {
       connectOutput(child, options);
+      if (child.pid !== undefined) options.onSpawn?.(child.pid);
     } catch (error) {
       failure = error instanceof Error ? error : new Error("Child output setup failed", { cause: error });
       child.stdout?.resume();
