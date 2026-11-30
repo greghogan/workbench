@@ -32,6 +32,21 @@ import type { CheckIsolationBackend } from "./check-isolation.js";
 import { checkStagedSourceUnchanged } from "./check-source-view.js";
 import { withScopedCheckGroups } from "./check-cache-groups.js";
 import { checkToolDigests } from "./check-tool-digests.js";
+function describeChanges(category: string, names: string[], redacted: string) {
+  if (!names.length) return;
+  const shown = names.slice(0, 12);
+  const omitted = names.length - shown.length;
+  writeDiagnosticText(
+    "Changed " +
+      category +
+      ": " +
+      shown.join(", ") +
+      (omitted ? " (and " + String(omitted) + " more)" : "") +
+      ". " +
+      redacted +
+      " are not shown.",
+  );
+}
 
 /** Reuse evidence, not build outputs. Human approval and structural validation remain independent. */
 export async function withCachedChecks(
@@ -106,7 +121,7 @@ export async function withCachedChecks(
   const freshOnly =
     (options.role?.length ?? 0) > 0 ||
     (options.excludeRole?.length ?? 0) > 0 ||
-    options.checkNames !== undefined ||
+    options.checkName !== undefined ||
     ci ||
     // Extended checks may probe host services and disposable environments outside the source fingerprint.
     plan.sessions.some((session) =>
@@ -235,16 +250,10 @@ export async function withCachedChecks(
       ? "Running fresh checks (--no-cache)."
       : `Check cache miss: ${changed.length ? `${changed.join(", ")} changed` : "no reusable successful result"}.`,
   );
-  const variables = previous ? changedEnvironmentVariables(previous, inputs) : [];
-  if (variables.length)
-    writeDiagnosticText(
-      `Changed environment variables: ${variables.slice(0, 12).join(", ")}${variables.length > 12 ? ` (and ${String(variables.length - 12)} more)` : ""}. Values are not shown.`,
-    );
-  const configuration = previous ? changedConfigurationFiles(previous, inputs) : [];
-  if (configuration.length)
-    writeDiagnosticText(
-      `Changed configuration files: ${configuration.slice(0, 12).join(", ")}${configuration.length > 12 ? ` (and ${String(configuration.length - 12)} more)` : ""}. Contents are not shown.`,
-    );
+  if (previous) {
+    describeChanges("environment variables", changedEnvironmentVariables(previous, inputs), "Values");
+    describeChanges("configuration files", changedConfigurationFiles(previous, inputs), "Contents");
+  }
   if (verbose) writeDiagnosticText(`Check cache lookup: ${((performance.now() - started) / 1000).toFixed(2)} s.`);
   // A failed or interrupted fresh run must not leave earlier success evidence usable.
   invalidate();
