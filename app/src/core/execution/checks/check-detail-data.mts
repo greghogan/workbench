@@ -3,6 +3,15 @@ import { isRecord } from "../../runtime/values.mjs";
 
 export const checkDetailPrefix = "WORKBENCH_CHECK_DETAIL\t";
 export type CheckDetail =
+  | { version: 1; kind: "worker-count"; workers: number }
+  | {
+      version: 1;
+      kind: "measurement";
+      cpuBudget: number;
+      workerCeiling?: number;
+      elapsedMs: number;
+      peakMemoryBytes?: number;
+    }
   | { version: 1; kind: "coverage-unavailable"; root: string; reason: string }
   | {
       version: 1;
@@ -41,6 +50,39 @@ function metrics(value: unknown): value is CoverageDetailMetrics {
 
 export function readCheckDetail(value: unknown): CheckDetail {
   if (!isRecord(value) || value.version !== 1) throw new Error("Invalid check detail version");
+  if (
+    value.kind === "worker-count" &&
+    typeof value.workers === "number" &&
+    Number.isSafeInteger(value.workers) &&
+    value.workers > 0
+  )
+    return { version: 1, kind: "worker-count", workers: value.workers };
+  if (
+    value.kind === "measurement" &&
+    typeof value.cpuBudget === "number" &&
+    Number.isSafeInteger(value.cpuBudget) &&
+    value.cpuBudget > 0 &&
+    (value.workerCeiling === undefined ||
+      (typeof value.workerCeiling === "number" &&
+        Number.isSafeInteger(value.workerCeiling) &&
+        value.workerCeiling >= 1 &&
+        value.workerCeiling <= value.cpuBudget)) &&
+    typeof value.elapsedMs === "number" &&
+    Number.isFinite(value.elapsedMs) &&
+    value.elapsedMs >= 0 &&
+    (value.peakMemoryBytes === undefined ||
+      (typeof value.peakMemoryBytes === "number" &&
+        Number.isSafeInteger(value.peakMemoryBytes) &&
+        value.peakMemoryBytes > 0))
+  )
+    return {
+      version: 1,
+      kind: "measurement",
+      cpuBudget: value.cpuBudget,
+      ...(value.workerCeiling === undefined ? {} : { workerCeiling: value.workerCeiling }),
+      elapsedMs: value.elapsedMs,
+      ...(value.peakMemoryBytes === undefined ? {} : { peakMemoryBytes: value.peakMemoryBytes }),
+    };
   if (value.kind === "coverage-unavailable" && typeof value.root === "string" && typeof value.reason === "string")
     return { version: 1, kind: "coverage-unavailable", root: value.root, reason: value.reason };
   if (
