@@ -193,6 +193,26 @@ depends_on = ["example-shared"]
 paths = ["examples/languages/cpp"]
 depends_on = ["example-shared"]
 
+[input_groups.example-c-acquire]
+paths = [
+  "examples/languages/c/.vcpkg-version",
+  "examples/languages/c/scripts/check.mjs",
+  "examples/languages/c/vcpkg-configuration.json",
+  "examples/languages/c/vcpkg.json",
+  "examples/languages/c/workbench/quality.json",
+  "scripts/native-c-checks.mjs",
+]
+
+[input_groups.example-cpp-acquire]
+paths = [
+  "examples/languages/cpp/.vcpkg-version",
+  "examples/languages/cpp/scripts/check.mjs",
+  "examples/languages/cpp/vcpkg-configuration.json",
+  "examples/languages/cpp/vcpkg.json",
+  "examples/languages/cpp/workbench/quality.json",
+  "scripts/native-c-checks.mjs",
+]
+
 [input_groups.example-go]
 paths = ["examples/languages/go"]
 depends_on = ["example-shared"]
@@ -565,11 +585,13 @@ input_groups = ["example-python"]
 language = "c"
 path = "examples/languages/c"
 input_groups = ["example-c"]
+check_inputs.acquire = ["example-c-acquire"]
 
 [[check_suite]]
 language = "cpp"
 path = "examples/languages/cpp"
 input_groups = ["example-cpp"]
+check_inputs.acquire = ["example-cpp-acquire"]
 
 [[check_suite]]
 language = "go"

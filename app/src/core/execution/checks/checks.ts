@@ -15,7 +15,7 @@ import {
 import { startLogRun, finishLogRun, logRetention, requireActiveLogRun } from "../../storage/logs/log-storage.js";
 import { measureCheckPhase, type CheckPhaseObserver, type CheckRunResult } from "./check-report.js";
 import { createHash, randomUUID } from "node:crypto";
-import { checkOutput, checkOutputPrelude, parallelCheckOutput } from "./check-output.js";
+import { checkLogSubdirectory, checkOutput, checkOutputPrelude, parallelCheckOutput } from "./check-output.js";
 import {
   prepareCheckLogs,
   checkLogDirectory,
@@ -49,6 +49,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  lstatSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -594,6 +595,7 @@ async function runConfiguredChecks(
   let completed = 0;
   const verbose = options.verbose ?? process.env.WORKBENCH_VERBOSE === "1";
   const logID = randomUUID();
+  let logDirectory: string | undefined;
   const reusePreparedModules =
     environment === "native" &&
     usesPreparedCheckModules(
@@ -720,10 +722,20 @@ async function runConfiguredChecks(
               }
             }
             const invocation = wrap(entry.name, vars.length ? ["env", ...vars, ...setup] : setup, workerPipe);
+            const ceiling = worker?.limit ?? maxWorkers;
             const observed =
-              entry.warnSeconds === undefined
-                ? invocation
-                : [...launcher, "observe", String(entry.warnSeconds), "--", ...invocation];
+              options.measure || entry.warnSeconds !== undefined
+                ? [
+                    ...launcher,
+                    "observe",
+                    ...(entry.warnSeconds === undefined ? [] : ["--warn-seconds", String(entry.warnSeconds)]),
+                    ...(options.measure
+                      ? ["--budget", String(budget), ...(ceiling === undefined ? [] : ["--ceiling", String(ceiling)])]
+                      : []),
+                    "--",
+                    ...invocation,
+                  ]
+                : invocation;
             const execution = checkCommand(observed, worker).map(quote).join(" ");
             const presentCoverage = entry.role === "coverage";
             const collector = presentCoverage
@@ -738,8 +750,8 @@ async function runConfiguredChecks(
               : "";
             const step = ++completed;
             const releaseInput =
-              environment === "native" && entry.role === "release-verify"
-                ? 'WORKBENCH_DIST_DIR="${WORKBENCH_RELEASE_ARTIFACT:-$WORKBENCH_DIST_DIR}" '
+              entry.role === "release-verify"
+                ? 'WORKBENCH_DIST_DIR="${WORKBENCH_RELEASE_ARTIFACT:-${WORKBENCH_RELEASE_OUTPUT:-$WORKBENCH_DIST_DIR}}" '
                 : "";
             const body = presentCoverage
               ? ["coverage_status=0", `${execution} || coverage_status=$?`]
@@ -868,7 +880,36 @@ async function runConfiguredChecks(
                   [process.execPath, join(distributionRoot(root), "bin/workbench.mjs")],
                   [...offline, ...prepared.invocation],
                 );
-          await cancellation.execute(execution, directory, prepared.env, false, owner);
+          const liveLogs = join(
+            credentialLogs ?? prepared.builds?.directory ?? prepared.env.WORKBENCH_BUILD_DIR ?? tmpdir(),
+            checkLogSubdirectory(logID),
+          );
+          logDirectory = liveLogs;
+          const heartbeat =
+            process.send && !verbose
+              ? setInterval(() => {
+                  if (!process.connected) return;
+                  const writes: [number, number][] = [];
+                  try {
+                    for (const name of readdirSync(liveLogs)) {
+                      const step = /^step-(\d+)\.[A-Za-z0-9]{4,12}$/.exec(name)?.[1];
+                      if (!step) continue;
+                      const metadata = lstatSync(join(liveLogs, name), { throwIfNoEntry: false });
+                      if (metadata?.isFile() && metadata.size) writes.push([Number(step), metadata.mtimeMs]);
+                    }
+                  } catch {
+                    // Logs may be absent before the first output or while the session is closing.
+                  }
+                  process.send?.({ type: CheckMessage.Activity, writes }, () => {
+                    // The parent may have exited since the connection check.
+                  });
+                }, 60_000).unref()
+              : undefined;
+          try {
+            await cancellation.execute(execution, directory, prepared.env, false, owner);
+          } finally {
+            clearInterval(heartbeat);
+          }
           cancellation.checkpoint();
           for (const retain of isolated?.retainBuildOutputs ?? [])
             try {
@@ -940,9 +981,9 @@ async function runConfiguredChecks(
         },
         async () => {
           try {
-            if (!cleanup && (!verbose || group.some(({ role }) => role === "coverage"))) {
+            if (logDirectory && !cleanup && (!verbose || group.some(({ role }) => role === "coverage"))) {
               const paths = buildPaths(root, directory, environment, options);
-              const logs = join(credentialLogs ?? paths.directory, "check-logs", logID);
+              const logs = logDirectory;
               if (existsSync(logs)) {
                 const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? paths.identity.checkout;
                 const archive =

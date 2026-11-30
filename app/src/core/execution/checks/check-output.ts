@@ -10,6 +10,16 @@ export { checkLogDirectory } from "../../artifacts/builds.js";
 /** Coverage deltas and warnings belong to the completed check, never a second table after the gate. */
 export function checkDetailLines(detail: CheckDetail): string[] {
   const inline = (value: string) => safeOutput(value).replace(/\s+/g, " ").trim();
+  if (detail.kind === "measurement") {
+    const memory =
+      detail.peakMemoryBytes === undefined
+        ? ""
+        : `, sampled peak RSS ${String(Math.ceil(detail.peakMemoryBytes / 1024 ** 2))} MiB`;
+    return [
+      `Command ${(detail.elapsedMs / 1000).toFixed(2)}s, CPU budget ${String(detail.cpuBudget)}${detail.workerCeiling === undefined ? "" : `, worker ceiling ${String(detail.workerCeiling)}`}${memory}`,
+    ];
+  }
+  if (detail.kind === "worker-count") return [];
   if (detail.kind === "slow")
     return [
       `SLOW ${detail.scope} ${inline(detail.name)}: ${detail.elapsedSeconds.toFixed(2)}s (soft cap ${String(detail.thresholdSeconds)}s; advisory only)`,
@@ -34,6 +44,8 @@ export function checkDetailLines(detail: CheckDetail): string[] {
 }
 
 /** One progress/logging prelude per session keeps command arguments bounded. */
+export const checkLogSubdirectory = (run: string): string => `check-logs/${run}`;
+
 export function checkOutputPrelude(total: number, verbose: boolean, run: string, control?: string): string[] {
   if (control !== undefined) validateCheckControl(control);
   const events = control !== undefined || process.env.WORKBENCH_CHECK_EVENTS === "1";
@@ -44,8 +56,7 @@ export function checkOutputPrelude(total: number, verbose: boolean, run: string,
     "trap 'exit 130' INT",
     "trap 'exit 143' TERM",
     `workbench_check_total=${String(total)}`,
-    'workbench_check_build_dir="${WORKBENCH_BUILD_DIR:-${TMPDIR:-/tmp}}"',
-    `workbench_check_run=${quote(run)}`,
+    'workbench_check_log_dir="${WORKBENCH_BUILD_DIR:-${TMPDIR:-/tmp}}"/' + quote(checkLogSubdirectory(run)),
     `workbench_check_verbose=${verbose ? "1" : "0"}`,
     `workbench_check_events=${events ? "1" : "0"}`,
     `workbench_check_control=${quote(control ?? "")}`,
@@ -74,7 +85,6 @@ workbench_check_start() {
   if [ "$workbench_check_events" = 1 ]; then workbench_check_event start
   else printf 'Running %s\n' "$workbench_check_label"; fi
   if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ]; then
-    workbench_check_log_dir="$workbench_check_build_dir/check-logs/$workbench_check_run"
     mkdir -p "$workbench_check_log_dir"
     workbench_check_log=$(mktemp "$workbench_check_log_dir/step-$workbench_check_step.XXXXXX")
   fi
@@ -93,7 +103,7 @@ workbench_check_done() {
 # POSIX wait only names a particular child; private completion files identify children ready to reap.
 workbench_check_run_parallel() {
   local_limit=$1; shift
-  local_done="$workbench_check_build_dir/check-logs/$workbench_check_run"
+  local_done="$workbench_check_log_dir"
   mkdir -p "$local_done"
   local_running= local_status=0 local_active=0
   while [ "$#" -gt 0 ] || [ "$local_active" -gt 0 ]; do

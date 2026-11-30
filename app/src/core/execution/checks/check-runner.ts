@@ -350,6 +350,10 @@ export async function runCheckGroups(
             }
             return;
           }
+          if (message?.type === CheckMessage.Activity) {
+            progress.activity(id, message.writes);
+            return;
+          }
           if (message?.type === CheckMessage.BuildProducts) {
             for (const [key, digest] of message.products) if (productKeys.has(key)) buildProducts?.set(key, digest);
             return;
