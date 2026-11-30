@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { webServers } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
-import { ReviewInventory } from "../../../src/server/projects/review-inventory.ts";
+import { ReviewInventory, summaryObservations } from "../../../src/server/projects/review-inventory.ts";
 import { ProjectReviews } from "../../../src/server/projects/project-reviews.ts";
 import { WorkspaceCollector, WorkspaceIndex } from "../../../src/server/workspace/workspace-service.ts";
 import { checkReviewFormatting } from "../../../src/server/workspace/review-preparation.ts";
@@ -97,7 +97,8 @@ test("reviews follow the checkout and report an unreadable commit alongside heal
 
 test("lightweight counts agree with document queues across supporting files, acknowledgments, formatting and baseline changes", async () => {
   const root = fixtures.project(),
-    reader = new ReviewInventory(root);
+    observations = summaryObservations(),
+    reader = new ReviewInventory(root, observations);
   const decision = join(root, "workbench/decisions/ADR-00.md");
   const original = readFileSync(decision, "utf8");
   const compare = async (expected: number) => {
@@ -106,7 +107,19 @@ test("lightweight counts agree with document queues across supporting files, ack
     expect((await reader.collect()).count).toBe(expected);
   };
   await compare(0);
+  // The full reader may have been evicted while another project was displayed.
+  const first = await reader.collect();
+  const replacement = new ReviewInventory(root, observations);
+  let visits = 0;
+  expect(
+    await replacement.collect(undefined, undefined, () => {
+      visits++;
+    }),
+  ).toBe(first);
+  expect(visits).toBe(first.inputs.size);
+
   writeFileSync(decision, original + "\nA changed decision.\n");
+  expect((await replacement.collect()).count).toBe(1);
   mkdirSync(join(root, "workbench/decisions/ADR-00"));
   writeFileSync(join(root, "workbench/decisions/ADR-00/evidence.txt"), "evidence\n");
   mkdirSync(join(root, "workbench/experiments"));
@@ -232,11 +245,86 @@ test("a stalled summary does not block the queue, superseded results cannot publ
     reviews.observe(project, index);
     expect(summary?.terminate).toHaveBeenCalledOnce();
     expect(reviews.read([project]).get(project.id)?.count).toBe(0);
+    const directory = join(root, "workbench/tasks");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      join(directory, "TSK-00.md"),
+      "---\nstatus: Planned\ndepends_on: [demo:TSK-1]\n---\n\n# TSK-0: Missing input\n",
+    );
+    const broken = new WorkspaceCollector(root).collect();
+    expect(broken.tasks.problem).toContain("TSK-1");
+    await expect(new ReviewInventory(root).collect()).rejects.toThrow(/TSK-1/);
+    reviews.observe(project, new WorkspaceIndex(broken));
+    expect(reviews.read([project]).get(project.id)).toMatchObject({ count: 0, problem: broken.tasks.problem });
     const started = workers.length;
     reviews.observe(project);
     reviews.invalidate(project.id);
     expect(workers).toHaveLength(started + 1);
   } finally {
     await reviews.close();
+  }
+});
+
+test("summary sweeps reuse stamps through a quiet minute, notice edits immediately and periodically reconcile", async () => {
+  const root = fixtures.project(),
+    observations = summaryObservations(),
+    reader = new ReviewInventory(root, observations);
+  const clock = vi.spyOn(Date, "now");
+  let now = Date.now();
+  clock.mockImplementation(() => now);
+  const reports: string[] = [];
+  const read = () =>
+    reader.collect(undefined, (event) => {
+      reports.push(event);
+    });
+  try {
+    const first = await read();
+    now += 61_000;
+    expect(await read()).toBe(first);
+    const path = join(root, "workbench/decisions/ADR-00.md");
+    writeFileSync(path, readFileSync(path, "utf8") + "\nReview this.\n");
+    expect((await read()).count).toBe(1);
+    now += 601_000;
+    expect((await read()).count).toBe(1);
+    observations.retain(new Set());
+    expect((await read()).count).toBe(1);
+    expect(reports).toEqual(["cold", "hit", "changed", "reconcile", "cold"]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("two stuck inventory readers yield to later roots and a progressing scan stays alive", async () => {
+  vi.useFakeTimers();
+  const pool: ControlledWorker[] = [];
+  const changes: string[] = [];
+  const reviews = new ProjectReviews(
+    "unused",
+    (_id, value) => {
+      if (value.count !== undefined) changes.push(String(value.count));
+    },
+    () => {
+      const worker = new ControlledWorker();
+      pool.push(worker);
+      return worker as unknown as Worker;
+    },
+  );
+  try {
+    reviews.read(projects);
+    await vi.advanceTimersByTimeAsync(60001);
+    expect(pool).toHaveLength(4);
+    const [old, , slow, fast] = pool;
+    if (!old || !slow || !fast) throw new Error("Missing replacements");
+    old.complete(99);
+    fast.complete(3);
+    await vi.advanceTimersByTimeAsync(50000);
+    slow.emit("message", { ...slow.requests[0], progress: true });
+    await vi.advanceTimersByTimeAsync(20000);
+    slow.complete(4);
+    expect(changes).toEqual(["3", "4"]);
+    expect(slow.terminate).not.toHaveBeenCalled();
+  } finally {
+    await reviews.close();
+    vi.useRealTimers();
   }
 });

@@ -1,0 +1,315 @@
+import type { BrowserSession } from "./browser-session.js";
+import { isRecord } from "../../core/runtime/values.mjs";
+export interface DraftMode {
+  id: string;
+  version: string;
+}
+
+export function draftActions(anchor: string, passage: string, whole: string, hasSaved: boolean) {
+  return { add: Boolean(anchor && passage.trim()), submit: hasSaved || Boolean(whole.trim()) };
+}
+
+export const field = (form: HTMLFormElement, name: string) =>
+  form.querySelector<HTMLInputElement>('input[name="' + name + '"]')?.value ?? "";
+
+// The server owns saved comments. This controller owns unsent input, its local
+// recovery copy and the actions available while a request is outstanding.
+export function startReviewDrafts(
+  session: BrowserSession,
+  signal: AbortSignal,
+  status: (message: string, form: HTMLFormElement) => void,
+  detach: (node: HTMLElement, home?: HTMLElement) => void,
+) {
+  const { browser, document } = session;
+  const memory = (key: string, change?: string) => {
+    try {
+      if (change === undefined) return browser.sessionStorage.getItem(key);
+      if (change) browser.sessionStorage.setItem(key, change);
+      else browser.sessionStorage.removeItem(key);
+    } catch {
+      // The server still retains the draft and its saved comments.
+    }
+    return null;
+  };
+  const draftKey = (form: HTMLFormElement) => "workbench-review-input:" + field(form, "draft");
+  const editKey = (form: HTMLFormElement) => draftKey(form) + ":edit";
+  const draftContent = (form: HTMLFormElement) => form.querySelector<HTMLElement>("[data-reading-draft]");
+  const editor = (form: HTMLFormElement) => document.getElementById(form.id + "-editor");
+  const commentEditor = (form: HTMLFormElement) => document.getElementById(form.id + "-comment-editor");
+  const editField = (form: HTMLFormElement) => commentEditor(form)?.querySelector("textarea");
+  const forget = (form: HTMLFormElement) => {
+    memory(draftKey(form), "");
+    memory(editKey(form), "");
+  };
+  const closeEdit = (form: HTMLFormElement, focus: boolean) => {
+    const edit = commentEditor(form);
+    const text = edit?.parentElement?.querySelector<HTMLButtonElement>("[data-reading-edit]");
+    edit?.remove();
+    delete form.dataset.unsavedForm;
+    memory(editKey(form), "");
+    if (text) {
+      text.hidden = false;
+      if (focus) text.focus({ preventScroll: true });
+    }
+  };
+  const startEdit = (form: HTMLFormElement, text: HTMLButtonElement, retained?: string) => {
+    const existing = editField(form);
+    if (existing) {
+      existing.focus();
+      return;
+    }
+    const template = form.querySelector<HTMLTemplateElement>("[data-reading-comment-editor]");
+    if (!template) return;
+    const fragment = document.importNode(template.content, true);
+    const input = fragment.querySelector("textarea");
+    const save = fragment.querySelector<HTMLButtonElement>('button[name="edit_comment"]');
+    if (!input || !save) return;
+    input.defaultValue = text.querySelector("[data-reading-comment-text]")?.textContent ?? "";
+    if (retained !== undefined) input.value = retained;
+    save.value = text.dataset.readingEdit ?? "";
+    const syncEdit = () => {
+      const changed = input.value !== input.defaultValue;
+      save.disabled = !input.value.trim();
+      form.toggleAttribute("data-unsaved-form", changed);
+      memory(editKey(form), changed ? JSON.stringify({ id: save.value, text: input.value }) : "");
+    };
+    syncEdit();
+    input.addEventListener("input", syncEdit);
+    text.hidden = true;
+    text.after(fragment);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  const wholeNote = (form: HTMLFormElement) => form.querySelector<HTMLTextAreaElement>('textarea[name="comment"]');
+  const passageNote = (form: HTMLFormElement) =>
+    editor(form)?.querySelector<HTMLTextAreaElement>('textarea[name="passage_comment"]');
+  const addPassage = (form: HTMLFormElement) =>
+    editor(form)?.querySelector<HTMLButtonElement>('button[value="add-passage"]');
+  const updateButtons = (form: HTMLFormElement) => {
+    const add = addPassage(form);
+    const submit = form.querySelector<HTMLButtonElement>('button[value="submit"]');
+    const actions = draftActions(
+      field(form, "passage"),
+      passageNote(form)?.value ?? "",
+      wholeNote(form)?.value ?? "",
+      form.hasAttribute("data-reading-comments"),
+    );
+    if (add) add.disabled = !actions.add;
+    if (submit) submit.disabled = !actions.submit;
+  };
+  const syncDraftInputs = (form: HTMLFormElement) => {
+    updateButtons(form);
+    const whole = wholeNote(form),
+      passage = passageNote(form);
+    if (field(form, "draft") && whole && passage)
+      memory(
+        draftKey(form),
+        JSON.stringify({
+          text: whole.value,
+          passageText: passage.value,
+          passage: field(form, "passage"),
+          version: field(form, "anchor_version"),
+        }),
+      );
+  };
+  const setPassage = (form: HTMLFormElement, passage: string, version: string) => {
+    const anchor = form.querySelector<HTMLInputElement>('input[name="anchor_version"]');
+    if (anchor) anchor.value = version;
+    const input = form.querySelector<HTMLInputElement>('input[name="passage"]');
+    if (input) input.value = passage;
+    const composer = editor(form);
+    if (composer) {
+      composer.hidden = !passage;
+      if (!passage) {
+        const home = draftContent(form);
+        detach(composer, home ?? undefined);
+      }
+    }
+  };
+  const restoreDraftFields = (form: HTMLFormElement) => {
+    if (!field(form, "draft")) return;
+    const whole = wholeNote(form),
+      passage = passageNote(form);
+    const stored = whole && passage && memory(draftKey(form));
+    if (!whole || !passage || !stored) return;
+    try {
+      const value: unknown = JSON.parse(stored);
+      if (value && typeof value === "object" && "text" in value && typeof value.text === "string") {
+        const anchor = "passage" in value && typeof value.passage === "string" ? value.passage : "";
+        const savedPassage =
+          "passageText" in value && typeof value.passageText === "string" ? value.passageText : undefined;
+        whole.value = anchor && savedPassage === undefined ? "" : value.text;
+        if (
+          anchor &&
+          "version" in value &&
+          (value.version === field(form, "version") || value.version === field(form, "draft_version"))
+        ) {
+          passage.value = savedPassage ?? value.text;
+          setPassage(form, anchor, value.version);
+        }
+      }
+    } catch {
+      /* A corrupt local editor buffer does not prevent reviewing the document. */
+    }
+  };
+  const setDraftMode = (form: HTMLFormElement, mode: DraftMode) => {
+    const active = mode.id !== "";
+    if (!active) {
+      forget(form);
+      setPassage(form, "", field(form, "version"));
+      const whole = wholeNote(form);
+      const passage = passageNote(form);
+      if (whole) whole.value = "";
+      if (passage) passage.value = "";
+    }
+    for (const [name, value] of [
+      ["draft", mode.id],
+      ["draft_version", mode.version],
+    ] as const) {
+      const input = form.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+      if (input) input.value = value;
+    }
+    const draft = draftContent(form);
+    if (draft) draft.hidden = !active;
+    form.parentElement?.classList.toggle("reading-review", active);
+    for (const control of document.querySelectorAll<HTMLElement>(`[data-reading-inactive="${form.id}"]`))
+      control.hidden = active;
+    const stale = active && mode.version !== field(form, "version");
+    for (const control of form.querySelectorAll<HTMLElement>("[data-reading-stale]")) control.hidden = !stale;
+    passageNote(form)?.toggleAttribute("data-reading-anchor", active && !stale);
+    restoreDraftFields(form);
+  };
+  for (const form of document.querySelectorAll<HTMLFormElement>("form[data-reading-form]")) {
+    restoreDraftFields(form);
+    updateButtons(form);
+  }
+
+  const restoreEdit = (form: HTMLFormElement) => {
+    const saved = memory(editKey(form));
+    if (!saved) return;
+    try {
+      const edit: unknown = JSON.parse(saved);
+      if (!isRecord(edit) || typeof edit.id !== "string" || typeof edit.text !== "string") return;
+      const note = [...document.querySelectorAll<HTMLButtonElement>(`[form="${form.id}"][data-reading-edit]`)].find(
+        (button) => button.dataset.readingEdit === edit.id,
+      );
+      if (note) {
+        startEdit(form, note, edit.text);
+        status("Your unsaved comment edit was restored.", form);
+      } else {
+        const whole = wholeNote(form);
+        if (!whole) return;
+        whole.value = [whole.value, edit.text].filter(Boolean).join("\n\n");
+        memory(editKey(form), "");
+        syncDraftInputs(form);
+        status("The original comment was removed. Your edit is in Whole-document comments.", form);
+      }
+    } catch {
+      // Individual unsent edits can be discarded if their local buffer is unreadable.
+    }
+  };
+  const select = (form: HTMLFormElement, anchor: string) => {
+    setPassage(form, anchor, field(form, "version"));
+    syncDraftInputs(form);
+  };
+  const prepare = (form: HTMLFormElement, operation: string | null) => {
+    const edit = editField(form);
+    if (edit && operation !== "edit" && operation !== "clear") {
+      if (form.hasAttribute("data-unsaved-form")) {
+        status("Save or cancel the comment edit first.", form);
+        edit.focus();
+        return;
+      }
+      closeEdit(form, false);
+    }
+    const fields =
+      operation === "submit" || operation === "clear"
+        ? [edit, wholeNote(form), passageNote(form)]
+        : operation === "edit"
+          ? [edit]
+          : [];
+    for (const input of fields) if (input) input.readOnly = true;
+    return () => {
+      for (const input of fields) if (input) input.readOnly = false;
+    };
+  };
+  const saved = (
+    form: HTMLFormElement,
+    operation: string | null,
+    body: URLSearchParams,
+    mode: DraftMode | undefined,
+  ) => {
+    if (mode) setDraftMode(form, mode);
+    if (operation === "edit") {
+      delete form.dataset.unsavedForm;
+      memory(editKey(form), "");
+    }
+    // Only clear the submitted text. The reviewer may have kept typing.
+    if (operation === "add-passage" || operation === "update") {
+      const input = passageNote(form);
+      if (input?.value === body.get("passage_comment")) {
+        input.value = "";
+        setPassage(form, "", field(form, "version"));
+      }
+    }
+    syncDraftInputs(form);
+  };
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!(event.target instanceof browser.Element)) return;
+      const cancel = event.target.closest<HTMLButtonElement>("[data-reading-cancel-passage]");
+      const edit = event.target.closest<HTMLButtonElement>("[data-reading-edit],[data-reading-cancel-edit]");
+      if (edit?.form) {
+        if (!session.pendingActions.has(edit.form)) {
+          if (edit.hasAttribute("data-reading-cancel-edit")) closeEdit(edit.form, true);
+          else startEdit(edit.form, edit);
+        }
+        return;
+      }
+      if (!cancel?.form) return;
+      const input = passageNote(cancel.form);
+      if (input) input.value = "";
+      document.getSelection()?.removeAllRanges();
+      setPassage(cancel.form, "", field(cancel.form, "version"));
+      syncDraftInputs(cancel.form);
+    },
+    { signal },
+  );
+  document.addEventListener(
+    "input",
+    (event) => {
+      if (!(event.target instanceof browser.HTMLTextAreaElement)) return;
+      const input = event.target;
+      const form = input.form;
+      if (!form?.matches("[data-reading-form]")) return;
+      if (input.name !== "edited_comment") syncDraftInputs(form);
+    },
+    { signal },
+  );
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        event.key !== "Enter" ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing ||
+        event.repeat ||
+        !(event.target instanceof browser.HTMLTextAreaElement) ||
+        event.target.name !== "passage_comment"
+      )
+        return;
+      const form = event.target.form;
+      if (!form) return;
+      event.preventDefault();
+      const button = addPassage(form);
+      if (button && !button.disabled) form.requestSubmit(button);
+    },
+    { signal },
+  );
+
+  return { memory, editor, passageNote, closeEdit, restoreEdit, select, prepare, saved, forget };
+}

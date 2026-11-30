@@ -4,9 +4,11 @@ import { reviewGit } from "./review-service.js";
 import { BoundedState } from "../storage/bounded-state.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
 import { validation, type Validation } from "../runtime/validation.js";
+import { repositoryLocation } from "../git/repository-reads.js";
 
 export function reviewPreparationPath(root: string): string {
-  return resolve(root, reviewGit(root, ["rev-parse", "--git-path", "workbench/review-preparation.json"]).trim());
+  const path = "workbench/review-preparation.json";
+  return repositoryLocation(root, path, () => resolve(root, reviewGit(root, ["rev-parse", "--git-path", path]).trim()));
 }
 function state(path: string) {
   const check: Validation = validation("Invalid review preparation state");

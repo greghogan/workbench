@@ -1,5 +1,12 @@
 import { planningRefs } from "./plan-git.js";
-import { decodeTransferData, decodeRenameData, type TransferData, type RenameData } from "./plan-operation-data.js";
+import {
+  decodeTransferData,
+  decodeRenameData,
+  decodeDeleteData,
+  type TransferData,
+  type RenameData,
+  type DeleteData,
+} from "./plan-operation-data.js";
 import { gitRevision } from "../../git/refs.js";
 import { readCheckoutId } from "../../projects/checkout-identity.js";
 import { decodeCheckoutOwner, ownedByCheckout, type CheckoutOwner } from "../../projects/checkout-owner.js";
@@ -22,7 +29,11 @@ interface OperationBase extends CheckoutOwner {
   completed: boolean;
 }
 export type PlanOperation = OperationBase &
-  ({ kind: "transfer"; payload: TransferData } | { kind: "rename"; payload: RenameData });
+  (
+    | { kind: "transfer"; payload: TransferData }
+    | { kind: "rename"; payload: RenameData }
+    | { kind: "delete"; payload: DeleteData }
+  );
 export interface StoredPlanOperation {
   ref: string;
   tree: string;
@@ -37,7 +48,7 @@ function decode(value: unknown, ref: string): PlanOperation {
     !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
     ref !== planningPaths.operations + id ||
     input.version !== 1 ||
-    !["transfer", "rename"].includes(String(input.kind)) ||
+    !["transfer", "rename", "delete"].includes(String(input.kind)) ||
     typeof input.completed !== "boolean" ||
     Object.keys(input).some(
       (key) => !["version", "id", "kind", "checkout", "checkoutId", "completed", "payload"].includes(key),
@@ -51,7 +62,9 @@ function decode(value: unknown, ref: string): PlanOperation {
     completed: input.completed,
     ...(input.kind === "transfer"
       ? { kind: "transfer" as const, payload: decodeTransferData(input.payload) }
-      : { kind: "rename" as const, payload: decodeRenameData(input.payload) }),
+      : input.kind === "rename"
+        ? { kind: "rename" as const, payload: decodeRenameData(input.payload) }
+        : { kind: "delete" as const, payload: decodeDeleteData(input.payload) }),
   };
 }
 export function readPlanOperations(
@@ -79,7 +92,7 @@ export function readPlanOperations(
   });
 }
 /** One ref activates the complete immutable recovery payload and its supporting Git trees. */
-function preparePlanOperation(
+export function preparePlanOperation(
   root: string,
   operation: PlanOperation,
   attachments: ReadonlyMap<string, GitEntry>,

@@ -29,14 +29,26 @@ export function reviewPageModel(context: ViewContext, parameters: RouteQuery<typ
     after = document.after === null ? undefined : Buffer.from(document.after, "base64"),
     previous = document.baselineContents === null ? before : Buffer.from(document.baselineContents);
   const readableBytes = (bytes: Buffer | undefined) => bytes !== undefined && path.endsWith(".md") && reviewText(bytes);
+  const primary = context.index.reviewOwnerPath(path) === path;
+  const readingState =
+    (after && reviewText(after)) || (previous && reviewText(previous))
+      ? context.readingReviews?.presentation(
+          { unit: context.workingReadingUnit, target: path },
+          document.baseline.kind === "review" ? document.baseline.approvedAt : undefined,
+        )
+      : undefined;
   const comparable =
-    context.index.reviewOwnerPath(path) === path &&
-    readableBytes(previous) &&
+    primary &&
     readableBytes(after) &&
-    hasReviewBaseline(document.baseline);
+    ((hasReviewBaseline(document.baseline) && readableBytes(previous)) || readingState?.baseline !== undefined);
   const operation = after === undefined ? "deletion" : previous === undefined ? "addition" : "change";
-  const confirmation =
-    operation === "deletion" ? "Confirm deletion" : operation === "addition" ? "Confirm new file" : "Confirm changes";
+  const confirmation = change.charter
+    ? "Confirm authorship"
+    : operation === "deletion"
+      ? "Confirm deletion"
+      : operation === "addition"
+        ? "Confirm new file"
+        : "Confirm changes";
   const choices: { value: ReviewView; label: string }[] = [
     ...(comparable ? [{ value: "diff" as const, label: "Diff" }] : []),
     ...(!comparable && readableBytes(previous) ? [{ value: "previous" as const, label: "Previous" }] : []),
@@ -68,6 +80,7 @@ export function reviewPageModel(context: ViewContext, parameters: RouteQuery<typ
     before,
     after,
     contents,
+    readingState,
     presentation,
     downloadBefore: presentation.kind === "binary" || presentation.kind === "text",
     operation,

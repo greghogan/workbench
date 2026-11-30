@@ -4,7 +4,7 @@ import type { RegisteredProject } from "../../core/projects/project-registry.js"
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import { validation, type Validation } from "../../core/runtime/validation.js";
 import { decodeWorkerFailure, workerFailure } from "../http/error-response.js";
-import { ReviewInventory } from "./review-inventory.js";
+import { ReviewInventory, summaryObservations } from "./review-inventory.js";
 import { performance } from "node:perf_hooks";
 import { WebMetrics } from "../http/observability.js";
 import type { WorkspaceIndex } from "../workspace/workspace-service.js";
@@ -30,6 +30,7 @@ function locations(input: unknown): ProjectLocation[] {
 }
 
 interface ReviewJob extends ProjectLocation {
+  sweep?: number;
   generation: number;
 }
 interface Summary extends ProjectReviewCount {
@@ -38,6 +39,8 @@ interface Summary extends ProjectReviewCount {
   at: number;
   delegated: boolean;
   dirty: boolean;
+  worker?: number;
+  stalls?: number;
 }
 function job(input: unknown): ReviewJob {
   const [project] = locations([input]);
@@ -51,13 +54,20 @@ function job(input: unknown): ReviewJob {
     "generation",
     "is invalid",
   );
-  return { ...project, generation: Number(input.generation) };
+  return {
+    ...project,
+    generation: Number(input.generation),
+    ...("sweep" in input && Number.isSafeInteger(input.sweep) ? { sweep: Number(input.sweep) } : {}),
+  };
 }
 
 export function serveProjectReviewWorker(): void {
   const port = parentPort;
   if (!port) throw new Error("Project review summaries require a worker port");
+  const observations = summaryObservations();
   const readers = new Map<string, { path: string; reader: ReviewInventory }>();
+  const shared = new Map<string, string>();
+  let sweep: number | undefined;
   let pending = Promise.resolve();
   port.on("message", (input: unknown) => {
     pending = pending.then(async () => {
@@ -68,7 +78,14 @@ export function serveProjectReviewWorker(): void {
           "must list project IDs",
         );
         const ids = new Set(input.retain);
-        for (const id of readers.keys()) if (!ids.has(id)) readers.delete(id);
+        const paths = new Set(
+          "paths" in input && Array.isArray(input.paths)
+            ? input.paths.filter((path): path is string => typeof path === "string")
+            : [],
+        );
+        observations.retain(paths);
+        shared.clear();
+        for (const [id, reader] of readers) if (!ids.has(id) || !paths.has(reader.path)) readers.delete(id);
         return;
       }
       const project = job(input);
@@ -76,16 +93,31 @@ export function serveProjectReviewWorker(): void {
       try {
         let saved = readers.get(project.id);
         if (saved?.path !== project.path) {
-          saved = { path: project.path, reader: new ReviewInventory(project.path) };
-          readers.delete(project.id);
-          if (readers.size >= 4) {
-            const oldest = readers.keys().next().value;
-            if (oldest !== undefined) readers.delete(oldest);
-          }
-          readers.set(project.id, saved);
+          saved = { path: project.path, reader: new ReviewInventory(project.path, observations) };
         }
-        const result = await saved.reader.collect();
-        port.postMessage({ ...project, count: result.count, durationMs: performance.now() - started });
+        readers.delete(project.id);
+        if (readers.size >= 4) {
+          const oldest = readers.keys().next().value;
+          if (oldest !== undefined) readers.delete(oldest);
+        }
+        readers.set(project.id, saved);
+        if (project.sweep === undefined || project.sweep !== sweep) shared.clear();
+        sweep = project.sweep;
+        let observation: string | undefined;
+        let progressAt = started;
+        const result = await saved.reader.collect(
+          shared,
+          (reason) => {
+            observation = reason;
+          },
+          () => {
+            if (performance.now() - progressAt >= 10000) {
+              progressAt = performance.now();
+              port.postMessage({ ...project, progress: true });
+            }
+          },
+        );
+        port.postMessage({ ...project, observation, count: result.count, durationMs: performance.now() - started });
       } catch (error) {
         port.postMessage({ ...project, ...workerFailure(error) });
       }
@@ -100,10 +132,31 @@ export function serveProjectReviewWorker(): void {
 /** A bounded processing queue lets independent projects finish and keeps only complete counts. */
 export class ProjectReviews {
   private readonly workers = new Map<Worker, ReviewJob | undefined>();
+  private readonly deadlines = new Map<Worker, NodeJS.Timeout>();
+  private clearDeadline(worker: Worker) {
+    clearTimeout(this.deadlines.get(worker));
+    this.deadlines.delete(worker);
+  }
+  private watch(worker: Worker, request: ReviewJob) {
+    this.clearDeadline(worker);
+    const deadline = setTimeout(() => {
+      if (this.closed || this.workers.get(worker) !== request) return;
+      this.deadlines.delete(worker);
+      this.workers.delete(worker);
+      const value = this.values.get(request.id);
+      if (value?.generation === request.generation) value.stalls = Math.min((value.stalls ?? 0) + 1, 6);
+      this.failed(request, new Error("Review inventory made no progress for 60 seconds. Retrying after a delay."));
+      void worker.terminate();
+      this.dispatch();
+    }, 60000);
+    deadline.unref();
+    this.deadlines.set(worker, deadline);
+  }
   private readonly values = new Map<string, Summary>();
   private projects: ProjectLocation[] = [];
   private closed = false;
   private sequence = 0;
+  private sweep = 0;
   constructor(
     private readonly bundle: string,
     private readonly changed: (id: string, value: ProjectReviewCount) => void,
@@ -112,11 +165,17 @@ export class ProjectReviews {
     private readonly metrics = new WebMetrics(),
   ) {}
   read(projects: readonly ProjectLocation[]): ReadonlyMap<string, ProjectReviewCount> {
+    this.sweep++;
     const membershipChanged =
-      JSON.stringify(this.projects) !== JSON.stringify(projects.map(({ id, path }) => ({ id, path })));
-    this.projects = projects.map(({ id, path }) => ({ id, path }));
+      projects.length !== this.projects.length ||
+      projects.some(({ id, path }, i) => id !== this.projects[i]?.id || path !== this.projects[i].path);
+    if (membershipChanged) this.projects = projects.map(({ id, path }) => ({ id, path }));
     if (membershipChanged)
-      for (const worker of this.workers.keys()) worker.postMessage({ retain: projects.map((project) => project.id) });
+      for (const worker of this.workers.keys())
+        worker.postMessage({
+          retain: projects.map((project) => project.id),
+          paths: projects.map((project) => project.path),
+        });
     const paths = new Map(projects.map((project) => [project.id, project.path]));
     const active = new Set([...this.workers.values()].flatMap((value) => (value ? [value.id] : [])));
     for (const [id, value] of this.values) if (paths.get(id) !== value.path) this.values.delete(id);
@@ -133,7 +192,12 @@ export class ProjectReviews {
         };
         this.values.set(project.id, value);
       }
-      if (!value.delegated && !value.dirty && !active.has(project.id) && Date.now() - value.at >= 3000) {
+      if (
+        !value.delegated &&
+        !value.dirty &&
+        !active.has(project.id) &&
+        Date.now() - value.at >= 3000 * 2 ** (value.stalls ?? 0)
+      ) {
         value.at = Date.now();
         value.dirty = true;
         value.generation = ++this.sequence;
@@ -149,19 +213,28 @@ export class ProjectReviews {
       if (previous) previous.delegated = false;
       return;
     }
-    const count = index.select({}).pendingReviews;
+    const problem = index.snapshot.tasks.problem;
+    const count = problem
+      ? previous?.path === project.path
+        ? previous.count
+        : undefined
+      : index.select({}).pendingReviews;
+    const changed = previous?.count !== count || previous?.problem !== (problem || undefined);
+    const result = {
+      ...(count === undefined ? {} : { count }),
+      ...(problem ? { problem } : {}),
+      revision: changed ? ++this.sequence : (previous?.revision ?? 0),
+    };
     this.metrics.count("reviewSummaryReuses");
     this.values.set(project.id, {
       path: project.path,
-      count,
-      revision: previous?.count === count && !previous.problem ? (previous.revision ?? 0) : ++this.sequence,
+      ...result,
       generation: ++this.sequence,
       at: Date.now(),
       delegated: true,
       dirty: false,
     });
-    if (previous?.count !== count || previous.problem)
-      this.changed(project.id, { count, revision: this.values.get(project.id)?.revision ?? 0 });
+    if (changed) this.changed(project.id, result);
     this.dispatch();
   }
   invalidate(id?: string): void {
@@ -178,7 +251,10 @@ export class ProjectReviews {
     if (!unmonitored.length) {
       const workers = [...this.workers.keys()];
       this.workers.clear();
-      for (const worker of workers) void worker.terminate();
+      for (const worker of workers) {
+        this.clearDeadline(worker);
+        void worker.terminate();
+      }
       return;
     }
     const active = new Set([...this.workers.values()].flatMap((value) => (value ? [value.id] : [])));
@@ -186,10 +262,16 @@ export class ProjectReviews {
       const value = this.values.get(project.id);
       return value?.dirty && !active.has(project.id);
     });
-    for (const project of queued) {
+    while (queued.length) {
       let worker = [...this.workers].find(([, value]) => !value)?.[0];
+      if (!worker && this.workers.size >= 2) break;
+      // Prefer a warm reader but allow work stealing when its owner is busy.
+      const preferred = worker
+        ? queued.findIndex((project) => this.values.get(project.id)?.worker === worker?.threadId)
+        : -1;
+      const [project] = queued.splice(Math.max(0, preferred), 1);
+      if (!project) break;
       if (!worker) {
-        if (this.workers.size >= 2) break;
         try {
           worker = this.start();
         } catch (error) {
@@ -199,13 +281,16 @@ export class ProjectReviews {
       }
       const value = this.values.get(project.id);
       if (!value) continue;
-      const request = { ...project, generation: value.generation };
+      value.worker = worker.threadId;
+      const request = { ...project, generation: value.generation, sweep: this.sweep };
       this.metrics.count("reviewSummaryJobs");
       this.workers.set(worker, request);
       value.dirty = false;
       try {
+        this.watch(worker, request);
         worker.postMessage(request);
       } catch (error) {
+        this.clearDeadline(worker);
         this.failed(request, error);
         this.workers.delete(worker);
         void worker.terminate();
@@ -250,6 +335,11 @@ export class ProjectReviews {
           "response",
           "does not match its request",
         );
+        if (input && typeof input === "object" && "progress" in input && input.progress === true) {
+          this.watch(worker, request);
+          return;
+        }
+        this.clearDeadline(worker);
         const previous = this.values.get(response.id);
         if (previous?.generation === response.generation && !previous.delegated) {
           if ("error" in (input as object)) this.failed(request, decodeWorkerFailure(input));
@@ -263,6 +353,14 @@ export class ProjectReviews {
               "response",
               "is invalid",
             );
+            if ("observation" in input) {
+              if (input.observation === "hit") this.metrics.count("reviewSummaryHits");
+              else {
+                this.metrics.count("reviewSummaryBuilds");
+                if (input.observation === "changed") this.metrics.count("reviewSummaryChanges");
+                if (input.observation === "reconcile") this.metrics.count("reviewSummaryReconciliations");
+              }
+            }
             const count = Number(input.count),
               changed = previous.count !== count || !!previous.problem;
             if ("durationMs" in input && typeof input.durationMs === "number")
@@ -274,6 +372,7 @@ export class ProjectReviews {
               revision: changed ? ++this.sequence : (previous.revision ?? 0),
             };
             delete value.problem;
+            delete value.stalls;
             this.values.set(response.id, value);
             if (changed) this.changed(response.id, { count, revision: value.revision });
           }
@@ -281,6 +380,7 @@ export class ProjectReviews {
         this.workers.set(worker, undefined);
         this.dispatch();
       } catch (error) {
+        this.clearDeadline(worker);
         this.failed(request, error);
         this.workers.delete(worker);
         void worker.terminate();
@@ -288,6 +388,7 @@ export class ProjectReviews {
       }
     });
     worker.once("error", (error: Error) => {
+      this.clearDeadline(worker);
       const request = this.workers.get(worker);
       if (request) this.failed(request, error);
       this.workers.delete(worker);
@@ -295,6 +396,7 @@ export class ProjectReviews {
       this.dispatch();
     });
     worker.once("exit", (code) => {
+      this.clearDeadline(worker);
       const request = this.workers.get(worker);
       this.workers.delete(worker);
       if (!this.closed && request) this.failed(request, new Error(`Project review worker exited (${String(code)})`));
@@ -304,6 +406,7 @@ export class ProjectReviews {
   }
   async close(): Promise<void> {
     this.closed = true;
+    for (const worker of this.workers.keys()) this.clearDeadline(worker);
     await Promise.all([...this.workers.keys()].map(async (worker) => worker.terminate()));
     this.workers.clear();
     this.values.clear();

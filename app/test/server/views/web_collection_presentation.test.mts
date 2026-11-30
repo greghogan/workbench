@@ -57,7 +57,7 @@ test("project records and each collection have separate browsing and a unified r
   expect(reviewIds(queue.html)).toContain("company:ADR-0");
   const collectionQueue = await get("/reviews?collection=company");
   expect(collectionQueue.response.status).toBe(200);
-  expect(reviewIds(collectionQueue.html)).toEqual(["company:ADR-0"]);
+  expect(reviewIds(collectionQueue.html)).toEqual(["company:CHARTER", "company:ADR-0"]);
   expect((await get("/records?collection=missing")).response.status).toBe(404);
 });
 

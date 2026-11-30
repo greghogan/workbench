@@ -1,4 +1,3 @@
-import { coverageEvidenceStep } from "./check-protocol.js";
 import { CheckEvent, type ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
 import { CheckState, diagnosticError, describeError, type DiagnosticError } from "../../diagnostics/diagnostics.mjs";
 import { performance } from "node:perf_hooks";
@@ -13,6 +12,7 @@ import {
 import { ownedPath } from "../../runtime/paths.js";
 import { userDirectory } from "../../storage/storage.js";
 import { createHash, randomUUID } from "node:crypto";
+import { coverageEvidenceStep } from "./check-protocol.js";
 import { type CheckDetail, checkDetailPrefix, readCheckDetail } from "./check-detail-data.mjs";
 import type { planChecks } from "./check-plan.js";
 import type { CheckInputScope } from "./check-input-scope.js";

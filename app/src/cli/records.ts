@@ -8,7 +8,8 @@ import { addCitation, fetchCitation, importCitation, syncCitations } from "../co
 import { currentProject } from "../core/projects/project-configuration.js";
 import { type Kind } from "../core/records/record-identity.js";
 import { resolveRecordReference } from "../core/records/record-resolver.js";
-import { addRecord, createExperiment } from "../core/records/records.js";
+import { addRecord } from "../core/records/records.js";
+import { createExperimentDraft } from "../core/experiments/experiment-plans.js";
 import { addRelease } from "../core/records/releases.js";
 import { registerCommand } from "./commands.js";
 import { reportCreatedRecord } from "./record-output.js";
@@ -165,7 +166,7 @@ export function registerRecordCommands(
       (value: string, previous: string[]) => [...previous, value],
       [],
     )
-    .option("--protocol <path>", "Complete experiment protocol")
+    .option("--protocol <path>", "Markdown protocol for an experiment draft")
     .action(
       async (
         type: keyof typeof recordNames,
@@ -186,11 +187,15 @@ export function registerRecordCommands(
         const project = currentProject(root, options.project);
         let created: string;
         if (kind === "EXP") {
-          if (!options.protocol)
-            throw new Error(
-              "experiment creation requires --protocol PATH. Write the protocol with Hypothesis, Candidate and baseline, Independent variable, Controls and correctness, Workload, and Evaluation rule sections; see docs/records.md for a complete example.",
-            );
-          created = await createExperiment(root, title, options.protocol, project);
+          const reference = await createExperimentDraft(
+            root,
+            title,
+            project,
+            options.protocol === undefined ? undefined : readFileSync(options.protocol, "utf8"),
+          );
+          if (options.json) console.log(JSON.stringify({ reference }));
+          else console.log(`Created experiment draft ${reference}.`);
+          return;
         } else if (kind === "REL") created = await addRelease(root, title, project);
         else {
           if (options.from === "-" && process.stdin.isTTY) throw new Error("--from - requires piped stdin");

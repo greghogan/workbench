@@ -288,8 +288,9 @@ test("completed files leave the queue and later edits return them without losing
   expect(entries(await queue())).toEqual(["demo:ADR-0", "demo:EXP-0"]);
   writeFileSync(join(root, "workbench/CHARTER.md"), "# Charter\n\nChanged human intent.\n");
   await web.monitor.reconcile(true);
-  expect(entries(await queue())).toEqual(["demo:ADR-0", "demo:EXP-0"]);
-  expect((await readWebPage(web, "/records/demo:CHARTER/review")).response.status).toBe(404);
+  expect(entries(await queue())).toEqual(["demo:CHARTER", "demo:ADR-0", "demo:EXP-0"]);
+  const authorship = await readWebPage(web, "/records/demo:CHARTER/review");
+  expect(authorship.html).toContain("Confirm authorship");
   const charter = parseDOM((await readWebPage(web, "/records/demo:CHARTER?view=edit")).html).window.document;
   expect(charter.querySelector("#record-editor")).not.toBeNull();
 });

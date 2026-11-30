@@ -126,6 +126,49 @@ test("routine freshness events never change the reading view or announce timesta
   expect(web.document.body.textContent).not.toContain("checked at");
 });
 
+test("immutable documents retain their contents while navigation counts update", async () => {
+  const web = fixture("<article data-static-document>Historical text</article>");
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [],
+      navigation: '<nav aria-label="Main navigation">Reviews 3</nav><main>Current text</main>',
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 3");
+  expect(web.document.querySelector("main")).toBe(main);
+  expect(main?.textContent).toBe("Historical text");
+  expect(web.document.getElementById("live-status")?.hidden).toBe(true);
+});
+
+test("a changed binary attachment in a mixed review offers refresh without replacing either document", async () => {
+  const file = (name: string, digest: string) => `<section data-review-file="${name}">
+    <div data-live-document="${digest}" data-reading-target="${name}" data-reading-storage="working">${name}</div>
+    <form data-review><a data-review-refresh hidden>Refresh</a></form></section>`;
+  const web = fixture(file("note.md", "text") + file("evidence.bin", "binary"));
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch.mockResolvedValue(
+    Response.json({
+      navigationRevision: "new",
+      documents: [{ digest: "text" }, { digest: "changed" }],
+    }),
+  );
+  const main = web.document.querySelector("main");
+  web.change();
+  await expect
+    .poll(
+      () => web.document.querySelector<HTMLElement>('[data-review-file="evidence.bin"] [data-review-refresh]')?.hidden,
+    )
+    .toBe(false);
+  expect(web.document.querySelector<HTMLElement>('[data-review-file="note.md"] [data-review-refresh]')?.hidden).toBe(
+    true,
+  );
+  expect(web.document.querySelector("main")).toBe(main);
+});
+
 test("a navigation count update keeps a rendered diagram and its focused control in place", async () => {
   const diagram = (source: string) => renderToString(diagramView(source));
   const original = diagram("flowchart LR\nA --> B");
@@ -379,6 +422,36 @@ test("live refresh retains action focus and moves focus to main if its control d
   await vi.waitFor(() => {
     expect(web.document.activeElement?.id).toBe("main");
   });
+});
+
+test.each([true, false])("review notifications during a decision wait for its result (success %s)", async (success) => {
+  const web = fixture(
+    '<form data-action data-review><input name="path" value="ADR.md"><input name="digest" value="old"><button data-approve>Confirm</button></form>',
+  );
+  const form = web.document.querySelector("form");
+  if (!form) throw new Error("Missing confirmation form");
+  const response = deferredResponse();
+  web.fetch
+    .mockReturnValueOnce(response.response)
+    .mockResolvedValueOnce(new Response(JSON.stringify({ versions: [] })));
+  form.dispatchEvent(new web.window.Event("submit", { bubbles: true, cancelable: true }));
+  web.change();
+  expect(web.fetch).toHaveBeenCalledTimes(1);
+  response.finish(
+    success
+      ? new Response(JSON.stringify({ redirect: "/collections#done" }))
+      : new Response(JSON.stringify({ error: "Save failed" }), { status: 409 }),
+  );
+  if (success) {
+    await vi.waitFor(() => {
+      expect(web.window.location.hash).toBe("#done");
+    });
+    expect(web.fetch).toHaveBeenCalledTimes(1);
+  } else {
+    await vi.waitFor(() => {
+      expect(web.fetch.mock.calls[1]?.[0]).toBe("/versions?focus=current");
+    });
+  }
 });
 
 test("pending forms lock their submitted version, reject duplicate submission, and restore controls on failure", async () => {
@@ -992,13 +1065,8 @@ test("live compatibility metadata preserves the presented proposal and retires i
   const web = fixture(
     `<p id="proposal">Original proposed resolution.</p><form data-resolution><input name="policy_digest" value="${policy}"><input name="finding" value="${id}"><button data-approve>Approve resolution</button></form>`,
   );
-  const completed = Promise.withResolvers<undefined>();
-  web.fetch.mockImplementationOnce(() => {
-    completed.resolve(undefined);
-    return Promise.resolve(new Response(JSON.stringify({ policy_digest: policy, findings: [] })));
-  });
+  web.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ policy_digest: policy, findings: [] })));
   web.change();
-  await completed.promise;
   await vi.waitFor(() => {
     expect(web.document.querySelector<HTMLButtonElement>("[data-approve]")?.disabled).toBe(true);
   });
@@ -1238,11 +1306,42 @@ test("file diff expansion rejects a mismatched commit and aborts late publicatio
   expect(web.document.querySelector("[data-file-diff]")?.textContent).toContain("Keep source");
 });
 
-test("checkout changes do not replace an immutable commit inspection or discard its expanded context", () => {
+test("checkout changes do not replace an immutable commit inspection or discard its expanded context", async () => {
   const web = fixture("<div data-commit-inspection><p>Expanded historical file</p></div>"),
     main = web.document.querySelector("main");
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=history";
+  web.fetch.mockResolvedValue(Response.json({ navigationRevision: "new", documents: [] }));
   web.change();
-  expect(web.fetch).not.toHaveBeenCalled();
+  await expect.poll(() => web.fetch.mock.calls.length).toBe(1);
   expect(web.document.querySelector("main")).toBe(main);
   expect(web.document.getElementById("live-status")?.hidden).toBe(true);
+});
+
+test("hidden project tabs release streams after a grace period except for background notifications", () => {
+  vi.useFakeTimers();
+  try {
+    const tabs = Array.from({ length: 5 }, () => fixture("<p>Reading</p>"));
+    for (const [index, tab] of tabs.entries()) {
+      if (index === 0) continue;
+      if (index === 1) {
+        Object.defineProperty(tab.window, "isSecureContext", { value: true });
+        Object.defineProperty(tab.window, "Notification", { value: Object.assign(vi.fn(), { permission: "granted" }) });
+      }
+      Object.defineProperty(tab.document, "visibilityState", { configurable: true, value: "hidden" });
+      tab.document.dispatchEvent(new tab.window.Event("visibilitychange"));
+    }
+    vi.advanceTimersByTime(29000);
+    const streams = () => tabs.map((tab) => tab.events.filter((event) => !event.closed).length);
+    expect(streams()).toEqual([1, 1, 1, 1, 1]);
+    vi.advanceTimersByTime(1001);
+    expect(streams()).toEqual([1, 1, 0, 0, 0]);
+    for (const tab of tabs.slice(1)) {
+      Object.defineProperty(tab.document, "visibilityState", { value: "visible" });
+      tab.document.dispatchEvent(new tab.window.Event("visibilitychange"));
+    }
+    expect(streams()).toEqual([1, 1, 1, 1, 1]);
+    expect(tabs.map((tab) => tab.events.length)).toEqual([1, 1, 2, 2, 2]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

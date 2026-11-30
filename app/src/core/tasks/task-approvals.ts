@@ -11,7 +11,7 @@ import {
 } from "./task-approval-store.js";
 import type { TaskRecord } from "./task-model.js";
 import { taskPlanDigest, taskPlanApprovalDigest } from "./task-plan.js";
-import { supportingFiles } from "../records/record-service.js";
+import { supportingFiles } from "../records/supporting-files.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { InvalidInput } from "../runtime/input-errors.js";
