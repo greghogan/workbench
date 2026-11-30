@@ -1,7 +1,7 @@
 import { fixtureExecutablePin } from "../../../fixtures/project-pin.mts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "smol-toml";
 import { afterEach, expect, test, vi } from "vitest";
@@ -10,6 +10,7 @@ import { runChecks } from "../../../../src/core/execution/checks/checks.ts";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
 import { planChecks } from "../../../../src/core/execution/checks/check-plan.ts";
 import { checkGroupDependencies } from "../../../../src/core/execution/checks/check-order.ts";
+import { SessionTimeline, SessionQueue } from "../../../../src/core/execution/checks/check-scheduling.ts";
 import { checkExecution } from "../../../../src/core/execution/checks/check-resources.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 
@@ -134,6 +135,42 @@ test.each(
   expect(() => readChecks(root)).toThrow(/check_order/);
 });
 
+test.runIf(availableParallelism() >= 2)("wide parent checks leave a slot for the root released by setup", async () => {
+  const root = fixture([{ root: "a", after: ".", phase: "setup" }]);
+  vi.stubEnv("WORKBENCH_CONFIG_HOME", join(root, "preferences"));
+  vi.stubEnv("WORKBENCH_MAX_JOBS", "2");
+  vi.stubEnv("WORKBENCH_CPU_BUDGET", "2");
+  const config = readConfig(root);
+  for (const entry of config.check ?? []) {
+    if (entry.name === ". test") {
+      entry.command = [process.execPath, "await-child.cjs"];
+      entry.role = "lint";
+      entry.parallel = true;
+    }
+    if (entry.name === "a test")
+      entry.command = [process.execPath, "-e", `require("node:fs").writeFileSync("ready", "")`];
+  }
+  config.check?.push({
+    path: ".",
+    role: "lint",
+    name: "second parent lint",
+    command: [process.execPath, "--version"],
+    parallel: true,
+  });
+  delete config.check_order;
+  writeFileSync(join(root, "workbench/config.toml"), stringify(config));
+  writeFileSync(
+    join(root, "await-child.cjs"),
+    `const fs = require("node:fs");
+     (async () => {
+       const timer = setTimeout(() => process.exit(1), 8000);
+       while (!fs.existsSync("a/ready")) await new Promise(resolve => setTimeout(resolve, 20));
+       clearTimeout(timer);
+     })();`,
+  );
+  await expect(runChecks(root, { path: [".", "a"], environment: "native", cache: false })).resolves.toBeUndefined();
+});
+
 test("refresh plans derive their own dependency graph without mutating the original plan", () => {
   const root = fixture([{ root: "a", after: ".", phase: "setup" }]);
   const plan = planChecks(root, readChecks(root));
@@ -145,4 +182,66 @@ test("refresh plans derive their own dependency graph without mutating the origi
   expect(checkGroupDependencies(root, refreshed, plan.ordering, true)).toEqual([[]]);
   expect(checkExecution(root, { ...plan, sessions: refreshed }).dependencies).toEqual([[]]);
   expect(plan).toEqual(before);
+});
+
+test("reference examples can start after setup without waiting for application coverage", () => {
+  const root = resolve(import.meta.dirname, "../../../../..");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const plan = planChecks(root, readChecks(root));
+  const sessions = plan.sessions;
+  const parent = sessions.findIndex((session) => session.directory === root && session.environment === "native");
+  expect(parent).toBeGreaterThanOrEqual(0);
+  const deps = checkGroupDependencies(root, sessions, plan.ordering, true);
+  const examples = sessions.flatMap((session, index) =>
+    session.directory.startsWith(join(root, "examples")) && session.environment === "native" ? [index] : [],
+  );
+  expect(examples.length).toBeGreaterThan(0);
+  for (const index of examples)
+    expect(deps[index], sessions[index]?.directory).toContainEqual({ session: parent, phase: "setup" });
+});
+
+test("session diagnostics distinguish setup and readiness from the remaining parent's execution", () => {
+  let now = 5;
+  const timeline = new SessionTimeline(
+    [[], [{ session: 0, phase: "setup" }], [{ session: 0, phase: "complete" }]],
+    () => now,
+  );
+  now = 10;
+  timeline.release(0, "setup");
+  timeline.wait(1, "workers");
+  now = 13;
+  expect(timeline.admit(1, 2)).toEqual({
+    slots: 2,
+    dependencyMs: 5,
+    readyWaitMs: 3,
+    predecessor: { group: 0, phase: "setup" },
+    limit: "workers",
+  });
+  now = 30;
+  timeline.release(0, "complete");
+  expect(timeline.admit(2, 1)).toMatchObject({
+    dependencyMs: 25,
+    readyWaitMs: 0,
+    predecessor: { group: 0, phase: "complete" },
+  });
+});
+
+test("coordinator grants once, preserves space for setup and stops after cancellation", () => {
+  const queue = new SessionQueue(
+    [[], [{ session: 0, phase: "setup" }], [{ session: 0, phase: "complete" }]],
+    [2, 2, 1],
+    2,
+    2,
+    false,
+  );
+  expect(queue.grants()).toMatchObject([{ index: 0, admission: { slots: 1 } }]);
+  expect(queue.grants()).toEqual([]);
+  queue.release(0, "setup");
+  queue.release(0, "setup");
+  expect(queue.grants()).toMatchObject([{ index: 1, admission: { slots: 1 } }]);
+  queue.release(0, "complete");
+  queue.release(0, "complete");
+  queue.stop();
+  expect(queue.grants()).toEqual([]);
+  expect(queue.pending).toBe(1);
 });
