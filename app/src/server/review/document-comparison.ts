@@ -1,9 +1,12 @@
+import { WeightedCache } from "../../core/storage/weighted-cache.js";
+import { retainedBytes } from "../../core/runtime/retained-bytes.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import MarkdownIt, { type Token, type MarkdownIt as MarkdownParser } from "markdown-it";
 import { diffArrays, diffWordsWithSpace } from "diff";
 import { alignBlocks } from "./block-alignment.js";
 import { ComparisonWork, type ComparisonBudget } from "./comparison-budget.js";
+import { leadingMarkdownTitle } from "../../core/records/markdown-links.js";
 export type { ComparisonBudget } from "./comparison-budget.js";
 
 export type Change = "same" | "removed" | "added";
@@ -256,11 +259,38 @@ export function textChanges(before: string, after: string, work = new Comparison
 }
 
 /** Compare complete Markdown bodies. Fine matching is bounded; fallback preserves every block on both sides. */
+interface BodyComparison {
+  rows: ComparedBlock[];
+  coarse: boolean;
+  changed: boolean;
+  referencesChanged: boolean;
+}
+const comparisons = new WeightedCache<BodyComparison>(8 * 1024 * 1024, 64);
+// Markdown renderers annotate tokens in place. Cache only private copies,
+// so even two sides of the same comparison have independent attributes.
+function copyComparison(comparison: BodyComparison): BodyComparison {
+  const copy = (token: Token): Token => {
+    const result = clone(token);
+    if (token.children) result.children = token.children.map(copy);
+    return result;
+  };
+  return {
+    ...comparison,
+    rows: comparison.rows.map((row) => ({
+      ...row,
+      unified: row.unified.map(copy),
+      previous: row.previous.map(copy),
+      current: row.current.map(copy),
+    })),
+  };
+}
+
 export function compareDocuments(
   before: string,
   after: string,
   pageTitle?: string,
   options: {
+    reuse?: boolean;
     budget?: ComparisonBudget;
     parser?: MarkdownParser;
     previousParser?: MarkdownParser;
@@ -273,9 +303,22 @@ export function compareDocuments(
     rightEnvironment: Record<string, unknown> = {};
   const left = (options.previousParser ?? parser).parse(before, leftEnvironment),
     right = parser.parse(after, rightEnvironment);
-  const sharedTitle = left[1]?.content === right[1]?.content && right[1]?.content === pageTitle;
+  // Include the resolved tokens: an unchanged Markdown link or image can
+  // point to a different version after an otherwise unrelated refresh.
+  const key =
+    options.reuse && !options.budget && before.length + after.length <= 128 * 1024
+      ? createHash("sha256")
+          .update(JSON.stringify([pageTitle, before, after, left, right]))
+          .digest("hex")
+      : undefined;
+  const saved = key && comparisons.get(key);
+  if (saved) return copyComparison(saved);
+  const previousTitle = leadingMarkdownTitle(left);
+  const currentTitle = leadingMarkdownTitle(right);
+  const bothTitled = previousTitle !== undefined && currentTitle !== undefined;
+  const sharedTitle = bothTitled && previousTitle === currentTitle && currentTitle === pageTitle;
   for (const document of [left, right]) {
-    if (sharedTitle && document[0]?.type === "heading_open" && document[0].tag === "h1") document.splice(0, 3);
+    if (sharedTitle) document.splice(0, 3);
     for (const token of document)
       if ((token.type === "heading_open" || token.type === "heading_close") && token.tag === "h1") token.tag = "h2";
   }
@@ -498,13 +541,21 @@ export function compareDocuments(
     }
     return result;
   };
-  const rows = compare(tree(left), tree(right));
-  return {
+  const previous = tree(left),
+    current = tree(right);
+  const title = bothTitled && !sharedTitle ? [pair(previous.shift(), current.shift())] : [];
+  const rows = [...title, ...compare(previous, current)];
+  const comparison = {
     rows,
     coarse: flags.coarse && rows.some((row) => row.changed),
     changed: rows.some((row) => row.changed),
     referencesChanged: !isDeepStrictEqual(leftEnvironment.references ?? {}, rightEnvironment.references ?? {}),
   };
+  if (key && !comparison.coarse && work.available()) {
+    const bytes = retainedBytes(comparison, 1024 * 1024);
+    if (bytes <= 1024 * 1024) comparisons.set(key, copyComparison(comparison), bytes);
+  }
+  return comparison;
 }
 
 /** Only fixed annotation tags are introduced; document text still goes through Markdown-it's escaping. */

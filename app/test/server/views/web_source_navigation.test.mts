@@ -48,7 +48,7 @@ test("the sidebar lists a real project hierarchy and collections without a selec
     web = await fixtures.start(root);
   const { html } = await readWebPage(web, "/records?scope=graphmp&type=ADR");
   const document = parseDOM(html, { url: web.url }).window.document;
-  expect(document.title).toBe("ADR records · Workbench");
+  expect(document.title).toBe("GraphAI · GraphMP · ADR records");
   const sources = document.querySelector("[data-source-navigation]");
   expect(sources?.textContent).not.toMatch(/examples|languages|typescript|packages|compute|need review/);
   const parent = sources?.querySelector('a[href*="scope=graphmp"]')?.closest("li");

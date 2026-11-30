@@ -1,3 +1,4 @@
+import { WebActions } from "../../../src/server/projects/actions.ts";
 import { git, distribution } from "../../fixtures/adoption.mjs";
 import { savePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
 import { planIdentity } from "../../../src/core/tasks/planning/plan-model.ts";
@@ -11,7 +12,7 @@ import { changeTaskStatus } from "../../../src/core/tasks/task-service.ts";
 import { readTaskDecisions } from "../../../src/core/tasks/task-decisions.ts";
 import { checkAgentPush } from "../../../src/core/review/agent-review.ts";
 import { spawnSync } from "node:child_process";
-import { pendingFinalizationStatus } from "../../../src/core/git/finalization-requests.ts";
+import { pendingFinalizationStatus, wakeFinalization } from "../../../src/core/git/finalization-requests.ts";
 import { checkProvisionalPush, provisionalCommits } from "../../../src/core/git/commit-history.ts";
 import { repositoryStatePath } from "../../../src/core/git/repository-state.ts";
 import { workflowWindows } from "../../../src/server/routes/workflow-window.ts";
@@ -50,6 +51,45 @@ test("restored Reviews windows share the page's row limit", () => {
   expect(() => oversized("reviews", outcomes, id)).toThrow(/exceeds its limit/);
 });
 
+test("live outcome tabs share preparation until the last disconnect or a decision elsewhere", async () => {
+  const reference = "demo:TSK-0";
+  writeWorkflowTask(root, 0, "Approved");
+  changeTaskQueue(root, { action: "add", references: [reference] });
+  changeTaskQueue(root, { action: "start", reference });
+  changeTaskQueue(root, { action: "implemented", reference, detail: "Verified the workflow." });
+  const web = await servers.start(root);
+  const open = vi.spyOn(WebActions.prototype, "setDecisionOpen").mockImplementation(() => undefined);
+  const clients: Response[] = [];
+  try {
+    const page = await readWebPage(web, "/records/" + reference);
+    const events = parseDOM(page.html).window.document.body.dataset.eventsUrl;
+    if (!events) throw new Error("Missing live events URL");
+    expect(open).not.toHaveBeenCalledWith(true);
+    const connect = async () => {
+      const stream = await fetch(new URL(events, web.url));
+      clients.push(stream);
+      expect(stream.status).toBe(200);
+      expect(open).toHaveBeenLastCalledWith(true);
+      open.mockClear();
+      return stream;
+    };
+    const first = await connect();
+    const second = await connect();
+    await first.body?.cancel();
+    await expect.poll(() => open.mock.lastCall).toEqual([true]);
+    await second.body?.cancel();
+    await expect.poll(() => open.mock.lastCall).toEqual([false]);
+
+    await connect();
+    changeTaskStatus(root, reference, "Accepted", undefined, true);
+    await web.monitor.reconcileAfterChange();
+    expect(open).toHaveBeenLastCalledWith(false);
+  } finally {
+    open.mockRestore();
+    for (const client of clients) await client.body?.cancel();
+  }
+});
+
 test("Reviews arrows and outcome acceptance follow the same scoped order across subproject records", async () => {
   writeWorkflowTask(root, 0, "Approved");
   const config = join(root, "workbench/projects.toml");
@@ -77,7 +117,9 @@ test("Reviews arrows and outcome acceptance follow the same scoped order across 
   );
   expect(links.map((href) => new URL(href, web.url).pathname)).toEqual([
     "/records/demo:TSK-0",
+    "/records/api:CHARTER/review",
     "/records/api:ADR-0/review",
+    "/records/docs:CHARTER/review",
     "/records/docs:ADR-0/review",
   ]);
   for (const [index, href] of links.entries()) {
@@ -107,6 +149,9 @@ test("Reviews arrows and outcome acceptance follow the same scoped order across 
     (await readWebPage(web, outcome.pathname + outcome.search)).html,
     'form[action$="/actions/task-state"]:has(input[name="state"][value="Accepted"])',
   );
+  // Form layout is validated before acceptance. A bad client cannot consume the pending outcome.
+  const invalid = { ...accept.values, review_layout: "unknown" };
+  expect((await postWebForm(web, accept.path, invalid)).status).toBe(400);
   const response = await postWebForm(web, accept.path, accept.values);
   expect(response.status).toBe(200);
   const { redirect } = (await response.json()) as { redirect: string };
@@ -189,8 +234,13 @@ test("plans advance through approval, ordered work, and separate outcome review 
     "Accept outcome",
   );
   const accept = workflowForm(acceptancePage, acceptanceForm);
+  const wake = vi.mocked(wakeFinalization).mockClear();
   const accepted = await postWebForm(web, accept.path, accept.values);
+  expect(wake).toHaveBeenCalledTimes(1);
   expect(accepted.status).toBe(200);
+  const phases = accepted.headers.get("server-timing");
+  for (const name of ["reviewWorkerStartup", "decisionProcessing", "collect", "workspacePublication", "redirect"])
+    expect(phases).toContain(name + ";dur=");
   expect(await accepted.json()).toMatchObject({ redirect: "/reviews?scope=demo" });
   expect(ids(await read("/reviews"))).toEqual([]);
   expect((await read("/records/demo:TSK-1")).querySelector(".record-metadata")?.textContent).toContain("Accepted");
@@ -257,6 +307,29 @@ test("a revised implemented plan returns to Reviews, then needs new verification
   expect(await membership("/plans")).toBe(0);
   expect(await membership("/work")).toBe(0);
   expect(await membership("/reviews")).toBe(1);
+});
+
+test("a failed refresh after acceptance still wakes the finalizer with its request on disk", async () => {
+  const file = writeWorkflowTask(root, 0, "Approved");
+  changeTaskQueue(root, { action: "add", references: ["TSK-0"] });
+  changeTaskQueue(root, { action: "start", reference: "TSK-0" });
+  changeTaskQueue(root, { action: "implemented", reference: "TSK-0", detail: "Verified the delivery." });
+  const web = await servers.start(root);
+  const accept = workflowForm(
+    (await readWebPage(web, "/records/demo:TSK-0")).html,
+    'form[action$="/actions/task-state"]:has(input[name="state"][value="Accepted"])',
+  );
+  const wake = vi.mocked(wakeFinalization).mockClear();
+  const refresh = vi.spyOn(web.monitor, "reconcile").mockRejectedValue(new Error("Refresh unavailable"));
+  try {
+    const response = await postWebForm(web, accept.path, accept.values);
+    expect(response.status).toBe(200);
+    expect(readFileSync(file, "utf8")).toContain("status: Accepted");
+    expect(pendingFinalizationStatus(root)).toBeDefined();
+    expect(wake).toHaveBeenCalledTimes(1);
+  } finally {
+    refresh.mockRestore();
+  }
 });
 
 test("browser acceptance during a merge resumes at a CLI handoff with the server stopped", async () => {
@@ -467,6 +540,21 @@ test("a revised accepted prerequisite can renew approval without reopening its d
   changeTaskQueue(root, { action: "implemented", reference: "TSK-0", detail: "Verified restart recovery." });
   await web.monitor.reconcileAfterChange();
 
+  const review = parseDOM((await readWebPage(web, prerequisitePage)).html).window.document;
+  expect(review.querySelector("main")?.textContent).toContain("No changes since the last review.");
+  expect(review.querySelector("main")?.textContent).toContain("restart recovery");
+  expect(review.querySelector(".document-diff")).toBeNull();
+  expect(review.querySelector(acceptance)).not.toBeNull();
+
+  writeFileSync(prerequisite, revisedPlan + "\n## Implementation account\n\nConfirmed the restart test result.\n");
+  git(root, "add", prerequisite);
+  git(root, "commit", "-qm", "Record the verified result");
+  await web.monitor.reconcileAfterChange();
+  const changed = parseDOM((await readWebPage(web, prerequisitePage)).html).window.document;
+  expect(changed.querySelector(".document-diff")?.textContent).toContain("Confirmed the restart test result.");
+  expect([...changed.querySelectorAll(".document-diff ins")].map((node) => node.textContent).join(" ")).not.toContain(
+    "restart recovery",
+  );
   const blocked = parseDOM((await readWebPage(web, dependentPage)).html).window.document;
   expect(blocked.querySelector(acceptance)).toBeNull();
   expect(blocked.querySelector('[aria-label="Task actions"] .notice')?.textContent.trim()).toBe(

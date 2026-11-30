@@ -61,10 +61,13 @@ test("review confirms current bytes, rejects unseen commit contents, and enforce
   expect((await post("/actions/approve", { csrf, path, digest, reviewed: "yes" })).status).toBe(200);
   expect(reviewStatus(root, ReviewSource.Staged).changes.find((change) => change.path === path)?.approved).toBe(false);
   expect(reviewStatus(root, ReviewSource.Working).changes.find((change) => change.path === path)?.approved).toBe(true);
-  const charter = await get("/review?path=workbench/CHARTER.md");
-  expect(charter.response.status).toBe(404);
-  const values = { csrf, path: "workbench/CHARTER.md", digest, reviewed: "yes", human_written: "yes" };
-  expect((await post("/actions/approve", values)).status).toBe(409);
+  const charterPath = "workbench/CHARTER.md";
+  const charter = await get(`/review?path=${charterPath}`);
+  expect(charter.response.status).toBe(200);
+  expect(charter.html).toContain("Confirm authorship");
+  expect(charter.html).not.toContain("Start review");
+  const values = { csrf, path: charterPath, digest: hiddenValue(charter.html, "digest"), reviewed: "yes" };
+  expect((await post("/actions/approve", values)).status).toBe(400);
   expect(() => {
     checkReview(root);
   }).toThrow(/human review/);
@@ -76,6 +79,8 @@ test("review confirms current bytes, rejects unseen commit contents, and enforce
   expect(() => {
     checkReview(root);
   }).toThrow(/attest to charter authorship|confirm human authorship/);
+  expect((await post("/actions/approve", { ...values, human_written: "yes" })).status).toBe(200);
+  expect(reviewStatus(root, ReviewSource.Staged).changes.find((change) => change.charter)?.approved).toBe(true);
   writeFileSync(join(root, path), "# Another current revision\n");
   expect((await post("/actions/approve", { csrf, path, digest, reviewed: "yes" })).status).toBe(200);
   expect(reviewStatus(root, ReviewSource.Working).changes.find((change) => change.path === path)?.approved).toBe(false);

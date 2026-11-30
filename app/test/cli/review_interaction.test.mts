@@ -11,7 +11,7 @@ import { readTaskGraph, taskReference } from "../../src/core/tasks/task-model.js
 import { readTaskDecisions } from "../../src/core/tasks/task-decisions.js";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { reviewInteractively, reviewStatus } from "../../src/cli/review.js";
+import { explainReview, reviewInteractively, reviewStatus } from "../../src/cli/review.js";
 import { approveReview } from "../../src/core/review/review-approval.js";
 import { checkReview } from "../../src/core/review/review-check.js";
 import { reviewFixtures } from "../fixtures/review-interaction.mjs";
@@ -258,6 +258,8 @@ test("approval covers a reduced selection but rejects new, modified, or damaged 
   approveReview(fixture.root, required(digest, "Expected fixture value"), false);
   const receipt = join(fixture.root, ".git/workbench/review.json");
   const approved = readFileSync(receipt, "utf8");
+  explainReview(fixture.root, "./workbench/decisions/ADR-01.md");
+  expect(vi.mocked(console.log).mock.lastCall?.[0]).toMatch(/File confirmed/);
   fixture.git("rm", "--cached", "workbench/decisions/ADR-01.md");
   expect(() => {
     checkReview(fixture.root);
@@ -265,6 +267,9 @@ test("approval covers a reduced selection but rejects new, modified, or damaged 
   expect(readFileSync(receipt, "utf8")).toBe(approved);
   const changed = join(fixture.root, "workbench/decisions/ADR-00.md");
   writeFileSync(changed, "Different policy.\n");
+  explainReview(fixture.root, "workbench/decisions/ADR-00.md");
+  expect(vi.mocked(console.log).mock.lastCall?.[0]).toMatch(/confirmation required/);
+  expect(readFileSync(receipt, "utf8")).toBe(approved);
   fixture.git("add", changed);
   expect(() => {
     checkReview(fixture.root);

@@ -5,7 +5,7 @@ import { readConfig } from "../core/projects/project-configuration.js";
 import { InvalidInput, StateConflict } from "../core/runtime/input-errors.js";
 import { parsePlanReference } from "../core/tasks/planning/plan-model.js";
 import { approvePlanDraft } from "../core/tasks/planning/planning-operations.js";
-import { readWorkGraph } from "../core/tasks/planning/work-plans.js";
+import { planTransferMessage, readWorkGraph } from "../core/tasks/planning/work-plans.js";
 import { prepareTaskReview } from "../core/tasks/task-formatting.js";
 import { readTaskQueue, TaskReadiness } from "../core/tasks/task-queue.js";
 import { changeTaskStatus, taskTransitionProblem } from "../core/tasks/task-service.js";
@@ -55,7 +55,7 @@ export function registerTaskDecisionCommands(
               throw new StateConflict(`${id}: changed since inspection; review the current version`);
             if (task.archived) throw new StateConflict(`${id}: restore the archived task before reviewing`);
             const problem = task.planning
-              ? task.planning.problem
+              ? (task.planning.problem ?? planTransferMessage(task))
               : taskTransitionProblem(task, readiness, status)?.message;
             if (task.planning && status === "Accepted")
               throw new InvalidInput(`${id}: accept the implemented task, using its numbered reference`);

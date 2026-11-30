@@ -541,8 +541,8 @@ Commit-message modes, shared prefix restrictions, width settings, and Git hook e
 [contributing guide](contributing.md#commit-messages).
 
 The review gate protects charters, ADRs, completed experiments, hardware environments, and supporting files beside those
-records. Planned and running experiments need no protocol approval; changes to previously committed experimental
-conclusions remain protected. Humans approve current record contents with `workbench review`; staged contents must match
+records. Changes to previously committed experimental conclusions remain protected. Experiment protocol approval is
+required before execution. Humans approve current record contents with `workbench review`; staged contents must match
 an acknowledged version. Ordinary implementation and configuration changes need no human record acknowledgment.
 Configured agent change/task review and human task decisions remain separate requirements; see
 [agent review evidence](records.md#agent-review-evidence). Human approval is still required before weakening quality

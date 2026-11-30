@@ -1,7 +1,9 @@
+import { RecordBodySearch } from "../../../src/server/workspace/record-search.ts";
 import { retainedBytes } from "../../../src/core/runtime/retained-bytes.js";
-import { mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { contentDigest } from "../../../src/core/records/record-service.ts";
+import { appendFileSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { WorkspaceCollector, WorkspaceIndex } from "../../../src/server/workspace/workspace-service.ts";
 import { decodeWorkspaceSnapshot } from "../../../src/server/workspace/workspace-codec.ts";
 import { webServers } from "../../fixtures/web.mjs";
@@ -30,23 +32,88 @@ test("workspace messages validate nested documents and comparison outcomes befor
   expect(() => decodeWorkspaceSnapshot(badBaseline)).toThrow("invalid workspace worker snapshot");
 });
 
-test("case-insensitive body search remains current across reused workspace indexes", () => {
+test("case-insensitive body search remains current across reused workspace indexes", async () => {
   const root = fixtures.project();
   const collector = new WorkspaceCollector(root);
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# ADR-0: Files\n\nDistinctive Alpha phrase.\n");
   const first = new WorkspaceIndex(collector.collect());
-  const query = (index: WorkspaceIndex, text: string) =>
-    index
-      .select({})
-      .searchRecords({ type: "ADR", scope: "", query: text })
-      .map((record) => record.id);
-  expect(query(first, "ALPHA PHRASE")).toEqual(["demo:ADR-0"]);
+  const bodySearch = new RecordBodySearch();
+  const query = async (index: WorkspaceIndex, text: string) =>
+    (
+      await index
+        .select({})
+        .searchRecords({ type: "ADR", scope: "", query: text }, (ids, needle) =>
+          bodySearch.find(index.snapshot, ids, needle),
+        )
+    ).map((record) => record.id);
+  expect(await query(first, "ALPHA PHRASE")).toEqual(["demo:ADR-0"]);
   const same = new WorkspaceIndex(collector.collect(), first);
-  expect(query(same, "alpha phrase")).toEqual(["demo:ADR-0"]);
+  expect(await query(same, "alpha phrase")).toEqual(["demo:ADR-0"]);
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# ADR-0: Files\n\nDistinctive Beta phrase.\n");
   const changed = new WorkspaceIndex(collector.collect(), same);
-  expect(query(changed, "alpha phrase")).toEqual([]);
-  expect(query(changed, "BETA PHRASE")).toEqual(["demo:ADR-0"]);
+  expect(await query(changed, "alpha phrase")).toEqual([]);
+  expect(await query(changed, "BETA PHRASE")).toEqual(["demo:ADR-0"]);
+});
+
+test("policy reuse observes nested additions and edits even after an unrelated task refresh", () => {
+  const root = fixtures.project(),
+    collector = new WorkspaceCollector(root);
+  const directory = join(root, "workbench/decisions/ADR-00/nested");
+  mkdirSync(directory, { recursive: true });
+  const before = collector.collect();
+  expect(before.compatibility.report).toBeTruthy();
+  mkdirSync(join(root, "workbench/tasks"));
+  const different = collector.collect();
+  expect(different.compatibility.report?.project).toBe(before.compatibility.report?.project);
+  const file = join(directory, "decision.txt");
+  writeFileSync(file, "supporting details");
+  const added = collector.collect();
+  expect(added.compatibility.report?.project).not.toBe(before.compatibility.report?.project);
+  writeFileSync(file, "changed decision");
+  const changed = collector.collect();
+  expect(changed.compatibility.report?.project).not.toBe(added.compatibility.report?.project);
+  expect(collector.collect(true).compatibility.report?.project).toBe(changed.compatibility.report?.project);
+});
+
+test("task-only discovery retains other watches and does not wake finalization for unrelated text", () => {
+  const root = fixtures.project(),
+    collector = new WorkspaceCollector(root);
+  const directory = join(root, "workbench/tasks");
+  mkdirSync(directory);
+  const first = join(directory, "TSK-00.md"),
+    second = join(directory, "TSK-01.md");
+  writeFileSync(first, "---\nstatus: Planned\n---\n\n# TSK-0: First\n");
+  collector.collect();
+  writeFileSync(second, "---\nstatus: Planned\n---\n\n# TSK-1: Second\n");
+  expect(collector.collect(false, [second]).documents.has("demo:TSK-1")).toBe(true);
+  rmSync(second);
+  const reduced = collector.collect(false, [second]);
+  expect(reduced.documents.has("demo:TSK-1")).toBe(false);
+  const finalization = collector.finalizationRevision;
+  const decision = join(root, "workbench/decisions/ADR-00.md");
+  expect(reduced.inputs.has(decision)).toBe(true);
+  appendFileSync(decision, "\nClarify the existing decision.\n");
+  const edited = collector.collect(false, [decision]);
+  expect(edited.revision).not.toBe(reduced.revision);
+  expect(edited.compatibility.error).toBe("");
+  expect(collector.finalizationRevision).toBe(finalization);
+  expect(edited.revision).toBe(collector.collect(true).revision);
+});
+
+test("a periodic safety probe rechecks all observations even with unrelated watcher hints", () => {
+  const root = fixtures.project(),
+    collector = new WorkspaceCollector(root);
+  const first = collector.collect();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+  try {
+    expect(collector.collect()).toBe(first);
+    writeFileSync(join(root, "workbench/CHARTER.md"), "Updated offline.\n");
+    clock.mockReturnValue(now + 122_000);
+    expect(collector.collect(false, [join(root, "unrelated")]).revision).not.toBe(first.revision);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("unchanged acquisition reuses bodies and Git state; directory changes and forced refresh reconcile", () => {
@@ -71,7 +138,7 @@ test("unchanged acquisition reuses bodies and Git state; directory changes and f
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "first");
   const supported = collector.collect();
   expect(supported.documents.get("demo:TSK-0")?.files).toEqual([
-    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5 },
+    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5, digest: contentDigest("first") },
   ]);
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "other");
   expect(collector.collect().revision).not.toBe(supported.revision);
@@ -148,4 +215,60 @@ test("retained-size accounting stops before traversing content beyond the budget
     },
   };
   expect(retainedBytes(value, 100)).toBeGreaterThan(100);
+});
+
+test("a task notification cannot hide concurrent review edits or a new Git tip", () => {
+  const root = fixtures.project(),
+    collector = new WorkspaceCollector(root);
+  mkdirSync(join(root, "workbench/tasks"));
+  const task = join(root, "workbench/tasks/TSK-00.md");
+  const writeTask = (status: string) => {
+    writeFileSync(task, `---\nstatus: ${status}\n---\n\n# TSK-0: Deliver\n`);
+  };
+  writeTask("Approved");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "Task delivery");
+  const first = collector.collect();
+  expect(first.tasks.records[0]?.committedDelivery).toBe(true);
+
+  writeTask("Accepted");
+  const accepted = collector.collect(false, [task]);
+  expect(accepted.tasks.records[0]).toMatchObject({ metadata: { status: "Accepted" }, committedDelivery: true });
+  expect(accepted.tasks.records[0]?.finalized).toBeUndefined();
+  expect(accepted.review).toEqual(first.review);
+
+  const added = "workbench/decisions/ADR-01.md";
+  writeFileSync(join(root, added), "# ADR-1: New decision\n");
+  writeTask("Approved");
+  const concurrent = collector.collect(false, [task]);
+  expect(concurrent.review.changes.map((change) => change.path)).toContain(added);
+  expect(concurrent.review).toEqual(collector.collect(true).review);
+
+  writeTask("Accepted");
+  git(root, "add", "workbench/tasks");
+  git(root, "commit", "-qm", "Accept delivery");
+  const retained = collector.collect(false, [task]);
+  expect(retained.review.head).not.toBe(first.review.head);
+  expect(retained.tasks.records[0]?.finalized).toBe(true);
+  expect(retained.revision).toBe(collector.collect(true).revision);
+});
+
+test("one unreadable committed attachment cannot erase another task's delivery history", () => {
+  const root = fixtures.project(),
+    directory = join(root, "workbench/tasks");
+  mkdirSync(join(directory, "TSK-00"), { recursive: true });
+  for (const id of ["0", "1"])
+    writeFileSync(join(directory, `TSK-0${id}.md`), `---\nstatus: Accepted\n---\n\n# TSK-${id}: Delivered\n`);
+  const file = "workbench/tasks/TSK-00/notes";
+  writeFileSync(join(root, file), "notes");
+  git(root, "add", ".");
+  // Only the committed entry is a symlink. The working file is regular on every host.
+  const oid = git(root, "rev-parse", ":" + file);
+  git(root, "update-index", "--cacheinfo", "120000," + oid + "," + file);
+  git(root, "commit", "-qm", "Deliver two tasks");
+  const collector = new WorkspaceCollector(root);
+  const current = collector.collect();
+  expect(current.tasks.records[0]?.committedDelivery).toBe(true);
+  expect(current.tasks.records[0]?.finalized).toBeUndefined();
+  expect(current.tasks.records[1]?.finalized).toBe(true);
 });

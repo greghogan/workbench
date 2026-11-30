@@ -1,5 +1,6 @@
-import { EventEmitter } from "node:events";
-import type { Worker } from "node:worker_threads";
+import { EventEmitter, once } from "node:events";
+import { join } from "node:path";
+import { MessagePort, type Worker } from "node:worker_threads";
 import { afterEach, expect, test, vi } from "vitest";
 import { WorkspaceMonitor } from "../../../src/server/workspace/live.ts";
 import { WorkspaceCollector } from "../../../src/server/workspace/workspace-service.ts";
@@ -9,6 +10,7 @@ import { InvalidInput } from "../../../src/core/runtime/input-errors.ts";
 import { webServers } from "../../fixtures/web.mjs";
 const fixtures = webServers();
 class ControlledWorker extends EventEmitter {
+  terminate = vi.fn(() => Promise.resolve(0));
   postMessage = vi.fn((message: unknown) => {
     if (message === WorkspaceRequest.Close) queueMicrotask(() => this.emit("exit", 0));
   });
@@ -135,6 +137,74 @@ test("concurrent readers share one refresh and fresh callers share one follow-up
   }
 });
 
+test("notifications during a refresh follow the new snapshot, including newly observed inputs", async () => {
+  const snapshot = new WorkspaceCollector(fixtures.project()).collect(),
+    worker = new ControlledWorker();
+  vi.useFakeTimers();
+  const monitor = new WorkspaceMonitor(snapshot.root, 100000, undefined, () => worker as unknown as Worker);
+  // Exercise explicit notifications independently of host-specific watcher limits.
+  snapshot.directories = [snapshot.root];
+  try {
+    const ready = monitor.ready();
+    worker.emit("message", { ok: true, snapshot });
+    await ready;
+
+    const unrelated = join(snapshot.root, "server.log");
+    const first = monitor.reconcile();
+    monitor.noteChange(unrelated);
+    worker.emit("message", { ok: true, snapshot });
+    await first;
+    expect(monitor.index && monitor.canReusePublication(monitor.index)).toBe(true);
+
+    const added = join(snapshot.root, "new-input");
+    const second = monitor.reconcile();
+    monitor.noteChange(unrelated);
+    monitor.noteChange(added);
+    const inputs = new Map(snapshot.inputs).set(added, "missing");
+    worker.emit("message", { ok: true, snapshot: { ...snapshot, inputs } });
+    await second;
+    expect(monitor.index && monitor.canReusePublication(monitor.index)).toBe(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(worker.postMessage).toHaveBeenLastCalledWith({ changed: [added] });
+    worker.emit("message", { ok: true, snapshot });
+  } finally {
+    await monitor.close();
+  }
+});
+
+test("polls stay quiet during a mutation and while parked, then readers share one returning scan", async () => {
+  const snapshot = new WorkspaceCollector(fixtures.project()).collect(),
+    worker = new ControlledWorker();
+  vi.useFakeTimers();
+  const monitor = new WorkspaceMonitor(snapshot.root, 500, undefined, () => worker as unknown as Worker);
+  try {
+    const ready = monitor.ready();
+    worker.emit("message", { ok: true, snapshot });
+    await ready;
+    worker.postMessage.mockClear();
+
+    await monitor.duringMutation(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(worker.postMessage).not.toHaveBeenCalled();
+    });
+    const applied = monitor.reconcileAfterChange();
+    worker.emit("message", { ok: true, snapshot });
+    await applied;
+    monitor.suspend();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(worker.postMessage).toHaveBeenCalledTimes(1);
+
+    const first = monitor.resume(),
+      second = monitor.resume();
+    expect(worker.postMessage).toHaveBeenCalledTimes(2);
+    worker.emit("message", { ok: true, snapshot: { ...snapshot, revision: "edited-while-away" } });
+    await Promise.all([first, second]);
+    expect(monitor.revision).toBe("edited-while-away");
+  } finally {
+    await monitor.close();
+  }
+});
+
 test("mutation reconciliation waits past an older capture before publishing the changed workspace", async () => {
   const snapshot = new WorkspaceCollector(fixtures.project()).collect(),
     worker = new ControlledWorker();
@@ -215,6 +285,75 @@ test.each(["failure", "shutdown"])("queued fresh callers settle during worker %s
     const results = await outcomes;
     expect(results).toHaveLength(2);
     expect(results.every((result) => result.status === (outcome === "failure" ? "rejected" : "fulfilled"))).toBe(true);
+  } finally {
+    await monitor.close();
+  }
+});
+
+test("cancelled searches retain their admission until the worker closes its reply port", async () => {
+  const worker = new ControlledWorker();
+  const monitor = new WorkspaceMonitor(fixtures.project(), 100000, undefined, () => worker as unknown as Worker);
+  try {
+    const controller = new AbortController();
+    const searches = Array.from({ length: 4 }, async () =>
+      monitor.search("revision", ["project:ADR-1"], "phrase", controller.signal),
+    );
+    const rejected = Promise.allSettled(searches);
+    const calls = worker.postMessage.mock.calls.slice(-4);
+    const replies = calls.map(([request]) => {
+      if (!request || typeof request !== "object" || !("lookup" in request)) throw new Error("Missing search request");
+      const search = request.lookup;
+      if (!search || typeof search !== "object" || !("reply" in search) || !(search.reply instanceof MessagePort))
+        throw new Error("Missing search reply port");
+      return search.reply;
+    });
+    const first = replies.shift();
+    if (!first) throw new Error("Missing first search");
+    const cancel = once(first, "message");
+    controller.abort();
+    await expect(cancel).resolves.toEqual(["cancel"]);
+    for (const result of await rejected) {
+      if (result.status !== "rejected") throw new Error("Cancelled search fulfilled");
+      const reason: unknown = result.reason;
+      expect(reason).toMatchObject({ name: "AbortError" });
+    }
+    await expect(monitor.search("revision", ["project:ADR-1"], "phrase")).rejects.toMatchObject({ status: 503 });
+    await expect(monitor.taskHistory("workbench/tasks/TSK-00.md", "HEAD", 0)).rejects.toMatchObject({ status: 503 });
+    first.close();
+    await vi.waitFor(() => {
+      expect(worker.listenerCount("exit")).toBe(4);
+    });
+    for (const reply of replies) reply.close();
+  } finally {
+    await monitor.close();
+  }
+});
+
+test("unacknowledged cancellation retires the generation and ignores a stale publication", async () => {
+  const root = fixtures.project();
+  const workers: ControlledWorker[] = [];
+  const monitor = new WorkspaceMonitor(root, 100000, undefined, () => {
+    const worker = new ControlledWorker();
+    workers.push(worker);
+    return worker as unknown as Worker;
+  });
+  vi.useFakeTimers();
+  try {
+    const first = workers[0];
+    if (!first) throw new Error("Monitor did not start");
+    const controller = new AbortController();
+    const queries = [
+      monitor.search("a", ["project:ADR-1"], "b", controller.signal),
+      monitor.search("a", ["project:ADR-1"], "c", controller.signal),
+    ];
+    const done = Promise.allSettled(queries);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(6001);
+    expect(first.terminate).toHaveBeenCalledOnce();
+    expect(workers).toHaveLength(2);
+    first.emit("message", { ok: false, error: "stale" });
+    expect(monitor.problem).toMatch(/cancellation timed out/);
+    expect((await done).map((item) => item.status)).toEqual(["rejected", "rejected"]);
   } finally {
     await monitor.close();
   }

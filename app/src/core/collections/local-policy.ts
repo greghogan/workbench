@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { readDecision } from "../records/decision-record.js";
@@ -8,6 +8,7 @@ import { writeAtomic } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
 import {
+  writeCollectionFiles,
   authoritativeFiles,
   bytesHash,
   collectionFilesHash,
@@ -41,14 +42,6 @@ function upstreamAt(base: string, pin: CollectionPin): string {
 function upstreamDraft(base: string, id: string): Upstream {
   return readDraftProvenance(join(draftPath(base, id), "upstream.json"), id);
 }
-function writeFiles(directory: string, files: Map<string, Buffer>): void {
-  for (const [name, bytes] of files) {
-    const path = ownedPath(directory, name);
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
-  }
-}
-
 /** Updates only the editable candidate; the previously approved selection stays active. */
 export function prepareLocalPolicy(base: string, source: string, expected: string, resolved?: string): CollectionPin {
   return withCacheLockSync(join(base, ".policy"), () => {
@@ -86,7 +79,7 @@ export function prepareLocalPolicy(base: string, source: string, expected: strin
         const merged = mergeCollectionFiles(baseline, local, incoming, temporary);
         if (merged.conflicts.length) {
           const proposal = ownedPath(base, `.proposals/${randomUUID()}`);
-          writeFiles(
+          writeCollectionFiles(
             join(proposal, "resolved"),
             new Map([...merged.proposed].map(([name, bytes]) => [name.slice("workbench/".length), bytes])),
           );
@@ -114,7 +107,7 @@ export function prepareLocalPolicy(base: string, source: string, expected: strin
       mkdirSync(dirname(draft), { recursive: true, mode: 0o700 });
       const candidate = ownedPath(base, `.drafts/.${pin.id}.${randomUUID()}.pending`);
       preparation = candidate;
-      writeFiles(candidate, selected);
+      writeCollectionFiles(candidate, selected);
       writeAtomic(join(candidate, "upstream.json"), JSON.stringify({ source: resolve(source), pin }, null, 2));
       // Validate the complete candidate before replacing the editable working copy.
       snapshotCandidate(candidate, pin);
@@ -183,7 +176,7 @@ function candidateReview(base: string, id: string) {
   try {
     let candidate: CollectionPin | undefined;
     if (upstream) {
-      writeFiles(temporary, authoritativeFiles(collectionWorkingFiles(join(draft, "workbench"))));
+      writeCollectionFiles(temporary, authoritativeFiles(collectionWorkingFiles(join(draft, "workbench"))));
       candidate = snapshotCandidate(temporary, upstream.pin);
     }
     const before = previous

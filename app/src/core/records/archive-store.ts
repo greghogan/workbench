@@ -217,8 +217,9 @@ export function recordInventory(
   scopePath: string,
   kind: Kind,
   committedRecords?: ReadonlySet<string>,
+  observe?: (directory: string) => void,
 ): InventoryRecord[] {
-  if (committedRecords) return inspectRecordInventory(root, scopePath, kind, committedRecords);
+  if (committedRecords || observe) return inspectRecordInventory(root, scopePath, kind, committedRecords, observe);
   return observeRecord(
     `inventory:${kind}:${root}:${scopePath}`,
     () => inspectRecordInventory(root, scopePath, kind),
@@ -231,9 +232,10 @@ function inspectRecordInventory(
   scopePath: string,
   kind: Kind,
   committedRecords?: ReadonlySet<string>,
+  observe?: (directory: string) => void,
 ): InventoryRecord[] {
   const directory = scopePath === "." ? root : join(root, scopePath);
-  const live = scan(directory, kind, committedRecords);
+  const live = scan(directory, kind, committedRecords, observe);
   if (!archivedKinds.includes(kind as ArchivedKind)) return live;
   const archive = projectArchive(root);
   if (!archive) return live;

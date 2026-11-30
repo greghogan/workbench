@@ -34,10 +34,16 @@ test("exports preserve the selected human-written charter bytes and require an e
     join(root, "workbench/decisions/ADR-00.md"),
     "---\nsummary: Scope.\n---\n\n# ADR-0: Scope\n\nSee [purpose](../CHARTER.md).\n",
   );
+  mkdirSync(join(root, "workbench/CHARTER"), { recursive: true });
+  writeFileSync(join(root, "workbench/CHARTER/figure.svg"), "<svg/>");
+  const original = join(root, "original");
+  await exportCollection(root, original, "consumer", "1", [], undefined, true, "public");
+  expect(inspectCollection(original).manifest.files["workbench/CHARTER/figure.svg"]).toMatch(/^[a-f0-9]{64}$/);
   const custom = join(root, "collection-purpose.md");
   writeFileSync(custom, publishedCharter);
   const output = join(root, "export");
   await exportCollection(root, output, "consumer", "1", [], undefined, true, "public", "collection-purpose.md");
+  expect(existsSync(join(output, "workbench/CHARTER"))).toBe(false);
   expect(readFileSync(join(output, "workbench/CHARTER.md"))).toEqual(Buffer.from(publishedCharter));
   expect(readFileSync(join(root, "workbench/CHARTER.md"))).toEqual(projectCharter);
   expect(inspectCollection(output).manifest.files["workbench/CHARTER.md"]).toMatch(/^[a-f0-9]{64}$/);

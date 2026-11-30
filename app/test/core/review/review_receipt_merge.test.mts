@@ -29,12 +29,21 @@ test("receipt alternatives follow acknowledgment order even when clocks move bac
     [reviewChangeDigest(third.change), third],
   ]);
   const before = structuredClone(existing);
-  const merged = JSON.parse(mergeAcknowledgments(existing, [fourth], fourth.approval.head)) as {
+  const merged = JSON.parse(
+    mergeAcknowledgments(existing, [fourth], { head: fourth.approval.head, retained: new Set() }),
+  ) as {
     changes: { after: string }[];
     alternatives: { change: { after: string } }[];
   };
   expect(merged.changes.map((change) => change.after)).toEqual([fourth.change.after]);
   expect(merged.alternatives.map(({ change }) => change.after)).toEqual([second.change.after, third.change.after]);
+  // Confirming the same comparison after a rewrite keeps its original date,
+  // but the current Git snapshot must be usable as the next comparison base.
+  const retried = acknowledgment(1, "2031-01-01T00:00:00Z");
+  retried.approval.head = "b".repeat(40);
+  expect(JSON.parse(mergeAcknowledgments(existing, [retried])) as unknown).toMatchObject({
+    files: { [first.change.path]: { head: retried.approval.head, approved_at: first.approval.approved_at } },
+  });
   expect(existing).toEqual(before);
 });
 

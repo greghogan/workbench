@@ -67,13 +67,13 @@ export function recordPageModel(context: ViewContext, parameters: RouteQuery<typ
   const views: { value: RecordView; label: string }[] = taskComparison
     ? [{ value: "changes", label: "Diff" }]
     : [{ value: "read", label: "Read" }];
-  if (record.type === "ADR" && !record.local && (reviewed || upstream))
-    views.push({ value: "changes", label: "Changes" });
+  const reviewableRecord = !record.local && (record.type === "ADR" || record.type === "EXP");
+  if (reviewableRecord && (reviewed || upstream)) views.push({ value: "changes", label: "Changes" });
   if (record.editable) views.push({ value: "edit", label: "Edit" });
   const requested = parameters.view ?? (taskComparison ? "changes" : "read");
   if (requested === "edit" && !record.editable) throw new WebError(400, "this record is read only");
-  if (requested === "changes" && ((record.type !== "ADR" && !task) || record.local))
-    throw new WebError(400, "source differences are available for project-owned ADRs and tasks");
+  if (requested === "changes" && !(reviewableRecord || (task && !record.local)))
+    throw new WebError(400, "source differences are available for ADRs and project tasks and experiments");
   const view = requested === "changes" ? "changes" : views.find((choice) => choice.value === requested)?.value;
   if (!view) throw new WebError(400, "unknown record view");
   const state = recordViewState(record, view, parameters, upstream);

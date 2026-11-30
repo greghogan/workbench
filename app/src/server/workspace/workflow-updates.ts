@@ -1,8 +1,7 @@
 import type { BrowserRecord } from "../../core/records/record-service.js";
 import { contentDigest } from "../../core/records/record-service.js";
-import { workflowRecordURL } from "../review/review-navigation.js";
+import { approvalURL, workflowRecordURL } from "../review/review-navigation.js";
 import type { WorkspaceView } from "./workspace-service.js";
-
 export interface WorkflowDecision {
   key: string;
   title: string;
@@ -10,7 +9,7 @@ export interface WorkflowDecision {
   kind: "plan" | "outcome";
 }
 
-export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews") {
+export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" | "reviews", readingRevision?: string) {
   const plans = context.workflowPlans,
     approvals = context.workflowApprovals,
     outcomes = context.workflowOutcomes;
@@ -21,7 +20,12 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     kind,
   });
   const decisions = [
-    ...approvals.map((record) => describe("plan", record)),
+    ...context.pendingApprovals.map((row): WorkflowDecision => ({
+      key: row.kind + ":" + row.id,
+      title: row.title,
+      href: approvalURL(context, row),
+      kind: "plan",
+    })),
     ...outcomes.map((record) => describe("outcome", record)),
   ];
   if (!page) return { key: "", decisions };
@@ -40,7 +44,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     group.changes.map((change) => change.digest),
   ];
   const visible = {
-    plans: () => plans.map(state),
+    plans: () => [readingRevision, plans.map(state), context.experimentDrafts],
     work: () => [
       context.taskQueue.entries,
       context.taskQueue.digest,
@@ -54,7 +58,9 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
       ]),
     ],
     reviews: () => [
+      readingRevision,
       approvals.map(state),
+      context.experimentApprovals,
       outcomes.map((record) => [
         state(record),
         context.taskDocumentReviews(record.id),
@@ -71,7 +77,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
     decisions,
     key: contentDigest(
       JSON.stringify([
-        plans.length,
+        plans.length + context.experimentDrafts.length,
         context.workCount,
         context.pendingReviews,
         [...context.index.subprojectReviewCounts],

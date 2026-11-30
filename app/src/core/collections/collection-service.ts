@@ -12,7 +12,12 @@ import { validationReport } from "../records/validation.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { readText } from "../runtime/files.js";
 import { ownedPath } from "../runtime/paths.js";
-import { collectionBytes, collectionCharterPath, validateCollectionCharter } from "./collection-files.js";
+import {
+  writeCollectionFiles,
+  collectionBytes,
+  collectionCharterPath,
+  validateCollectionCharter,
+} from "./collection-files.js";
 import { acquireGitCollection, collectionOriginals, type GitCollectionOptions } from "./collection-git.js";
 import { renderCollectionMap } from "./collection-maps.js";
 import {
@@ -99,11 +104,9 @@ export async function exportCollection(
       readDecision(project, number, ownedPath(source, name));
       writeAtomic(join(temporary, name), formatted);
     }
-    const supporting = collectionSupportingFiles(source, numbers);
-    for (const [name, bytes] of supporting) {
-      mkdirSync(dirname(join(temporary, name)), { recursive: true });
-      writeFileSync(join(temporary, name), bytes);
-    }
+    // A replacement charter must not publish the project's private attachments.
+    const supporting = collectionSupportingFiles(source, numbers, charterPath === join(source, collectionCharterPath));
+    writeCollectionFiles(temporary, supporting);
     writeAtomic(join(temporary, "workbench/decision-map.md"), collectionDecisionMap(temporary, collection));
     const pin = writeCollectionManifest(temporary, {
       id,

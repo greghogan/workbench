@@ -31,13 +31,20 @@ test("shutdown refuses new requests and drains every admitted request", async ()
   expect(finished).toBe(true);
 });
 
-const apps = vi.hoisted(() => [] as { root: string; close: ReturnType<typeof vi.fn<() => Promise<void>>> }[]);
+const apps = vi.hoisted(
+  () =>
+    [] as {
+      root: string;
+      monitor: { suspend: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn> };
+      close: ReturnType<typeof vi.fn<() => Promise<void>>>;
+    }[],
+);
 vi.mock("../../../src/server/http/server.ts", () => ({
   startWebServer: (root: string) => {
     const app = {
       root,
       close: vi.fn(() => Promise.resolve()),
-      monitor: Object.assign(new EventEmitter(), { watcherCount: 2 }),
+      monitor: Object.assign(new EventEmitter(), { watcherCount: 2, suspend: vi.fn(), resume: vi.fn() }),
       activeCollections: () => 0,
     };
     apps.push(app);
@@ -77,6 +84,31 @@ test("idle monitoring expires after the grace period while connected pages remai
     await views.close();
   }
 });
+test("short navigations keep a monitor live and the first returning reader reconciles a parked view", async () => {
+  vi.useFakeTimers();
+  const views = new ProjectViews(1),
+    a = project("a"),
+    first = response(),
+    second = response();
+  try {
+    await views.use(a, first);
+    const monitor = apps[0]?.monitor;
+    first.emit("close");
+    await vi.advanceTimersByTimeAsync(800);
+    await views.use(a, second);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(monitor?.suspend).not.toHaveBeenCalled();
+    second.emit("finish");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(monitor?.suspend).toHaveBeenCalledOnce();
+    await views.use(a, response());
+    expect(monitor?.resume).toHaveBeenCalledOnce();
+    expect(apps).toHaveLength(1);
+  } finally {
+    await views.close();
+  }
+});
+
 test("project view capacity evicts idle least-recently-used contexts while retaining active streams", async () => {
   const views = new ProjectViews(2),
     a = response(),

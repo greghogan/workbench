@@ -1,4 +1,4 @@
-import { cancelPlan, deletePlan, planDeletion } from "../core/tasks/planning/plan-disposition.js";
+import { cancelPlan, deletePlan, planDeletion, resumePlanDeletion } from "../core/tasks/planning/plan-disposition.js";
 import { prepareTaskReview } from "../core/tasks/task-formatting.js";
 import type { Command } from "commander";
 import { createInterface } from "node:readline/promises";
@@ -266,7 +266,7 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
     });
   plans
     .command("recover")
-    .description("Finish interrupted plan transfers, renames, or checkpoints")
+    .description("Finish interrupted plan transfers, renames, deletions, or checkpoints")
     .action(() => {
       const pending = planningOperation(root);
       if (pending && !pending.completed) console.log(`Planning checkpoint: ${recoverPlanningCheckpoint(root)}`);
@@ -274,7 +274,9 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
         console.log(
           stored.operation.kind === "rename"
             ? resumePlanRename(root, stored.operation.id)
-            : resumePlanTransfer(root, stored.operation.id),
+            : stored.operation.kind === "delete"
+              ? resumePlanDeletion(root, stored.operation.id)
+              : resumePlanTransfer(root, stored.operation.id),
         );
       const finished = finishPlanTransfers(root);
       console.log(
@@ -357,6 +359,10 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
           ...(plan.linkedTask
             ? ["Clears the saved transfer link to " + plan.linkedTask + " and retains its recovery data."]
             : []),
+          ...plan.reviews.map(
+            ({ checkout, drafts, comparisons, submitted }) =>
+              `Retain review history in ${checkout} (${String(drafts.length)} drafts, ${String(comparisons.length)} comparisons, ${String(submitted.length)} open submissions).`,
+          ),
           ...plan.problems,
           "Deletion digest: " + plan.digest,
         ];

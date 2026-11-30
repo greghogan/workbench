@@ -61,7 +61,7 @@ export function prepareDocumentComparison(
   return {
     old,
     next,
-    compared: compareDocuments(old.body, next.body, pageTitle, { ...options, work }),
+    compared: compareDocuments(old.body, next.body, pageTitle, { ...options, reuse: true, work }),
     sameMetadata: isDeepStrictEqual(old.values, next.values),
     rows: keys.map((key) => {
       const before = old.values[key],

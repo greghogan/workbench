@@ -20,6 +20,8 @@ export class BrowserSession {
   stopped = false;
   private reading = false;
   private queued = false;
+  private refreshAfterAction = false;
+  private navigating = false;
   private readonly requests: AbortController;
   private readonly notices = new Map<Notice, { message: string; recovery?: RecoveryLink }>();
   refresh: () => void = () => undefined;
@@ -92,7 +94,7 @@ export class BrowserSession {
     this.notify("Files changed. Refresh to inspect the latest version; your current draft is preserved.", Notice.Draft);
     for (const button of this.document.querySelectorAll<HTMLButtonElement>("[data-approve]")) button.disabled = true;
   }
-  reviewChanged(changed: readonly HTMLFormElement[]): void {
+  reviewChanged(changed: readonly HTMLFormElement[], documentChanged = changed.length > 0): void {
     const stale = new Set(changed);
     for (const form of this.document.querySelectorAll<HTMLFormElement>("form[data-review]")) {
       const refresh = form.querySelector<HTMLAnchorElement>("[data-review-refresh]");
@@ -101,7 +103,7 @@ export class BrowserSession {
       if (refresh.hidden && this.document.activeElement === refresh)
         form.querySelector<HTMLButtonElement>("[data-approve]")?.focus({ preventScroll: true });
     }
-    if (changed.length) {
+    if (documentChanged) {
       if (!this.notices.has(Notice.Review))
         this.notify("File changed on disk. Refresh to view the latest version.", Notice.Review);
     } else this.clearNotice(Notice.Review);
@@ -121,11 +123,33 @@ export class BrowserSession {
   queueRefresh(): void {
     this.queued = true;
   }
+  navigate(form: HTMLFormElement, redirect: () => void): void {
+    this.pendingActions.delete(form);
+    this.navigating = true;
+    try {
+      redirect();
+    } catch (error) {
+      this.navigating = false;
+      throw error;
+    }
+  }
+  refreshWhenIdle(): void {
+    if (this.navigating || this.stopped) return;
+    if (this.pendingActions.size) this.refreshAfterAction = true;
+    else this.refresh();
+  }
+  finishAction(form: HTMLFormElement): void {
+    this.pendingActions.delete(form);
+    if (!this.pendingActions.size && this.refreshAfterAction) {
+      this.refreshAfterAction = false;
+      this.refreshWhenIdle();
+    }
+  }
   finishRead(): void {
     this.reading = false;
     if (this.queued && !this.stopped) {
       this.queued = false;
-      this.refresh();
+      this.refreshWhenIdle();
     }
   }
   close(): void {

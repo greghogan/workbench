@@ -51,6 +51,7 @@ import { planningSettings, type PlanningSettings } from "./planning-settings.js"
 
 import { type PlanningInventory, capturePlanningRefs, treeFromEntries, transaction } from "./plan-git.js";
 import { planningOperation, checkpointPlans } from "./planning-checkpoint.js";
+import { checkoutOwnerLocation } from "../../projects/checkout-owner.js";
 export { planningOperation, checkpointPlans, recoverPlanningCheckpoint } from "./planning-checkpoint.js";
 function draftCommands(
   root: string,
@@ -141,7 +142,7 @@ function currentPlan(
   const claim = planClaim(root, identity.reference, planning);
   if (claim && claim.operation.ref !== operation)
     throw new StateConflict(
-      `The implementation copy is authoritative: ${claim.task} in ${claim.operation.operation.checkout}`,
+      `The implementation copy is authoritative: ${claim.task} in ${checkoutOwnerLocation(claim.operation.operation)}`,
     );
   saved ??= savedPlanTrees(root);
   const exists = saved.has(identity.reference) || !!gitRevision(root, planDraftRef(identity));
@@ -340,7 +341,7 @@ export function approveAndQueuePlan(
             const claim = planClaim(root, identity.reference, planning);
             if (claim)
               throw new StateConflict(
-                `The implementation copy is authoritative: ${claim.task} in ${claim.operation.operation.checkout}`,
+                `The implementation copy is authoritative: ${claim.task} in ${checkoutOwnerLocation(claim.operation.operation)}`,
               );
             // The dependency check and the decision must refer to the same captured plans.
             const views = readPlans(root, undefined, capturePlanning(root, inventory));

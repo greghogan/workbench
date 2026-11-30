@@ -1,17 +1,18 @@
-import { existsSync } from "node:fs";
-import { extname, join } from "node:path";
+import { extname } from "node:path";
 import { readGitObjects, writeReviewBlobs, type GitEntry } from "../../git/git-snapshot.js";
-import { gitWorktrees } from "../../git/worktrees.js";
-import { projectPaths } from "../../projects/project-paths.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { TaskExecution, readTaskQueue, withTaskLock, writeTaskQueue } from "../task-queue.js";
 import { planningPaths } from "./plan-model.js";
+import { planningCheckouts } from "./planning-retention.js";
 import { rewritePlanReferences } from "./plan-references.js";
 
-export function updatePlanQueueReferences(root: string, mapping: ReadonlyMap<string, string>): void {
-  for (const { directory: checkout, bare, prunable } of gitWorktrees(root)) {
-    if (bare || prunable) continue;
-    if (!existsSync(join(checkout, projectPaths.projects))) continue;
+export function updatePlanQueueReferences(
+  root: string,
+  mapping: ReadonlyMap<string, string>,
+  checkouts = planningCheckouts(root),
+): void {
+  for (const checkout of checkouts) {
+    if (!readTaskQueue(checkout).entries.some((entry) => mapping.has(entry.reference))) continue;
     withTaskLock(checkout, () => {
       const queue = readTaskQueue(checkout);
       let changed = false;
@@ -35,12 +36,12 @@ export function updatePlanQueueReferences(root: string, mapping: ReadonlyMap<str
     });
   }
 }
-export function rewrittenPlanEntries(
+export function planEntryEdits(
   root: string,
   entries: ReadonlyMap<string, GitEntry>,
   mapping: ReadonlyMap<string, string>,
   transform?: (path: string, contents: string) => string,
-): Map<string, GitEntry> | undefined {
+) {
   const selected = [...entries].filter(
       ([path]) =>
         path === planningPaths.document ||
@@ -65,6 +66,23 @@ export function rewrittenPlanEntries(
     const rewritten = transform ? transform(path, references) : references;
     if (rewritten !== contents) changes.push({ path, contents: Buffer.from(rewritten), entry });
   }
+  return changes;
+}
+
+export function rewrittenPlanEntries(
+  root: string,
+  entries: ReadonlyMap<string, GitEntry>,
+  mapping: ReadonlyMap<string, string>,
+  transform?: (path: string, contents: string) => string,
+): Map<string, GitEntry> | undefined {
+  return applyPlanEntryEdits(root, entries, planEntryEdits(root, entries, mapping, transform));
+}
+
+export function applyPlanEntryEdits(
+  root: string,
+  entries: ReadonlyMap<string, GitEntry>,
+  changes: ReturnType<typeof planEntryEdits>,
+): Map<string, GitEntry> | undefined {
   if (!changes.length) return undefined;
   const blobs = writeReviewBlobs(
       root,
