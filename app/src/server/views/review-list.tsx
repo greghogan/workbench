@@ -1,3 +1,4 @@
+import { awaitingAgent, openReadingReviews } from "./reading-review.js";
 import type { JSX } from "preact";
 import { basename } from "node:path";
 import { Route, type RouteQuery } from "../routes/routes.js";
@@ -107,7 +108,9 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
     approvals.push({ id: "compatibility", contents: () => compatibilityReviewItem(context) });
   const sections = reviewScopes(context);
   const rows = sections.flatMap((scope) => scope.panels.flatMap((panel) => panel.rows));
-  const windows = workflowWindow(context, query, Route.Reviews);
+  const { reviews: open, revision: readingRevision } = openReadingReviews(context);
+  const windows = workflowWindow(context, query, Route.Reviews, open.length > 0, readingRevision);
+  const agent = awaitingAgent(context, windows, open);
   const approvalWindow = windows("approvals", approvals, (row) => row.id);
   const window = windows("reviews", rows, (row) => row.id);
   const application = context.collectionApplication;
@@ -144,7 +147,8 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
           Commit <code>{revision.slice(0, 12)}</code> could not be reviewed. {message}
         </p>
       ))}
-      {context.pendingReviews === 0 && <p class="empty">No reviews awaiting attention.</p>}
+      {agent}
+      {context.pendingReviews === 0 && open.length === 0 && <p class="empty">No reviews awaiting attention.</p>}
       {approvals.length > 0 && (
         <section
           aria-label="Awaiting approval"
@@ -179,6 +183,6 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
       )}
       <output id="task-loading-status" class="sr-only"></output>
     </>,
-    { workflowList: "reviews" },
+    { workflowList: "reviews", readingRevision },
   );
 }

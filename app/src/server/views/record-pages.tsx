@@ -1,3 +1,6 @@
+import { codeDifference } from "./code-difference.js";
+import { readingReview } from "./reading-review.js";
+import { currentDocument, immutableDocument } from "./document-freshness.js";
 import type { ComponentChildren, JSX } from "preact";
 import { basename, extname } from "node:path";
 import type { BrowserRecord } from "../../core/records/record-service.js";
@@ -12,8 +15,8 @@ import { diffLayout, linkButton, tabs as viewTabs } from "./render-links.js";
 import { comparisonView, sourceDiffView, fileModeChange } from "./diff-view.js";
 import { mutationForm } from "./action-forms.js";
 import { Route, type RouteQuery } from "../routes/routes.js";
-import { markdown } from "./markdown-view.js";
-import { metadataSections, recordList, recordStatus } from "./record-content.js";
+import { markdown, supportingImages } from "./markdown-view.js";
+import { metadataSections, recordList, recordReviewLink, recordStatus } from "./record-content.js";
 import { recordURL, routeURL, withView } from "../routes/locations.js";
 import { recordPageModel, type RemovedDecisionModel } from "../routes/record-page-model.js";
 import { shell } from "./page-frame.js";
@@ -25,8 +28,7 @@ import { recordPane, recordNeighbors } from "./record-pane.js";
 import { recordWorkflowNavigation } from "./workflow-navigation.js";
 import { workflowRecordURL } from "../review/review-navigation.js";
 import { taskHistoryPanel } from "./task-history.js";
-import { isSvg } from "../documents/document-image.js";
-import { previewLimit } from "../../core/records/record-service.js";
+import { TaskLifecycle } from "../../core/tasks/task-workflow.js";
 
 export function recordsPage(context: ViewContext, parameters: RouteQuery<typeof Route.Records>): string {
   const { type, scope, query } = recordSearch(parameters);
@@ -165,7 +167,7 @@ function removedDecisionPage(
             })),
             "Record views",
           ),
-          tools:
+          layout:
             view === "changes"
               ? diffLayout(withView(base, { view: "changes", baseline: model.baseline }), split)
               : null,
@@ -254,18 +256,50 @@ export function recordPage(
   const workflow = recordWorkflowNavigation(context, owner, parameters.layout);
   const record = {
     ...owner,
-    images: new Map(
-      document.files.filter(({ path, size }) => isSvg(path) && size <= previewLimit).map(({ path }) => [path, "1"]),
-    ),
+    images: supportingImages(document.files),
     fileSource: {
       ...sourceQuery(context),
       ...(workflow?.phase ? { workflow: "1" as const } : {}),
     },
   };
   const contents = document.contents;
-  const view = state.view;
+  const upstream = state.view === "changes" && state.baseline === "upstream" ? model.upstream : undefined;
+  const attachmentsVersion = Object.fromEntries(
+    document.files.flatMap(({ path, digest }) => (digest ? [[path, digest] as const] : [])),
+  );
+  const pendingReview = recordReviewLink(record, context);
+  const charterNeedsAttestation =
+    record.type === "CHARTER" &&
+    record.editable &&
+    context.review.changes.some((change) => change.path === record.path && change.charter && !change.approved);
+  const reading =
+    !pendingReview && record.type !== "CHARTER" && !record.archive && !record.local && !record.collection
+      ? readingReview(
+          context,
+          {
+            unit: context.workingReadingUnit,
+            target: record.path,
+            title: record.title,
+            scope: record.scope,
+            collection: "",
+            contents,
+            attachments: attachmentsVersion,
+            ...(upstream
+              ? { previous: upstream.before }
+              : document.reviewed.difference
+                ? { previous: document.reviewed.difference.before }
+                : {}),
+          },
+          document.baseline.kind === "review"
+            ? document.baseline.approvedAt
+            : context.index.taskGraph.byReference.get(record.id)?.approval?.at,
+          true,
+          upstream ? "fixed-comparison" : parameters.view === "read" ? "current" : "comparison",
+        )
+      : undefined;
+  const view = parameters.view ?? (reading?.baseline === undefined ? state.view : "changes");
   let body: ComponentChildren,
-    tools: ComponentChildren = null;
+    layout: JSX.Element | null = null;
   if (view === "edit") {
     body = mutationForm({
       action: Route.Save,
@@ -280,29 +314,31 @@ export function recordPage(
               {draft.error} Your draft is preserved below.
             </p>
           )}
-          <p class="muted">Save changes to the current file, then review them.</p>
-          {record.type === "CHARTER" && (
-            <p class="notice">Charters express human-written intent. Enter your own charter text here.</p>
+          {record.type === "CHARTER" ? (
+            <p class="muted">Saving records your authorship for the submitted text.</p>
+          ) : (
+            <p class="muted">Save changes to the current file, then review them.</p>
           )}
           {controls.area("contents", {
             id: "record-editor",
             label: record.type === "CHARTER" ? "Charter text" : "ADR source",
             value: draft?.contents ?? contents,
           })}
+          {record.type === "CHARTER" && controls.confirmation("human_written", "I wrote this charter text myself.")}
           <div class="actions">
             {linkButton("Cancel", recordURL(record.id), true)}
-            {submitButton("Save draft")}
+            {submitButton(record.type === "CHARTER" ? "Save charter" : "Save draft")}
           </div>
         </>
       ),
     });
-  } else if (state.view === "changes") {
-    const { baseline, baselines } = state;
+  } else if (view === "changes") {
+    const { baseline, baselines } = state.view === "changes" ? state : { baseline: "reviewed" as const, baselines: [] };
     const base = sourceURL(
       context,
       recordURL(record.id, { ...filter, view: "changes", ...(workflow ? { workflow: "1" } : {}) }),
     );
-    tools = diffLayout(withView(base, { baseline }), split);
+    layout = diffLayout(withView(base, { baseline }), split);
     const controls =
       baselines.length > 1 || record.type !== "TSK" ? (
         <div class="actions">
@@ -343,22 +379,38 @@ export function recordPage(
           {document.modeChange && (
             <p class="notice">{fileModeChange(document.modeChange.before, document.modeChange.after)}</p>
           )}
-          {comparisonView(
-            model.reviewed,
-            {
-              record: document.taskImages ? { ...record, images: document.taskImages.current } : record,
-              ...(document.taskImages
-                ? {
-                    previousRecord: {
-                      ...record,
-                      images: new Map([...document.taskImages.previous].map(([path, { digest }]) => [path, digest])),
-                    },
-                  }
-                : {}),
-              records: context.index.references,
-              pageTitle: record.title,
-            },
-            split,
+          {reading?.baseline === contents &&
+          JSON.stringify(reading.baselineAttachments ?? {}) === JSON.stringify(attachmentsVersion) ? (
+            <p class="notice">No changes since the last review.</p>
+          ) : (
+            comparisonView(
+              reading?.baseline === undefined
+                ? model.reviewed
+                : {
+                    state: "available",
+                    difference: { before: reading.baseline, after: contents },
+                  },
+              {
+                record: document.taskImages ? { ...record, images: document.taskImages.current } : record,
+                ...(reading?.baseline !== undefined
+                  ? {
+                      previousRecord: { ...record, images: new Map(Object.entries(reading.baselineAttachments ?? {})) },
+                    }
+                  : document.taskImages
+                    ? {
+                        previousRecord: {
+                          ...record,
+                          images: new Map(
+                            [...document.taskImages.previous].map(([path, { digest }]) => [path, digest]),
+                          ),
+                        },
+                      }
+                    : {}),
+                records: context.index.references,
+                pageTitle: record.title,
+              },
+              split,
+            )
           )}
         </>
       );
@@ -376,9 +428,35 @@ export function recordPage(
         </>
       );
     }
+  } else if (
+    record.type === "TSK" &&
+    parameters.view === undefined &&
+    workflow &&
+    document.baseline.kind === "review" &&
+    model.reviewed.state === "available" &&
+    model.reviewed.difference === null &&
+    context.taskState(record.id) === TaskLifecycle.AwaitingAcceptance
+  ) {
+    body = <p class="notice">No changes since the last review.</p>;
   } else body = markdown(contents, record, context.index.references, record.title);
   const attachments = document.files;
   const supportingPath = record.path.slice(0, -extname(record.path).length);
+  const decisions =
+    record.type === "TSK"
+      ? taskControls(context, record)
+      : record.type === "EXP"
+        ? experimentControls(context, record)
+        : null;
+  const presented =
+    view === "edit" ? (
+      body
+    ) : reading ? (
+      reading.wrap(body)
+    ) : (
+      <div {...(record.archive || record.local ? immutableDocument : currentDocument(context, "working", record.path))}>
+        {body}
+      </div>
+    );
   return shell(
     context,
     record.title,
@@ -398,6 +476,7 @@ export function recordPage(
             "pending",
           )}
         {recordStatus(record, context)}
+        {pendingReview}
         {record.archive && badge("Archived · read only")}
         {record.local && badge("Local collection · read only")}
       </p>
@@ -407,18 +486,28 @@ export function recordPage(
           governs adapted decisions.
         </p>
       )}
+      {charterNeedsAttestation && view !== "edit" && (
+        <p class="notice">
+          <a href={sourceURL(context, recordURL(record.id, { view: "edit" }))}>
+            Open the editor to confirm authorship.
+          </a>
+        </p>
+      )}
       {record.type === "TSK" && view === "read" && document.reviewed.state === "unavailable" && (
         <p class="notice">{document.reviewed.problem}</p>
       )}
       {parameters.saved === "1" && (
         <output class="notice">
-          Saved to the working file. Run workbench sync and review the intended changes before committing.
+          {record.type === "CHARTER"
+            ? "Charter saved. Run workbench sync to update the project maps and agent context."
+            : "Saved to the working file. Run workbench sync and review the intended changes before committing."}
         </output>
       )}
       {taskChildren(context, record)}
       {recordPane(
-        panel(body, {
-          tools,
+        panel(presented, {
+          center: view !== "edit" && reading?.start,
+          layout,
           tabs:
             views.length > 1
               ? viewTabs(
@@ -435,8 +524,8 @@ export function recordPage(
         }),
         workflow?.phase ? workflow : recordNeighbors(context, record, parameters.status),
       )}
-      {taskControls(context, record)}
-      {experimentControls(context, record)}
+      {view !== "edit" && reading?.form}
+      {reading ? reading.whenNotReviewing(decisions) : decisions}
       {record.type === "CIT" && citationDocumentsPanel(context, record.id)}
       {taskHistoryPanel(context, record)}
       {attachments.length > 0 && (
@@ -575,6 +664,43 @@ export function supportingFilePage(
   const index = files.findIndex((file) => file.path === path);
   const step = (file: (typeof files)[number] | undefined) =>
     file ? { href: supportingURL(context, record, file.path), title: basename(file.path) } : undefined;
+  const reading =
+    contents !== undefined && !record.archive && !record.local && !record.collection
+      ? readingReview(context, {
+          unit: context.workingReadingUnit,
+          target: path,
+          title: basename(path),
+          scope: record.scope,
+          collection: "",
+          contents,
+        })
+      : undefined;
+  const contentsView =
+    reading?.baseline !== undefined ? (
+      reading.baseline === contents ? (
+        <p class="notice">No changes since the last review.</p>
+      ) : (
+        codeDifference(reading.baseline, contents, false, path)
+      )
+    ) : contents === undefined ? (
+      <p>This file requires download for inspection.</p>
+    ) : [".md", ".markdown"].includes(extname(path).toLowerCase()) ? (
+      markdown(
+        contents,
+        {
+          directory: record.directory,
+          path,
+          scope: record.scope,
+          fileSource: {
+            ...sourceQuery(context),
+            ...(workflow?.phase ? { workflow: "1" as const } : {}),
+          },
+        },
+        context.index.references,
+      )
+    ) : (
+      <pre class="source">{contents}</pre>
+    );
   return shell(
     context,
     basename(path),
@@ -583,25 +709,14 @@ export function supportingFilePage(
       <p class="file-path">{path}</p>
       {recordPane(
         panel(
-          contents === undefined ? (
-            <p>This file requires download for inspection.</p>
-          ) : [".md", ".markdown"].includes(extname(path).toLowerCase()) ? (
-            markdown(
-              contents,
-              {
-                directory: record.directory,
-                path,
-                scope: record.scope,
-                fileSource: {
-                  ...sourceQuery(context),
-                  ...(workflow?.phase ? { workflow: "1" as const } : {}),
-                },
-              },
-              context.index.references,
-            )
+          reading ? (
+            reading.wrap(contentsView)
           ) : (
-            <pre class="source">{contents}</pre>
+            <div {...(record.archive || record.local ? immutableDocument : currentDocument(context, "working", path))}>
+              {contentsView}
+            </div>
           ),
+          { center: reading?.start },
         ),
         {
           previous: index > 0 ? step(files[index - 1]) : undefined,
@@ -609,6 +724,7 @@ export function supportingFilePage(
           label: "supporting file",
         },
       )}
+      {reading?.form}
       <p class="actions document-actions">
         {linkButton("Download file", supportingURL(context, record, path, "1"), true)}
       </p>

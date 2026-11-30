@@ -5,6 +5,8 @@ export const BrowserScenario = {
   Search: "Search and ADR differences",
   Paragraphs: "Paragraph differences ignore soft wrapping",
   Reviews: "Drafts and record review",
+  Charters: "Charter authorship in the browser",
+  Comments: "Document comments, clipboard, and explicit refresh",
   Collections: "Collection preview and adaptations",
   Compatibility: "Policy incompatibility proposals in the unified review queue",
   Metadata: "Bibliographic and record metadata",
@@ -25,6 +27,7 @@ import { createHash } from "node:crypto";
 import { brotliCompressSync } from "node:zlib";
 import { citationPdf, citationImage } from "../../../src/core/verification/document-fixtures.mjs";
 import { dirname, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { required } from "../../../src/core/runtime/values.mjs";
 import assert from "node:assert/strict";
 interface BrowserScenarioContext {
@@ -58,6 +61,31 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
     workbench,
     distribution,
   } = context;
+  const refreshChangedDocument = async () => {
+    const notice = page.locator("#live-status");
+    await notice.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+    await notice.getByRole("link", { name: "Refresh", exact: true }).click();
+  };
+  const waitForFixturePage = async (url: string, find: (probe: Page) => Locator) => {
+    // Observe the server snapshot without submitting the enhanced review-preparation form.
+    const plain = await newContext({ javaScriptEnabled: false });
+    try {
+      const probe = await plain.newPage();
+      const expected = find(probe);
+      const deadline = performance.now() + 30_000;
+      do {
+        const response = await probe.goto(url, {
+          waitUntil: "domcontentloaded",
+          timeout: Math.max(1, deadline - performance.now()),
+        });
+        if (response?.ok() && (await expected.count()) > 0) return;
+        await pause(150);
+      } while (performance.now() < deadline);
+      throw new Error(`Timed out waiting for ${expected.toString()} at ${url}`);
+    } finally {
+      await plain.close();
+    }
+  };
   const documentNavigation = async () => {
     const content = await page.locator(".record-pane-content > .panel").first().boundingBox();
     assert(content, "The document pane is visible");
@@ -418,7 +446,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
               "\n" +
               Array.from({ length: 60 }, (_, index) => `Long document paragraph ${String(index)}.\n\n`).join(""),
           );
-          await page.reload();
+          await refreshChangedDocument();
           await page.getByText("Long document paragraph 59.", { exact: true }).waitFor();
           const content = await documentNavigation();
           assert(content.height > 1500, "The long document extends beyond the viewport");
@@ -513,6 +541,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
             adr,
             baseline.replace("Keep project documents in plain files.", "Store project documents\nin plain files."),
           );
+          await refreshChangedDocument();
           await page.locator(".document-diff p ins").filter({ hasText: "Store" }).waitFor({ timeout: 10000 });
           assert.equal(await page.locator(".document-diff p del").count(), 1);
           assert.equal(await page.locator(".document-diff p ins").count(), 1);
@@ -677,6 +706,34 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
       },
     },
     {
+      name: BrowserScenario.Charters,
+      run: async () => {
+        const charter = join(root, "workbench/CHARTER.md");
+        const original = readFileSync(charter, "utf8");
+        const receipt = join(root, ".git/workbench/review.json");
+        const priorReceipt = existsSync(receipt) ? readFileSync(receipt) : undefined;
+        const stagedCharter = git(root, "show", ":workbench/CHARTER.md");
+        const browserText = "# Charter\n\nMaintain a collection of human-authored project records.\n";
+        try {
+          await page.goto(base + "/records/demo:CHARTER?view=edit");
+          const authorship = page.getByRole("checkbox", { name: "I wrote this charter text myself." });
+          assert.equal(await authorship.isChecked(), false);
+          await page.getByRole("textbox", { name: "Charter text", exact: true }).fill(browserText);
+          await authorship.check();
+          await page.getByRole("button", { name: "Save charter", exact: true }).click();
+          await page.waitForURL(/saved=1/);
+          await page.getByText("Maintain a collection of human-authored project records.", { exact: true }).waitFor();
+          assert.equal(readFileSync(charter, "utf8"), browserText);
+          assert.equal(git(root, "show", ":workbench/CHARTER.md"), stagedCharter);
+          assert.match(readFileSync(receipt, "utf8"), /"human_written_charter"\s*:\s*true/);
+        } finally {
+          writeFileSync(charter, original);
+          if (priorReceipt) writeFileSync(receipt, priorReceipt);
+          else rmSync(receipt, { force: true });
+        }
+      },
+    },
+    {
       name: BrowserScenario.Reviews,
       run: async () => {
         const original = readFileSync(adr, "utf8");
@@ -784,6 +841,9 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         assert.equal(await page.getByRole("link", { name: "Changes", exact: true }).count(), 0);
         assert.equal(await page.locator(".document-diff ins,.document-diff del").count(), 0);
         writeFileSync(adr, edited + "\nAfter the last review.\n");
+        await page.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+        assert.equal(await page.locator(".document-diff p ins").count(), 0);
+        await page.locator("#live-status").getByRole("link", { name: "Refresh", exact: true }).click();
         await page.locator(".document-diff p ins").filter({ hasText: "After the last review." }).waitFor();
         assert.equal(await page.locator(".document-diff p del").count(), 0);
         await page.screenshot({ path: join(directory, "since-last-review-desktop.png"), fullPage: true });
@@ -862,9 +922,9 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         mkdirSync(join(root, "example/workbench"), { recursive: true });
         writeFileSync(join(root, charter), "# Charter\n\nExample application.\n");
         writeFileSync(projects, entries + '\n[[project]]\nid = "example"\npath = "example"\n');
-        const leftInset = async (path: string) => {
-          await page.goto(base + "/review?path=" + encodeURIComponent(path));
-          const panel = page.locator("[data-review-file] .panel");
+        const leftInset = async (location: string) => {
+          await page.goto(base + location);
+          const panel = page.locator(".record-pane .panel").first();
           const outer = await panel.boundingBox();
           const prose = await panel.locator(".document p").first().boundingBox();
           assert(outer && prose);
@@ -873,10 +933,11 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         try {
           for (const width of [1920, 390]) {
             await page.setViewportSize({ width, height: 1000 });
-            const charterInset = await leftInset(charter);
+            const charterInset = await leftInset("/records/example:CHARTER");
             assert(charterInset < 40, "The charter starts at the panel's standard left padding");
-            assert.equal(charterInset, await leftInset(added));
-            assert.equal(charterInset, await leftInset("workbench/decisions/ADR-00.md"));
+            assert.equal(await page.getByRole("button", { name: "Start review", exact: true }).count(), 0);
+            assert.equal(charterInset, await leftInset("/review?path=" + encodeURIComponent(added)));
+            assert.equal(charterInset, await leftInset("/records/demo:ADR-0/review"));
           }
         } finally {
           writeFileSync(projects, entries);
@@ -949,7 +1010,11 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         writeFileSync(adapted, readFileSync(adapted, "utf8") + "\nA committed project adaptation.\n");
         git(root, "add", "workbench/collections/company");
         git(root, "commit", "-qm", "Adapted fixture");
-        await page.goto(base + "/records/company:ADR-0?view=changes");
+        const changes = base + "/records/company:ADR-0?view=changes";
+        await waitForFixturePage(base + "/records/company:ADR-0?view=read", (probe) =>
+          probe.getByText("A committed project adaptation.", { exact: true }),
+        );
+        await page.goto(changes);
         await page
           .getByText("Pinned upstream → project copy (working file). This includes committed adaptations.", {
             exact: true,
@@ -1026,7 +1091,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         assert(citation);
         citation.issued = { literal: "n.d." };
         writeFileSync(citationPath, JSON.stringify(bibliography));
-        await page.goto(base + "/records/demo:CIT-0");
+        await refreshChangedDocument();
         await page.waitForFunction(
           () => ![...document.querySelectorAll("h2")].some((heading) => heading.textContent === "Year"),
         );
@@ -1096,6 +1161,11 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         writeFileSync(path, "%PDF-1.7\nChanged PDF bytes.\n");
         assert.equal((await page.request.get(new URL(href, base).href)).status(), 409);
         rmSync(path);
+        const citationRead = base + "/records/demo:CIT-0?view=read";
+        await waitForFixturePage(citationRead, (probe) =>
+          probe.getByText("Acquisition is recorded, but this checkout has no local copy.", { exact: true }),
+        );
+        await page.goto(citationRead);
         await page
           .getByText("Acquisition is recorded, but this checkout has no local copy.", { exact: true })
           .waitFor();
@@ -1122,7 +1192,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
           readFileSync(metadata, "utf8") +
             `  - kind: web\n    format: html\n    status: acquired\n    landing-url: https://example.invalid/article\n    sha256: ${createHash("sha256").update(original).digest("hex")}\n    extracted-sha256: ${createHash("sha256").update(compressed).digest("hex")}\n`,
         );
-        await page.goto(base + "/records/demo:CIT-0");
+        await refreshChangedDocument();
         const local = page.locator(".citation-source .actions").getByRole("link", { name: "Read", exact: true });
         await local.waitFor();
         await local.evaluate((anchor) => {
@@ -1249,26 +1319,35 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         mkdirSync(dirname(join(root, taskEvidence)), { recursive: true });
         writeFileSync(join(root, taskEvidence), "Browser workflow evidence.\n");
         const plain = await newContext({ javaScriptEnabled: false });
+        const plainPath = join(root, "workbench/tasks/TSK-ZY.md");
+        const plainSource = taskSource.replace("TSK-ZZ", "TSK-ZY");
+        writeFileSync(plainPath, plainSource);
         try {
           const review = await plain.newPage();
-          await review.goto(base + "/records/demo:TSK-ZZ");
+          await review.goto(base + "/records/demo:TSK-ZY");
           await review.getByRole("button", { name: "Review plan", exact: true }).waitFor();
-          assert.equal(readFileSync(path, "utf8"), taskSource, "Reading a plan does not write formatting");
+          assert.equal(readFileSync(plainPath, "utf8"), plainSource, "Reading a plan does not write formatting");
           await review.getByRole("button", { name: "Review plan", exact: true }).click();
           await review.getByRole("button", { name: "Approve plan", exact: true }).waitFor();
-          assert.notEqual(readFileSync(path, "utf8"), taskSource, "Review preparation saves canonical formatting");
-          assert.match(readFileSync(path, "utf8"), /status: Planned/, "Formatting does not grant approval");
+          assert.notEqual(
+            readFileSync(plainPath, "utf8"),
+            plainSource,
+            "Review preparation saves canonical formatting",
+          );
+          assert.match(readFileSync(plainPath, "utf8"), /status: Planned/, "Formatting does not grant approval");
         } finally {
           await plain.close();
+          rmSync(plainPath);
         }
-        writeFileSync(path, taskSource);
+        const task = base + "/records/demo:TSK-ZZ";
+        await waitForFixturePage(task, (probe) => probe.getByRole("button", { name: "Review plan", exact: true }));
         const preparation = page.waitForResponse(
           (response) =>
             response.request().method() === "POST" &&
             response.url().endsWith("/actions/review-prepare") &&
             response.status() === 200,
         );
-        await page.goto(base + "/records/demo:TSK-ZZ");
+        await page.goto(task);
         await preparation;
         await page.getByRole("button", { name: "Approve plan", exact: true }).waitFor();
         assert.notEqual(
@@ -1785,18 +1864,363 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
       },
     },
     {
+      name: BrowserScenario.Comments,
+      run: async () => {
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        const target = join(root, "workbench/decisions/ADR-00.md");
+        const url = base + "/records/demo:ADR-0/review?layout=unified&scope=demo";
+        const original = readFileSync(target, "utf8");
+        const support = join(dirname(target), "ADR-00");
+        mkdirSync(support, { recursive: true });
+        writeFileSync(
+          join(support, "illustration.svg"),
+          '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1800"><rect width="600" height="1800" fill="gray"/></svg>',
+        );
+        writeFileSync(target, original + "\n![Removed illustration](ADR-00/illustration.svg)\n");
+        git(root, "add", "workbench/decisions/ADR-00.md", "workbench/decisions/ADR-00/illustration.svg");
+        git(root, "commit", "-qm", "Retain the illustration before removing it from the record");
+        const paragraph =
+          "Paragraph selection includes the full passage and its inline formatting even when the text wraps across several lines in the review.";
+        writeFileSync(
+          target,
+          original +
+            "\nFirst occurrence.\n\nFirst occurrence.\n\n" +
+            paragraph.replace("full passage", "**full passage**") +
+            "\n",
+        );
+        await page.goto(url);
+        await page.getByText("First occurrence.", { exact: true }).last().waitFor();
+        const start = page.getByRole("button", { name: "Start review", exact: true });
+        const toolbar = page.locator(".panel-controls").filter({ has: start });
+        const layout = toolbar.getByRole("navigation", { name: "Difference layout" });
+        const documentColumn = async () => {
+          const heading = await page.locator("main .page-heading").boundingBox();
+          const frame = await page.locator(".record-pane").boundingBox();
+          assert(heading && frame);
+          assert(Math.abs(heading.x - frame.x) < 1 && Math.abs(heading.width - frame.width) < 1);
+          return frame;
+        };
+        await page.setViewportSize({ width: 1920, height: 1000 });
+        const unifiedColumn = await documentColumn();
+        const prose = await page.locator(".document-diff").boundingBox();
+        const border = await page.locator(".record-pane .panel").boundingBox();
+        assert(prose && border && border.width - prose.width < 55, "The panel fits the prose plus padding");
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        const startBox = await start.boundingBox();
+        const toolBox = await toolbar.boundingBox();
+        const layoutBox = await layout.boundingBox();
+        assert(startBox && toolBox && layoutBox, "Start review and diff layouts are in the document toolbar");
+        assert(layoutBox.x - toolBox.x < 32, "The diff layout is at the left of the toolbar");
+        assert(Math.abs(startBox.x + startBox.width / 2 - (toolBox.x + toolBox.width / 2)) < 2);
+        assert(Math.abs(startBox.y + startBox.height / 2 - (layoutBox.y + layoutBox.height / 2)) < 2);
+        await page.setViewportSize({ width: 390, height: 844 });
+        assert((await start.isVisible()) && (await layout.isVisible()));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        const main = page.locator("main");
+        await main.evaluate((node) => {
+          node.setAttribute("data-review-page-marker", "draft");
+        });
+        await start.click();
+        const whole = page.getByLabel("Whole-document comments", { exact: true });
+        const passage = page.getByLabel("Passage comment", { exact: true });
+        await whole.waitFor();
+        assert.equal(await main.getAttribute("data-review-page-marker"), "draft");
+        const draftColumn = await documentColumn();
+        const wholeBox = await whole.boundingBox();
+        assert(
+          wholeBox && Math.abs(wholeBox.x - draftColumn.x) < 1 && Math.abs(wholeBox.width - draftColumn.width) < 1,
+        );
+        const draftLayout = await page.getByRole("navigation", { name: "Difference layout" }).boundingBox();
+        assert(draftLayout && Math.abs(draftLayout.x - layoutBox.x) < 2, "The diff layout stays in place");
+        assert.equal(await passage.isVisible(), false);
+        const pane = page.locator("[data-reading-content]");
+        const image = pane.locator("img[alt='Removed illustration']");
+        await image.waitFor();
+        assert.equal(await image.evaluate((node) => (node as HTMLImageElement).naturalHeight), 1800);
+        await pane.evaluate((node) => {
+          // Leave room for the browser to retain the viewport as the draft controls disappear.
+          const spacer = document.createElement("div");
+          spacer.id = "test-review-spacer";
+          spacer.style.height = String(window.innerHeight) + "px";
+          node.closest("main")?.append(spacer);
+        });
+        const bottom = () => pane.evaluate((node) => node.getBoundingClientRect().bottom);
+        const second = await page.context().newPage();
+        try {
+          await second.goto(url);
+          const otherNotes = second.getByLabel("Whole-document comments", { exact: true });
+          await otherNotes.fill("Second tab's unsent comment.");
+          await whole.fill("First tab's unsent comment.");
+          await second.reload();
+          assert.equal(await otherNotes.inputValue(), "Second tab's unsent comment.");
+          assert.equal(await whole.inputValue(), "First tab's unsent comment.");
+        } finally {
+          await second.close();
+        }
+        await whole.fill("Discard this draft.");
+        const clear = page.getByRole("button", { name: "Clear review", exact: true });
+        await clear.scrollIntoViewIfNeeded();
+        const previousBottom = await bottom();
+        await clear.click();
+        await whole.waitFor({ state: "hidden" });
+        assert.equal(await main.getAttribute("data-review-page-marker"), "draft");
+        assert.equal(await image.count(), 1);
+        assert(Math.abs((await bottom()) - previousBottom) < 2, "The end of the document stays in place");
+        await page.locator("#test-review-spacer").evaluate((node) => {
+          node.remove();
+        });
+
+        await start.click();
+        await whole.waitFor();
+        assert.equal(await whole.inputValue(), "");
+        await whole.fill("Keep this whole-document comment.");
+        assert.equal(await page.getByRole("button", { name: "Add comment", exact: true }).isVisible(), false);
+        const selectPassage = (length = 0) =>
+          page
+            .getByText("First occurrence.", { exact: true })
+            .filter({ visible: true })
+            .last()
+            .evaluate((node, length) => {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              if (length && node.firstChild) range.setEnd(node.firstChild, length);
+              const selection = document.getSelection();
+              selection?.removeAllRanges();
+              selection?.addRange(range);
+            }, length);
+        const markedText = (name = "workbench-passage") =>
+          page.evaluate(
+            (name) =>
+              Array.from(CSS.highlights.get(name) ?? [], (range) =>
+                range instanceof Range ? range.cloneContents().textContent : "",
+              ).join(""),
+            name,
+          );
+        const dragText = page.getByText("First occurrence.", { exact: true }).last();
+        await dragText.scrollIntoViewIfNeeded();
+        const dragBox = await dragText.boundingBox();
+        assert(dragBox);
+        const dragY = dragBox.y + dragBox.height / 2;
+        await page.mouse.move(dragBox.x + 1, dragY);
+        await page.mouse.down();
+        await page.mouse.move(dragBox.x + dragBox.width / 2, dragY, { steps: 4 });
+        await page.waitForFunction(() => document.getSelection()?.toString().trim());
+        assert.equal(await passage.isVisible(), false, "The passage editor waits for the drag to finish");
+        await page.mouse.move(dragBox.x + dragBox.width - 1, dragY, { steps: 4 });
+        await page.mouse.up();
+        await passage.waitFor();
+        assert.equal(await passage.evaluate((input) => input === document.activeElement), true);
+        const cancelPassage = page
+          .locator("[data-reading-editor]")
+          .getByRole("button", { name: "Cancel", exact: true });
+        await cancelPassage.click();
+        await passage.waitFor({ state: "hidden" });
+
+        await page.setViewportSize({ width: 720, height: 900 });
+        const wrapped = pane.locator("p").filter({ hasText: paragraph });
+        await wrapped.scrollIntoViewIfNeeded();
+        const editorFollowsParagraph = () =>
+          wrapped.evaluate((node) => node.nextElementSibling?.hasAttribute("data-reading-editor") === true);
+        await wrapped.evaluate((node) => {
+          const separator = node.nextSibling;
+          if (!(separator instanceof Text) || separator.data.trim()) throw new Error("Missing paragraph whitespace");
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          range.setEndAfter(separator);
+          const selection = document.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        });
+        await passage.waitFor();
+        assert(await editorFollowsParagraph(), "A selection ending in paragraph whitespace keeps its editor inline");
+        await passage.fill("Full paragraph note.");
+        await passage.press("Shift+Enter");
+        const paragraphNote = pane.locator("[data-reading-note]").filter({ hasText: "Full paragraph note." });
+        await paragraphNote.waitFor();
+        await page.reload();
+        await paragraphNote.waitFor();
+        await main.evaluate((node) => {
+          node.setAttribute("data-review-page-marker", "draft");
+        });
+        assert(
+          await wrapped.evaluate((node) => node.nextElementSibling?.hasAttribute("data-reading-note") === true),
+          "Reload keeps the comment next to the selected paragraph",
+        );
+        await paragraphNote.getByRole("button", { name: "Remove comment 1", exact: true }).click();
+        await paragraphNote.waitFor({ state: "detached" });
+        await wrapped.scrollIntoViewIfNeeded();
+        const click = await wrapped.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const line = range.getClientRects()[0];
+          // Click within the first word on the first visual line.
+          return {
+            x: line?.left ?? 0,
+            y: (line?.top ?? 0) + (line?.height ?? 0) / 2,
+            wrapped: new Set(Array.from(range.getClientRects(), ({ top }) => top)).size > 1,
+          };
+        });
+        assert(click.wrapped, "The paragraph spans multiple visual lines");
+        await page.mouse.click(click.x + 12, click.y, { clickCount: 2 });
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) => {
+              requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                  resolve();
+                });
+              });
+            }),
+        );
+        assert.equal(await passage.isVisible(), false, "Double-click waits for a possible third click");
+        await page.mouse.down({ clickCount: 3 });
+        await page.mouse.up({ clickCount: 3 });
+        await passage.waitFor();
+        assert.equal(await passage.evaluate((input) => input === document.activeElement), true);
+        assert.equal(await markedText(), paragraph);
+        assert(await editorFollowsParagraph(), "Triple-click places the editor after the selected paragraph");
+        await cancelPassage.click();
+        await page.mouse.click(click.x + 12, click.y, { clickCount: 2 });
+        await passage.waitFor();
+        assert.equal(await markedText(), "Paragraph");
+        await cancelPassage.click();
+        await page.setViewportSize({ width: 1440, height: 1000 });
+
+        await selectPassage();
+        await passage.waitFor();
+        assert.equal(await passage.inputValue(), "");
+        await page.evaluate(() => {
+          document.getSelection()?.removeAllRanges();
+        });
+        assert.equal(await markedText(), "First occurrence.");
+        await passage.fill("Temporary inline comment.");
+        const addPassage = page.locator("[data-reading-editor]").getByRole("button", { name: "Add comment" });
+        assert.match((await addPassage.getAttribute("class")) ?? "", /\bprimary\b/);
+        await passage.press("Shift+Enter");
+        const savedNote = page.locator("[data-reading-content] [data-reading-note]");
+        await savedNote.getByText("Temporary inline comment.", { exact: true }).waitFor();
+        assert.equal(await main.getAttribute("data-review-page-marker"), "draft");
+        assert.equal(await whole.inputValue(), "Keep this whole-document comment.");
+        assert.equal(
+          await page
+            .getByText("First occurrence.", { exact: true })
+            .filter({ visible: true })
+            .last()
+            .evaluate((node) =>
+              node.closest("p")?.nextElementSibling?.textContent.includes("Temporary inline comment."),
+            ),
+          true,
+        );
+        await savedNote.getByText("Temporary inline comment.", { exact: true }).click();
+        const editNote = page.getByRole("textbox", { name: "Edit comment", exact: true });
+        assert.equal(await editNote.inputValue(), "Temporary inline comment.");
+        await editNote.fill("Edited inline comment.");
+        await page.getByRole("button", { name: "Save comment", exact: true }).click();
+        const editedNote = savedNote.getByText("Edited inline comment.", { exact: true });
+        await editedNote.waitFor();
+        assert.equal(await markedText(), "First occurrence.");
+        assert.equal(await main.getAttribute("data-review-page-marker"), "draft");
+        await editedNote.click();
+        await editNote.fill("Discard this change.");
+        await page.locator(".reading-comment-editor").getByRole("button", { name: "Cancel", exact: true }).click();
+        await editedNote.waitFor();
+        await selectPassage(5);
+        await passage.fill("Overlapping note.");
+        await addPassage.click();
+        await savedNote.getByText("Overlapping note.", { exact: true }).waitFor();
+        const overlap = savedNote.getByRole("button", { name: "Remove comment 2", exact: true });
+        await overlap.focus();
+        assert.equal(await markedText("workbench-passage-active"), "First");
+        await overlap.click();
+        await overlap.waitFor({ state: "detached" });
+        assert.equal(await markedText(), "First occurrence.");
+        await page.getByRole("link", { name: "Side-by-side", exact: true }).click();
+        await page
+          .locator('[data-diff-side="after"] [data-reading-note]')
+          .getByText("Edited inline comment.")
+          .waitFor();
+        await page.setViewportSize({ width: 1920, height: 1000 });
+        assert((await documentColumn()).width > unifiedColumn.width);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.getByRole("link", { name: "Unified", exact: true }).click();
+        await main.evaluate((node) => {
+          node.setAttribute("data-review-page-marker", "draft");
+        });
+        await savedNote.getByRole("button", { name: "Remove comment 1", exact: true }).click();
+        await savedNote.waitFor({ state: "detached" });
+        assert.equal(await main.getAttribute("data-review-page-marker"), "draft");
+        assert.equal(await whole.inputValue(), "Keep this whole-document comment.");
+        await selectPassage();
+        await passage.fill("Check the second occurrence.");
+        writeFileSync(target, readFileSync(target, "utf8").replaceAll("First occurrence.", "Updated occurrence."));
+        await page.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+        assert.equal(await page.getByText("Updated occurrence.", { exact: true }).count(), 0);
+        await page.locator("#live-status").getByRole("link", { name: "Refresh", exact: true }).click();
+        await page.getByText("This draft covers an earlier presentation.", { exact: false }).waitFor();
+        await passage.waitFor();
+        assert.equal(await passage.inputValue(), "Check the second occurrence.");
+        assert.equal(await whole.inputValue(), "Keep this whole-document comment.");
+        await page.getByRole("button", { name: "Submit review", exact: true }).click();
+        await page.waitForURL(base + "/reviews?scope=demo");
+        await page.getByText("Review submitted. Agent instruction copied.", { exact: true }).waitFor();
+        const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+        const id = /workbench review comments ([0-9a-f-]{36})/.exec(clipboard)?.[1];
+        assert(id, "The clipboard contains the submitted review ID");
+        assert.equal(
+          clipboard,
+          `Read my comments with \`workbench review comments ${id}\`, reply in chat, then run \`workbench review addressed ${id}\`.`,
+        );
+        const reviews = JSON.parse(workbench("review", "comments", id)) as {
+          comments: { text: string; passage?: { quote: string; side: string; occurrence: number } }[];
+        }[];
+        const comments = reviews.at(0)?.comments;
+        assert.equal(comments?.length, 2);
+        const wholeComment = comments.find(({ text }) => text === "Keep this whole-document comment.");
+        assert(wholeComment && !wholeComment.passage);
+        const comment = comments.find(({ text }) => text === "Check the second occurrence.");
+        assert(comment?.passage);
+        assert.equal(comment.passage.quote, "First occurrence.");
+        assert.equal(comment.passage.side, "after");
+        assert.equal(comment.passage.occurrence, 2);
+        assert.equal(await page.getByRole("button", { name: "Copy instruction", exact: true }).count(), 1);
+        await page.getByRole("button", { name: "Copy all instructions" }).click();
+        assert.match(
+          await page.evaluate(() => navigator.clipboard.readText()),
+          /workbench review comments --all --workflow reviews/,
+        );
+        assert.match(workbench("review", "comments", "--all", "--workflow", "reviews"), new RegExp(id));
+        assert.equal(workbench("review", "comments", "--all", "--workflow", "plans").trim(), "[]");
+        await page.getByRole("button", { name: "Close review", exact: true }).click();
+        await page.getByRole("region", { name: "Awaiting agent" }).waitFor({ state: "hidden" });
+        assert.equal(workbench("review", "comments", "--all", "--workflow", "reviews").trim(), "[]");
+        assert.match(workbench("review", "comments", id), /Check the second occurrence\./);
+      },
+    },
+    {
       name: BrowserScenario.Live,
       run: async () => {
+        await page.goto(base + "/records/demo:CHARTER");
+        const charter = join(root, "workbench/CHARTER.md");
+        writeFileSync(charter, readFileSync(charter, "utf8") + "\nUpdated charter while reading.\n");
+        await page.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+        assert.equal(await page.getByText("Updated charter while reading.", { exact: true }).count(), 0);
+        await page.locator("#live-status").getByRole("link", { name: "Refresh", exact: true }).click();
+        await page.getByText("Updated charter while reading.", { exact: true }).waitFor();
         await page.goto(base + "/records/demo:TSK-0");
         const task = join(root, "workbench/tasks/TSK-00.md");
         writeFileSync(task, readFileSync(task, "utf8") + "\nLive refreshed content.\n");
+        await page.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+        assert.equal(await page.getByText("Live refreshed content.", { exact: true }).count(), 0);
+        await page.locator("#live-status").getByRole("link", { name: "Refresh", exact: true }).click();
         await page.getByText("Live refreshed content.", { exact: true }).waitFor({ timeout: 10000 });
         const navigation = page
           .getByRole("navigation", { name: "Main navigation" })
           .getByRole("link", { name: /^Tasks/ });
         await navigation.focus();
         writeFileSync(task, readFileSync(task, "utf8") + "\nKeyboard focus retained.\n");
-        await page.getByText("Keyboard focus retained.", { exact: true }).waitFor();
+        await page.getByText("File changed on disk. Refresh to view the latest version.", { exact: true }).waitFor();
+        assert.equal(await page.getByText("Keyboard focus retained.", { exact: true }).count(), 0);
         const focused = new URL((await page.locator(":focus").getAttribute("href")) ?? "", base);
         assert.equal(focused.pathname, new URL(base).pathname + "/records");
         assert.equal(focused.searchParams.get("type"), "TSK");
@@ -1917,6 +2341,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           "Wide document table overflows the page",
         );
+        await page.goto(base + "/records/demo:CIT-0");
         const longTitle = "Unbroken title " + "W".repeat(400);
         writeFileSync(
           join(root, "workbench/citations/CIT-00.json"),
@@ -1930,7 +2355,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
             },
           ]),
         );
-        await page.goto(base + "/records/demo:CIT-0");
+        await refreshChangedDocument();
         await page.getByRole("heading", { name: longTitle, exact: true }).waitFor();
         assert(
           await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth),
@@ -2240,12 +2665,11 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         assert(evidence && decision && decision.y < evidence.y, "Experiment outcome review precedes supporting files");
         await page.goto(demonstration + "/reviews");
         await page.getByRole("link", { name: "EXP-0: Warm index versus scanning notes", exact: true }).click();
-        assert.equal(await page.locator("form[data-review]").count(), 1);
         await page.getByRole("heading", { name: "Supporting files", exact: true }).waitFor();
-        const supportingFile = page.locator('[data-review-file$="/observation.txt"]'),
-          supportingPanel = page.locator("details").filter({ has: supportingFile });
-        assert.equal(await supportingPanel.getAttribute("open"), null);
-        await supportingPanel.locator(":scope > summary").click();
+        const supportingFile = page.locator('[data-review-file$="/observation.txt"]');
+        assert.equal(await supportingFile.count(), 0);
+        await page.getByRole("link", { name: "observation.txt", exact: true }).click();
+        await supportingFile.locator("form[data-review]").waitFor();
         assert.match(await supportingFile.innerText(), /edited-note query/);
         await page.screenshot({ path: join(directory, "demonstration-experiment-review.png"), fullPage: true });
         await page.goto(demonstration + "/records?type=ADR");
@@ -2254,7 +2678,7 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         assert.equal(await page.getByRole("link", { name: "Review staged contents", exact: true }).count(), 0);
         assert.equal(await page.getByRole("link", { name: /Switch to/ }).count(), 0);
         await page.getByRole("button", { name: "Confirm changes", exact: true }).click();
-        await page.locator("h1").filter({ hasText: "EXP-0" }).waitFor();
+        await page.getByRole("heading", { name: "observation.txt", exact: true }).waitFor();
         await page.goto(demonstration + "/records?type=ADR");
         assert.equal(await page.getByRole("link", { name: "demo:ADR-0: Needs review", exact: true }).count(), 0);
         await page.goto(demonstration + "/collections");

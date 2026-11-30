@@ -1,4 +1,4 @@
-import { isUtf8 } from "node:buffer";
+import { reviewText } from "../../core/review/review-snapshot.js";
 import type { JSX } from "preact";
 import type { RecordLookup } from "../../core/records/record-lookup.js";
 import { markdown, type MarkdownRecord } from "./markdown-view.js";
@@ -10,11 +10,11 @@ export function historyComparison(
   after: Buffer | undefined,
   options: { path: string; split: boolean; tooLarge?: boolean } & (
     | ({ purpose: "file" } & FileDifferenceOptions)
-    | { purpose: "record"; record: MarkdownRecord; references: RecordLookup }
+    | { purpose: "record"; record: MarkdownRecord; previousRecord?: MarkdownRecord; references: RecordLookup }
   ),
 ): JSX.Element {
   if (options.tooLarge) return <p class="notice">File exceeds the preview limit; download and inspect it.</p>;
-  if ([before, after].some((bytes) => bytes !== undefined && (bytes.includes(0) || !isUtf8(bytes))))
+  if ([before, after].some((bytes) => bytes !== undefined && !reviewText(bytes)))
     return <p class="notice">Binary file: download and inspect it.</p>;
   const previous = before?.toString(),
     current = after?.toString();
@@ -23,7 +23,11 @@ export function historyComparison(
     return before && after && previous !== current
       ? sourceDiffView(
           { patch: "", before: previous ?? "", after: current ?? "" },
-          { record: options.record, records: options.references },
+          {
+            record: options.record,
+            ...(options.previousRecord ? { previousRecord: options.previousRecord } : {}),
+            records: options.references,
+          },
           options.split,
         )
       : markdown(current ?? previous ?? "", options.record, options.references);

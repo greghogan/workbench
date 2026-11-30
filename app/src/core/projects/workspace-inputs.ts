@@ -30,7 +30,7 @@ export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
-): { indexPath: string; receiptPath: string } {
+): { headPath: string; indexPath: string; receiptPath: string } {
   let headPath = "",
     indexPath = "",
     receiptPath = "";
@@ -109,5 +109,5 @@ export function observeGitInputs(
       ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
       : undefined;
   for (const path of gitReferenceInputs(root, branch ? [branch] : [])) observe(path);
-  return { indexPath, receiptPath };
+  return { headPath, indexPath, receiptPath };
 }

@@ -59,6 +59,7 @@ function review(value: unknown): void {
 function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   const data = object(value);
   strings(data, ["root", "revision", "collectedAt"]);
+  check(data.branch === undefined || text(data.branch));
   check(bytes(data.retainedSize) && Number(data.retainedSize) <= 64 * 1024 * 1024, "retainedSize");
   check(text(data.collectedAt) && Number.isFinite(Date.parse(data.collectedAt)));
   const compatibility = object(data.compatibility);
@@ -225,6 +226,7 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
     list(document.files, (value) => {
       const file = object(value);
       check(text(file.path) && bytes(file.size));
+      if (file.digest !== undefined) check(text(file.digest));
     });
     if (document.modeChange !== undefined) strings(object(document.modeChange), ["before", "after"]);
     if (document.citation !== undefined) {

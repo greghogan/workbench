@@ -1,3 +1,4 @@
+import { startReadingReviews } from "./reading-review-client.js";
 import { startFileDifferences } from "./file-diff-client.js";
 import { startCommitFiles } from "./commit-files-client.js";
 import { startLocalTimes } from "./date-time-client.js";
@@ -43,15 +44,21 @@ function startPage(
   const sources = startSourceNavigation(session);
   const diagrams = startDiagrams(browser);
   const forms = startFormActions(session);
-  const closeLive = startLiveUpdates(session, regions, () => {
-    records.watch();
-    taskTree.watch();
-    commits.watch();
-    differences.watch();
-    sources.refresh();
-    diagrams.watch();
-    forms.watch();
-  });
+  const closeReading = startReadingReviews(session);
+  const closeLive = startLiveUpdates(
+    session,
+    regions,
+    () => {
+      records.watch();
+      taskTree.watch();
+      commits.watch();
+      differences.watch();
+      sources.refresh();
+      diagrams.watch();
+      forms.watch();
+    },
+    sources.refresh,
+  );
   const closeReferences = startReferencePreviews(session);
   const closeCards = startCardNavigation(session);
   return () => {
@@ -65,6 +72,7 @@ function startPage(
     commits.close();
     differences.close();
     forms.close();
+    closeReading();
     closeReferences();
     closeCards();
     diagrams.close();

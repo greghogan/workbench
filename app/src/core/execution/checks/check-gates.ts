@@ -1,4 +1,3 @@
-import { writeNew } from "../../runtime/file-publication.mjs";
 import { checkArchivePublication } from "../../records/archive-publication.js";
 import { verifyCIImages } from "../ci/ci-images.js";
 import { checkAgentCommit, checkAgentPush } from "../../review/agent-review.js";
@@ -22,6 +21,7 @@ import { CheckNetwork } from "./check-network.mjs";
 import { commitGateResultEnvironment, provisionalCommitRequested } from "../../git/commit-history.js";
 import { checkPushSignatures } from "../../git/push-signatures.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
+import { writeNew } from "../../runtime/file-publication.mjs";
 
 export interface GateOptions extends CheckInspectionOptions {
   list?: boolean;
@@ -191,7 +191,6 @@ async function executeGate(
     await runChecks(root, selected, validateGate, observeRun, observe, stagedCommit !== undefined);
     if (receipt) writeNew(receipt, `${stagedCommit}\n${String(fresh)}\n${String(reused)}\n`, 0o600);
   }
-
   if (mode !== "pre-push" && !combined) return;
   const validatePush = async () => {
     await validateGate?.();

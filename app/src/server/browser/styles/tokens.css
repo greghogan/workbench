@@ -39,6 +39,7 @@
   --sidebar-width: 236px;
   --page-width: 1450px;
   --document-width: 920px;
+  --record-rail-width: 36px;
   font-family: var(--font-sans);
   color: var(--ink);
   background: var(--bg);

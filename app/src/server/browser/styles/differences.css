@@ -24,7 +24,7 @@
 }
 .record-pane {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  grid-template-columns: var(--record-rail-width) minmax(0, 1fr) var(--record-rail-width);
   align-items: stretch;
   gap: var(--space-2);
   margin-bottom: var(--space-5);
@@ -69,7 +69,7 @@
 }
 @media (max-width: 600px) {
   .record-pane {
-    grid-template-columns: 28px minmax(0, 1fr) 28px;
+    --record-rail-width: 28px;
     gap: var(--space-1);
   }
 }
@@ -591,4 +591,86 @@ summary {
 .commit-file-heading {
   border-start-start-radius: var(--radius-control);
   border-start-end-radius: var(--radius-control);
+}
+
+.panel-controls.document-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3);
+}
+
+.panel-controls.document-toolbar:not(:has(> div > :not([hidden]))) {
+  display: none;
+}
+
+.panel-controls-start {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.panel-controls-center {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.panel-controls-end {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.panel-controls-tabs {
+  grid-column: 1 / -1;
+}
+
+.panel-controls-start:empty,
+.panel-controls-center:empty,
+.panel-controls-end:empty {
+  display: none;
+}
+
+.panel-controls-start,
+.panel-controls-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.panel-controls-end {
+  justify-content: flex-end;
+}
+
+.panel-controls-start > .tabs,
+.panel-controls-tabs > .tabs {
+  border-bottom: 0;
+  padding-inline: 0;
+}
+
+.panel-controls-start .diff-layout {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .panel-controls.document-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .panel-controls-center {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+
+  .panel-controls-start,
+  .panel-controls-end {
+    grid-row: 2;
+  }
+
+  .panel-controls-end {
+    grid-column: 2;
+  }
+
+  .panel-controls-tabs {
+    grid-row: 3;
+  }
 }

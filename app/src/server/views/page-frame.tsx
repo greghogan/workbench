@@ -1,5 +1,6 @@
 import type { RecoveryLink } from "../projects/recovery.js";
 import type { ComponentChildren } from "preact";
+import { renderToString } from "preact-render-to-string";
 import { mutationForm } from "./action-forms.js";
 import { Route } from "../routes/routes.js";
 import { routeURL } from "../routes/locations.js";
@@ -15,17 +16,12 @@ import { workspaceProblemText } from "../workspace/workspace-problem.js";
 import type { ViewContext, PageKey, SearchType } from "../workspace/view-context.js";
 import { type TaskLifecycle } from "../../core/tasks/task-workflow.js";
 interface PageOptions extends PageTrail {
+  readingRevision?: string | undefined;
   search?: { query: string; type: SearchType };
   taskStatus?: TaskLifecycle;
   workflowList?: "plans" | "work" | "reviews";
 }
-export function shell(
-  context: ViewContext,
-  title: string,
-  active: PageKey,
-  body: ComponentChildren,
-  options: PageOptions = {},
-): string {
+function workspaceNavigation(context: ViewContext, active: PageKey, taskStatus?: TaskLifecycle) {
   const records = context.selectedRecords;
   const pending = context.pendingReviews;
   const navigation = (path: string, label: string, type: PageKey, count?: number) => (
@@ -77,6 +73,28 @@ export function shell(
         <strong>{projectName}</strong>
       </div>
     );
+  return { nav, source: sourceNavigation(context, active, taskStatus), projectControl };
+}
+
+export function renderWorkspaceNavigation(context: ViewContext, active: PageKey, taskStatus?: TaskLifecycle): string {
+  const { nav, source, projectControl } = workspaceNavigation(context, active, taskStatus);
+  return renderToString(
+    <>
+      {source}
+      {nav}
+      <header class="topbar">{projectControl}</header>
+    </>,
+  );
+}
+
+export function shell(
+  context: ViewContext,
+  title: string,
+  active: PageKey,
+  body: ComponentChildren,
+  options: PageOptions = {},
+): string {
+  const { nav, source, projectControl } = workspaceNavigation(context, active, options.taskStatus);
   return pageDocument({
     title: title + (context.demonstration ? " · Demonstration" : ""),
     attributes: {
@@ -86,15 +104,21 @@ export function shell(
         ...(options.workflowList ? { workflow: options.workflowList } : {}),
       }),
       "data-review-status-url": routeURL(Route.ReviewStatus, context.reviewTarget ?? {}),
+      "data-reading-navigation-url": routeURL(Route.ReviewStatus, {
+        ...sourceQuery(context),
+        navigation: active,
+        ...(options.taskStatus ? { task_status: options.taskStatus } : {}),
+      }),
       "data-compatibility-status-url": routeURL(Route.ReviewStatus, { compatibility: "1" }),
       "data-revision": context.revision,
+      ...(options.readingRevision === undefined ? {} : { "data-reading-revision": options.readingRevision }),
       "data-workspace-problem": context.problem,
     },
     contents: (
       <>
         <aside class="sidebar">
           {workbenchBrand()}
-          {sourceNavigation(context, active, options.taskStatus)}
+          {source}
           {nav}
           <div class="sidebar-foot">
             <span class="file-path" title="Project directory">
@@ -119,6 +143,9 @@ export function shell(
             })}
           </aside>
           <main id="main" tabIndex={-1}>
+            <output class="muted reading-status" data-reading-status=""></output>
+            <textarea aria-label="Agent instruction" rows={3} data-reading-manual-copy="" readOnly hidden />
+
             <div class="page-heading">
               {breadcrumbs(context, options)}
               <h1>{title}</h1>

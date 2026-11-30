@@ -1,3 +1,5 @@
+import { InvalidInput } from "../core/runtime/input-errors.js";
+import { DocumentReviewStore } from "../core/review/document-reviews.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { Command, CommanderError, Help, Option } from "commander";
 import { existsSync, realpathSync } from "node:fs";
@@ -244,7 +246,8 @@ export function createCLI(root: string = projectRoot()) {
   registerSkillCommands(program, root);
   registerCommand(program, "executable")
     .description("Inspect the running Workbench repository, revision, installation directory, and Node runtime")
-    .option("--json", "Print the versioned executable identity as JSON")
+    .option("--selection", "Inspect launcher and project selection without acquiring an executable")
+    .option("--json", "Print executable information as JSON")
     .action((options: { json?: boolean }) => {
       const identity = executableIdentity(distributionRoot(root));
       if (options.json) console.log(JSON.stringify(identity, null, 2));
@@ -303,6 +306,34 @@ export function createCLI(root: string = projectRoot()) {
     .option("--commit <revision>", "Review protected files in one retained commit")
     .action((options: { commit?: string }) => reviewInteractively(root, undefined, options.commit));
   registerAgentReviewCommands(review, root);
+  review
+    .command("comments")
+    .description("Read submitted document comments by review ID or list open reviews")
+    .argument("[id...]")
+    .option("--all", "Read all reviews awaiting an agent in this checkout")
+    .option("--project <id>", "Limit --all to a project and its descendants")
+    .addOption(
+      new Option("--workflow <page>", "Limit --all to the selected workflow page").choices(["plans", "reviews"]),
+    )
+    .action(async (ids: string[], options: { all?: boolean; project?: string; workflow?: "plans" | "reviews" }) => {
+      const store = new DocumentReviewStore(root);
+      if (Boolean(ids.length) === Boolean(options.all)) throw new InvalidInput("Supply either review IDs or --all");
+      if (!options.all && (options.project || options.workflow))
+        throw new InvalidInput("--project and --workflow require --all");
+      if (options.all) {
+        const { openCommentIds } = await import("./review-comments.js");
+        ids = openCommentIds(root, store, options.project, options.workflow && `/${options.workflow}`);
+      }
+      console.log(JSON.stringify(store.getMany(ids), null, 2));
+    });
+  review
+    .command("addressed")
+    .description("Mark a document review as addressed")
+    .argument("<id>")
+    .action((id: string) => {
+      new DocumentReviewStore(root).close(id);
+      console.log("Marked review addressed.");
+    });
   review
     .command("check", { hidden: true })
     .argument("<repository>", "Owning checkout for the staged review receipt")

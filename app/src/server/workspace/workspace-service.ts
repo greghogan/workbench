@@ -51,6 +51,7 @@ import {
   type TaskQueue,
 } from "../../core/tasks/task-queue.js";
 import { GitSnapshot, gitBytes } from "../../core/git/git-snapshot.js";
+import { readFileSync } from "node:fs";
 import { reviewText } from "../../core/review/review-snapshot.js";
 import { inputStamp, observeGitInputs, WorkspaceInputChanged } from "../../core/projects/workspace-inputs.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -97,7 +98,7 @@ export interface RecordDocument {
   contents: string;
   digest: string;
   error: string;
-  files: { path: string; size: number }[];
+  files: { path: string; size: number; digest?: string }[];
   reviewed: ComparisonResult;
   baseline: ReviewBaseline;
   taskFiles?: TaskApprovalView["files"];
@@ -136,6 +137,7 @@ export interface WorkspaceSnapshot {
   records: BrowserRecord[];
   collections: { pin: CollectionPin; local: boolean; directory: string; localScope?: LocalCollectionScope }[];
   review: ReturnType<typeof reviewStatus>;
+  branch?: string;
   commitReviews: { revision: string; subject: string; paths: string[]; files: number; taskPaths: string[] }[];
   commitReviewProblems?: ReturnType<typeof checkoutReviewUnits>["problems"];
   documents: Map<string, RecordDocument>;
@@ -372,6 +374,9 @@ export class WorkspaceView {
   }
   get review() {
     return this.index.snapshot.review;
+  }
+  get workingReadingUnit(): string {
+    return "working:" + (this.index.snapshot.branch ?? this.index.snapshot.review.head);
   }
   get collections() {
     return this.index.snapshot.collections;
@@ -701,9 +706,15 @@ export class WorkspaceCollector {
       gitPaths.add(path);
     };
     let gitOperationActive = false;
-    const { indexPath: gitIndex, receiptPath } = observeGitInputs(this.root, observeGitPath, (path) => {
+    const {
+      headPath,
+      indexPath: gitIndex,
+      receiptPath,
+    } = observeGitInputs(this.root, observeGitPath, (path) => {
       if (observed.get(path) !== "missing") gitOperationActive = true;
     });
+    const headRef = readFileSync(headPath, "utf8").trim();
+    const branch = headRef.startsWith("ref: refs/heads/") ? headRef.slice("ref: ".length) : undefined;
     const projects = readProjects(this.root);
     const collections = resolveCollections(this.root);
     const git = new GitSnapshot(this.root, { staged: false });
@@ -845,6 +856,10 @@ export class WorkspaceCollector {
           const saved = unchanged(path) ? previous?.supportDigests.get(path) : undefined;
           supportDigests.set(path, saved ?? contentDigest(ownedFileBytes(record.directory, file.path, previewLimit)));
         }
+        files = files.map((file) => {
+          const digest = supportDigests.get(join(record.directory, file.path));
+          return digest ? { ...file, digest } : file;
+        });
       } catch (cause) {
         error = String(cause);
       }
@@ -1086,10 +1101,12 @@ export class WorkspaceCollector {
       tasks,
       root: this.root,
       projects,
+      ...(branch ? { branch } : {}),
       revision: contentDigest(
         JSON.stringify({
           compatibility,
           head,
+          branch,
           commitReviews,
           commitReviewProblems: historical.problems,
           projects,

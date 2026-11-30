@@ -4,7 +4,7 @@ import MarkdownIt, { type Token, type MarkdownIt as MarkdownParser } from "markd
 import { dirname, resolve, relative, posix } from "node:path";
 import { splitFrontmatter } from "../../core/records/record-document.js";
 import { yamlMetadata } from "../../core/records/record-metadata.js";
-import type { BrowserRecord } from "../../core/records/record-service.js";
+import { previewLimit, type BrowserRecord } from "../../core/records/record-service.js";
 import type { RecordLookup } from "../../core/records/record-lookup.js";
 import { recordURL, routeURL } from "../routes/locations.js";
 import { Route, type SourceQuery } from "../routes/routes.js";
@@ -23,11 +23,24 @@ export type MarkdownRecord = Pick<BrowserRecord, "directory" | "path"> & {
   title?: string;
   scope?: string;
   type?: BrowserRecord["type"];
-  history?: { commit: string; paths: ReadonlySet<string>; location?: (path: string) => string };
+  history?: {
+    commit: string;
+    paths: Pick<ReadonlySet<string>, "has">;
+    location?: (path: string) => string;
+    imageId?: (path: string) => string | undefined;
+  };
   planFiles?: { reference: string; files: ReadonlyMap<string, string>; version?: "approved"; base?: string };
   images?: ReadonlyMap<string, string>;
   fileSource?: SourceQuery & { workflow?: "1" };
 };
+export function supportingImages(files: readonly { path: string; size: number; digest?: string }[]) {
+  return new Map(
+    files
+      .filter(({ path, size }) => isSvg(path) && size <= previewLimit)
+      .map(({ path, digest }) => [path, digest ?? "1"]),
+  );
+}
+
 function planFilePath(record: NonNullable<MarkdownRecord["planFiles"]>, relative: string): string {
   const resolved = posix.normalize(posix.join(record.base ?? "", relative));
   return record.base === undefined ? resolved.replace(/^files\//, "") : resolved;
@@ -71,7 +84,20 @@ export function markdownParser(
           version: image,
         };
     }
-    if (!owner || record.history) return;
+    if (record.history) {
+      const path = relative(record.directory, resolve(record.directory, dirname(record.path), target)).replaceAll(
+        "\\",
+        "/",
+      );
+      const version = isSvg(path) && record.history.imageId?.(path);
+      if (version)
+        return {
+          url: routeURL(Route.HistoryFile, { commit: record.history.commit, path, side: "after", image: "1" }),
+          version,
+        };
+      return;
+    }
+    if (!owner) return;
     const path = relative(owner.directory, resolve(record.directory, dirname(record.path), target)).replaceAll(
       "\\",
       "/",
@@ -223,7 +249,7 @@ export function markdownParser(
       alt = token?.content ?? "",
       source = token?.attrGet("data-image-location");
     return source
-      ? renderToString(<img src={String(source)} alt={alt} loading="lazy" />)
+      ? renderToString(<img src={String(source)} alt={alt} loading="lazy" data-document-image="" />)
       : renderToString(<span class="muted">[Image: {alt}]</span>);
   };
   const fence = required(parser.renderer.rules.fence, "Markdown code renderer is unavailable");

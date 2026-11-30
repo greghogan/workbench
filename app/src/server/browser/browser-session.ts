@@ -20,6 +20,7 @@ export class BrowserSession {
   stopped = false;
   private reading = false;
   private queued = false;
+  private refreshAfterAction = false;
   private readonly requests: AbortController;
   private readonly notices = new Map<Notice, { message: string; recovery?: RecoveryLink }>();
   refresh: () => void = () => undefined;
@@ -120,6 +121,17 @@ export class BrowserSession {
   }
   queueRefresh(): void {
     this.queued = true;
+  }
+  refreshWhenIdle(): void {
+    if (this.pendingActions.size) this.refreshAfterAction = true;
+    else this.refresh();
+  }
+  finishAction(form: HTMLFormElement): void {
+    this.pendingActions.delete(form);
+    if (!this.pendingActions.size && this.refreshAfterAction) {
+      this.refreshAfterAction = false;
+      this.refresh();
+    }
   }
   finishRead(): void {
     this.reading = false;
