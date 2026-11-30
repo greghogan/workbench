@@ -1,10 +1,6 @@
 import { readPushPlan } from "../../git/push-plan.js";
-import { checkStagedPolicies } from "../../review/commit-policies.js";
-import { classifyPushUpdates } from "../../git/push-preflight.js";
-import { checkPushPublication } from "../../git/push-publication.js";
-import { pushUpdates } from "../../git/push-updates.js";
-import { writeNew } from "../../runtime/file-publication.mjs";
 import { verifyCIImages } from "../ci/ci-images.js";
+import { checkStagedPolicies } from "../../review/commit-policies.js";
 import { resolve } from "node:path";
 import {
   withCheckReport,
@@ -21,7 +17,11 @@ import { releaseAfterFailure } from "../../storage/cache-lock.js";
 import { safeOutput } from "../../diagnostics/terminal-output.js";
 import { CheckNetwork } from "./check-network.mjs";
 import { commitGateResultEnvironment, provisionalCommitRequested } from "../../git/commit-history.js";
+import { classifyPushUpdates } from "../../git/push-preflight.js";
+import { checkPushPublication } from "../../git/push-publication.js";
+import { pushUpdates } from "../../git/push-updates.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
+import { writeNew } from "../../runtime/file-publication.mjs";
 
 export interface GateOptions extends CheckInspectionOptions {
   list?: boolean;
@@ -213,7 +213,6 @@ async function executeGate(
     await runChecks(root, selected, validateGate, observeRun, observe, stagedCommit !== undefined);
     if (receipt) writeNew(receipt, `${stagedCommit}\n${String(fresh)}\n${String(reused)}\n`, 0o600);
   }
-
   if (mode !== "pre-push" && !combined) return;
   const validatePush = async () => {
     await validateGate?.();

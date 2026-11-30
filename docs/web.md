@@ -116,10 +116,10 @@ This is a local, single-user interface with the invoking user's filesystem permi
 non-loopback listener. Browser requests protect the local origin and require an explicit acknowledgment for review or
 collection application. Receipts remain cooperative acknowledgments, not authenticated signatures.
 
-An empty project's overview provides onboarding guidance and **Create charter** links for registered scopes lacking a
-charter. The form starts empty: the human writes and confirms authorship of the submitted text. Creation rejects an
-existing or concurrently created charter and preserves the browser draft on failure. It neither generates intent nor
-stages or approves the file. Run `workbench sync` after saving to refresh maps and agent context.
+The **Charters** page provides onboarding guidance and **Create charter** links for registered scopes lacking a
+charter. The form starts empty. The human writes the charter and confirms authorship of the submitted text. Creation
+rejects an existing or concurrently created charter and preserves the browser draft on failure. Run `workbench sync`
+after saving to refresh maps and agent context.
 
 ## Browse and follow records
 
@@ -263,10 +263,50 @@ and keyboard focus survive loading and refresh. Continuation links also work wit
 
 Restart the service after rebuilding or updating Workbench to activate the new server code.
 
-Ordinary reading views update while preserving scroll position and keyboard focus where possible. An open editor,
-review, or collection proposal instead shows a change notice and preserves its displayed contents. Refresh explicitly to
-inspect the latest version. A disconnected live connection reports its state and reconnects automatically. Periodic
-filesystem reconciliation recovers missed file-change notifications.
+An open document, editor, or collection proposal keeps its displayed contents when files change. Use **Refresh** in the
+change notice to inspect the latest version. Workflow lists and counts can update while the document stays in place.
+A disconnected live connection reports its state and reconnects automatically. Periodic filesystem reconciliation
+recovers missed file-change notifications.
+
+### Document comments
+
+In a document comparison, click anywhere in the gutter at the right edge to jump to that position. Red shows removed
+text, green shows added text, and amber shows a passage with a comment. Focus the gutter and use Up or Down to jump to
+the previous or next colored location.
+
+Select **Start review** in the center of the document toolbar. The **Unified** and **Side-by-side** controls stay on
+the left. Finish selecting text to open and focus a comment box beside the passage. Double-click to select a word or
+triple-click to select the entire paragraph on that side of the comparison. In Unified, a selection spanning both
+versions attaches to the current wording unless you start the selection in removed text. Use **Whole-document
+comments** below the document for general feedback or to identify an image by name or caption. Passage anchors stay
+underlined after selection clears. Hover or focus a note to emphasize its passage when notes overlap. **Add comment**
+or **Shift+Enter** saves a passage note beside its text while keeping the document open. Click a saved draft note to edit it in place,
+then choose **Save comment** or **Cancel**. Use the circled **×** to remove a saved note. **Cancel** in the passage
+editor discards that unsaved note.
+**Clear review** discards the draft in place. If another tab changes the draft, refresh to see the saved comments
+before adding, editing, clearing, or submitting. Unsent text stays with the tab where you wrote it.
+
+**Submit review** saves the version you read, with or without comments, and includes any text still in either comment
+box. The next comparison uses the latest version you reviewed or confirmed for that document in the same task or
+standalone review. Confirm record changes, approve a plan, or accept an outcome through its usual action.
+
+When a document or displayed supporting file changes, **Refresh** loads the new version. A draft stays with the
+earlier version until you select **Review this version**. Saved comments keep their original passages. Open a
+supporting file from the review page to inspect and confirm it separately.
+If the original passage can't be placed in the displayed version, its draft comment appears below the document with
+the original passage. Working and planned SVGs linked from a document can be kept with the version you read, within
+the review preview size limit. Retained commit reviews use images from their recorded Git revisions.
+
+Submitting a backlog plan review returns you to Plans. Other document reviews return to Reviews. Submitting with
+comments copies a single-line instruction to paste into your agent chat. **Awaiting agent** at the top of each page
+can copy an individual instruction or all open
+instructions in the selected scope, including when the initial copy fails. Use **Close review** to remove a submitted
+entry from the open list while keeping it retrievable by ID. A single-review instruction includes the actual ID in
+both commands. **Copy all instructions** uses `workbench review comments --all` with the page's workflow and project
+or collection scope. It reads the open reviews when run in that checkout, including reviews on later pages. Use
+`--project ID` for a project and its descendants or `--collection ID` for a collection. `--workflow plans` or
+`--workflow reviews` selects one page. With no filters, `--all` reads both pages across the checkout. The agent marks
+addressed reviews individually by ID.
 
 ## Edit charters and decisions
 
@@ -282,7 +322,7 @@ remain usable when unchanged and show **No changes**. Unavailable comparisons sh
 
 An ADR's **Changes** view shows the entire formatted document, including all unchanged context. **Unified** groups
 nearby word edits into removed passages followed by their replacements, retaining complete unchanged sentences between
-edits. Removed text is red and struck through; added text is green and underlined. **Side-by-side** shows the complete
+edits. Removed text is red and added text is green. **Side-by-side** shows the complete
 previous and current documents with corresponding blocks aligned and edits highlighted. Both layouts preserve headings,
 lists, tables, links, and the normal Summary and Agent instructions sections. Edited passages align related paragraphs
 in document order, leaving gaps for inserted or deleted paragraphs. Word order helps distinguish similar passages. Soft
@@ -300,7 +340,7 @@ reviewed record** to inspect changes since the automatic review baseline. Compar
 without fetching. Unavailable originals leave normal reading usable and explain the explicit fetch and refresh steps.
 
 Formatted comparisons include frontmatter values and identify comment or reference-definition changes. Wide comparisons
-scroll within the document panel. Other record types do not have a dedicated diff view.
+scroll within the document panel.
 
 While a form is submitting, its text stays selectable but cannot be edited until the response arrives. Failed requests
 restore the controls and retain the draft. Completing one form does not discard unsaved entries in another; the page
@@ -318,7 +358,7 @@ The queue separates each project's records into a named section. Main-project re
 subprojects in hierarchy order; headings use registered name breadcrumbs. Adopted collections have separate sections
 after project scopes. Previous and next follow that order within the selected Reviews page.
 
-For an existing ADR, experiment, environment record, or charter, review offers **Unified** and **Side-by-side**
+For an existing ADR, experiment, or environment record, review offers **Unified** and **Side-by-side**
 comparisons against the latest review since the last non-provisional commit, falling back to that commit when there has
 been no subsequent review. Both comparisons show the full content. A new record without a comparison baseline opens as a
 complete file. A deletion opens the complete last-reviewed document, without an empty comparison column. Supporting
@@ -333,9 +373,13 @@ review-status, and inventory locations are supplied by the page rather than deri
 files retain independent exact-file acknowledgments within their record's review page.
 
 Inspect the record and its supporting evidence, then select **Confirm new file**, **Confirm changes**, or **Confirm
-deletion**. For a charter, confirmation also acknowledges human authorship. Use **Previous** and **Next** to move
+deletion**. Use **Previous** and **Next** to move
 between records. Confirmation keeps the record open while another file needs review, then advances to the next
 unreviewed record. After the final standalone item, Workbench returns to the queue.
+
+Use **Charters** to write or edit a project charter. Select the authorship checkbox and save to record authorship of
+the exact text submitted. For a charter written outside the browser, open **Edit**, confirm authorship, and save.
+The review command is also available for charter changes, including staged versions that differ from the working file.
 
 Records are formatted automatically before review. Confirmation acknowledges the version shown and never rewrites the
 file. Later on-disk edits remain intact and pending review. Without JavaScript, **Review file** starts preparation.

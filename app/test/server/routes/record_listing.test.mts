@@ -1,8 +1,17 @@
 import { recordBatchSize } from "../../../src/server/routes/record-window.ts";
 import { expect, test } from "vitest";
-import { recordBatch } from "../../../src/server/routes/record-listing.ts";
+import { orderRecords, recordWindow } from "../../../src/server/routes/record-listing.ts";
 import type { BrowserRecord } from "../../../src/core/records/record-service.ts";
 
+function recordBatch(
+  records: BrowserRecord[],
+  after: string | null,
+  through: string | null,
+  before: string | null = null,
+) {
+  const { ordered, keys } = orderRecords(records);
+  return recordWindow(ordered, keys, after, through, before);
+}
 test("mixed numeric tasks and named plans keep stable forward and backward record windows", () => {
   const count = recordBatchSize + 1,
     width = String(count).length,

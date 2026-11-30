@@ -33,7 +33,10 @@ test("named plan approval catches a prerequisite removed after the page was pres
   const web = await servers.start(root);
   const page = "/plans/demo:plan%2Fservice";
   const approve = 'form[action$="/actions/plan-approve"]';
-  const original = workflowForm((await readWebPage(web, page)).html, approve);
+  const viewed = (await readWebPage(web, page)).html;
+  const events = (document: Document) => new URL(document.body.dataset.eventsUrl ?? "", web.url).searchParams;
+  expect(events(parseDOM(viewed).window.document).get("decision")).toBe(plan.reference);
+  const original = workflowForm(viewed, approve);
 
   rmSync(prerequisite);
   await web.monitor.reconcileAfterChange();
@@ -42,11 +45,14 @@ test("named plan approval catches a prerequisite removed after the page was pres
   const blocked = parseDOM((await readWebPage(web, page)).html).window.document;
   expect(blocked.querySelector("main")?.textContent).toContain("Referenced work is unavailable: demo:TSK-0");
   expect(blocked.querySelector(approve)).toBeNull();
+  expect(events(blocked).has("decision")).toBe(false);
 
   writeFileSync(prerequisite, contents);
   await web.monitor.reconcileAfterChange();
   const restored = workflowForm((await readWebPage(web, page)).html, approve);
-  expect((await postWebForm(web, restored.path, restored.values)).status).toBe(200);
+  const response = await postWebForm(web, restored.path, restored.values);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("server-timing")).toContain("decisionProcessing;dur=");
   expect(readPlan(root, plan).approval?.current).toBe(true);
 });
 

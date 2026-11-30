@@ -29,6 +29,7 @@ import {
   taskDecisionPath,
 } from "../../../src/core/tasks/task-decisions.ts";
 import { changeExperimentStatus } from "../../../src/core/experiments/experiment-workflow.ts";
+import { approveExperimentProtocol, readExperimentProtocol } from "../../../src/core/experiments/experiment-plans.ts";
 import { requiredExperimentProtocol } from "../../../src/core/records/record-content.ts";
 import { syncMaps } from "../../../src/core/records/maps.ts";
 const temporary: string[] = [];
@@ -213,7 +214,7 @@ test("reviewing retained history preserves current staged and working review evi
   expect(readFileSync(join(f.root, "source.ts"), "utf8")).toBe("export const value=3;\n");
 });
 
-test("snapshot gates allow experiment execution and refinement without a protocol approval receipt", () => {
+test("snapshot gates allow retaining unfinished experiment records", () => {
   const f = fixture(),
     path = join(f.root, "workbench/experiments/EXP-00.md");
   mkdirSync(join(f.root, "workbench/experiments"));
@@ -221,6 +222,7 @@ test("snapshot gates allow experiment execution and refinement without a protoco
     "---\nstatus: Planned\nenvironment: null\n---\n\n# EXP-0: Compare lookup strategies\n\n" +
     requiredExperimentProtocol.map((heading) => `## ${heading}\n\nControlled comparison.\n`).join("\n");
   writeFileSync(path, protocol);
+  approveExperimentProtocol(f.root, "demo:EXP-0", readExperimentProtocol(f.root, "demo:EXP-0").digest);
   changeExperimentStatus(f.root, "demo:EXP-0", "Running");
   f.git(["add", "."]);
   f.review();
