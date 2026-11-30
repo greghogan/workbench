@@ -27,6 +27,8 @@ export interface CheckSelection {
   compilerVersion?: string;
   toolchain?: string | false;
   role?: string[];
+  checkName?: string;
+  maxWorkers?: number;
   excludeRole?: string[];
   report?: string;
   stage?: string;
@@ -43,7 +45,8 @@ export interface CheckSelection {
   operatingSystem?: string;
   architecture?: string;
   /** Internal worker selection from the coordinator's already validated plan. */
-  checkNames?: string[];
+  admittedChecks?: { name: string; role: string; maxWorkers?: number }[];
+  verifySession?: boolean;
   isolationGroups?: CheckIsolationGroup[] | undefined;
   isolationDigest?: string;
   preparedSource?: string;
@@ -154,17 +157,12 @@ export function coverageApplies(
   return targetExclusion(targets, { operatingSystem: os, environment, architecture, toolchain }) === undefined;
 }
 
-export function planChecks(
-  root: string,
-  checks: ConfiguredCheck[],
-  options: CheckSelection = {},
-  workerDirectory?: string,
-) {
+export function planChecks(root: string, checks: ConfiguredCheck[], options: CheckSelection = {}) {
   readCheckNetwork(options.network);
   const ordering = readCheckOrder(root, checks);
   const roles = [...new Set(options.role ?? [])],
     excludedRoles = [...new Set(options.excludeRole ?? [])];
-  const focused = roles.length > 0 || excludedRoles.length > 0;
+  const focused = roles.length > 0 || excludedRoles.length > 0 || options.checkName !== undefined;
   const knownRoles = new Set([
     ...checks.map((check) => check.role),
     ...(checks.some((check) => check.coverage) ? ["coverage"] : []),
@@ -173,9 +171,18 @@ export function planChecks(
     if (!knownRoles.has(role)) throw new InvalidInput(`unknown check role '${role}'`);
   if (roles.some((role) => excludedRoles.includes(role)))
     throw new InvalidInput("a role cannot be both included and excluded");
-  const cleanup = roles.includes("clean") || roles.includes("distclean");
-  if (cleanup && roles.length !== 1) throw new InvalidInput("cleanup roles must be selected alone");
-  const stage = options.stage ?? (roles.length ? undefined : "commit");
+  const named = checks.find(({ name }) => name === options.checkName);
+  const selectedRole = named?.role;
+  const cleanup =
+    roles.includes("clean") || roles.includes("distclean") || selectedRole === "clean" || selectedRole === "distclean";
+  if (cleanup && roles.length > 1) throw new InvalidInput("cleanup roles must be selected alone");
+  const stage =
+    options.stage ??
+    (roles.length
+      ? undefined
+      : named && !named.stages.includes("commit")
+        ? (named.stages[0] ?? (named.extended ? "commit" : undefined))
+        : "commit");
   if (stage !== undefined && !checkStages.some((value) => value === stage))
     throw new Error(`unknown check stage '${stage}'`);
   const paths = new Set(typeof options.path === "string" ? [options.path] : options.path);
@@ -208,7 +215,6 @@ export function planChecks(
       toolchain?.name ?? false,
     );
   const scoped = checks.filter((check) => {
-    if (workerDirectory && check.directory !== workerDirectory) return false;
     if (profileRoots && !profileRoots.has(check.directory)) return false;
     if (selectedRoots.size) return selectedRoots.has(check.directory);
     if (!project || project.path === ".") return true;
@@ -235,11 +241,12 @@ export function planChecks(
         });
   const chosen = scoped.filter(
     (check) =>
+      (options.checkName === undefined || check.name === options.checkName) &&
       ciExclusion(check) === undefined &&
       inStage(check) &&
       (options.network !== CheckNetwork.Online || check.online) &&
       (options.network !== CheckNetwork.Offline || !check.online) &&
-      (roles.includes("setup") || check.role !== "setup") &&
+      (roles.includes("setup") || check.role !== "setup" || options.checkName === check.name) &&
       (!roles.length ||
         roles.includes(check.role) ||
         (roles.includes("coverage") &&
@@ -248,6 +255,8 @@ export function planChecks(
       !excludedRoles.includes(check.role) &&
       !(excludedRoles.includes("coverage") && instrumented(check)),
   );
+  if (options.checkName !== undefined && !chosen.length)
+    throw new InvalidInput(`check '${options.checkName}' is unavailable in the selected stage and scope`);
   if (options.extended && stage)
     chosen.sort((left, right) => Number(right.stages.includes(stage)) - Number(left.stages.includes(stage)));
   const sessions = new Map<string, { directory: string; environment: CheckEnvironment; checks: ConfiguredCheck[] }>();
@@ -304,6 +313,7 @@ export function planChecks(
   }
   const selected = new Set([...sessions.values()].flatMap((session) => session.checks.map((check) => check.name)));
   const exclusionReason = (check: ConfiguredCheck) => {
+    if (options.checkName !== undefined && check.name !== options.checkName) return "outside named selection";
     if (!scoped.includes(check)) return "outside selected scope";
     if (alreadySelected(check)) return "already selected in the pre-commit gate";
     const target = ciExclusion(check);
