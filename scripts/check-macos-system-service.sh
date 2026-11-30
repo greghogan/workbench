@@ -180,24 +180,28 @@ MAKE
     done
     [[ -S "$runtime/jobs.sock" ]]
     sudo -n /usr/bin/mkfifo -m 0666 "$neighbor"
-    report="$fixture/job-state/make.json"
-    if ! "${job_client[@]}" check "$project" --stage commit --role test \
-        --environment native --plain --verbose --no-cache --report "$report"; then
-        [[ ! -f "$report" ]] || /bin/cat "$report" >&2
-        exit 1
-    fi
-    "$node" --input-type=module - "$report" <<'NODE'
+    for check in 'Scoped GNU Make' 'Unscoped GNU Make'; do
+        report="$fixture/job-state/$check.json"
+        if ! "${job_client[@]}" check "$project" --stage commit --role test --check "$check" \
+            --environment native --plain --verbose --no-cache --report "$report"; then
+            [[ ! -f "$report" ]] || /bin/cat "$report" >&2
+            exit 1
+        fi
+        if [[ "$check" == 'Scoped GNU Make' ]]; then
+            "$node" --input-type=module - "$report" <<'NODE'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const cache = report.runs[0]?.cache;
 assert.equal(cache?.outcome, "fresh");
-const scope = cache.groups.find(({ checks }) => checks.includes("Scoped GNU Make"))?.inputScope;
+const scope = cache.groups[0]?.inputScope;
 if (scope?.mode === "whole-project")
   assert.match(scope.reason, /Scoped execution is unavailable/);
 else
   assert.equal(scope?.mode, "scoped");
 NODE
+        fi
+    done
     sudo -n rm "$neighbor"
     exit 0
 fi
