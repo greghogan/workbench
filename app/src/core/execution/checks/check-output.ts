@@ -10,6 +10,16 @@ export { checkLogDirectory } from "../../artifacts/builds.js";
 /** Coverage deltas and warnings belong to the completed check, never a second table after the gate. */
 export function checkDetailLines(detail: CheckDetail): string[] {
   const inline = (value: string) => safeOutput(value).replace(/\s+/g, " ").trim();
+  if (detail.kind === "measurement") {
+    const memory =
+      detail.peakMemoryBytes === undefined
+        ? ""
+        : `, sampled peak RSS ${String(Math.ceil(detail.peakMemoryBytes / 1024 ** 2))} MiB`;
+    return [
+      `Command ${(detail.elapsedMs / 1000).toFixed(2)}s, CPU budget ${String(detail.cpuBudget)}${detail.workerCeiling === undefined ? "" : `, worker ceiling ${String(detail.workerCeiling)}`}${memory}`,
+    ];
+  }
+  if (detail.kind === "worker-count") return [];
   if (detail.kind === "slow")
     return [
       `SLOW ${detail.scope} ${inline(detail.name)}: ${detail.elapsedSeconds.toFixed(2)}s (soft cap ${String(detail.thresholdSeconds)}s; advisory only)`,
