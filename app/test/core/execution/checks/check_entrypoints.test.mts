@@ -32,7 +32,7 @@ test("checks executes by default while list, JSON, and excluded-plan inspection 
   };
   const focused = invoke("--list");
   expect(focused).toContain(". test");
-  expect(focused).toContain("Focused role run skips structural validation.");
+  expect(focused).toContain("Focused check selection skips structural validation.");
   expect(JSON.parse(invoke("--json"))).toMatchObject({
     selected: [
       { name: ". setup", role: "setup" },

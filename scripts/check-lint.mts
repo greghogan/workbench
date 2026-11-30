@@ -1,11 +1,15 @@
 import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
-import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
+import { cpuBudget, positiveInteger } from "../app/src/core/execution/checks/cpu-budget.mjs";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 // Type-aware workers each need their own TypeScript project service.
-const workers = Math.min(4, cpuBudget(), Math.floor(process.availableMemory() / (2 * 1024 ** 3)));
+const workers = Math.min(
+  positiveInteger(process.env.WORKBENCH_CHECK_MAX_WORKERS ?? 4, "lint worker ceiling"),
+  cpuBudget(),
+  Math.max(1, Math.floor(process.availableMemory() / (2 * 1024 ** 3))),
+);
 const cancellation = processCancellation();
 try {
   const result = await runOwnedChild(
