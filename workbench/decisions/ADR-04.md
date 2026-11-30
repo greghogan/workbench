@@ -37,10 +37,14 @@ alone do not establish dependencies. Adopted records retain their collection nam
 
 For every record type, keep committed supporting files in a sibling directory named after the record's filename without
 its extension. This includes diagrams, wireframes, and evidence needed to review the record. For example,
-`record/REC-00.md` owns `record/REC-00/`. Review snapshots and archives preserve those files with the record. A live
-record may link to an illustration shared with a user guide when the illustration serves as context. Records may also
-link to other records and cite external sources. Neither a record's path nor its supporting directory changes with
-status. Record types separately define storage for acquired and published artifacts.
+`record/REC-00.md` owns `record/REC-00/`. Review snapshots and archives preserve those files with the record.
+
+Keep each decision or requirement understandable without following a link. Within the project, link to other records for
+navigation and to the record's own supporting files for details. Embed only the record's own files. When another record
+provides a requirement, state the part that matters here and cite its ID. External links remain available for reference.
+
+Neither a record's path nor its supporting directory changes with status. Record types separately define storage for
+acquired and published artifacts.
 
 Reserve standard metadata fields for the record contract; place project-specific fields under `extensions`.
 

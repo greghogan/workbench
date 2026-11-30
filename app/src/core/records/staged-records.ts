@@ -2,7 +2,7 @@ import { projectPaths } from "../projects/project-paths.js";
 import { GitSnapshot, type GitEntry } from "../git/git-snapshot.js";
 import { logicalRecordEntries } from "./archive-store.js";
 import { parse } from "smol-toml";
-import { detail, kinds, relativeRecordPath, type Kind } from "./record-identity.js";
+import { canonicalRecordKind, detail, kinds, relativeRecordOwner, type Kind } from "./record-identity.js";
 import { projectsFromData, recordProjectsFromData } from "../projects/project-configuration.js";
 import { validateProjectCollections, type CollectionPin } from "../collections/collection-schema.js";
 
@@ -98,6 +98,7 @@ export function classifyRecordPath(
     const prefix = `${scope === "." ? "" : `${scope}/`}workbench/`;
     if (!path.startsWith(prefix)) continue;
     const name = path.slice(prefix.length);
+    if (name.startsWith("CHARTER/")) return { charter: false, protected: true, policy: true };
     if (name === "CHARTER.md") return { charter: true, protected: true, policy: true };
     for (const kind of kinds) {
       if (name !== detail(kind).directory && !name.startsWith(`${detail(kind).directory}/`)) continue;
@@ -106,6 +107,8 @@ export function classifyRecordPath(
     }
   }
   for (const id of collections) {
+    if (path.startsWith(`workbench/collections/${id}/CHARTER/`))
+      return { charter: false, protected: true, policy: false };
     if (path === `workbench/collections/${id}/CHARTER.md`) return { charter: true, protected: true, policy: false };
     if (path.startsWith(`workbench/collections/${id}/decisions/`))
       return { charter: false, protected: true, policy: true };
@@ -113,13 +116,6 @@ export function classifyRecordPath(
   return { charter: false, protected: false, policy: false };
 }
 
-/** Canonical identity is shared by tree classification and supporting-file ownership. */
-function canonicalRecordKind(path: string): Kind | undefined {
-  return kinds.find((kind) => {
-    const number = new RegExp(`/${kind}-([0-9A-Z]+)\\.${detail(kind).extension}$`).exec(`/${path}`)?.[1];
-    return number !== undefined && relativeRecordPath(kind, number) === path;
-  });
-}
 export function recordOwnerPath(path: string, scopes: string[], collections: string[]): string | undefined {
   const prefixes = [
     ...scopes.map((scope) => `${scope === "." ? "" : `${scope}/`}workbench/`),
@@ -129,14 +125,8 @@ export function recordOwnerPath(path: string, scopes: string[], collections: str
   ].sort((a, b) => b.length - a.length);
   for (const prefix of prefixes) {
     if (!path.startsWith(prefix)) continue;
-    const name = path.slice(prefix.length);
-    if (name === "CHARTER.md" || canonicalRecordKind(name)) return path;
-    for (let boundary = name.lastIndexOf("/"); boundary > 0; boundary = name.lastIndexOf("/", boundary - 1)) {
-      for (const extension of new Set(kinds.map((kind) => detail(kind).extension))) {
-        const candidate = name.slice(0, boundary) + "." + extension;
-        if (canonicalRecordKind(candidate)) return prefix + candidate;
-      }
-    }
+    const owner = relativeRecordOwner(path.slice(prefix.length));
+    if (owner) return prefix + owner;
   }
   return undefined;
 }
@@ -147,10 +137,15 @@ export function protectedRecordPaths(scopes: string[], collections: string[]): s
     ...new Set([
       ...scopes.flatMap((scope) => {
         const prefix = `${scope === "." ? "" : `${scope}/`}workbench/`;
-        return [prefix + "CHARTER.md", ...protectedKinds.map((kind) => prefix + detail(kind).directory)];
+        return [
+          prefix + "CHARTER.md",
+          prefix + "CHARTER",
+          ...protectedKinds.map((kind) => prefix + detail(kind).directory),
+        ];
       }),
       ...collections.flatMap((id) => [
         `workbench/collections/${id}/CHARTER.md`,
+        `workbench/collections/${id}/CHARTER`,
         `workbench/collections/${id}/decisions`,
       ]),
     ]),

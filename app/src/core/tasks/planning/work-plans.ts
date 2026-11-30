@@ -15,6 +15,14 @@ export function workReference(root: string, value: string, project?: string): st
     throw new InvalidInput("Plan conflicts with the selected project scope");
   return identity.reference;
 }
+/** The saved plan can outlive the handoff to a numbered task in another checkout. */
+export function planTransferMessage(task: TaskRecord): string | undefined {
+  const transfer = task.planning?.implementation;
+  if (!transfer) return;
+  const action = transfer.pending ? "Resume transfer to" : "Continue implementation as";
+  return `${action} ${transfer.task} in ${transfer.checkout}`;
+}
+
 /** Personal incomplete plans cannot make the project's committed record graph invalid. */
 export function workGraph(tasks: TaskRecord[], plans: PlanningRecord[]): TaskGraph {
   const known = new Set(tasks.map((task) => task.reference)),
@@ -45,9 +53,7 @@ export function workGraph(tasks: TaskRecord[], plans: PlanningRecord[]): TaskGra
       planDigest: plan.problem ? taskDigest(plan.contents) : taskPlanDigest(plan.contents),
       planning: {
         name: plan.name,
-        ...(plan.implementation
-          ? { problem: `Implementation started as ${plan.implementation.task} in ${plan.implementation.checkout}` }
-          : {}),
+        ...(plan.implementation ? { implementation: plan.implementation } : {}),
         approved: plan.approval?.current === true,
         ...(plan.problem ? { problem: plan.problem } : {}),
         ...(plan.conflict ? { problem: "Resolve concurrent planning edits before starting work" } : {}),

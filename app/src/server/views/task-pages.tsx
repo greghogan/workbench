@@ -1,3 +1,4 @@
+import { reviewFields } from "../review/review-request.js";
 import { taskTree } from "./workflow-navigation.js";
 import { workflowRecordURL } from "../review/review-navigation.js";
 import { taskHadApproval, taskLifecycles, TaskLifecycle } from "../../core/tasks/task-workflow.js";
@@ -32,8 +33,9 @@ export function taskList(
   records: BrowserRecord[],
   render: (record: BrowserRecord) => JSX.Element | null = (record) =>
     recordList([record], context, 3, (item) => workflowRecordURL(context, item.id)),
+  extra: JSX.Element[] = [],
 ): JSX.Element {
-  if (context.index.snapshot.tasks.problem) return recordList(records, context);
+  if (context.index.snapshot.tasks.problem && !extra.length) return recordList(records, context);
   const item = (node: ReturnType<typeof taskTree>[number]): JSX.Element => (
     <li data-task-node={node.record.id} key={node.record.id}>
       {node.parent && (
@@ -48,6 +50,7 @@ export function taskList(
   return (
     <ul class="task-tree" data-task-items="">
       {taskTree(context, records).map(item)}
+      {extra}
     </ul>
   );
 }
@@ -319,7 +322,7 @@ export function taskControls(
       action: Route.TaskState,
       context,
       csrf: context.csrf,
-      fields: { reference: record.id, expected, state, ...(state === "Accepted" ? { review_layout: layout } : {}) },
+      fields: { reference: record.id, expected, state, ...(state === "Accepted" ? reviewFields({ layout }) : {}) },
       children: () => submitButton(label, { secondary: state === "Planned" }),
     });
   const replan = (label: string) =>

@@ -7,7 +7,8 @@ import { taskDispositionKinds, type TaskDispositionKind } from "../../core/tasks
 import type { DocumentView, DifferenceLayout, ViewState, ReviewView } from "./navigation-state.js";
 import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { ActionEffect, WebAction } from "../../core/diagnostics/diagnostics.mjs";
-import type { ReviewTarget } from "../review/review-request.js";
+import type { Confirmation, ReviewTarget } from "../review/review-request.js";
+import type { PageKey } from "../workspace/view-context.js";
 export const Route = {
   Projects: "/projects",
   Caches: "/caches",
@@ -48,7 +49,6 @@ export const Route = {
   ReviewStatus: "/review-status",
   PolicyResolution: "/actions/policy-resolution",
   ReviewFile: "/review-file",
-  DocumentImage: "/documentation/image",
   Collections: "/collections",
   Proposal: "/collection-proposal",
   CitationDocument: "/records/:id/document",
@@ -64,6 +64,7 @@ export const Route = {
   Save: "/actions/save",
   Approve: "/actions/approve",
   ReviewPrepare: "/actions/review-prepare",
+  DocumentReview: "/actions/document-review",
   Apply: "/actions/collection-apply",
   Preview: "/actions/collection-preview",
 } as const;
@@ -125,7 +126,7 @@ export interface SourceQuery {
   all?: "1";
 }
 export interface WorkflowQuery extends SourceQuery {
-  phase?: "plans" | "work" | "approvals" | "reviews";
+  phase?: "plans" | "work" | "agent" | "approvals" | "reviews";
   after?: string;
   before?: string;
   through?: string;
@@ -136,7 +137,11 @@ export interface RouteQueries {
   [Route.Style]: { v?: string };
   [Route.Client]: { v?: string };
   [Route.Diagrams]: { v?: string };
-  [Route.Events]: SourceQuery & { workflow?: "plans" | "work" | "reviews"; view?: "projects" | "caches" };
+  [Route.Events]: SourceQuery & {
+    decision?: string;
+    workflow?: "plans" | "work" | "reviews";
+    view?: "projects" | "caches";
+  };
   [Route.Plans]: WorkflowQuery;
   [Route.Work]: WorkflowQuery;
   [Route.Reviews]: WorkflowQuery & { collection_applied?: string };
@@ -199,10 +204,21 @@ export interface RouteQueries {
     reason?: string;
     file?: string;
   };
-  [Route.HistoryFile]: { commit: string; path: string; side: "before" | "after" };
-  [Route.ReviewStatus]: { id?: string; path?: string; compatibility?: "1" };
+  [Route.HistoryFile]: { commit: string; path: string; side: "before" | "after"; image?: "1" };
+  [Route.ReviewStatus]: SourceQuery & {
+    id?: string;
+    path?: string;
+    compatibility?: "1";
+    document?: string;
+    storage?: "plan" | "working";
+    documents?: string;
+    navigation_revision?: string;
+    navigation?: PageKey;
+    task_status?: TaskLifecycle;
+  };
   [Route.Review]: SourceQuery & {
     compatibility?: "1";
+    fromCommit?: string;
     id?: string;
     path?: string;
     view?: ReviewView;
@@ -217,7 +233,6 @@ export interface RouteQueries {
   [Route.CitationOriginalContent]: { id: string; source: string; images?: "1" | "0" };
   [Route.File]: SourceQuery & { workflow?: "1"; id: string; path: string; download?: "1" | "0"; image?: string };
   [Route.ReviewFile]: { path: string; digest: string; side?: "before" | "after" };
-  [Route.DocumentImage]: { path: string };
   [Route.Caches]: CacheWindowQuery & { project?: string; owner?: string; refresh?: "1"; "refresh-sizes"?: "1" };
 }
 interface CacheWindowQuery {
@@ -257,9 +272,9 @@ export interface MutationFields {
     digest: string;
     review_layout: DifferenceLayout;
     review_commit?: string;
+    review_from_commit?: string;
     review_task?: string;
     reviewed: "yes";
-    human_written: "yes" | "no";
   };
   [Route.ReviewPrepare]: {
     path: string;
@@ -298,7 +313,7 @@ const workflowQuery = {
   collection: bounded(1024),
   scope: bounded(1024),
   all: oneOf(["1"]),
-  phase: oneOf(["plans", "work", "approvals", "reviews"]),
+  phase: oneOf(["plans", "work", "agent", "approvals", "reviews"]),
   after: bounded(4096),
   before: bounded(4096),
   through: bounded(4096),
@@ -337,7 +352,7 @@ export const routeContracts: RouteContracts = {
   [Route.HistoryFile]: {
     scope: "project",
     methods: ["GET"],
-    query: { commit: bounded(1024), path: bounded(4096), side: oneOf(["before", "after"]) },
+    query: { commit: bounded(1024), path: bounded(4096), side: oneOf(["before", "after"]), image: oneOf(["1"]) },
   },
   [Route.PlanCancel]: {
     scope: "project",
@@ -518,6 +533,7 @@ export const routeContracts: RouteContracts = {
     query: {},
     action: { operation: WebAction.CreateCharter, effect: ActionEffect.Applied },
   },
+  [Route.DocumentReview]: { operation: "review.document", scope: "project", methods: ["POST"], query: {} },
   [Route.WorkspaceRetry]: { operation: "workspace.retry", scope: "project", methods: ["POST"], query: {} },
   [Route.Record]: {
     scope: "project",
@@ -561,6 +577,15 @@ export const routeContracts: RouteContracts = {
       compatibility: oneOf(["1"]),
       id: bounded(1024),
       path: bounded(4096),
+      document: bounded(4096),
+      storage: oneOf(["plan", "working"]),
+      documents: bounded(8192),
+      navigation_revision: bounded(64),
+      navigation: oneOf(["", ...recordTypes, "records", "review", "collections", "plans", "work"]),
+      task_status: oneOf(taskLifecycles),
+      scope: bounded(1024),
+      collection: bounded(1024),
+      all: oneOf(["1"]),
     },
   },
   [Route.Review]: {
@@ -570,6 +595,7 @@ export const routeContracts: RouteContracts = {
       compatibility: oneOf(["1"]),
       id: bounded(1024),
       path: bounded(4096),
+      fromCommit: bounded(64),
       view: oneOf(["diff", "previous", "current"]),
       layout: oneOf(["unified", "split"]),
       collection: bounded(1024),
@@ -626,7 +652,6 @@ export const routeContracts: RouteContracts = {
     },
   },
   [Route.Metrics]: { scope: "project", methods: ["GET"], query: {} },
-  [Route.DocumentImage]: { scope: "project", methods: ["GET"], query: { path: bounded(4096) } },
   [Route.Events]: {
     scope: "project",
     methods: ["GET"],
@@ -634,6 +659,7 @@ export const routeContracts: RouteContracts = {
       scope: bounded(1024),
       collection: bounded(1024),
       all: oneOf(["1"]),
+      decision: bounded(1024),
       workflow: oneOf(["plans", "work", "reviews"]),
       view: oneOf(["projects", "caches"]),
     },
@@ -722,7 +748,14 @@ export interface ActionResult {
   redirect: string;
   operation: WebAction;
   effect: ActionEffect;
-  reviewTarget?: ReviewTarget;
+  finalization?: string[];
+  destination:
+    | { kind: "direct" }
+    | { kind: "workflow"; approved?: string }
+    | { kind: "prepared"; target: ReviewTarget }
+    | { kind: "policy" }
+    | { kind: "accepted"; reference: string; layout: DifferenceLayout }
+    | ({ kind: "confirmed"; path: string } & Confirmation);
 }
 
 export function routeOperation(path: string): string {

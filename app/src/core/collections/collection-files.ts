@@ -1,8 +1,8 @@
 import { projectPaths } from "../projects/project-paths.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { publicationTarget } from "../runtime/file-publication.mjs";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { InvalidInput } from "../runtime/input-errors.js";
@@ -11,6 +11,7 @@ import { ownedPath } from "../runtime/paths.js";
 export const collectionFileLimit = 1024 * 1024;
 export const collectionByteLimit = 64 * 1024 * 1024;
 export const collectionCharterPath = projectPaths.charter;
+export const charterFiles = collectionCharterPath.slice(0, -3) + "/";
 
 export function validateCollectionCharter(bytes: Buffer | undefined, context: string): asserts bytes is Buffer {
   if (!bytes?.toString("utf8").trim() || bytes.includes(0))
@@ -36,7 +37,9 @@ export const collectionFilesHash = (files: Map<string, Buffer>): string =>
   collectionTreeHash(authoritativeFiles(files));
 /** The publisher's charter is provenance after adoption, never an additional policy authority. */
 export const policyFilesHash = (files: Map<string, Buffer>): string =>
-  collectionFilesHash(new Map([...files].filter(([name]) => name !== collectionCharterPath)));
+  collectionFilesHash(
+    new Map([...files].filter(([name]) => name !== collectionCharterPath && !name.startsWith(charterFiles))),
+  );
 
 export function collectionBytes(directory: string, name: string): Buffer {
   return ownedFileBytes(directory, name, collectionFileLimit);
@@ -48,7 +51,13 @@ export function ownedFileBytes(directory: string, name: string, limit: number): 
 }
 
 /** Project adaptations include additions and removals, not just the original inventory. */
-export function collectionWorkingFiles(directory: string): Map<string, Buffer> {
+export function collectionWorkingFiles(
+  directory: string,
+  options?: {
+    observe: (path: string) => void;
+    decisions: ReadonlyMap<string, string>;
+  },
+): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
   let total = 0;
   const walk = (prefix: string): void => {
@@ -57,10 +66,14 @@ export function collectionWorkingFiles(directory: string): Map<string, Buffer> {
       if (/^\..+\.sw[a-z]$/.test(entry.name)) continue;
       if (entry.isFile() && publicationTarget(entry.name) !== undefined) continue;
       const path = ownedPath(directory, name);
+      options?.observe(path);
       if (entry.isDirectory()) walk(name);
       else {
         if (!entry.isFile()) throw new Error(`${path}: collection contents must be regular files`);
-        const bytes = collectionBytes(directory, name);
+        // Parsed decisions passed UTF-8 validation. Hash those same bytes, including
+        // original line endings, and still enforce the inventory and per-file bounds.
+        const text = options?.decisions.get(path);
+        const bytes = text === undefined ? collectionBytes(directory, name) : Buffer.from(text);
         total += bytes.length;
         if (bytes.length > collectionFileLimit || total > collectionByteLimit || files.size >= 4096)
           throw new Error(`${directory}: collection exceeds acquisition bounds`);
@@ -109,4 +122,12 @@ export function mergeCollectionFiles(
     if (output !== undefined) proposed.set(name, output);
   }
   return { proposed, conflicts };
+}
+
+export function writeCollectionFiles(directory: string, files: ReadonlyMap<string, Buffer>): void {
+  for (const [name, bytes] of files) {
+    const path = ownedPath(directory, name);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+  }
 }

@@ -1,3 +1,4 @@
+import { awaitingAgent, openReadingReviews } from "./reading-review.js";
 import type { JSX } from "preact";
 import { basename } from "node:path";
 import { Route, type RouteQuery } from "../routes/routes.js";
@@ -10,6 +11,7 @@ import { commitReviewContext } from "./commit-review-context.js";
 import { compatibilityReviewItem } from "./compatibility-review.js";
 import { workflowWindow } from "./workflow-pages.js";
 import { recordRow } from "./record-content.js";
+import { experimentPlanRow } from "./experiment-pages.js";
 
 function reviewRow(context: ViewContext, row: ReviewRow): JSX.Element {
   const href = reviewRowLocation(context, row);
@@ -25,6 +27,11 @@ function reviewRow(context: ViewContext, row: ReviewRow): JSX.Element {
       data-record-id={group.record?.id}
     >
       {group.record && badge(group.record.id)}
+      {row.kind === "commit" &&
+        row.workingCopy &&
+        (context.index.reviewChange(group.path)?.approved
+          ? badge("Working copy confirmed", "approved")
+          : badge("Unstaged", "pending"))}
       <h3>
         <a data-card-link="" href={href}>
           {group.record?.title ?? basename(group.path)}
@@ -99,15 +106,12 @@ function reviewPanels(context: ViewContext, scopes: ReviewScope[], visible: read
 
 /** Record versions keep their commit/source groups; task acceptance remains an independent human decision. */
 export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route.Reviews> = {}): string {
-  const approvals: { id: string; contents: () => JSX.Element | null }[] = context.workflowApprovals.map((record) => ({
-    id: record.id,
-    contents: () => recordRow(record, context, 3, workflowRecordURL(context, record.id)),
-  }));
-  if (context.compatibilityNeedsHumanReview)
-    approvals.push({ id: "compatibility", contents: () => compatibilityReviewItem(context) });
+  const approvals = context.pendingApprovals;
   const sections = reviewScopes(context);
   const rows = sections.flatMap((scope) => scope.panels.flatMap((panel) => panel.rows));
-  const windows = workflowWindow(context, query, Route.Reviews);
+  const { reviews: open, revision: readingRevision } = openReadingReviews(context);
+  const windows = workflowWindow(context, query, Route.Reviews, open.length > 0, readingRevision);
+  const agent = awaitingAgent(context, windows, open);
   const approvalWindow = windows("approvals", approvals, (row) => row.id);
   const window = windows("reviews", rows, (row) => row.id);
   const application = context.collectionApplication;
@@ -144,7 +148,8 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
           Commit <code>{revision.slice(0, 12)}</code> could not be reviewed. {message}
         </p>
       ))}
-      {context.pendingReviews === 0 && <p class="empty">No reviews awaiting attention.</p>}
+      {agent}
+      {context.pendingReviews === 0 && open.length === 0 && <p class="empty">No reviews awaiting attention.</p>}
       {approvals.length > 0 && (
         <section
           aria-label="Awaiting approval"
@@ -157,7 +162,11 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
           <div data-task-items="">
             {approvalWindow.visible.map((row) => (
               <div class="panel" data-task-node={row.id} key={row.id}>
-                {row.contents()}
+                {row.kind === "plan"
+                  ? recordRow(row.record, context, 3, workflowRecordURL(context, row.id))
+                  : row.kind === "experiment"
+                    ? experimentPlanRow(context, row.experiment)
+                    : compatibilityReviewItem(context)}
               </div>
             ))}
           </div>
@@ -179,6 +188,6 @@ export function reviewsPage(context: ViewContext, query: RouteQuery<typeof Route
       )}
       <output id="task-loading-status" class="sr-only"></output>
     </>,
-    { workflowList: "reviews" },
+    { workflowList: "reviews", readingRevision },
   );
 }

@@ -31,7 +31,12 @@ export interface TaskRecord {
   verificationStale?: "source" | "history" | "record" | "unavailable";
   acceptanceNeedsReview?: true;
   acceptanceEvidenceUnavailable?: true;
-  planning?: { name: string; approved: boolean; problem?: string };
+  planning?: {
+    name: string;
+    approved: boolean;
+    problem?: string;
+    implementation?: { task: string; checkout: string; pending: boolean };
+  };
   planDigest: string;
 }
 export { taskDigest } from "./task-snapshot.js";

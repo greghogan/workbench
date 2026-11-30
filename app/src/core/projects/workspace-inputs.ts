@@ -1,3 +1,7 @@
+import { projectPaths } from "./project-paths.js";
+import { localCollectionDirectories } from "../collections/collections.js";
+import { userConfigPath } from "../configuration/user-config.js";
+import { repositoryLocation } from "../git/repository-reads.js";
 import { spawnSync } from "node:child_process";
 import { reviewAuthorityPath } from "../review/review-authority.js";
 import { gitInputPaths, gitOperationMarkers, gitReferenceInputs } from "../git/refs.js";
@@ -31,7 +35,7 @@ export function observeGitInputs(
   root: string,
   observe: (path: string) => void,
   observeOperation?: (path: string) => void,
-): { indexPath: string; receiptPath: string } {
+): { branch: string | undefined; indexPath: string; receiptPath: string } {
   let headPath = "",
     indexPath = "",
     receiptPath = "";
@@ -44,6 +48,7 @@ export function observeGitInputs(
     "info/exclude",
     "info/attributes",
     "workbench/review.json",
+    "workbench/review-preparation.json",
     ...gitOperationMarkers,
   ];
   const batch = gitInputPaths(root, names);
@@ -59,6 +64,7 @@ export function observeGitInputs(
         ? required(paths[index], "Missing Git input path")
         : reviewGit(root, ["rev-parse", "--git-path", name]).trim(),
     );
+    if (name.startsWith("workbench/")) repositoryLocation(root, name, () => path);
     observe(path);
     if (name === "HEAD") headPath = path;
     if (name === "index") indexPath = path;
@@ -112,10 +118,30 @@ export function observeGitInputs(
   }
   for (const path of [ignore, attributes]) if (path && path !== gitNullConfiguration) observe(resolve(root, path));
   observe(reviewAuthorityPath(root));
-  const branch =
+  let branch =
     headPath && existsSync(headPath)
       ? /^ref: (refs\/[^\r\n]+)\r?\n?$/.exec(readBoundedFile(headPath, 8192, "review HEAD").toString())?.[1]
       : undefined;
+  // Reftable publishes the real HEAD in its tables; the on-disk HEAD is a placeholder.
+  if (branch === "refs/heads/.invalid") {
+    for (const path of gitReferenceInputs(root, [])) observe(path);
+    const head = spawnSync("git", ["-C", root, "symbolic-ref", "--quiet", "HEAD"], { encoding: "utf8" });
+    if (head.error || (head.status !== 0 && head.status !== 1)) throw new Error("cannot inspect Git HEAD");
+    branch = head.status === 0 ? head.stdout.trim() : undefined;
+    return { branch, indexPath, receiptPath };
+  }
   for (const path of gitReferenceInputs(root, branch ? [branch] : [])) observe(path);
-  return { indexPath, receiptPath };
+  return { branch: branch?.startsWith("refs/heads/") ? branch : undefined, indexPath, receiptPath };
+}
+
+/** Observe even missing files so creating a configuration invalidates either read model. */
+export function observeProjectInputs(root: string, observe: (path: string) => void): void {
+  observe(join(root, projectPaths.config));
+  observe(join(root, projectPaths.projects));
+  observe(join(process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? root, projectPaths.local));
+  observe(userConfigPath());
+  for (const base of localCollectionDirectories(root)) {
+    observe(join(base, "index.toml"));
+    observe(join(base, "AGENTS.md"));
+  }
 }

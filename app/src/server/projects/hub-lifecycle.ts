@@ -64,6 +64,8 @@ interface ProjectView {
   used: number;
   idleAt?: number;
   expiry?: ReturnType<typeof setTimeout>;
+  pause?: ReturnType<typeof setTimeout>;
+  suspended?: boolean;
   unsubscribe?: () => void;
 }
 /** Evict idle views only; a response stream owns its view until the connection finishes. */
@@ -93,6 +95,20 @@ export class ProjectViews {
     }
   }
   private expire(project: RegisteredProject, entry: ProjectView): void {
+    // Bridge brief gaps between a page navigation and its new event stream.
+    if (!entry.pause && !entry.suspended && this.idleMilliseconds > 1500) {
+      entry.pause = setTimeout(() => {
+        void entry.application
+          .then(({ monitor }) => {
+            if (this.entries.get(project.id) !== entry || entry.active || this.closed) return;
+            entry.suspended = true;
+            monitor.suspend();
+            this.observe(project);
+          })
+          .catch(() => undefined);
+      }, 1500);
+      entry.pause.unref();
+    }
     const remaining = Math.max(0, this.idleMilliseconds - (Date.now() - (entry.idleAt ?? Date.now())));
     entry.expiry = setTimeout(
       () => {
@@ -122,6 +138,7 @@ export class ProjectViews {
     const previous = this.disposals.get(entry);
     if (previous) return previous;
     clearTimeout(entry.expiry);
+    clearTimeout(entry.pause);
     entry.unsubscribe?.();
     const work = entry.application.then(
       (application) => application.close(),
@@ -186,7 +203,7 @@ export class ProjectViews {
           .then((application) => {
             if (this.closed || this.entries.get(project.id) !== created) return;
             const publish = () => {
-              this.observe(project, application.monitor.index);
+              if (!created.suspended) this.observe(project, application.monitor.index);
             };
             application.monitor.on("change", publish);
             created.unsubscribe = () => {
@@ -201,6 +218,8 @@ export class ProjectViews {
         });
       }
       entry.active++;
+      clearTimeout(entry.pause);
+      delete entry.pause;
       clearTimeout(entry.expiry);
       entry.used = ++this.sequence;
       return entry;
@@ -234,8 +253,19 @@ export class ProjectViews {
         release();
         throw new DOMException("Request closed", "AbortError");
       }
+      const selected = entry;
       return await Promise.race([
-        entry.application,
+        selected.application.then(async (application) => {
+          if (selected.suspended) {
+            await application.monitor.resume();
+            if (!selected.active) application.monitor.suspend();
+            else if (this.entries.get(project.id) === selected) {
+              selected.suspended = false;
+              this.observe(project, application.monitor.index);
+            }
+          }
+          return application;
+        }),
         disconnected.then(() => {
           throw new DOMException("Request closed", "AbortError");
         }),

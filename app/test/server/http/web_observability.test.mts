@@ -9,6 +9,7 @@ import { webServers, readReconciledWebPage, hiddenValue, postWebForm } from "../
 import { configureDiagnostics, type DiagnosticEvent } from "../../../src/core/diagnostics/diagnostics.mjs";
 
 import { Socket } from "node:net";
+import { eventStream, keepalive } from "../../../src/server/http/event-stream.ts";
 import { WebMetrics } from "../../../src/server/http/observability.ts";
 import { createLocalServer } from "../../../src/server/http/http-listener.ts";
 const servers = webServers();
@@ -302,4 +303,24 @@ test("repeated unchanged review requests reuse captured workspace inputs", async
   const after = counters();
   expect(after.workspaceReuses - before.workspaceReuses).toBeGreaterThanOrEqual(3);
   expect(after.workspaceCaptures).toBe(before.workspaceCaptures);
+});
+
+test("a broken event subscriber is disconnected without interrupting the next subscriber", () => {
+  const clients = new Set([
+    new Response(new IncomingMessage(new Socket())),
+    new Response(new IncomingMessage(new Socket())),
+  ]);
+  const { sendEvent, openStream } = eventStream(new WebMetrics(), (client) => clients.delete(client));
+  for (const client of clients) expect(openStream(client, keepalive)).toBe(true);
+  const [broken, healthy] = clients;
+  if (!broken || !healthy) throw new Error("expected both subscribers");
+  vi.spyOn(broken, "write").mockImplementation(() => {
+    throw new Error("closed");
+  });
+  const write = vi.spyOn(healthy, "write");
+  for (const client of clients) sendEvent(client, keepalive);
+  expect([...clients]).toEqual([healthy]);
+  expect(write).toHaveBeenCalledWith(keepalive);
+  healthy.emit("error", new Error("lost connection"));
+  expect(clients.size).toBe(0);
 });

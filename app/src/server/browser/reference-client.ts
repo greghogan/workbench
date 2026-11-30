@@ -57,8 +57,10 @@ export function startReferencePreviews(session: BrowserSession): () => void {
   };
   const anchor = (target: EventTarget | null) =>
     target instanceof browser.Element ? target.closest<HTMLAnchorElement>("a[data-record-reference]") : null;
+  const inReview = (target: EventTarget | null) =>
+    target instanceof browser.Element && target.closest("[data-reading-content]");
   const over = (event: PointerEvent) => {
-    if (event.pointerType === "touch") return;
+    if (event.pointerType === "touch" || event.buttons) return;
     if (popup.contains(event.target as Node)) {
       cancel();
       return;
@@ -79,7 +81,10 @@ export function startReferencePreviews(session: BrowserSession): () => void {
   };
   const focus = (event: FocusEvent) => {
     const link = anchor(event.target);
-    if (link) show(link);
+    if (link && (!inReview(link) || link.matches(":focus-visible"))) show(link);
+  };
+  const down = (event: PointerEvent) => {
+    if (event.button === 0 && inReview(event.target)) hide();
   };
   const blur = () => {
     if (!active?.matches(":hover") && !popup.matches(":hover")) hide();
@@ -96,6 +101,7 @@ export function startReferencePreviews(session: BrowserSession): () => void {
   observer.observe(document.body, { childList: true, subtree: true });
   document.addEventListener("pointerover", over);
   document.addEventListener("pointerout", out);
+  document.addEventListener("pointerdown", down);
   document.addEventListener("focusin", focus);
   document.addEventListener("focusout", blur);
   document.addEventListener("keydown", key);
@@ -107,6 +113,7 @@ export function startReferencePreviews(session: BrowserSession): () => void {
     popup.remove();
     document.removeEventListener("pointerover", over);
     document.removeEventListener("pointerout", out);
+    document.removeEventListener("pointerdown", down);
     document.removeEventListener("focusin", focus);
     document.removeEventListener("focusout", blur);
     document.removeEventListener("keydown", key);

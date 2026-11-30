@@ -7,6 +7,7 @@ import { renderCollectionMap } from "../../../src/core/collections/collection-ma
 import { renderAgentContext } from "../../../src/core/records/agents.ts";
 import { readDecision } from "../../../src/core/records/decision-record.ts";
 import { decisionScopes } from "../../../src/core/records/decisions.ts";
+import { markdownAnchors, markdownDestination, markdownPath } from "../../../src/core/records/markdown-links.ts";
 import { documentationErrors } from "../../../src/core/records/documentation.ts";
 import { section } from "../../../src/core/records/record-content.ts";
 
@@ -118,6 +119,40 @@ test("documentation checks real reference links and images while ignoring litera
   expect(errors.join("\n")).toContain("invalid link encoding");
 });
 
+test("records can link to records but only embed and link files from their own snapshot", () => {
+  const { root, write } = fixture();
+  const record = "workbench/tasks/TSK-00.md";
+  write("workbench/decisions/ADR-01.md", "---\nsummary: Another record.\n---\n\n# ADR-1: Related\n");
+  write("workbench/decisions/ADR-01/shared.svg", "outside");
+  write("workbench/tasks/TSK-00/layout.svg", "owned");
+  write("docs/images/guide.svg", "live");
+  write("docs/guide.md", "![diagram](../workbench/tasks/TSK-00/layout.svg)\n");
+  const valid = [
+    "---\nsummary: Test the boundary.\n---\n\n# TSK-0: Title",
+    "[related](../decisions/ADR-01.md) and [charter](../CHARTER.md) and [here](#part)",
+    "## Part",
+    "[diagram](TSK-00/layout.svg) and ![layout](TSK-00/layout.svg)",
+    "[external](https://example.org/manual) and [contact](mailto:user@example.org)",
+    "`[example](../../docs/guide.md)`",
+  ].join("\n\n");
+  write(record, valid);
+  expect(documentationErrors(root, [join(root, record), join(root, "docs/guide.md")])).toEqual([]);
+
+  const invalid = [
+    "[ordinary](../../docs/guide.md?next=https://example.org)",
+    "[other file](../decisions/ADR-01/shared.svg)",
+    "![live][guide]\n\n[guide]: TSK-00/%2e%2e/../../docs/images/guide.svg",
+    "![embedded](../decisions/ADR-01.md)",
+  ];
+  write(record, [valid, ...invalid].join("\n\n"));
+  const errors = documentationErrors(root, [join(root, record)]);
+  expect(errors).toHaveLength(invalid.length);
+  expect(errors[0]).toContain("Link to a record");
+  expect(errors[1]).toContain("belongs to");
+  expect(errors[1]).toContain("ADR-01.md");
+  expect(errors.slice(2).every((issue) => issue.includes("Embed an image"))).toBe(true);
+});
+
 test("documentation links cannot escape ownership through a directory alias", () => {
   const { root, write } = fixture();
   const outside = mkdtempSync(join(tmpdir(), "workbench-document-target-"));
@@ -127,4 +162,20 @@ test("documentation links cannot escape ownership through a directory alias", ()
   write("README.md", "[outside](alias/notes.md)\n");
   expect(documentationErrors(root, [join(root, "README.md")]).join("\n")).toContain("symlinks are not supported");
   expect(readFileSync(join(outside, "notes.md"), "utf8")).toBe("Unrelated private fixture.\n");
+});
+
+test("validation resolves rendered headings and only decodes once after separating URL parts", () => {
+  expect([...markdownAnchors("Start\n=====\n\n## Start-1\n\n## Start\n\n~~~\n# Example\n~~~")]).toEqual([
+    "start",
+    "start-1",
+    "start-2",
+  ]);
+  const path = "details/a?#%20 (b).md";
+  expect(markdownDestination(markdownPath(path) + "?v=3#M%C3%89THOD")).toEqual({
+    external: false,
+    path,
+    anchor: "méthod",
+  });
+  for (const input of ["%ff", "%2F%2Fhost", "foo%5Cbar", "%00", "file:///tmp/a"])
+    expect(markdownDestination(input)).toBeUndefined();
 });

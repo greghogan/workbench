@@ -52,7 +52,7 @@ export function referencedDecisions(decision: Decision): string[] {
 
 /** Link destinations retain their filesystem ownership rather than inheriting the surrounding namespace. */
 export function linkedDecisionPaths(decision: Pick<Decision, "path" | "contents">): string[] {
-  return markdownLinks(decision.contents).flatMap((href) => {
+  return markdownLinks(decision.contents).flatMap(({ target: href }) => {
     const link = href.split(/[?#]/)[0];
     return !link || link.includes("://") || /^(mailto|data):/.test(link)
       ? []

@@ -78,6 +78,26 @@ function presentation(root: string, source: ReviewSource, snapshot: GitSnapshot,
   };
 }
 
+/** Explain the exact comparison used for confirmation without preparing files or invoking the interactive reviewer. */
+export function explainReview(root: string, path: string, commit?: string): void {
+  const unit = commit ? committedReview(root, commit) : undefined;
+  const status = unit ?? fileReviewStatus(root, ReviewSource.Working);
+  const name = path.replace(/^\.\//, "");
+  const file = status.changes.find((file) => file.path === name);
+  const where = unit ? "Commit " + unit.revision : "Working copy";
+  console.log(where + " — " + name);
+  if (!file) {
+    console.log("No protected change at this path in the selected version.");
+    return;
+  }
+  const decision = file.charter ? "Human authorship" : "File";
+  console.log(`Comparison ${file.digest} (${file.before} → ${file.after})`);
+  if (file.evidence?.source === "confirmation")
+    console.log(`${decision} confirmed ${file.evidence.time} in ${status.receipt}`);
+  else if (file.evidence) console.log("Confirmed by accepted history for this exact comparison.");
+  else console.log(`${decision} confirmation required. No matching confirmation or accepted history.`);
+}
+
 export function reviewStatus(root: string, source: ReviewSource = ReviewSource.Working, commit?: string): void {
   const unit = commit === undefined ? stagedMergeReview(root) : committedReview(root, commit);
   const snapshot = unit?.snapshot ?? new GitSnapshot(root, { staged: source === ReviewSource.Staged });

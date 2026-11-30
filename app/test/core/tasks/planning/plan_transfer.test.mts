@@ -18,7 +18,7 @@ import { renamePlan, resumePlanRename } from "../../../../src/core/tasks/plannin
 import { startPlan, resumePlanTransfer } from "../../../../src/core/tasks/planning/plan-transfer.ts";
 import { changeTaskQueue, readTaskQueue } from "../../../../src/core/tasks/task-queue.ts";
 import { readTaskGraph } from "../../../../src/core/tasks/task-model.ts";
-import { readWorkGraph } from "../../../../src/core/tasks/planning/work-plans.ts";
+import { planTransferMessage, readWorkGraph } from "../../../../src/core/tasks/planning/work-plans.ts";
 import { readTaskDecisions } from "../../../../src/core/tasks/task-decisions.ts";
 
 const roots: string[] = [];
@@ -117,6 +117,9 @@ test("a captured transfer survives Git collection before source publication and 
   const operation = readPlanOperations(root)[0];
   if (!operation) throw new Error("Missing durable transfer");
   expect(operation.operation.completed).toBe(false);
+  const pending = readWorkGraph(root).require(service.reference);
+  expect(pending.planning?.problem).toBeUndefined();
+  expect(planTransferMessage(pending)).toContain("Resume transfer to demo:TSK-0");
   expect(() => {
     savePlanDraft(root, planIdentity("demo", "other"), "Other work");
   }).toThrow(/requires recovery/);

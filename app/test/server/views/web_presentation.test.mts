@@ -35,6 +35,32 @@ function adopt() {
   return source;
 }
 
+test("record previews expose only owned attachments while retaining navigation and external links", async () => {
+  for (const folder of ["workbench/decisions/ADR-00", "workbench/decisions/ADR-01", "docs/images"]) {
+    mkdirSync(join(root, folder), { recursive: true });
+    writeFileSync(join(root, folder, "layout.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>');
+  }
+  writeFileSync(join(root, "workbench/decisions/ADR-01.md"), "---\nsummary: Linked record.\n---\n\n# ADR-1: Related\n");
+  writeFileSync(
+    join(root, "workbench/decisions/ADR-00.md"),
+    [
+      "---\nsummary: Review inputs.\n---\n\n# ADR-0: First",
+      "![owned](ADR-00/layout.svg) ![other](ADR-01/layout.svg) ![live](../../docs/images/layout.svg)",
+      "[record](ADR-01.md) [owned](ADR-00/layout.svg) [other](ADR-01/layout.svg) [web](https://example.org/)",
+    ].join("\n\n"),
+  );
+  const document = parseDOM((await get("/records/demo:ADR-0")).html).window.document;
+  const body = document.querySelector(".document");
+  if (!body) throw new Error("Missing decision body");
+  expect(body.querySelector('img[alt="owned"]')).not.toBeNull();
+  expect(body.querySelector('img[alt="other"], img[alt="live"]')).toBeNull();
+  const links = new Map([...body.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]));
+  expect(links.get("record")).toContain("/records/demo:ADR-1");
+  expect(links.get("owned")).toContain("ADR-00");
+  expect(links.get("other")).toBe("#unavailable-link");
+  expect(links.get("web")).toBe("https://example.org/");
+});
+
 test("prose record references receive scoped links and preview metadata without nesting links or changing code", async () => {
   adopt();
   writeFileSync(
