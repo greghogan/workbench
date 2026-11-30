@@ -13,7 +13,7 @@ import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
 import { resolveCollections, type ResolvedCollection } from "../collections/collections.js";
 import { ownedFileBytes } from "../collections/collection-files.js";
 import { ownedPath } from "../runtime/paths.js";
-import { reviewGit } from "../review/review-service.js";
+import { attestWorkingCharter, reviewGit } from "../review/review-service.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
 
 export const previewLimit = 2 * 1024 * 1024;
@@ -30,7 +30,7 @@ export interface BrowserRecord {
   editable: boolean;
   local: boolean;
   collection: boolean;
-  archive?: { repository: string; revision: string; path: string };
+  archive?: { repository: string; revision: string; path: string; oid?: string };
   previewError?: string;
   adaptation?: "modified" | "added";
   citationPresence?: { present: number; total: number } | { error: string };
@@ -66,7 +66,7 @@ export class RecordCatalog {
     collections?: ResolvedCollection[],
     observe?: (path: string) => void,
     committedRecords?: ReadonlySet<string>,
-    readContents?: (record: BrowserRecord) => string,
+    readContents?: (record: BrowserRecord, captured?: Buffer) => string,
   ): BrowserRecord[] {
     return workspaceRecords(this.root, this.metadata, collections, observe, committedRecords, readContents);
   }
@@ -79,7 +79,8 @@ export function workspaceRecords(
   collections = resolveCollections(root),
   observe: (path: string) => void = () => undefined,
   committedRecords?: ReadonlySet<string>,
-  readContents: (record: BrowserRecord) => string = (record) => recordBytes(record).toString("utf8"),
+  readContents: (record: BrowserRecord, captured?: Buffer) => string = (record, captured) =>
+    (captured ?? recordBytes(record)).toString("utf8"),
 ): BrowserRecord[] {
   const seen = new Set<string>();
   const records: BrowserRecord[] = [];
@@ -126,7 +127,7 @@ export function workspaceRecords(
     }
     const info = archived ? undefined : lstatSync(absolute);
     const stamp = archived
-      ? `archive:${archived.revision}:${archived.path}`
+      ? `archive:${archived.oid ?? archived.revision}:${archived.path}`
       : `${String(info?.ino)}:${String(info?.size)}:${String(info?.mtimeMs)}:${String(info?.ctimeMs)}:${record.title}`;
     const cached = cache.get(absolute);
     if (cached?.stamp === stamp) {
@@ -141,7 +142,7 @@ export function workspaceRecords(
       return;
     }
     try {
-      const contents = captured?.toString("utf8") ?? readContents(record);
+      const contents = readContents(record, captured);
       describeRecord(record, contents);
     } catch (error) {
       record.previewError = (error instanceof Error ? error.message : String(error)).slice(0, 2048);
@@ -171,7 +172,12 @@ export function workspaceRecords(
       const inventory = recordInventory(root, project.path, kind, committedRecords);
       const bodies = readInventoryRecords(
         root,
-        inventory.filter((file) => file.archive !== undefined),
+        inventory.filter(
+          (file) =>
+            file.archive &&
+            cache.get(file.path)?.stamp !==
+              `archive:${file.archive.entry.oid}:${relative(root, file.path).replaceAll("\\", "/")}`,
+        ),
       );
       for (const file of inventory)
         add(
@@ -186,6 +192,7 @@ export function workspaceRecords(
             ? {
                 repository: root,
                 revision: file.archive.revision,
+                oid: file.archive.entry.oid,
                 path: relative(root, file.path).replaceAll("\\", "/"),
               }
             : undefined,
@@ -261,27 +268,52 @@ export function supportingFiles(
 }
 
 /** Compare again after acquiring the shared writer lock; never overwrite a stale browser draft. */
-export function saveRecord(root: string, id: string, expected: string, contents: string): string {
+export function saveRecord(
+  root: string,
+  id: string,
+  expected: string,
+  contents: string,
+  humanWrittenCharter = false,
+): string {
   if (Buffer.byteLength(contents) > previewLimit) throw new InvalidInput("record exceeds the 2 MiB editing limit");
   const record = findRecord(root, id);
   if (!record.editable) throw new InvalidInput("only project-owned charters and ADRs are editable");
+  const charter = record.type === "CHARTER";
+  const text = charter ? authoredCharterText(contents, humanWrittenCharter) : contents;
   const path = ownedPath(record.directory, record.path);
   return withCacheLockSync(
     resolve(root, reviewGit(root, ["rev-parse", "--git-path", "workbench/web-edit"]).trim()),
     () => {
       if (contentDigest(recordBytes(record)) !== expected)
         throw new StateConflict("file changed since this editor opened; your draft was not saved");
-      writeAtomic(path, contents, lstatSync(path).mode & 0o777);
-      return contentDigest(contents);
+      const digest = contentDigest(text);
+      if (digest !== expected) writeAtomic(path, text, lstatSync(path).mode & 0o777);
+      if (charter) recordCharterAuthorship(root, path, text);
+      return digest;
     },
     0,
   );
 }
 
+function authoredCharterText(contents: string, humanWritten: boolean): string {
+  if (!humanWritten) throw new InvalidInput("Confirm that you wrote the charter text.");
+  if (!contents.trim()) throw new InvalidInput("Write the charter's purpose and boundaries before saving.");
+  // Normal HTML form submissions encode textarea line breaks as CRLF.
+  return contents.replaceAll("\r\n", "\n");
+}
+
+function recordCharterAuthorship(root: string, path: string, contents: string): void {
+  try {
+    attestWorkingCharter(root, relative(root, path).replaceAll("\\", "/"), contents);
+  } catch (cause) {
+    throw new StateConflict("The charter was saved. Reopen it and save again to confirm authorship.", { cause });
+  }
+}
+
 /** Creation is exclusively submitted human text; an existing or concurrently created charter is never replaced. */
-export function createCharter(root: string, projectId: string, contents: string): string {
-  if (!contents.trim()) throw new InvalidInput("write the charter's purpose and boundaries before saving");
-  if (Buffer.byteLength(contents) > previewLimit) throw new InvalidInput("charter exceeds the 2 MiB editing limit");
+export function createCharter(root: string, projectId: string, contents: string, humanWritten: boolean): string {
+  const text = authoredCharterText(contents, humanWritten);
+  if (Buffer.byteLength(text) > previewLimit) throw new InvalidInput("charter exceeds the 2 MiB editing limit");
   const project = selectProject(root, projectId);
   const path = ownedPath(rootOf(root, project), projectPaths.charter);
   return withCacheLockSync(
@@ -289,7 +321,8 @@ export function createCharter(root: string, projectId: string, contents: string)
     () => {
       if (existsSync(path))
         throw new StateConflict("this charter was created meanwhile; open its current version instead");
-      writeNew(path, contents);
+      writeNew(path, text);
+      recordCharterAuthorship(root, path, text);
       return `${project.id}:CHARTER`;
     },
     0,

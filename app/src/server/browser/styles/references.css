@@ -1,4 +1,9 @@
-/* User accessibility preferences. */
+.record-reference-id {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 .reference-preview {
   position: fixed;
   z-index: 20;

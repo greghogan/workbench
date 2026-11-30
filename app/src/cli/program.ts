@@ -1,3 +1,5 @@
+import { InvalidInput } from "../core/runtime/input-errors.js";
+import { DocumentReviewStore } from "../core/review/document-reviews.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { Command, CommanderError, Help, Option } from "commander";
 import { existsSync, realpathSync } from "node:fs";
@@ -37,13 +39,11 @@ import { projectRegistration, Registration } from "../core/projects/project-regi
 import { checkDocExamples } from "../core/records/doc-examples.js";
 import { formatFiles } from "../core/records/formatting.js";
 import { syncMaps } from "../core/records/maps.js";
-import { checkRecordRetention } from "../core/records/record-retention.js";
 import { syncRecordSequences } from "../core/records/record-sequences.js";
 import { syncReleaseIndexes } from "../core/records/releases.js";
 import { synchronize } from "../core/records/sync.js";
 import { validate } from "../core/records/validation.js";
-import { checkAgentCommit } from "../core/review/agent-review.js";
-import { checkReview } from "../core/review/review-check.js";
+import { checkStagedPolicies } from "../core/review/commit-policies.js";
 import { checkSecrets } from "../core/runtime/secrets.js";
 import { withMicrosoftSDKOperation } from "../core/toolchains/msvc.js";
 import { registerAgentReviewCommands } from "./agent-review.js";
@@ -244,7 +244,8 @@ export function createCLI(root: string = projectRoot()) {
   registerSkillCommands(program, root);
   registerCommand(program, "executable")
     .description("Inspect the running Workbench repository, revision, installation directory, and Node runtime")
-    .option("--json", "Print the versioned executable identity as JSON")
+    .option("--selection", "Inspect launcher and project selection without acquiring an executable")
+    .option("--json", "Print executable information as JSON")
     .action((options: { json?: boolean }) => {
       const identity = executableIdentity(distributionRoot(root));
       if (options.json) console.log(JSON.stringify(identity, null, 2));
@@ -304,12 +305,45 @@ export function createCLI(root: string = projectRoot()) {
     .action((options: { commit?: string }) => reviewInteractively(root, undefined, options.commit));
   registerAgentReviewCommands(review, root);
   review
+    .command("comments")
+    .description("Read submitted document comments by review ID or list open reviews")
+    .argument("[id...]")
+    .option("--all", "Read all reviews awaiting an agent in this checkout")
+    .option("--project <id>", "Limit --all to a project and its descendants")
+    .option("--collection <id>", "Limit --all to a collection")
+    .addOption(
+      new Option("--workflow <page>", "Limit --all to the selected workflow page").choices(["plans", "reviews"]),
+    )
+    .action(
+      async (
+        ids: string[],
+        options: { all?: boolean; project?: string; collection?: string; workflow?: "plans" | "reviews" },
+      ) => {
+        const store = new DocumentReviewStore(root);
+        if (Boolean(ids.length) === Boolean(options.all)) throw new InvalidInput("Supply either review IDs or --all");
+        if (!options.all && (options.project || options.collection || options.workflow))
+          throw new InvalidInput("--project, --collection, and --workflow require --all");
+        if (options.project && options.collection) throw new InvalidInput("Select either --project or --collection");
+        if (options.all) {
+          const { openCommentIds } = await import("./review-comments.js");
+          ids = openCommentIds(root, store, options);
+        }
+        console.log(JSON.stringify(store.getMany(ids), null, 2));
+      },
+    );
+  review
+    .command("addressed")
+    .description("Mark a document review as addressed")
+    .argument("<id>")
+    .action((id: string) => {
+      new DocumentReviewStore(root).close(id);
+      console.log("Marked review addressed.");
+    });
+  review
     .command("check", { hidden: true })
     .argument("<repository>", "Owning checkout for the staged review receipt")
     .action((repository: string) => {
-      checkRecordRetention(resolve(repository));
-      checkReview(resolve(repository));
-      checkAgentCommit(resolve(repository), process.env.WORKBENCH_REVIEW_TREE);
+      checkStagedPolicies(resolve(repository), process.env.WORKBENCH_REVIEW_TREE);
     });
   registerCommand(program, "update-prepare", { hidden: true }).action(async () => {
     if (!process.env.WORKBENCH_UPDATE_PREPARATION || realpathSync(process.env.WORKBENCH_UPDATE_PREPARATION) !== root)

@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { microsoftToolset, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../toolchains/msvc.js";
@@ -17,6 +16,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { distributionRoot } from "../projects/project-context.js";
 import { readConfig, readLanguageRoots } from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
@@ -274,7 +274,7 @@ export function readBuildGeneration(
   const run = basename(directory);
   const identity =
     kind === "logs"
-      ? { ...readBuildIdentity(dirname(directory), markers.logs), fingerprint: digest(run) }
+      ? checkLogRunIdentity(readBuildIdentity(dirname(directory), markers.logs), run)
       : readBuildIdentity(directory, markers[kind]);
   if (expected && !isDeepStrictEqual(identity, expected))
     throw new Error(`${directory}: cache ownership changed; inspect again`);

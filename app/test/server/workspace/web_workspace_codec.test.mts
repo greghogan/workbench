@@ -1,4 +1,6 @@
+import { RecordBodySearch } from "../../../src/server/workspace/record-search.ts";
 import { retainedBytes } from "../../../src/core/runtime/retained-bytes.js";
+import { contentDigest } from "../../../src/core/records/record-service.ts";
 import { mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -30,23 +32,27 @@ test("workspace messages validate nested documents and comparison outcomes befor
   expect(() => decodeWorkspaceSnapshot(badBaseline)).toThrow("invalid workspace worker snapshot");
 });
 
-test("case-insensitive body search remains current across reused workspace indexes", () => {
+test("case-insensitive body search remains current across reused workspace indexes", async () => {
   const root = fixtures.project();
   const collector = new WorkspaceCollector(root);
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# ADR-0: Files\n\nDistinctive Alpha phrase.\n");
   const first = new WorkspaceIndex(collector.collect());
-  const query = (index: WorkspaceIndex, text: string) =>
-    index
-      .select({})
-      .searchRecords({ type: "ADR", scope: "", query: text })
-      .map((record) => record.id);
-  expect(query(first, "ALPHA PHRASE")).toEqual(["demo:ADR-0"]);
+  const bodySearch = new RecordBodySearch();
+  const query = async (index: WorkspaceIndex, text: string) =>
+    (
+      await index
+        .select({})
+        .searchRecords({ type: "ADR", scope: "", query: text }, (ids, needle) =>
+          bodySearch.find(index.snapshot, ids, needle),
+        )
+    ).map((record) => record.id);
+  expect(await query(first, "ALPHA PHRASE")).toEqual(["demo:ADR-0"]);
   const same = new WorkspaceIndex(collector.collect(), first);
-  expect(query(same, "alpha phrase")).toEqual(["demo:ADR-0"]);
+  expect(await query(same, "alpha phrase")).toEqual(["demo:ADR-0"]);
   writeFileSync(join(root, "workbench/decisions/ADR-00.md"), "# ADR-0: Files\n\nDistinctive Beta phrase.\n");
   const changed = new WorkspaceIndex(collector.collect(), same);
-  expect(query(changed, "alpha phrase")).toEqual([]);
-  expect(query(changed, "BETA PHRASE")).toEqual(["demo:ADR-0"]);
+  expect(await query(changed, "alpha phrase")).toEqual([]);
+  expect(await query(changed, "BETA PHRASE")).toEqual(["demo:ADR-0"]);
 });
 
 test("unchanged acquisition reuses bodies and Git state; directory changes and forced refresh reconcile", () => {
@@ -71,7 +77,7 @@ test("unchanged acquisition reuses bodies and Git state; directory changes and f
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "first");
   const supported = collector.collect();
   expect(supported.documents.get("demo:TSK-0")?.files).toEqual([
-    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5 },
+    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5, digest: contentDigest("first") },
   ]);
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "other");
   expect(collector.collect().revision).not.toBe(supported.revision);

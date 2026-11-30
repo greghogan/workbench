@@ -1,6 +1,8 @@
+import { RecordBodySearch } from "./record-search.js";
+import { StateConflict } from "../../core/runtime/input-errors.js";
 import { PreparationState } from "../review/review-state.js";
 import { workerFailure } from "../http/error-response.js";
-import { parentPort } from "node:worker_threads";
+import { MessagePort, parentPort } from "node:worker_threads";
 import { diagnosticError } from "../../core/diagnostics/diagnostics.mjs";
 import { performance } from "node:perf_hooks";
 import { checkReviewFormatting } from "./review-preparation.js";
@@ -15,12 +17,49 @@ export function serveWorkspaceWorker(root: string): void {
   if (!port) throw new Error("workspace acquisition requires a worker port");
   const collector = new WorkspaceCollector(root);
   const formatter = new ReviewFormatter();
+  const search = new RecordBodySearch();
   let queued = Promise.resolve();
   let retryFormatting = false;
   let gitOperationActive = false;
   let capture: ReturnType<WorkspaceCollector["collect"]> | undefined;
   let previous: ReturnType<WorkspaceCollector["collect"]> | undefined;
   port.on("message", (request: unknown) => {
+    if (request && typeof request === "object" && "search" in request) {
+      const data = request.search;
+      if (!data || typeof data !== "object" || !("reply" in data) || !(data.reply instanceof MessagePort)) return;
+      const reply = data.reply;
+      const cancellation = new AbortController();
+      reply.once("message", () => {
+        cancellation.abort();
+      });
+      reply.once("close", () => {
+        cancellation.abort();
+      });
+      queued = queued.then(async () => {
+        try {
+          cancellation.signal.throwIfAborted();
+          if (!("revision" in data) || !previous || data.revision !== previous.revision)
+            throw new StateConflict("Records changed during search. Refresh to search the current snapshot.");
+          if (
+            !("query" in data) ||
+            typeof data.query !== "string" ||
+            data.query.length > 4096 ||
+            !("references" in data) ||
+            !Array.isArray(data.references) ||
+            data.references.length > 100000 ||
+            !data.references.every((id: unknown): id is string => typeof id === "string")
+          )
+            throw new Error("Invalid workspace search request");
+          const matches = await search.find(previous, data.references, data.query, cancellation.signal);
+          reply.postMessage({ matches });
+        } catch (error) {
+          reply.postMessage(workerFailure(error));
+        } finally {
+          reply.close();
+        }
+      });
+      return;
+    }
     queued = queued.then(async () => {
       if (request === WorkspaceRequest.Close) {
         port.close();

@@ -1,3 +1,4 @@
+import { awaitingAgent, openReadingReviews } from "./reading-review.js";
 import type { JSX } from "preact";
 import type { BrowserRecord } from "../../core/records/record-service.js";
 import { TaskBlockerKind, taskStarted } from "../../core/tasks/task-queue.js";
@@ -30,11 +31,17 @@ function blockerText(context: ViewContext, message: string, scope?: string) {
   return [...parts, message.slice(offset)];
 }
 
-export function workflowWindow(context: ViewContext, parameters: WorkflowQuery, route: WorkflowRoute) {
+export function workflowWindow(
+  context: ViewContext,
+  parameters: WorkflowQuery,
+  route: WorkflowRoute,
+  agentReviews = false,
+  readingRevision?: string,
+) {
   const view = route === Route.Plans ? "plans" : route === Route.Work ? "work" : "reviews";
-  const revision = workflowUpdates(context, view).key;
+  const revision = workflowUpdates(context, view, readingRevision).key;
   const { scope, selection, all } = context;
-  const page = workflowWindows({ scope, selection, all, revision }, parameters, route);
+  const page = workflowWindows({ scope, selection, all, revision }, parameters, route, agentReviews);
   return <T,>(phase: WorkflowPhase, items: readonly T[], id: (item: T) => string) => {
     const result = page(phase, items, id);
     return {
@@ -81,7 +88,9 @@ function windowList(
 }
 export function plansPage(context: ViewContext, parameters: WorkflowQuery = {}): string {
   const plans = context.workflowPlans;
-  const windows = workflowWindow(context, parameters, Route.Plans);
+  const { reviews: open, revision: readingRevision } = openReadingReviews(context, Route.Plans);
+  const windows = workflowWindow(context, parameters, Route.Plans, open.length > 0, readingRevision);
+  const agent = awaitingAgent(context, windows, open, Route.Plans);
   const window = windows("plans", plans, (record) => record.id);
   return shell(
     context,
@@ -89,6 +98,7 @@ export function plansPage(context: ViewContext, parameters: WorkflowQuery = {}):
     "plans",
     <>
       {context.index.snapshot.tasks.problem && <p class="notice">{context.index.snapshot.tasks.problem}</p>}
+      {agent}
       {plans.length ? (
         windowList(context, window, [...window.visible], 2)
       ) : (
@@ -96,7 +106,7 @@ export function plansPage(context: ViewContext, parameters: WorkflowQuery = {}):
       )}
       <output id="task-loading-status" class="sr-only"></output>
     </>,
-    { workflowList: "plans" },
+    { workflowList: "plans", readingRevision },
   );
 }
 export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): string {

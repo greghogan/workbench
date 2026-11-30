@@ -1,3 +1,4 @@
+import type { MessagePort } from "node:worker_threads";
 import type { DiagnosticError } from "../../core/diagnostics/diagnostics.mjs";
 import type { WorkspaceSnapshot } from "./workspace-service.js";
 export const WorkspaceRequest = { Refresh: "refresh", Fresh: "fresh", Close: "close" } as const;
@@ -10,3 +11,7 @@ export type WorkspaceResponse = (
   cache?: { captureReused: boolean; publicationReused: boolean };
   timings?: { collect: number; formatting: number };
 };
+
+export interface WorkspaceSearchRequest {
+  search: { revision: string; references: string[]; query: string; reply: MessagePort };
+}

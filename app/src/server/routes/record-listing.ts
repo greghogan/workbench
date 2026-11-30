@@ -28,39 +28,57 @@ export function compareRecordKeys(left: ReturnType<typeof recordKey>, right: Ret
       : right.value.length - left.value.length || right.value.localeCompare(left.value))
   );
 }
-/** Parse each identity once per query, including removed cursor identities. */
-export function recordBatch(
-  records: BrowserRecord[],
+export function orderRecords(records: Iterable<BrowserRecord>) {
+  const entries = [...records].map((record) => ({ record, key: recordKey(record.id) }));
+  entries.sort((left, right) => compareRecordKeys(left.key, right.key));
+  return {
+    ordered: entries.map(({ record }) => record),
+    keys: new Map(entries.map(({ record, key }) => [record.id, key])),
+  };
+}
+
+function keyFor(keys: ReadonlyMap<string, ReturnType<typeof recordKey>>, record: BrowserRecord) {
+  const key = keys.get(record.id);
+  if (!key) throw new Error("Record is missing from its ordered index");
+  return key;
+}
+
+/** Apply cursors to an already ordered snapshot, including identities that may have since disappeared. */
+export function recordWindow(
+  sorted: readonly BrowserRecord[],
+  keys: ReadonlyMap<string, ReturnType<typeof recordKey>>,
   after: string | null,
   through: string | null,
   before: string | null = null,
 ): { visible: BrowserRecord[]; more: boolean; previous: boolean; startAfter: string } {
   if (before && (after || through)) throw new WebError(400, "select either a previous or a forward record window");
-  const sorted = records
-    .map((record) => ({ record, key: recordKey(record.id) }))
-    .sort((a, b) => compareRecordKeys(a.key, b.key));
-  const start = after ? recordKey(after) : undefined,
-    end = through ? recordKey(through) : undefined,
-    previous = before ? recordKey(before) : undefined;
-  const remaining = sorted.filter(
-    (entry) =>
-      (!start || compareRecordKeys(entry.key, start) > 0) && (!previous || compareRecordKeys(entry.key, previous) < 0),
-  );
-  const count = end
-    ? Math.min(
-        recordWindowLimit,
-        Math.max(recordBatchSize, remaining.filter((entry) => compareRecordKeys(entry.key, end) <= 0).length),
-      )
+  const bound = (id: string, upper: boolean) => {
+    const cursor = recordKey(id);
+    let low = 0,
+      high = sorted.length;
+    while (low < high) {
+      const middle = low + Math.floor((high - low) / 2);
+      const record = sorted[middle];
+      if (!record) throw new Error("Missing ordered record");
+      const order = compareRecordKeys(keyFor(keys, record), cursor);
+      if (order < 0 || (upper && order === 0)) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+
+  const start = after ? bound(after, true) : 0;
+  const end = before ? bound(before, false) : sorted.length;
+  const count = through
+    ? Math.min(recordWindowLimit, Math.max(recordBatchSize, bound(through, true) - start))
     : recordBatchSize;
-  const visible = (previous ? remaining.slice(-recordBatchSize) : remaining.slice(0, count)).map(
-    (entry) => entry.record,
-  );
-  const first = visible[0]?.id,
-    last = visible.at(-1)?.id;
+  const first = before ? Math.max(start, end - count) : start;
+  const last = before ? end : Math.min(end, first + count);
+  const visible = sorted.slice(first, last);
   return {
     visible,
-    more: !!last && last !== sorted.at(-1)?.record.id,
-    previous: !!first && first !== sorted[0]?.record.id,
-    startAfter: sorted[sorted.findIndex((entry) => entry.record.id === first) - 1]?.record.id ?? "",
+    more: visible.length > 0 && last < sorted.length,
+    previous: visible.length > 0 && first > 0,
+    startAfter: visible.length ? (sorted[first - 1]?.id ?? "") : "",
   };
 }
