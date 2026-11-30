@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-E: Set worker limits and prioritize long checks
@@ -18,7 +18,7 @@ cooperative tools continue to borrow slots through the jobserver.
 
 - [x] Configure worker limits for named checks.
 - [x] Measure fresh check runs with `workbench check --measure`.
-- [ ] Use timings from successful gates to start longer ready checks first while respecting prerequisites.
+- [x] Use timings from successful gates to start longer ready checks first while respecting prerequisites.
 
 ## Implementing-agent detail
 
@@ -40,7 +40,7 @@ checkout-local limit and confirm that unrelated checks retain their reusable res
 
 ## Implementation account
 
-Named checks use the admitted worker limit for inspection, execution, and cache identity.
-
+Inspection, execution, and cache identity use the worker limit that the scheduler admits for each named check.
 `workbench check --measure` runs the selected checks fresh and reports elapsed time, the available CPU budget, any
-worker ceiling, and sampled peak process-tree memory where supported.
+worker ceiling, and sampled peak process-tree memory where supported. Routine successful gates supply the timings used
+to prioritize ready checks with the longest remaining dependency paths.
