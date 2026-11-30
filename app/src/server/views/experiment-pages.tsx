@@ -12,8 +12,7 @@ export function experimentControls(context: ViewContext, record: BrowserRecord):
     record.collection ||
     !!record.archive ||
     !experimentIsResult(record.status) ||
-    !context.hasPendingReview(record.path) ||
-    context.document(record.id).error
+    !context.hasPendingReview(record.path)
   )
     return null;
   return <p class="actions document-actions">{linkButton("Review outcome", reviewLocation(context, record))}</p>;

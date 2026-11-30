@@ -952,9 +952,12 @@ async function runConfiguredChecks(
                 diagnostic(LogLevel.Warn, DiagnosticOperation.CheckLogs, DiagnosticOutcome.Unavailable, {}, error);
               }
             }
-            isolated?.release();
           } finally {
-            if (scriptDirectory) rmSync(scriptDirectory, { recursive: true, force: true });
+            try {
+              isolated?.release();
+            } finally {
+              if (scriptDirectory) rmSync(scriptDirectory, { recursive: true, force: true });
+            }
           }
         },
         async () => {

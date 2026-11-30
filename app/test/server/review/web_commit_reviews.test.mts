@@ -884,7 +884,15 @@ test("Markdown commit inspection expands literal context while record acknowledg
   expect((await readWebPage(web, base + "&context=bad")).response.status).toBe(400);
   const review = parseDOM((await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}`)).html)
     .window.document;
+  expect(review.querySelector("main h1")?.textContent).toBe("demo:ADR-0: Context");
   expect(review.querySelector(".document-diff")?.textContent).toContain("Paragraph 1 ");
+  expect(review.querySelector(".document-diff")?.textContent).not.toContain("ADR-0: Context");
   expect(review.querySelector("form[data-review]")).not.toBeNull();
   expect(committedReview(root, revision).changes.find((change) => change.path === path)?.approved).toBe(false);
+  const split = parseDOM(
+    (await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}&layout=split`)).html,
+  ).window.document;
+  expect(split.querySelector("main h1")?.textContent).toBe("demo:ADR-0: Context");
+  expect(split.querySelector(".document-diff.split")?.textContent).toContain("Paragraph 1 ");
+  expect(split.querySelector(".document-diff.split")?.textContent).not.toContain("ADR-0: Context");
 });

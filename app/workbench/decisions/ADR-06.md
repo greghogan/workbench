@@ -11,9 +11,10 @@ immutable contents. Acknowledgment covers the presented version; reviewing does 
 Present pending decisions across retained commit units and current work, with progress within the selected unit.
 Finalization preserves source contents, authorship, and recoverable original history while removing provisional markers.
 
-Use the review baseline defined by workbench:ADR-1. A new record without a baseline is presented as a complete document.
-Deletions show the complete version being removed. ADR comparisons retain full document context in unified and
-side-by-side views. Paragraph reflow alone is not a word change; replacements group removals before additions.
+Use the decision baseline defined by workbench:ADR-1 until the developer submits a reading review in the same unit. The
+comparison then starts from the latest version read or confirmed in that unit. A reading review leaves any pending
+decision in place. A new record without a baseline is presented in full. Deletions show the version being removed. ADR
+comparisons retain full document context in both layouts and compare words independently of paragraph reflow.
 
 Commit-file inspection presents source-line changes with expandable surrounding context, including for Markdown files.
 Record review retains its complete-document presentation and acknowledgment requirements.

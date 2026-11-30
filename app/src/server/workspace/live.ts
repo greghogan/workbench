@@ -1,20 +1,42 @@
+import { WebError } from "../http/errors.js";
 import { decodeWorkerFailure } from "../http/error-response.js";
 import { EventEmitter } from "node:events";
-import { watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { Worker } from "node:worker_threads";
+import { MessageChannel, Worker } from "node:worker_threads";
 import { distributionRoot } from "../../core/projects/project-context.js";
 import { applicationWorkerFile } from "../../core/distribution/bundle-layout.mts";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
 import { WorkspaceIndex } from "./workspace-service.js";
 import { WebMetrics } from "../http/observability.js";
 import { decodeWorkspaceSnapshot as readSnapshot } from "./workspace-codec.js";
-import { WorkspaceRequest } from "./workspace-protocol.js";
+import { DirectoryWatches } from "./directory-watches.js";
+import { WorkspaceRequest, type WorkspaceSearchRequest } from "./workspace-protocol.js";
 
 /** Watch notifications are hints. A worker reconciles periodically; readers retain the last complete snapshot. */
 export class WorkspaceMonitor extends EventEmitter {
-  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly watchers = new DirectoryWatches(
+    (directory, name) => {
+      if (name && this.changedPaths.size < 256 && !this.watchOverflow) this.changedPaths.add(join(directory, name));
+      else this.watchOverflow = true;
+      this.schedule(120, true);
+    },
+    (directory, error) => {
+      this.metrics.count("watchFailures");
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.WorkspaceWatch,
+        DiagnosticOutcome.Degraded,
+        { directory },
+        error,
+        "periodic reconciliation fallback",
+      );
+    },
+    (directory) => {
+      this.metrics.count("watchRecoveries");
+      diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
+    },
+  );
   private worker: Worker | undefined;
   private generation = 0;
   private restartAttempts = 0;
@@ -24,12 +46,14 @@ export class WorkspaceMonitor extends EventEmitter {
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private readonly changedPaths = new Set<string>();
   private watchOverflow = false;
+  private watchTriggered = false;
   private pending: Promise<void> | undefined;
   private queuedFresh: Promise<void> | undefined;
   private settle: { resolve: () => void; reject: (error: Error) => void } | undefined;
   private closed = false;
+  private activeSearches = 0;
+  private readonly searchShutdown = new AbortController();
   private exited = false;
-  private readonly degraded = new Set<string>();
   index: WorkspaceIndex | undefined;
   problem = "";
   constructor(
@@ -130,7 +154,7 @@ export class WorkspaceMonitor extends EventEmitter {
           )
             throw new Error("invalid unchanged workspace response");
           this.index.snapshot.collectedAt = current.collectedAt;
-          this.watchDirectories(this.index.snapshot.directories);
+          if (!this.watchTriggered || this.watchers.degraded) this.watchDirectories(this.index.snapshot.directories);
           this.problem = "";
           if (performance.now() - this.workerStarted >= 60_000) this.restartAttempts = 0;
           if ("gitOperationFinished" in response && response.gitOperationFinished === true)
@@ -253,7 +277,7 @@ export class WorkspaceMonitor extends EventEmitter {
     if (this.pending) await this.pending.catch(() => undefined);
     await this.reconcile();
   }
-  reconcile(fresh = false): Promise<void> {
+  reconcile(fresh = false, useWatchHints = false): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.pending) {
       if (!fresh) return this.pending;
@@ -279,9 +303,10 @@ export class WorkspaceMonitor extends EventEmitter {
       const request =
         fresh || this.watchOverflow
           ? WorkspaceRequest.Fresh
-          : this.changedPaths.size
+          : useWatchHints && this.changedPaths.size
             ? { changed: [...this.changedPaths] }
             : WorkspaceRequest.Refresh;
+      this.watchTriggered = typeof request === "object";
       this.changedPaths.clear();
       this.watchOverflow = false;
       this.worker?.postMessage(request);
@@ -319,85 +344,114 @@ export class WorkspaceMonitor extends EventEmitter {
           },
         );
         this.pending = undefined;
-        if (this.changedPaths.size || this.watchOverflow) this.schedule(0);
+        if (this.changedPaths.size || this.watchOverflow) this.schedule(0, true);
         this.emit("freshness");
       });
     this.emit("freshness");
     return this.pending;
   }
-  private watchDirectories(directories: string[]): void {
-    if (this.closed) return;
-    for (const directory of this.degraded) if (!directories.includes(directory)) this.degraded.delete(directory);
-    for (const [directory, watcher] of this.watchers)
-      if (!directories.includes(directory)) {
-        watcher.close();
-        this.watchers.delete(directory);
+  async search(revision: string, references: string[], query: string, signal?: AbortSignal): Promise<string[]> {
+    if (!references.length) return [];
+    const worker = this.worker;
+    if (!worker || this.closed || this.activeSearches >= 4)
+      throw new WebError(503, "Record search is busy. Try again shortly.");
+    signal?.throwIfAborted();
+    const { port1, port2 } = new MessageChannel();
+    const unavailable = new WebError(503, "Record search is unavailable. Try again shortly.");
+    return new Promise<string[]>((resolve, reject) => {
+      const cancel = () => {
+        port1.postMessage("cancel");
+        reject(signal?.aborted ? new DOMException("Request closed", "AbortError") : unavailable);
+      };
+      const exited = () => {
+        port1.close();
+      };
+      const timer = setTimeout(cancel, 10_000);
+      this.activeSearches++;
+      port1.once("close", () => {
+        this.activeSearches--;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+        this.searchShutdown.signal.removeEventListener("abort", cancel);
+        worker.off("exit", exited);
+        reject(unavailable);
+      });
+      port1.once("message", (message: unknown) => {
+        if (
+          message &&
+          typeof message === "object" &&
+          "matches" in message &&
+          Array.isArray(message.matches) &&
+          message.matches.every((id: unknown): id is string => typeof id === "string")
+        )
+          resolve(message.matches);
+        else reject(decodeWorkerFailure(message));
+        port1.close();
+      });
+      worker.once("exit", exited);
+      signal?.addEventListener("abort", cancel, { once: true });
+      this.searchShutdown.signal.addEventListener("abort", cancel, { once: true });
+      try {
+        worker.postMessage({ search: { revision, references, query, reply: port2 } } satisfies WorkspaceSearchRequest, [
+          port2,
+        ]);
+      } catch (error) {
+        port2.close();
+        port1.close();
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
-    for (const directory of directories)
-      if (!this.watchers.has(directory))
-        try {
-          const watcher = watch(directory, (_event, name) => {
-            if (name && this.changedPaths.size < 256 && !this.watchOverflow)
-              this.changedPaths.add(join(directory, name));
-            else if (name) this.watchOverflow = true;
-            this.schedule(120);
-          });
-          watcher.on("error", (error) => {
-            this.watchFailure(directory, error);
-            watcher.close();
-            if (this.watchers.get(directory) === watcher) this.watchers.delete(directory);
-          });
-          this.watchers.set(directory, watcher);
-          if (this.degraded.delete(directory)) {
-            this.metrics.count("watchRecoveries");
-            diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
-          }
-        } catch (error) {
-          this.watchFailure(directory, error);
-        }
+    });
   }
-  private watchFailure(directory: string, error: unknown): void {
-    if (this.degraded.has(directory)) return;
-    // One entry per snapshot directory; removed watches do not retain their errors forever.
-    this.degraded.add(directory);
-    this.metrics.count("watchFailures");
-    diagnostic(
-      LogLevel.Warn,
-      DiagnosticOperation.WorkspaceWatch,
-      DiagnosticOutcome.Degraded,
-      { directory },
-      error,
-      "periodic reconciliation fallback",
-    );
+  private watchDirectories(directories: string[]): void {
+    if (!this.closed) this.watchers.update(directories);
   }
-  private schedule(delay: number): void {
+  private schedule(delay: number, useWatchHints = false): void {
     if (this.closed || this.debounce) return;
     this.debounce = setTimeout(() => {
       this.debounce = undefined;
-      void this.reconcile().catch(() => undefined);
+      void this.reconcile(false, useWatchHints).catch(() => undefined);
     }, delay);
   }
   close(): Promise<void> {
     if (this.closed) return this.finished;
     this.closed = true;
+    this.searchShutdown.abort();
     clearInterval(this.timer);
     clearTimeout(this.restart);
     this.restart = undefined;
     this.emit("restart");
     clearTimeout(this.debounce);
-    for (const watcher of this.watchers.values()) watcher.close();
-    this.watchers.clear();
+    this.watchers.close();
     this.finished = (async () => {
-      await this.pending?.catch(() => undefined);
-      if (!this.exited && this.worker) {
-        const worker = this.worker;
+      const worker = this.worker;
+      if (worker && !this.exited) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const exit = new Promise<void>((resolve) => {
           worker.once("exit", () => {
             resolve();
           });
         });
-        worker.postMessage(WorkspaceRequest.Close);
-        await exit;
+        const deadline = new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            diagnostic(
+              LogLevel.Warn,
+              DiagnosticOperation.WorkspaceWorker,
+              DiagnosticOutcome.Stopped,
+              { timeoutMs: 5000 },
+              undefined,
+              "graceful shutdown timed out",
+            );
+            void worker.terminate().catch(() => undefined);
+            worker.unref();
+            resolve();
+          }, 5000);
+        });
+        try {
+          worker.postMessage(WorkspaceRequest.Close);
+          await Promise.race([exit, deadline]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
       this.removeAllListeners();
     })();

@@ -165,32 +165,47 @@ export function sourceDiffView(
         <p class="notice">Frontmatter comments also changed.</p>
       )}
       {compared.referencesChanged && <p class="notice">Reference definitions changed.</p>}
-      <section class={classes} aria-label="Document differences" tabIndex={scrollIndex}>
-        {split ? (
-          <table class="document-diff-table">
-            <thead class="column-labels">
-              <tr>
-                <th scope="col" aria-label="Previous">
-                  <span class="sr-only">Previous</span>
-                </th>
-                <th scope="col" aria-label="Current">
-                  <span class="sr-only">Current</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {blocks.map((row) => (
+      <div class="document-comparison-body">
+        <section class={classes} aria-label="Document differences" tabIndex={scrollIndex}>
+          {split ? (
+            <table class="document-diff-table">
+              <thead class="column-labels">
                 <tr>
-                  <td data-diff-side="before">{row.previous}</td>
-                  <td data-diff-side="after">{row.current}</td>
+                  <th scope="col" aria-label="Previous">
+                    <span class="sr-only">Previous</span>
+                  </th>
+                  <th scope="col" aria-label="Current">
+                    <span class="sr-only">Current</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          blocks.map((row) => row.unified)
-        )}
-      </section>
+              </thead>
+              <tbody>
+                {blocks.map((row) => (
+                  <tr>
+                    <td data-diff-side="before">{row.previous}</td>
+                    <td data-diff-side="after">{row.current}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            blocks.map((row) => row.unified)
+          )}
+        </section>
+        <div class="document-gutter-slot">
+          <div class="document-gutter" hidden>
+            <canvas aria-hidden="true" tabIndex={-1} />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={0}
+              aria-label="Document position"
+              aria-orientation="vertical"
+            />
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

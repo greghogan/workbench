@@ -5,6 +5,7 @@ export type SearchType = BrowserRecord["type"] | "";
 export type ViewContext = WorkspaceView & {
   collectionApplication?: import("../projects/collection-service.js").CollectionApplication;
   csrf: string;
+  readingReviews?: import("../review/reading-reviews.js").ReadingReviews;
   refreshing: boolean;
   problem: string;
   requestLocation?: string;

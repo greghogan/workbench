@@ -4,6 +4,7 @@ import { Notice, type BrowserSession } from "./browser-session.js";
 import { captureFocus, restoreFocus } from "./focus.js";
 import { workspaceProblemText } from "../workspace/workspace-problem.js";
 import { startWorkflowNotifications } from "./workflow-notifications.js";
+import { isRecord } from "../../core/runtime/values.mjs";
 
 const liveRegions = [
   "main",
@@ -23,6 +24,7 @@ export function startLiveUpdates(
   session: BrowserSession,
   regions: ReturnType<typeof captureLiveRegions>,
   afterPublish: () => void,
+  afterNavigation: () => void,
 ): () => void {
   const { browser, document } = session;
   const eventsUrl = document.body.dataset.eventsUrl;
@@ -35,12 +37,15 @@ export function startLiveUpdates(
   let problem = document.body.dataset.workspaceProblem ?? "";
   if (problem) session.notify(workspaceProblemText(problem), Notice.Workspace);
   let revision = document.body.dataset.revision ?? "";
+  let readingRevision = document.body.dataset.readingRevision;
+  let navigationRevision: string | undefined;
   const refresh = async () => {
-    // Immutable file inspection keeps expanded context and file choices while the checkout changes.
-    if (document.querySelector("[data-commit-inspection]")) return;
+    // Keep immutable file contents and expanded context while updating navigation.
+    const immutable = document.querySelector("[data-commit-inspection], [data-static-document]") !== null;
     const reviews = [...document.querySelectorAll<HTMLFormElement>("form[data-review]")];
     const resolutions = [...document.querySelectorAll<HTMLFormElement>("form[data-resolution]")];
-    if (session.protectedView() && !reviews.length && !resolutions.length) {
+    const liveDocuments = [...document.querySelectorAll<HTMLElement>("[data-live-document]")];
+    if (session.protectedView() && !immutable && !reviews.length && !resolutions.length && !liveDocuments.length) {
       session.preserveDraft();
       return;
     }
@@ -86,7 +91,7 @@ export function startLiveUpdates(
         session.clearNotice(Notice.Refresh);
         return;
       }
-      if (reviews.length) {
+      if (reviews.length && !liveDocuments.length) {
         const statusUrl = document.body.dataset.reviewStatusUrl;
         if (!statusUrl) throw new Error("Review status location is unavailable");
         const response = await browser.fetch(statusUrl, {
@@ -108,6 +113,74 @@ export function startLiveUpdates(
           ),
         );
         session.clearNotice(Notice.Refresh);
+        return;
+      }
+      if (liveDocuments.length || immutable) {
+        const navigationUrl = document.body.dataset.readingNavigationUrl;
+        if (!navigationUrl) throw new Error("Navigation status location is unavailable");
+        const statusUrl = new URL(navigationUrl, browser.location.href);
+        statusUrl.searchParams.set(
+          "documents",
+          JSON.stringify(liveDocuments.map(({ dataset }) => [dataset.readingStorage, dataset.readingTarget])),
+        );
+        if (navigationRevision) statusUrl.searchParams.set("navigation_revision", navigationRevision);
+        const response = await browser.fetch(statusUrl, {
+          headers: { Accept: "application/json" },
+          signal: session.signal,
+        });
+        if (!response.ok) throw await responseProblem(response);
+        const batch: unknown = await response.json();
+        if (
+          !isRecord(batch) ||
+          typeof batch.navigationRevision !== "string" ||
+          !Array.isArray(batch.documents) ||
+          batch.documents.length !== liveDocuments.length ||
+          !batch.documents.every(isRecord)
+        )
+          throw new Error("Invalid document status response");
+        const statuses: Record<string, unknown>[] = batch.documents;
+        if (session.isStopped()) return;
+        if (expected !== revision) {
+          session.queueRefresh();
+          return;
+        }
+        const changed = liveDocuments.filter(
+          (item, index) => (statuses[index]?.digest ?? "") !== item.dataset.liveDocument,
+        );
+        if (reviews.length) {
+          const sections = new Set(changed.map((item) => item.closest("[data-review-file]")));
+          session.reviewChanged(reviews.filter((form) => sections.has(form.closest("[data-review-file]"))));
+          for (const [index, item] of liveDocuments.entries()) {
+            const decision = statuses[index]?.decision;
+            if (!isRecord(decision) || decision.approved !== true) continue;
+            const form = item.closest("[data-review-file]")?.querySelector<HTMLFormElement>("form[data-review]");
+            if (decision.digest !== form?.querySelector<HTMLInputElement>('input[name="digest"]')?.value) continue;
+            const button = form?.querySelector<HTMLButtonElement>("[data-approve]");
+            if (button) {
+              button.disabled = true;
+              button.textContent = "Changes confirmed";
+            }
+          }
+        }
+        if (changed.length) session.notify("File changed on disk. Refresh to view the latest version.", Notice.Review);
+        else session.clearNotice(Notice.Review);
+        navigationRevision = batch.navigationRevision;
+        if (typeof batch.navigation !== "string") return;
+        const navigation = new browser.DOMParser().parseFromString(batch.navigation, "text/html");
+        const active = document.activeElement;
+        const focus = captureFocus(document);
+        let published = false;
+        for (const [selector, previous] of regions) {
+          if (selector === "main") continue;
+          const replacement = navigation.querySelector(selector);
+          const element = document.querySelector(selector);
+          if (!replacement || !element || replacement.outerHTML === previous) continue;
+          element.replaceWith(document.importNode(replacement, true));
+          regions.set(selector, replacement.outerHTML);
+          published = true;
+        }
+        if (published) afterNavigation();
+        if (!active?.isConnected) restoreFocus(document, focus);
         return;
       }
       const request = () => browser.fetch(url.href, { headers: { Accept: "text/html" }, signal: session.signal });
@@ -202,6 +275,11 @@ export function startLiveUpdates(
     }
   };
   events.addEventListener("revision", changed);
+  events.addEventListener("reading-reviews", (event) => {
+    if (readingRevision === event.data) return;
+    readingRevision = String(event.data);
+    session.refreshWhenIdle();
+  });
   events.addEventListener("freshness", freshness);
   events.addEventListener("open", () => {
     session.clearNotice(Notice.Connection);

@@ -155,6 +155,11 @@ main {
   margin: auto;
   padding: var(--space-7) var(--space-8) 60px;
 }
+main:has(.record-pane, .review-document):not(:has(.document-diff.split)) {
+  max-width: calc(
+    var(--document-width) + 2 * (var(--space-8) + var(--record-rail-width) + var(--space-2) + var(--space-6) + 1px)
+  );
+}
 h1 {
   overflow-wrap: anywhere;
   font-size: 1.875rem;

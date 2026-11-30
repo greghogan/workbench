@@ -1,7 +1,3 @@
-import { writeNew } from "../../runtime/file-publication.mjs";
-import { ownedPath } from "../../runtime/paths.js";
-import { readBoundedFile } from "../../runtime/file-reads.js";
-import { coverageEvidenceStep } from "./check-protocol.js";
 import { spawnSync } from "node:child_process";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
 import { processFailure } from "../../runtime/process-outcome.mjs";
@@ -26,7 +22,13 @@ import { fileDigest, inputDigest, type CheckSourceEntry } from "./check-inputs.j
 import { materializeCheckSource, stagedCheckMounts, stagedCheckSource } from "./check-source-view.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
+import { cacheScratchRoot } from "../../storage/storage.js";
 import { quote, resolveCheckCommand } from "../../toolchains/toolchains.js";
+import { coverageEvidenceStep } from "./check-protocol.js";
+import { ciCoverageOutput } from "../ci/support/ci-reports.mjs";
+import { readBoundedFile } from "../../runtime/file-reads.js";
+import { ownedPath } from "../../runtime/paths.js";
+import { writeNew } from "../../runtime/file-publication.mjs";
 import { registrationRoot } from "../../projects/project-registration.js";
 import { macosCheckTools, macosDeveloperTools, signCheckShell } from "./check-macos-isolation.js";
 import { parseAllDocuments } from "../../configuration/runtime-parsers.mjs";
@@ -504,9 +506,8 @@ export async function prepareIsolatedChecks(
   logRun?: string,
 ) {
   const storage = env.WORKBENCH_STORAGE_ROOT;
-  const parent = join(storage && !within(project, storage) ? storage : tmpdir(), "workbench-checks");
+  const parent = join(storage && !within(project, storage) ? storage : cacheScratchRoot(), "workbench-checks");
   const scratch = createOwnedScratch(parent, "scope");
-  const retainCheckEvidence: (() => void)[] = [];
   const releaseLaunchers: (() => void)[] = [];
   const release = () => {
     const errors: unknown[] = [];
@@ -520,6 +521,7 @@ export async function prepareIsolatedChecks(
     if (errors.length) throw new AggregateError(errors, "Cannot release scoped check workspace");
   };
   try {
+    const overlayProbes = new Map<string, boolean>();
     const toolRoot = distributionRoot(project);
     const owner = registrationRoot(project);
     const runtime = new Set<string>(toolRoot === project ? [] : [toolRoot]);
@@ -545,6 +547,7 @@ export async function prepareIsolatedChecks(
     const restoredBuilds = new Set<CheckIsolationGroup>();
     const productIdentities = new Map<string, string>();
     const retainBuildOutputs: (() => void)[] = [];
+    const retainCheckEvidence: (() => void)[] = [];
     // All views are prepared before execution. The first copy verifies the captured bytes and mode.
     const capturedFiles = new Map<string, string>();
     const staged =
@@ -637,7 +640,7 @@ export async function prepareIsolatedChecks(
       }
       const preparedSource = usesPreparedCheckModules(project, group.setup);
       if (preparedSource) tools.push(...preparedModules(project, source));
-      const appendOutput = (destination: string, outputs: CheckPathMount[]) => {
+      const appendOutput = (destination: string, outputs: CheckPathMount[], published?: string) => {
         if (outputs.some((output) => within(output.destination, destination))) return;
         if (within(project, destination)) {
           const entry = relative(project, destination).split(sep).join("/");
@@ -651,9 +654,10 @@ export async function prepareIsolatedChecks(
           throw new Error(`Check output overlaps a read-only workspace: ${destination}`);
         }
         const output =
-          group.backend.kind === "macos" && within(project, destination)
+          published ??
+          (group.backend.kind === "macos" && within(project, destination)
             ? join(source, relative(project, destination))
-            : join(scope, "outputs", String(outputs.length));
+            : join(scope, "outputs", String(outputs.length)));
         mkdirSync(output, { recursive: true });
         outputs.push({ source: output, destination });
         return output;
@@ -661,22 +665,29 @@ export async function prepareIsolatedChecks(
       const outputs: CheckPathMount[] = [];
       const seedCache = (path: string) => {
         const lower = cacheSource(path);
-        const overlay =
-          group.backend.kind === "linux" &&
-          spawnSync(
-            group.backend.executable,
-            [
-              "--unshare-user",
-              "--overlay-src",
-              lower,
-              "--tmp-overlay",
-              "/prepared",
-              ...linuxRuntime.flatMap((path) => ["--ro-bind-try", path, path]),
-              "--",
-              "/usr/bin/true",
-            ],
-            { timeout: 5000, stdio: "ignore" },
-          ).status === 0;
+        let overlay = false;
+        if (group.backend.kind === "linux") {
+          const info = statSync(lower);
+          const key = JSON.stringify([group.backend.identity, lower, info.dev, info.ino]);
+          const tested = overlayProbes.get(key);
+          overlay =
+            tested ??
+            spawnSync(
+              group.backend.executable,
+              [
+                "--unshare-user",
+                "--overlay-src",
+                lower,
+                "--tmp-overlay",
+                "/prepared",
+                ...linuxRuntime.flatMap((path) => ["--ro-bind-try", path, path]),
+                "--",
+                "/usr/bin/true",
+              ],
+              { timeout: 5000, stdio: "ignore" },
+            ).status === 0;
+          if (tested === undefined) overlayProbes.set(key, overlay);
+        }
         if (overlay) tools.push({ source: lower, destination: path, overlay });
         else {
           const output = appendOutput(path, outputs);
@@ -706,7 +717,6 @@ export async function prepareIsolatedChecks(
               }
             });
           }
-
           if (preparedSource && group.coverage) {
             const retained = () => checkTestTimings(value, group.instrumented === true);
             const current = () => checkTestTimings(output, group.instrumented === true);
@@ -810,7 +820,11 @@ export async function prepareIsolatedChecks(
         }
       }
       if (group.coverage) {
-        appendOutput(join(directory, "coverage"), outputs);
+        appendOutput(
+          join(directory, "coverage"),
+          outputs,
+          group.backend.kind === "linux" ? ciCoverageOutput(directory) : undefined,
+        );
         const { contents } = group.coverage;
         const baseline = join(scope, "baseline.json");
         writeFileSync(baseline, contents ?? "", { mode: 0o600 });
@@ -937,8 +951,8 @@ export async function prepareIsolatedChecks(
         return launch(command, workerPipe);
       },
       retainBuildOutputs,
-      productIdentities,
       retainCheckEvidence,
+      productIdentities,
       release,
     };
   } catch (error) {

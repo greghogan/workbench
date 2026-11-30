@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, watch, type FSWatcher } from "node:fs";
+import { DirectoryWatches } from "./directory-watches.js";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { inputStamp } from "../../core/runtime/file-identity.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../core/diagnostics/diagnostics.mjs";
@@ -19,11 +20,30 @@ export function existingParentResolver(): (path: string) => string {
 
 /** Parent watches survive atomic file replacement; reconciliation also covers missed network-filesystem events. */
 export class InputWatch {
-  private readonly watchers = new Map<string, { watcher: FSWatcher; identity: string }>();
+  private readonly watchers = new DirectoryWatches(
+    (directory, name) => {
+      const paths = this.members.get(directory);
+      if (!paths) return;
+      const changed = name ? join(directory, name) : undefined;
+      this.check(changed ? [...paths].filter((path) => path === changed || dirname(path) !== directory) : paths);
+    },
+    (directory, error) => {
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.WorkspaceWatch,
+        DiagnosticOutcome.Degraded,
+        { directory },
+        error,
+        "periodic input reconciliation fallback",
+      );
+    },
+    (directory) => {
+      diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
+    },
+  );
   private readonly stamps = new Map<string, string>();
   private readonly members = new Map<string, Set<string>>();
   private closed = false;
-  private readonly degraded = new Set<string>();
   constructor(private readonly changed: (paths: string[]) => void) {}
   update(paths: Iterable<string>): void {
     if (this.closed) return;
@@ -35,9 +55,8 @@ export class InputWatch {
       if (!this.stamps.has(path)) {
         try {
           this.stamps.set(path, inputStamp(path));
-        } catch (error) {
+        } catch {
           this.stamps.set(path, "unavailable");
-          this.failed(dirname(path), error);
         }
       }
       const directory = existingParent(path);
@@ -45,60 +64,10 @@ export class InputWatch {
       members.add(path);
       this.members.set(directory, members);
     }
-    for (const directory of this.degraded) if (!this.members.has(directory)) this.degraded.delete(directory);
-    for (const [directory, entry] of this.watchers)
-      if (!this.members.has(directory) || this.identity(directory) !== entry.identity) {
-        entry.watcher.close();
-        this.watchers.delete(directory);
-      }
-    for (const directory of this.members.keys())
-      if (!this.watchers.has(directory)) {
-        try {
-          if (!lstatSync(directory).isDirectory()) continue;
-          const watcher = watch(directory, (_event, name) => {
-            const paths = this.members.get(directory);
-            if (!paths) return;
-            const changed = name ? join(directory, name) : undefined;
-            const selected = changed
-              ? [...paths].filter((path) => path === changed || dirname(path) !== directory)
-              : paths;
-            this.check(selected);
-          });
-          watcher.on("error", (error) => {
-            this.failed(directory, error);
-            watcher.close();
-            if (this.watchers.get(directory)?.watcher === watcher) this.watchers.delete(directory);
-          });
-          this.watchers.set(directory, { watcher, identity: this.identity(directory) });
-          if (this.degraded.delete(directory))
-            diagnostic(LogLevel.Info, DiagnosticOperation.WorkspaceWatch, DiagnosticOutcome.Recovered, { directory });
-        } catch (error) {
-          this.failed(directory, error);
-        }
-      }
-  }
-  private failed(directory: string, error: unknown): void {
-    if (this.closed || this.degraded.has(directory)) return;
-    this.degraded.add(directory);
-    diagnostic(
-      LogLevel.Warn,
-      DiagnosticOperation.WorkspaceWatch,
-      DiagnosticOutcome.Degraded,
-      { directory },
-      error,
-      "periodic input reconciliation fallback",
-    );
+    this.watchers.update(this.members.keys());
   }
   get watcherCount(): number {
     return this.watchers.size;
-  }
-  private identity(directory: string): string {
-    try {
-      const stat = lstatSync(directory);
-      return `${String(stat.dev)}:${String(stat.ino)}`;
-    } catch {
-      return "missing";
-    }
   }
   private check(paths: Iterable<string>): void {
     const changed: string[] = [];
@@ -122,10 +91,8 @@ export class InputWatch {
   }
   close(): void {
     this.closed = true;
-    for (const { watcher } of this.watchers.values()) watcher.close();
-    this.watchers.clear();
+    this.watchers.close();
     this.stamps.clear();
     this.members.clear();
-    this.degraded.clear();
   }
 }

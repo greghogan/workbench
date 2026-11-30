@@ -388,3 +388,108 @@ label {
   color: var(--red);
   border-color: var(--red);
 }
+
+.reading-status:empty {
+  display: none;
+}
+
+.reading-review {
+  margin-block: var(--space-5);
+}
+.reading-review .form-grid,
+.reading-editor {
+  max-width: none;
+}
+.reading-editor .actions,
+.reading-comment-editor .actions {
+  justify-content: flex-end;
+}
+
+.reading-instructions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+[data-reading-content] a[data-record-reference] {
+  -webkit-user-drag: none;
+  user-select: text;
+}
+
+[data-reading-content] :is(.reading-editor, .reading-comment) {
+  margin-inline-start: var(--space-4);
+}
+[data-reading-annotation-row] > td :is(.reading-editor, .reading-comment) {
+  margin-inline-start: 0;
+}
+[data-reading-content] .reading-editor {
+  margin-block: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+}
+[data-reading-content] [data-reading-original-passage] {
+  display: none;
+}
+.reading-comment {
+  position: relative;
+  margin-block: var(--space-4);
+  padding: var(--space-3);
+  padding-inline-start: calc(var(--control-height) + var(--space-3));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+[data-reading-content] .reading-comment {
+  border-color: var(--accent);
+}
+[data-reading-active] {
+  outline: 1px solid var(--accent);
+}
+::highlight(workbench-passage) {
+  text-decoration: underline solid var(--accent);
+}
+::highlight(workbench-passage-active) {
+  background-color: var(--soft);
+  text-decoration: underline solid var(--accent) 2px;
+}
+.reading-draft-comments:empty {
+  display: none;
+}
+.reading-comment-text {
+  display: block;
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font-weight: inherit;
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.reading-comment-text:hover {
+  text-decoration: underline;
+}
+.reading-comment-editor {
+  max-width: none;
+}
+.reading-comment-remove {
+  position: absolute;
+  inset-block-start: var(--space-2);
+  inset-inline-start: var(--space-2);
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.reading-comment-remove:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.reading-comment > blockquote {
+  margin-inline: 0;
+  padding-inline: var(--space-3);
+  border-inline-start: 3px solid var(--line);
+}

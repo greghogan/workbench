@@ -30,7 +30,7 @@ const pair = (path: string, before: string, after: string) => JSON.stringify([pa
 export function retainedAcknowledgments(
   root: string,
   candidates: readonly ReviewChange[],
-  head?: string,
+  heads?: string[],
 ): Set<string> {
   const retained = new Set<string>();
   if (!candidates.length) return retained;
@@ -48,7 +48,7 @@ export function retainedAcknowledgments(
       paths.add(change.path);
     }
   }
-  const commits = retainedProvisionalVersions(root, head);
+  const commits = retainedProvisionalVersions(root, heads);
   const revisions = commits.filter(({ parents }) => parents.length < 2).map(({ commit }) => commit);
   const batch = new Array<string>();
   let size = 0;
