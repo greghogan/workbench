@@ -114,7 +114,7 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
     mkdirSync(join(root, path));
     write(`${path}/input.txt`, "first\n");
   }
-  write(".gitignore", "build/\n/.reports/\n");
+  write(".gitignore", "build/\n/.reports/\n/workbench/local.toml\n");
   write("shared.txt", "prepared\n");
   write("root.txt", "root checks\n");
   const configPath = join(root, "workbench/config.toml");
@@ -216,7 +216,18 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   write("left/input.txt", "");
   const hook = spawnSync("bash", [join(distribution, ".githooks/pre-commit")], { cwd: root, encoding: "utf8", env });
   expect(hook.status, hook.stdout + hook.stderr).toBe(0);
-  if (scopedExecution) expect(hook.stderr).toContain("Reusing 2 successful checks; 3 run fresh");
+  if (scopedExecution) {
+    expect(hook.stderr).toContain("Reusing 2 successful checks; 3 run fresh");
+    write("left/input.txt", "third\n");
+    write("workbench/local.toml", '[execution.check_workers]\n"right tests" = 1\n');
+    const adjusted = run("right-budget");
+    expect(adjusted.filter((entry) => entry.reused).flatMap((entry) => entry.checks.map(({ name }) => name))).toContain(
+      "Root tests",
+    );
+    expect(
+      adjusted.filter((entry) => !entry.reused).flatMap((entry) => entry.checks.map(({ name }) => name)),
+    ).toContain("right tests");
+  }
 });
 
 test.runIf(scopedExecution)(
