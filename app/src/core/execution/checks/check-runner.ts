@@ -61,6 +61,7 @@ export async function runCheckGroups(
   root: string,
   options: CheckSelection,
   plan: CheckPlan,
+  completePlan: CheckPlan,
   cancellation: CheckCancellation,
   owner: ProcessLock,
   recordReport?: (report: CheckRunResult) => void,
@@ -293,7 +294,19 @@ export async function runCheckGroups(
       await retained.open();
       cancellation.checkpoint();
       const selection: CheckSelection = { ...options };
-      selection.checkNames = session.checks.map((check) => check.name);
+      selection.admittedChecks = session.checks.map(({ name, role, maxWorkers }) => ({
+        name,
+        role,
+        ...(maxWorkers === undefined ? {} : { maxWorkers }),
+      }));
+      selection.verifySession =
+        completePlan.automatic &&
+        completePlan.sessions.some(
+          (original) =>
+            original.directory === session.directory &&
+            original.environment === session.environment &&
+            original.checks.length === session.checks.length,
+        );
       selection.parallelJobs = parallelJobs;
       const isolationGroups = (plan.isolated ?? [])
         .filter(({ directory }) => directory === session.directory)

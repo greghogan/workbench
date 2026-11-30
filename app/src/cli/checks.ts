@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
 import { RegistryProvider } from "../core/artifacts/registry-management-contract.js";
+import { positiveInteger } from "../core/execution/checks/cpu-budget.mjs";
 import { runGate, type GateOptions } from "../core/execution/checks/check-gates.js";
 import type { CheckSelection } from "../core/execution/checks/check-plan.js";
 import { runCheckSession } from "../core/execution/checks/checks.js";
@@ -77,6 +78,10 @@ export function registerCheckCommands(program: Command, root: string): void {
         .addOption(new Option("--all", "Include excluded checks in the plan (implies --list)").implies({ list: true }));
     if (name === "check")
       command
+        .option("--check <name>", "Run a named check and its prerequisites")
+        .option("--max-workers <count>", "Temporarily limit workers for the named check", (value: string) =>
+          positiveInteger(value, "--max-workers"),
+        )
         .option("--stage <stage>", "Run only the commit or ci stage")
         .option("--extended", "Also run the configured extended checks")
         .option(
@@ -91,8 +96,12 @@ export function registerCheckCommands(program: Command, root: string): void {
           "--connectivity-url <url>",
           "HTTP(S) connectivity probe for the combined gate (default: https://api.osv.dev/)",
         );
-    return command.action(async (requested: string | undefined, options: GateOptions) => {
-      await runGate(requested ? resolve(requested) : root, name, options);
+    return command.action(async (requested: string | undefined, options: GateOptions & { check?: string }) => {
+      const { check, ...selection } = options;
+      await runGate(requested ? resolve(requested) : root, name, {
+        ...selection,
+        ...(check === undefined ? {} : { checkName: check }),
+      });
     });
   }
   const checks = gateCommand("check");

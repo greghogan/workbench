@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ConfiguredCheck } from "./check-configuration.js";
 import { systemRuntimeDirectory } from "../../distribution/unix-system-authority.js";
 import { cpuBudget } from "./cpu-budget.mjs";
@@ -15,11 +15,37 @@ const existingJobserver = /(?:^|\s)(?:-j(?:[0-9]+)?|--jobs(?:=\S+)?|--jobserver-
 // Only include GNU Make options that take no argument before a grouped -j.
 const groupedMakeJobs = /^-[bBdehikLmnpqrRsStvw]+j[0-9]*$/;
 
+function explicitWorkerCount(command: string[], make: boolean): boolean {
+  const separator = command.indexOf("--");
+  const args = command.slice(1, separator === -1 ? command.length : separator);
+  return args.some((arg) => parallelOption.test(arg) || (make && groupedMakeJobs.test(arg)));
+}
+
+/** Add the worker flag for direct tools which do not read the shared worker environment. */
+export function boundedWorkerCommand(
+  check: ConfiguredCheck,
+  command: string[],
+  ceiling: number,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  const [executable = "", ...args] = command;
+  const tool = basename(executable.replaceAll("\\", "/")).replace(/\.exe$/i, "");
+  const make = tool === "make" || tool === "gmake";
+  const ninja = tool === "ninja";
+  if (
+    (make || ninja || tool === "cargo" || tool === "cmake" || tool === "ctest") &&
+    explicitWorkerCount(check.command, make)
+  )
+    throw new Error(`check '${check.name}' sets max_workers and passes a parallelism flag. Use one worker setting.`);
+  if ((make || ninja) && inheritedParallelism(env, make)) return command;
+  return make || ninja ? [executable, "-j", String(ceiling), ...args] : command;
+}
+
 export function workerTool(check: ConfiguredCheck): WorkerTool | undefined {
   const [command, subcommand, action, runner] = check.command;
-  if (check.command.some((arg) => parallelOption.test(arg))) return undefined;
-  if (command === "make" || command === "gmake")
-    return check.command.some((arg) => groupedMakeJobs.test(arg)) ? undefined : command;
+  const make = command === "make" || command === "gmake";
+  if (explicitWorkerCount(check.command, make)) return undefined;
+  if (make) return command;
   if (command === "ninja") return command;
   if (command === "cargo" && ["build", "check", "clippy", "doc", "test"].includes(subcommand ?? "")) return command;
   if (
@@ -32,6 +58,12 @@ export function workerTool(check: ConfiguredCheck): WorkerTool | undefined {
   )
     return "cmake-ninja";
   return undefined;
+}
+
+function inheritedParallelism(env: NodeJS.ProcessEnv, make: boolean): boolean {
+  return [env.MAKEFLAGS, env.CARGO_MAKEFLAGS, make && env.GNUMAKEFLAGS].some(
+    (flags) => flags && existingJobserver.test(flags),
+  );
 }
 
 const verifiedVersions = {
@@ -49,9 +81,7 @@ export async function nativeWorkerLimit(
   if (process.platform === "win32") {
     if (tool !== "ninja" && tool !== "cmake-ninja") return undefined;
   } else if (!unixWorkerFifoSupported || /\s/.test(systemRuntimeDirectory())) return undefined;
-  const makeFlags = tool === "make" || tool === "gmake" ? env.GNUMAKEFLAGS : undefined;
-  if ([env.MAKEFLAGS, env.CARGO_MAKEFLAGS, makeFlags].some((flags) => flags && existingJobserver.test(flags)))
-    return undefined;
+  if (inheritedParallelism(env, tool === "make" || tool === "gmake")) return undefined;
   const executable = tool === "cmake-ninja" ? "ninja" : tool;
   const { pattern, major, minor } = verifiedVersions[executable === "gmake" ? "make" : executable];
   const version = await captureVersion(executable, ["--version"], {
