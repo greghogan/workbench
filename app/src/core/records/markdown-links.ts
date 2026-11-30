@@ -36,6 +36,15 @@ export function markdownLinks(contents: string): string[] {
   );
 }
 
+export function markdownImages(contents: string): string[] {
+  return parser.parse(contents, {}).flatMap((block) =>
+    (block.children ?? []).flatMap((token) => {
+      const source = token.type === "image" ? token.attrGet("src") : null;
+      return typeof source === "string" && source ? [source] : [];
+    }),
+  );
+}
+
 /** Literal examples are source text, not links or task steps to interpret and rewrite. */
 export function markdownLiteralLines(contents: string): ReadonlySet<number> {
   const lines = new Set<number>();

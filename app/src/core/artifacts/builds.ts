@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { microsoftToolset, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../toolchains/msvc.js";
@@ -17,6 +16,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { distributionRoot } from "../projects/project-context.js";
 import { readConfig, readLanguageRoots } from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
@@ -192,13 +192,29 @@ export function pruneEmptyBuildGroups(storageRoot: string, checkout?: string): v
   }
 }
 
-export function checkLogDirectory(storageRoot: string, checkout: string, root: string, run: string): string {
+function checkLogNamespace(checkout: string, root: string): string {
   const project = basename(checkout).replace(/[^a-zA-Z0-9._-]/g, "-") || "project";
   const owner = createHash("sha256")
     .update(JSON.stringify([checkout, root]))
     .digest("hex")
     .slice(0, 16);
-  return ownedPath(storageRoot, `check-logs/${project}-${owner}/${run}`);
+  return `check-logs/${project}-${owner}`;
+}
+
+export function checkLogDirectory(storageRoot: string, checkout: string, root: string, run: string): string {
+  return ownedPath(storageRoot, `${checkLogNamespace(checkout, root)}/${run}`);
+}
+
+export function readCheckLogOwner(storageRoot: string, namespace: string): BuildIdentity | undefined {
+  if (!existsSync(join(namespace, markers.logs))) return undefined;
+  const owner = readBuildIdentity(namespace, markers.logs);
+  if (ownedPath(storageRoot, checkLogNamespace(owner.checkout, owner.root)) !== namespace)
+    throw new Error(`${namespace}: build ownership does not match its cache location`);
+  return owner;
+}
+
+export function checkLogRunIdentity(owner: BuildIdentity, run: string): BuildIdentity {
+  return { ...owner, fingerprint: digest(run) };
 }
 
 /** A namespace receipt also identifies earlier logs from the same checkout and root. */
@@ -258,7 +274,7 @@ export function readBuildGeneration(
   const run = basename(directory);
   const identity =
     kind === "logs"
-      ? { ...readBuildIdentity(dirname(directory), markers.logs), fingerprint: digest(run) }
+      ? checkLogRunIdentity(readBuildIdentity(dirname(directory), markers.logs), run)
       : readBuildIdentity(directory, markers[kind]);
   if (expected && !isDeepStrictEqual(identity, expected))
     throw new Error(`${directory}: cache ownership changed; inspect again`);

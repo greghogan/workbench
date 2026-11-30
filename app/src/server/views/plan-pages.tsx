@@ -1,3 +1,5 @@
+import { codeDifference } from "./code-difference.js";
+import { readingReview } from "./reading-review.js";
 import { recordPane } from "./record-pane.js";
 import { taskWorkflowNavigation, workflowParent } from "./workflow-navigation.js";
 import { sourceQuery, sourceURL } from "../routes/sources.js";
@@ -14,7 +16,8 @@ import { mutationForm } from "./action-forms.js";
 import { linkButton, diffLayout } from "./render-links.js";
 import { markdown } from "./markdown-view.js";
 import { sourceDiffView } from "./diff-view.js";
-import { addedAtTag, recordStatus } from "./record-content.js";
+import { referencedRecords } from "../routes/record-page-model.js";
+import { addedAtTag, recordList, recordStatus } from "./record-content.js";
 import { taskDecisionActions } from "./task-decision-actions.js";
 import { TaskLifecycle } from "../../core/tasks/task-workflow.js";
 import { reviewPreparationForm } from "./review-page.js";
@@ -115,7 +118,26 @@ export function planPage(
       { parents },
     );
   }
-  const changed = !!plan.approval && (plan.approval.contents !== plan.contents || plan.changedFiles.length > 0);
+  const related = referencedRecords(plan.contents, context.index.references);
+  const fileBlobs = attachmentBlobs(plan.files);
+  const attachments = Object.fromEntries(fileBlobs);
+  const reading = readingReview(
+    context,
+    {
+      unit: "plan",
+      target: plan.reference,
+      title: plan.title,
+      scope: plan.scope,
+      collection: "",
+      contents: plan.contents,
+      attachments,
+      ...(plan.approval ? { previous: plan.approval.contents } : {}),
+    },
+    plan.approval?.at,
+  );
+  const changed =
+    reading.baseline !== undefined ||
+    (!!plan.approval && (plan.approval.contents !== plan.contents || plan.changedFiles.length > 0));
   const indexedPath = context.index.references.exact(plan.reference)?.path;
   const needsPreparation =
     indexedPath !== undefined &&
@@ -134,7 +156,7 @@ export function planPage(
       type: "TSK" as const,
       scope: plan.scope,
       fileSource: sourceQuery(context),
-      planFiles: { reference: plan.reference, files: attachmentBlobs(plan.files) },
+      planFiles: { reference: plan.reference, files: fileBlobs },
     };
   const approvedBlobs = attachmentBlobs(plan.approval?.files ?? []);
   const fileLink = (name: string, version?: "approved", image?: string) =>
@@ -171,20 +193,31 @@ export function planPage(
       ),
     });
   else if (view === "changes") {
-    if (!plan.approval) throw new WebError(400, "This plan has not been approved");
-    body = sourceDiffView(
-      { before: plan.approval.contents, after: plan.contents, patch: "" },
-      {
-        record,
-        previousRecord: {
-          ...record,
-          planFiles: { reference: plan.reference, files: approvedBlobs, version: "approved" },
-        },
-        records: context.index.references,
-        pageTitle: plan.title,
-      },
-      split,
-    );
+    const previous = reading.baseline ?? plan.approval?.contents;
+    if (previous === undefined) throw new WebError(400, "This plan has no comparison baseline");
+    body =
+      previous === plan.contents &&
+      reading.baseline !== undefined &&
+      JSON.stringify(reading.baselineAttachments ?? {}) === JSON.stringify(attachments) ? (
+        <p class="notice">No changes since the last review.</p>
+      ) : (
+        sourceDiffView(
+          { before: previous, after: plan.contents, patch: "" },
+          {
+            record,
+            previousRecord: {
+              ...record,
+              planFiles:
+                reading.baseline !== undefined
+                  ? { reference: plan.reference, files: new Map(Object.entries(reading.baselineAttachments ?? {})) }
+                  : { reference: plan.reference, files: approvedBlobs, version: "approved" },
+            },
+            records: context.index.references,
+            pageTitle: plan.title,
+          },
+          split,
+        )
+      );
   } else body = markdown(plan.contents, record, context.index.references, plan.title);
   return shell(
     context,
@@ -219,17 +252,14 @@ export function planPage(
         </p>
       )}
       {recordPane(
-        panel(body, {
-          tools:
-            view !== "edit" ? (
-              <>
-                {view === "changes" && diffLayout(url("changes"), split)}
-                {!plan.implementation && linkButton("Edit", url("edit"), true)}
-              </>
-            ) : null,
+        panel(view === "edit" ? body : reading.wrap(body), {
+          center: view !== "edit" && reading.start,
+          layout: view === "changes" ? diffLayout(url("changes"), split) : null,
+          tools: view !== "edit" && !plan.implementation ? linkButton("Edit", url("edit"), true) : null,
         }),
         navigation,
       )}
+      {view !== "edit" && reading.form}
       {plan.changedFiles.length > 0 && plan.approval && (
         <ul aria-label="Supporting file changes">
           {plan.changedFiles.map((file) => (
@@ -298,51 +328,59 @@ export function planPage(
       )}
       {view !== "edit" && !plan.implementation && (
         <section aria-label="Plan actions" class="task-workflow">
-          {taskDecisionActions(
-            planActions ? "plan" : "task",
-            !problem && !plan.conflict && (state === TaskLifecycle.Planned || state === TaskLifecycle.AwaitingApproval)
-              ? needsPreparation
-                ? reviewPreparationForm(
-                    context,
-                    {
-                      owner: indexedPath,
-                      layout: differenceLayout(parameters),
-                      task: { reference: plan.reference, expected: plan.digest },
-                      ...(parameters.view === "read" || parameters.view === "changes"
-                        ? { recordView: parameters.view }
-                        : {}),
-                    },
-                    "Review plan",
-                  )
-                : mutationForm({
+          {reading.whenNotReviewing(
+            taskDecisionActions(
+              planActions ? "plan" : "task",
+              !problem &&
+                !plan.conflict &&
+                (state === TaskLifecycle.Planned || state === TaskLifecycle.AwaitingApproval)
+                ? needsPreparation
+                  ? reviewPreparationForm(
+                      context,
+                      {
+                        owner: indexedPath,
+                        layout: differenceLayout(parameters),
+                        task: { reference: plan.reference, expected: plan.digest },
+                        ...(parameters.view === "read" || parameters.view === "changes"
+                          ? { recordView: parameters.view }
+                          : {}),
+                      },
+                      "Review plan",
+                    )
+                  : mutationForm({
+                      action: Route.PlanApprove,
+                      context,
+                      csrf: context.csrf,
+                      fields: { reference: plan.reference, expected: plan.digest },
+                      children: () => submitButton("Approve plan"),
+                    })
+                : null,
+              [
+                planActions && linkButton("Delete plan", location({ view: "delete" }), true),
+                !plan.problem &&
+                  !plan.conflict &&
+                  state !== TaskLifecycle.Canceled &&
+                  linkButton(cancelLabel, location({ view: "cancel" }), true),
+                !plan.problem &&
+                  !plan.conflict &&
+                  (state === TaskLifecycle.Canceled || state === TaskLifecycle.AwaitingImplementation) &&
+                  mutationForm({
                     action: Route.PlanApprove,
                     context,
                     csrf: context.csrf,
-                    fields: { reference: plan.reference, expected: plan.digest },
-                    children: () => submitButton("Approve plan"),
-                  })
-              : null,
-            [
-              planActions && linkButton("Delete plan", location({ view: "delete" }), true),
-              !plan.problem &&
-                !plan.conflict &&
-                state !== TaskLifecycle.Canceled &&
-                linkButton(cancelLabel, location({ view: "cancel" }), true),
-              !plan.problem &&
-                !plan.conflict &&
-                (state === TaskLifecycle.Canceled || state === TaskLifecycle.AwaitingImplementation) &&
-                mutationForm({
-                  action: Route.PlanApprove,
-                  context,
-                  csrf: context.csrf,
-                  fields: { reference: plan.reference, expected: plan.digest, intent: "revise" },
-                  children: () =>
-                    submitButton(
-                      state === TaskLifecycle.Canceled ? (planActions ? "Reopen plan" : "Reopen task") : "Revise plan",
-                      { secondary: true },
-                    ),
-                }),
-            ],
+                    fields: { reference: plan.reference, expected: plan.digest, intent: "revise" },
+                    children: () =>
+                      submitButton(
+                        state === TaskLifecycle.Canceled
+                          ? planActions
+                            ? "Reopen plan"
+                            : "Reopen task"
+                          : "Revise plan",
+                        { secondary: true },
+                      ),
+                  }),
+              ],
+            ),
           )}
         </section>
       )}
@@ -359,6 +397,12 @@ export function planPage(
             ))}
           </ul>
         </section>
+      )}
+      {related.length > 0 && (
+        <>
+          <h2>Referenced records</h2>
+          {recordList(related, context)}
+        </>
       )}
     </>,
     { parents: workflow },
@@ -390,20 +434,47 @@ export function planFilePage(
         }
       : {}),
   };
+  const reading =
+    contents !== undefined && !parameters.version
+      ? readingReview(context, {
+          unit: "plan",
+          target: id + "/" + path,
+          title: path,
+          scope: plan?.scope ?? context.scope,
+          collection: "",
+          contents,
+        })
+      : undefined;
+  const rendered =
+    reading?.baseline !== undefined ? (
+      reading.baseline === contents ? (
+        <p class="notice">No changes since the last review.</p>
+      ) : (
+        codeDifference(reading.baseline, contents, false, path)
+      )
+    ) : contents === undefined ? (
+      <p>This file requires download for inspection.</p>
+    ) : /\.(?:md|markdown)$/i.test(path) ? (
+      markdown(contents, record, context.index.references)
+    ) : (
+      <pre class="source">{contents}</pre>
+    );
   return shell(
     context,
     path,
     navigation.active ?? "plans",
     <>
       {panel(
-        contents === undefined ? (
-          <p>This file requires download for inspection.</p>
-        ) : /\.(?:md|markdown)$/i.test(path) ? (
-          markdown(contents, record, context.index.references)
+        reading ? (
+          reading.wrap(rendered)
+        ) : parameters.version ? (
+          <div data-static-document="">{rendered}</div>
         ) : (
-          <pre class="source">{contents}</pre>
+          rendered
         ),
+        { center: reading?.start },
       )}
+      {reading?.form}
       <p class="actions document-actions">
         {linkButton("Download file", routeURL(Route.PlanFile, { ...parameters, id, path, download: "1" }), true)}
       </p>

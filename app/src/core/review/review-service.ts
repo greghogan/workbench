@@ -554,14 +554,41 @@ export function approveCapturedReviews(root: string, captured: CapturedReviews, 
   );
 }
 
+/** A charter editor attests to its submitted text, irrespective of later working-tree edits. */
+export function attestWorkingCharter(root: string, path: string, contents: string): void {
+  withRepositoryReads(() => {
+    const snapshot = new GitSnapshot(root, { staged: false });
+    const change = proposedReview(root, ReviewSource.Working, snapshot).changes.find((entry) => entry.path === path);
+    if (!change) return;
+    const bytes = Buffer.from(contents);
+    if (!change.charter || !reviewBuffer(change, bytes))
+      throw new StateConflict("The charter changed before authorship could be recorded. Reopen the charter.");
+    approveCapturedReviews(
+      root,
+      { head: snapshot.head, source: ReviewSource.Working, files: [{ change, contents: bytes.toString("base64") }] },
+      true,
+    );
+  });
+}
+
 export interface PresentedReview {
   head: string;
   change: ReviewChange;
   contents: string | null;
 }
+export interface ReviewReceiptTiming {
+  receipt: number;
+  retention: number;
+}
 
 /** Confirm retained, server-presented bytes without substituting the current disk file. */
-export function approvePresentedReview(root: string, value: unknown, digest: string, humanWritten: boolean): void {
+export function approvePresentedReview(
+  root: string,
+  value: unknown,
+  digest: string,
+  humanWritten: boolean,
+): ReviewReceiptTiming {
+  const started = performance.now();
   const version = decodePresentedReview(value),
     change = version.change;
   if (presentedReviewDigest(change, version.head) !== digest)
@@ -573,14 +600,15 @@ export function approvePresentedReview(root: string, value: unknown, digest: str
     humanWritten,
   );
   const receipt = reviewReceipt(root);
-  withCacheLockSync(
+  const retention = withCacheLockSync(
     receipt,
     () => {
       const head = reviewHead(root);
-      publishAcknowledgments(receipt, [selected], head, root);
+      return publishAcknowledgments(receipt, [selected], head, root);
     },
     0,
   );
+  return { receipt: performance.now() - started - retention, retention };
 }
 
 /** Pure bounded history merge. Map insertion order records acknowledgment order independently of clocks. */
@@ -630,13 +658,13 @@ export function mergeAcknowledgments(
   return serialized;
 }
 /** The caller owns the receipt lock across reading, merging and publication. */
-function publishAcknowledgments(receipt: string, selected: Acknowledgment[], head: string, root: string): void {
+function publishAcknowledgments(receipt: string, selected: Acknowledgment[], head: string, root: string): number {
   const existing = savedApprovals(receipt);
   const additions = selected.filter(({ change, approval }) => {
     const saved = existing.get(reviewChangeDigest(change))?.approval;
     return !saved || saved.head !== approval.head || (saved.contents === undefined && approval.contents !== undefined);
   });
-  if (!additions.length) return;
+  if (!additions.length) return 0;
   const selectedPaths = new Set(additions.map((ack) => ack.change.path)),
     selectedDigests = new Set(additions.map((ack) => reviewChangeDigest(ack.change))),
     candidates = [...existing.values()]
@@ -645,8 +673,11 @@ function publishAcknowledgments(receipt: string, selected: Acknowledgment[], hea
           (!ack.latest || selectedPaths.has(ack.change.path)) && !selectedDigests.has(reviewChangeDigest(ack.change)),
       )
       .map((ack) => ack.change);
+  const started = performance.now();
   const retained = retainedAcknowledgments(root, candidates, head);
+  const retention = performance.now() - started;
   writeAtomic(receipt, mergeAcknowledgments(existing, additions, head, retained));
+  return retention;
 }
 
 export function reviewFileContents(root: string, identity: string, snapshot?: GitSnapshot): Buffer | undefined {

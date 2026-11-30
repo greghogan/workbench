@@ -1,7 +1,3 @@
-import { writeNew } from "../../runtime/file-publication.mjs";
-import { ownedPath } from "../../runtime/paths.js";
-import { readBoundedFile } from "../../runtime/file-reads.js";
-import { coverageEvidenceStep } from "./check-protocol.js";
 import { spawnSync } from "node:child_process";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
 import { processFailure } from "../../runtime/process-outcome.mjs";
@@ -26,6 +22,10 @@ import { materializeCheckSource, stagedCheckMounts, stagedCheckSource } from "./
 import { distributionRoot } from "../../projects/project-context.js";
 import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
 import { quote, resolveCheckCommand } from "../../toolchains/toolchains.js";
+import { coverageEvidenceStep } from "./check-protocol.js";
+import { readBoundedFile } from "../../runtime/file-reads.js";
+import { ownedPath } from "../../runtime/paths.js";
+import { writeNew } from "../../runtime/file-publication.mjs";
 import { registrationRoot } from "../../projects/project-registration.js";
 import { macosCheckTools, signCheckShell } from "./check-macos-isolation.js";
 import { parseAllDocuments } from "../../configuration/runtime-parsers.mjs";
@@ -471,7 +471,6 @@ export async function prepareIsolatedChecks(
   const storage = env.WORKBENCH_STORAGE_ROOT;
   const parent = join(storage && !within(project, storage) ? storage : tmpdir(), "workbench-checks");
   const scratch = createOwnedScratch(parent, "scope");
-  const retainCheckEvidence: (() => void)[] = [];
   const releaseLaunchers: (() => void)[] = [];
   const release = () => {
     const errors: unknown[] = [];
@@ -509,6 +508,7 @@ export async function prepareIsolatedChecks(
     const restoredBuilds = new Set<CheckIsolationGroup>();
     const productIdentities = new Map<string, string>();
     const retainBuildOutputs: (() => void)[] = [];
+    const retainCheckEvidence: (() => void)[] = [];
     // All views are prepared before execution. The first copy verifies the captured bytes and mode.
     const capturedFiles = new Map<string, string>();
     const staged =
@@ -670,7 +670,6 @@ export async function prepareIsolatedChecks(
               }
             });
           }
-
           if (preparedSource && group.coverage) {
             const retained = () => checkTestTimings(value, group.instrumented === true);
             const current = () => checkTestTimings(output, group.instrumented === true);
@@ -889,8 +888,8 @@ export async function prepareIsolatedChecks(
         return launch(command, workerPipe);
       },
       retainBuildOutputs,
-      productIdentities,
       retainCheckEvidence,
+      productIdentities,
       release,
     };
   } catch (error) {

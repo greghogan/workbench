@@ -1,4 +1,5 @@
 import { retainedBytes } from "../../../src/core/runtime/retained-bytes.js";
+import { contentDigest } from "../../../src/core/records/record-service.ts";
 import { mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -71,7 +72,7 @@ test("unchanged acquisition reuses bodies and Git state; directory changes and f
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "first");
   const supported = collector.collect();
   expect(supported.documents.get("demo:TSK-0")?.files).toEqual([
-    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5 },
+    { path: "workbench/tasks/TSK-00/evidence.txt", size: 5, digest: contentDigest("first") },
   ]);
   writeFileSync(join(root, "workbench/tasks/TSK-00/evidence.txt"), "other");
   expect(collector.collect().revision).not.toBe(supported.revision);
