@@ -82,6 +82,7 @@ export function registerCheckCommands(program: Command, root: string): void {
         .option("--max-workers <count>", "Temporarily limit workers for the named check", (value: string) =>
           positiveInteger(value, "--max-workers"),
         )
+        .option("--measure", "Run fresh and sample command time and peak memory")
         .option("--stage <stage>", "Run only the commit or ci stage")
         .option("--extended", "Also run the configured extended checks")
         .option(
