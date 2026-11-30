@@ -353,9 +353,13 @@ export function createCLI(root: string = projectRoot()) {
     });
   registerCommitCommands(program, root);
   registerCommand(program, "observe", { hidden: true })
-    .argument("<warning>")
+    .option("--warn-seconds <seconds>", "Advisory time limit", Number)
+    .option("--budget <workers>", "Measure the command within this CPU budget", Number)
+    .option("--ceiling <workers>", "Effective tool worker limit", Number)
     .argument("<command...>")
-    .action((warning: string, command: string[]) => observeCommand(command, Number(warning)));
+    .action((command: string[], options: { warnSeconds?: number; budget?: number; ceiling?: number }) =>
+      observeCommand(command, options),
+    );
   registerCommand(program, "docs")
     .description("Verify executable console examples")
     .argument("<file>")

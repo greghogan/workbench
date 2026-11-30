@@ -1,16 +1,17 @@
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { expect, test, vi } from "vitest";
 import { stageFixtures } from "../../../fixtures/check-stages.mjs";
+import { inspectChecks } from "../../../../src/core/execution/checks/checks.ts";
 
 const fixture = stageFixtures();
 
 test.runIf(availableParallelism() >= 2)(
   "named checks keep setup and use temporary, local, then project worker limits",
   () => {
-    const { root, config, save, events, clear } = fixture();
+    const { root, config, save, events } = fixture();
     const distribution = resolve(import.meta.dirname, "../../../../..");
     config.check = [
       { name: "Setup", role: "setup", path: ".", command: [process.execPath, "step.cjs", "setup"] },
@@ -38,36 +39,52 @@ test.runIf(availableParallelism() >= 2)(
     vi.stubEnv("WORKBENCH_CPU_BUDGET", "2");
     vi.stubEnv("GOFLAGS", "-tags=tske-sentinel");
     vi.stubEnv("NIX_CONFIG", "# tske-sentinel");
-    const run = (...args: string[]) => {
-      const outcome = spawnSync(
-        process.execPath,
-        [join(distribution, "bin/workbench.mjs"), "check", root, "--check", "Fixture lint", ...args],
-        {
-          cwd: root,
-          encoding: "utf8",
-          timeout: 15_000,
-          env: process.env,
-        },
-      );
-      expect(outcome.status, outcome.stdout + outcome.stderr).toBe(0);
-      return outcome.stdout;
-    };
-    run();
-    expect(events()).toEqual(["setup", "1"]);
-    clear();
+    const selection = { checkName: "Fixture lint" };
+    expect(inspectChecks(root, selection).selected).toMatchObject([
+      { name: "Setup" },
+      { name: "Fixture lint", maxWorkers: 1, workerLimitSource: "project" },
+    ]);
     writeFileSync(join(root, "workbench/local.toml"), '[execution.check_workers]\n"Fixture lint" = 2\n');
-    run();
-    expect(events()).toEqual(["setup", "2"]);
-    clear();
-    run("--max-workers", "1");
+    expect(inspectChecks(root, selection).selected).toMatchObject([
+      { name: "Setup" },
+      { name: "Fixture lint", maxWorkers: 2, workerLimitSource: "checkout" },
+    ]);
+    expect(inspectChecks(root, { ...selection, maxWorkers: 32 }).selected).toMatchObject([
+      { name: "Setup" },
+      { name: "Fixture lint", maxWorkers: 2, workerLimitSource: "invocation" },
+    ]);
+    const report = join(root, "measurement.json");
+    const outcome = spawnSync(
+      process.execPath,
+      [
+        join(distribution, "bin/workbench.mjs"),
+        "check",
+        root,
+        "--check",
+        "Fixture lint",
+        "--max-workers",
+        "1",
+        "--measure",
+        "--report",
+        report,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 15_000, env: process.env },
+    );
+    expect(outcome.status, outcome.error?.message ?? outcome.stdout + outcome.stderr).toBe(0);
     expect(events()).toEqual(["setup", "1"]);
-    clear();
-    run("--max-workers", "32");
-    expect(events()).toEqual(["setup", "2"]);
-
-    expect(JSON.parse(run("--list", "--json", "--max-workers", "32"))).toMatchObject({
-      selected: [{ name: "Setup" }, { name: "Fixture lint", maxWorkers: 2, workerLimitSource: "invocation" }],
+    expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject({
+      success: true,
+      runs: [
+        {
+          checks: [
+            { name: "Setup" },
+            { name: "Fixture lint", details: [{ kind: "measurement", workerCeiling: 1, cpuBudget: 2 }] },
+          ],
+        },
+      ],
     });
+    const measured = JSON.parse(readFileSync(report, "utf8")) as { phases: { name: string }[] };
+    expect(measured.phases.map((phase) => phase.name)).not.toContain("Cache maintenance");
   },
   20_000,
 );
