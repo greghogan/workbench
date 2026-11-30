@@ -1,4 +1,4 @@
-import { resolve, sep } from "node:path";
+import { resolve, dirname } from "node:path";
 import { readConfig } from "../../projects/project-configuration.js";
 import { type CheckOrderDefinition } from "../../projects/project-model.js";
 import { InvalidInput } from "../../runtime/input-errors.js";
@@ -15,8 +15,12 @@ export interface CheckDependency {
   phase: "setup" | "complete";
 }
 
-const ancestor = (parent: string, child: string) =>
-  parent !== child && child.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`);
+export function checkFollowers(dependencies: readonly CheckDependency[][]) {
+  const followers = dependencies.map((): CheckDependency[] => []);
+  for (const [index, row] of dependencies.entries())
+    for (const { session, phase } of row) followers[session]?.push({ session: index, phase });
+  return followers;
+}
 
 /** Ordering constrains selected work; it never selects additional roots. */
 export function checkGroupDependencies(
@@ -32,28 +36,51 @@ export function checkGroupDependencies(
     predecessors.set(resolve(root, rule.after), rule.phase);
     rules.set(directory, predecessors);
   }
-  const dependencies = sessions.map((session, index) =>
-    sessions.flatMap((candidate, other): CheckDependency[] => {
-      if (other === index) return [];
-      if (candidate.directory === session.directory)
-        return other < index ? [{ session: other, phase: "complete" }] : [];
-      const phase = rules.get(session.directory)?.get(candidate.directory);
-      if (!phase && !ancestor(candidate.directory, session.directory)) return [];
-      const setup =
-        phase === "setup" &&
-        automatic &&
-        candidate.environment === session.environment &&
-        candidate.checks.some((check) => check.role === "setup");
-      return [{ session: other, phase: setup ? "setup" : "complete" }];
-    }),
-  );
-  const pending = new Set(sessions.map((_, index) => index));
-  while (pending.size) {
-    const before = pending.size;
-    for (const index of pending)
-      if (!dependencies[index]?.some((dependency) => pending.has(dependency.session))) pending.delete(index);
-    if (pending.size === before) throw new InvalidInput("check_order: ordering contains a cycle");
+  // Look up only parent directories, explicit predecessors and earlier
+  // invocations of the same root. Preserve the configured order for ties.
+  const byDirectory = new Map<string, number[]>();
+  for (const [index, { directory }] of sessions.entries()) {
+    const group = byDirectory.get(directory) ?? [];
+    group.push(index);
+    byDirectory.set(directory, group);
   }
+  const dependencies = sessions.map((session, index) => {
+    const configured = rules.get(session.directory);
+    const parents = new Set(configured?.keys());
+    let current = session.directory;
+    while (dirname(current) !== current) {
+      current = dirname(current);
+      parents.add(current);
+    }
+    const row: CheckDependency[] = [];
+    for (const other of byDirectory.get(session.directory) ?? []) {
+      if (other >= index) break;
+      row.push({ session: other, phase: "complete" });
+    }
+    for (const parent of parents) {
+      const setup = automatic && configured?.get(parent) === "setup";
+      for (const other of byDirectory.get(parent) ?? []) {
+        const candidate = sessions[other];
+        const early =
+          setup &&
+          candidate?.environment === session.environment &&
+          candidate.checks.some((check) => check.role === "setup");
+        row.push({ session: other, phase: early ? "setup" : "complete" });
+      }
+    }
+    return row.sort((a, b) => a.session - b.session);
+  });
+  const counts = dependencies.map((row) => row.length);
+  const ready = counts.flatMap((count, index) => (count ? [] : [index]));
+  const next = checkFollowers(dependencies);
+  for (const index of ready) {
+    for (const { session } of next[index] ?? []) {
+      const count = (counts[session] ?? 0) - 1;
+      counts[session] = count;
+      if (!count) ready.push(session);
+    }
+  }
+  if (ready.length !== sessions.length) throw new InvalidInput("check_order: ordering contains a cycle");
   return dependencies;
 }
 
