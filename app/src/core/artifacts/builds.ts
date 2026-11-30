@@ -494,6 +494,10 @@ export function prepareBuildDependencies(
   );
 }
 
+export function prepareCheckResultDirectory(storageRoot: string, directory: string, identity: BuildIdentity): void {
+  prepareOwnedDirectory(storageRoot, directory, markers.checks, identity);
+}
+
 function prepareOwnedDirectory(
   base: string,
   directory: string,
