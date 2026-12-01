@@ -138,7 +138,7 @@ jobs:
       - name: Qualify signed native toolchain ZIP imports
         if: (runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64') || (runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64')
         timeout-minutes: 12
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        shell: ${{ fromJSON(inputs.platform).os == 'windows' && 'pwsh' || 'bash' }}
         env:
           GH_TOKEN: ""
         run: node scripts/check-native-archive.mts
