@@ -107,7 +107,8 @@ if command -v bwrap >/dev/null 2>&1 && [[ "$(uname -s)" == Linux ]]; then
     namespace=(bwrap --unshare-user --die-with-parent --dev-bind / /
         --ro-bind "$staged_snapshot" "$staged_source"
         --overlay-src "$staged_snapshot" --tmp-overlay "$staged_snapshot")
-    if "${namespace[@]}" -- /bin/true >/dev/null 2>&1; then
+    # The gate creates its own check namespaces. Use the overlay only when the host permits nesting.
+    if "${namespace[@]}" -- bwrap --unshare-user --unshare-net --die-with-parent --dev-bind / / -- /bin/true >/dev/null 2>&1; then
         launcher=("${namespace[@]}" --setenv WORKBENCH_STAGED_SOURCE "$staged_source" --)
     fi
 fi
