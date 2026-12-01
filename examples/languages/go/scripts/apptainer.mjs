@@ -45,7 +45,7 @@ function runApptainer(artifact, source, image, project, distribution, args, capt
           "--rm",
           "--network=none",
           "--user=65534:65534",
-          "--security-opt=apparmor=unconfined",
+          `--security-opt=apparmor=${process.env.WORKBENCH_APPTAINER_APPARMOR_PROFILE ?? "unconfined"}`,
           "--security-opt=seccomp=unconfined",
           "--security-opt=systempaths=unconfined",
           "--env",

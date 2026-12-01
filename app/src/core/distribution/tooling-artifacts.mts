@@ -91,6 +91,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/diagnostics/diagnostics.mts",
   "scripts/elf.mts",
   "app/src/core/artifacts/engineering-run.mts",
+  "app/src/core/artifacts/image-tool-progress.mts",
   "scripts/executable-hardening.mts",
   "app/src/core/runtime/file-publication.mts",
   "scripts/guix-profile-command.mts",

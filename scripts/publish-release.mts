@@ -17,12 +17,11 @@ import { dirname, join, relative, resolve } from "node:path";
 import { readCandidate } from "./ci-candidate.mts";
 import { record, required, string } from "../app/src/core/runtime/values.mjs";
 import {
-  checkedWorkbenchZip,
-  checkedWorkbenchZipArtifact,
+  checkedWorkbenchArchive,
+  checkedWorkbenchArchiveArtifact,
   successfulReleaseRun,
   readReleaseProof,
   verifyReleaseCandidate,
-  workbenchZipTargets,
 } from "./release-contract.mts";
 import { GitHubRelease, publishGitHubFiles } from "../app/src/core/artifacts/github-release.mts";
 import {
@@ -72,43 +71,35 @@ export async function publishRelease(
         id,
         selected,
       );
-      const directory = join(root, "candidate");
-      await github.downloadRun(id, proof.artifact, directory);
-      const candidate = readCandidate(directory, repository, selected.revision);
-      verifyReleaseCandidate(
-        proof,
-        candidate,
-        JSON.parse(
-          execFileSync("git", ["show", `${selected.revision}:package.json`], { cwd: checkout, encoding: "utf8" }),
-        ) as unknown,
+      const sourceManifest: unknown = JSON.parse(
+        execFileSync("git", ["show", `${selected.revision}:package.json`], { cwd: checkout, encoding: "utf8" }),
       );
-      const tag = `v${candidate.release}`;
-      const assetDirectory = join(directory, "workbench-artifacts");
-      const portable = releaseAssetName("workbench", candidate.release, "any-any", "tar.gz");
-      const portablePath = join(assetDirectory, portable);
-      renameSync(join(assetDirectory, "workbench.tar.gz"), portablePath);
-      const assets: VerifiedReleaseAsset[] = [
-        {
-          target: "any-any",
-          name: portable,
-          path: portablePath,
-          sha256: candidate.sha256,
-          bytes: statSync(portablePath).size,
-        },
-      ];
-      for (const target of workbenchZipTargets) {
+      const tag = `v${proof.release}`;
+      const assetDirectory = join(root, "assets");
+      mkdirSync(assetDirectory);
+      const assets: VerifiedReleaseAsset[] = [];
+      for (const entry of proof.packages) {
+        const { target } = entry;
+        const directory = join(root, "npm-" + target);
+        await github.downloadRun(id, `${proof.artifact}-${target}`, directory);
+        const candidate = readCandidate(directory, repository, selected.revision, target);
+        verifyReleaseCandidate({ release: proof.release, sha256: entry.sha256 }, candidate, sourceManifest);
+        const npmName = releaseAssetName("workbench", proof.release, target, "tar.gz");
+        const npmPath = join(assetDirectory, npmName);
+        renameSync(join(directory, "workbench-artifacts/workbench.tar.gz"), npmPath);
+        assets.push({ target, name: npmName, path: npmPath, sha256: candidate.sha256, bytes: statSync(npmPath).size });
+        if (!entry.zip) continue;
         const packageDirectory = join(root, target);
-        await github.downloadRun(id, checkedWorkbenchZipArtifact(target, proof.artifact), packageDirectory);
-        const { file, sha256 } = checkedWorkbenchZip(packageDirectory, target, selected.revision);
-        if (proof.zipDigests.get(target) !== sha256)
+        await github.downloadRun(id, checkedWorkbenchArchiveArtifact(target, proof.artifact), packageDirectory);
+        const { file, sha256 } = checkedWorkbenchArchive(packageDirectory, target, selected.revision);
+        if (entry.zip !== sha256)
           throw new Error(`${target}: release package differs from the successful Checks run proof`);
-        const name = releaseAssetName("workbench", candidate.release, target, "zip");
+        const name = releaseAssetName("workbench", proof.release, target, "zip");
         const path = join(assetDirectory, name);
         writeFileSync(path, file, { flag: "wx" });
         assets.push({ target, name, path, sha256, bytes: file.length });
       }
       if (prepare) {
-        rmSync(join(assetDirectory, "SHA256SUMS"));
         renameSync(assetDirectory, output);
         console.log(`Verified release archives for signing: ${output}`);
         return;
@@ -153,7 +144,7 @@ export async function publishRelease(
       writeFileSync(
         join(verified, "release.json"),
         JSON.stringify({
-          version: candidate.release,
+          version: proof.release,
           tag,
           revision: selected.revision,
           released: new Date(released).toISOString().slice(0, 10),

@@ -8,6 +8,7 @@
   '(
     "actionlint"
     "bash"
+    "bzip2"
     "cargo-nextest"
     "coreutils"
     "curl"

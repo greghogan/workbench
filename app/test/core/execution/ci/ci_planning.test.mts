@@ -24,6 +24,7 @@ test("aggregate status accepts only configured empty groups as skipped", () => {
     security: { result: "success" },
     engineering: { result: "success" },
     native: { result: "success" },
+    "screen-reader": { result: "success" },
     environments: { result: "skipped" },
     devcontainer: { result: "skipped" },
   };
@@ -126,10 +127,13 @@ test("reference package jobs include each catalog variant once on its native tar
   expect(() => readHostedPlan({ ...plan, packages: { ...packages, include: [...packages.include, go] } })).toThrow(
     /duplicates/,
   );
-  expect(aggregateCI({}, { ...plan, packages })).toContain("release-packages: missing (expected success)");
+  expect(aggregateCI({}, { ...plan, packages })).toContain("native: missing (expected success)");
   expect(
-    aggregateCI({ "release-packages": { result: "skipped" } }, { ...plan, packages: { ...packages, include: [] } }),
-  ).not.toContain("release-packages: skipped (expected success)");
+    aggregateCI(
+      { "screen-reader": { result: "skipped" } },
+      { ...plan, native: { include: plan.native.include.filter((row) => row.os === "linux") } },
+    ),
+  ).not.toContain("screen-reader: skipped (expected success)");
 });
 
 test("hosted plans reject missing platform data, duplicate roots, and invalid environments before expansion", () => {

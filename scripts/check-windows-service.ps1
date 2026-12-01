@@ -1165,6 +1165,7 @@ try {
     }
     Write-Output 'Windows verified installed CLI sign-in, account isolation, restart, and owned service removal.'
 } catch {
+    Write-Host $_.ScriptStackTrace
     Write-Error -ErrorRecord $_ -ErrorAction Continue
     throw
 } finally {

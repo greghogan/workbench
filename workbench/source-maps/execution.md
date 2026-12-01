@@ -21,7 +21,7 @@
 - `scripts/ci-guix-bootstrap.mts`, `scripts/ci-guix-bootstrap.scm`: retain and import signed pinned Guix runtime closures on disposable hosted runners.
 - `scripts/ci-native-prerequisites.mts`: prepares hosted SDK dependencies for native Ruby and PHP runtimes.
 - `scripts/ci-cache-metrics.mts`: records cache footprint and elapsed verification-window evidence.
-- `.github/workflows/publication.yml`, `.github/workflows/publish-image.yml`: schedule each prepared image independently and isolate registry write authority from image builds.
+- `.github/workflows/publication.yml`, `.github/workflows/publish-image.yml`, `.github/actions/prepare-image-host/action.yml`: schedule each prepared image independently and isolate registry write authority from image builds.
 - `scripts/ci-hosted.mts`: Runs the exact configured targets on a hosted native platform or in its prepared environment.
 - `scripts/prepare-image-tools.mts`: Installs the pinned tools for native toolchain and development images.
 - `scripts/prepare-development.mts`: Prepares project dependencies and pnpm policy metadata and verifies fresh offline builds.
@@ -60,7 +60,7 @@
 - `scripts/check-windows-startup-vm.mts`, `scripts/windows-startup-bootstrap.ps1`: Run the Windows startup check
   in an offline KVM guest overlay and report authenticated listener startup before discarding guest state.
 - `scripts/ci-platform.mts`: Groups configured target phases by operation and profile, rejecting missing or duplicated work.
-- `scripts/ci-candidate.mts`, `scripts/ci-release-ready.mts`: Binds the shared portable candidate to successful complete CI and immutable source identity.
+- `scripts/ci-candidate.mts`, `scripts/ci-release-ready.mts`: Bind each platform package to its tested source revision and successful CI run.
 - `.github/workflows/release.yml`, `scripts/publish-release.mts`: Promote the exact tested main candidate and native ZIPs to GitHub Releases and verify published bytes.
 - `scripts/release-contract.mts`, `app/src/core/artifacts/github-release.mts`: Validate release proof and share immutable
   GitHub publication between the CLI and hosted workflows.

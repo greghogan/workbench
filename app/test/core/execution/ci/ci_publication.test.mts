@@ -26,7 +26,7 @@ test("artifact publication natively qualifies all required images before obtaini
   const build = prepare.steps.findIndex((step) => step.run?.includes('artifact build "$BUILDER"'));
   const transfer = prepare.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
   const receive = delivery.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
-  expect(build).toBeGreaterThanOrEqual(0);
+  expect(prepare.steps[build]?.env?.GH_TOKEN).toBe("${{ github.token }}");
   expect(prepare.steps[build]?.run).toContain('--export "$transfer"');
   expect(transfer?.with?.name).toBeDefined();
   expect(receive?.with?.name).toBe(transfer?.with?.name);

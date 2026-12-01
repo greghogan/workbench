@@ -488,7 +488,10 @@ test.skipIf(!native)("the CLI stores scoped results only after enforcing the sou
   expect(existsSync(join(root, "generated"))).toBe(false);
   writeFileSync(omitted, "changed and still outside the scope");
   expect((await run("reuse"))[0]?.reused).toBeDefined();
-  expect((await run("forced", ["--stage", "commit", "--no-cache"]))[0]?.cache?.groups).toMatchObject([scope]);
+  expect(
+    (await run("forced", ["--stage", "commit", "--role", "test", "--check", "Test visible source", "--no-cache"]))[0]
+      ?.cache?.groups,
+  ).toMatchObject([scope]);
   writeFileSync(summary, coverage(1));
   const [measured] = await run("coverage", ["--stage", "ci"]);
   expect(measured?.cache?.groups).toMatchObject([scope]);

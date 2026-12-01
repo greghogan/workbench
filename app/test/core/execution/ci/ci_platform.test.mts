@@ -114,7 +114,14 @@ function writeCandidate(candidate: string, revision: string) {
   writeFileSync(join(candidate, "workbench-artifacts/SHA256SUMS"), `${sha256}  workbench.tar.gz\n`);
   writeFileSync(
     join(candidate, "candidate.json"),
-    JSON.stringify({ version: 1, repository: "owner/project", revision, release: "1.2.3", sha256 }),
+    JSON.stringify({
+      version: 1,
+      target: "linux-" + process.arch,
+      repository: "owner/project",
+      revision,
+      release: "1.2.3",
+      sha256,
+    }),
   );
 }
 

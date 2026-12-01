@@ -3,6 +3,7 @@ import { runOwnedChild, captureOwnedChild, processCancellation } from "../app/sr
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { join, resolve } from "node:path";
 import { isMainScript } from "./script-entry.mjs";
+import { imageToolMarker, imageToolReader } from "../app/src/core/artifacts/image-tool-progress.mjs";
 
 export function openImagePreparation(quietTools: boolean) {
   const distribution = resolve(import.meta.dirname, "..");
@@ -17,11 +18,17 @@ export function openImagePreparation(quietTools: boolean) {
     if (quiet) console.log(`Preparing verified native tools (${args.slice(2).join(" ")})...`);
     const outcome = await runOwnedChild(process.execPath, [cli, ...args], {
       cwd: root,
-      env: environment,
+      env: quiet ? { ...environment, WORKBENCH_IMAGE_TOOL_PROGRESS: "1" } : environment,
       signal: cancellation.signal,
       ...(quiet
         ? {
             output: (stdout: NodeJS.ReadableStream, stderr: NodeJS.ReadableStream) => {
+              const report = imageToolReader((tool, phase) =>
+                process.stderr.write(imageToolMarker(tool, phase) + "\n"),
+              );
+              stderr.on("data", (chunk: Buffer) => {
+                report(chunk.toString("utf8"));
+              });
               for (const stream of [stdout, stderr])
                 stream.on("data", (chunk: Buffer) => {
                   total += chunk.length;

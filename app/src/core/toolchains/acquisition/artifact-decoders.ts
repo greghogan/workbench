@@ -52,8 +52,8 @@ export function archiveEncoder(path: string, signal: AbortSignal, gzipLevel?: nu
 
 /** Own both sides of the filter until its output and producer status have been checked. */
 export async function transferArchive(
-  source: NodeJS.ReadableStream,
-  destination: NodeJS.WritableStream,
+  source: Readable,
+  destination: NodeJS.WritableStream & { destroy(error: Error): void },
   filter: (signal: AbortSignal) => ArchiveFilter,
   signal: AbortSignal,
   before: Transform[] = [],
@@ -70,6 +70,9 @@ export async function transferArchive(
   try {
     await Promise.all(transfers);
   } catch (error) {
+    // Deliver the cause to the TAR reader or writer before cancellation closes its stream.
+    source.destroy(error as Error);
+    destination.destroy(error as Error);
     cancellation.abort(error);
     await Promise.allSettled(transfers);
     throw error;

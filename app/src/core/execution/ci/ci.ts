@@ -1,4 +1,4 @@
-import { selectedValues as selection } from "../checks/check-targets.js";
+import { ciArchitectures, ciCoverage } from "./ci-coverage.js";
 import { compilerCatalog, isCompilerFamily, type CompilerFamily } from "../../toolchains/compiler-catalog.mjs";
 import { guixChannelFile } from "../environments/managed/managed-contract.mjs";
 import { existsSync } from "node:fs";
@@ -10,104 +10,14 @@ import { type Config } from "../../projects/project-model.js";
 import { readChecks } from "../checks/check-configuration.js";
 import { coverageApplies, planChecks } from "../checks/check-plan.js";
 import { exactVersion as exact, standaloneTools } from "../../toolchains/toolchains.js";
-import { toolProfiles } from "../../toolchains/tool-profiles.js";
 import { devcontainerConfig } from "../../artifacts/devcontainers.js";
 import { readArtifactCatalog } from "../../artifacts/artifact-catalog.js";
 import { selectedCompiler } from "../../toolchains/compilers.js";
 import { rubyMinimum, phpMinimum } from "../../configuration/script-language-config.js";
 import { exactJavaVersion, javaSupport } from "../../toolchains/java-config.js";
-import { ciPlatforms, githubRunner } from "./ci-hosting.js";
-import { projectOptionDefaults } from "../../configuration/config-schema.js";
-const environments = ["guix", "nix", "nix-docker", "devcontainer"];
+import { githubRunner } from "./ci-hosting.js";
 import { compilerCompatibilityRoles, type CompatibilityRuntime } from "./support/ci-contract.mjs";
 export { compilerCompatibilityRoles };
-
-function ciArchitectures(config: Pick<Config, "ci">, os: "linux" | "macos" | "windows"): string[] {
-  const supported = Object.values(ciPlatforms)
-    .filter((platform) => platform.os === os)
-    .map((platform) => platform.architecture);
-  const selected = selection(
-    config.ci?.architectures?.[os] ?? projectOptionDefaults["ci.architectures"].value[os],
-    supported,
-    `ci.architectures.${os}`,
-  );
-  if (!selected.length) throw new Error(`ci.architectures.${os} must select at least one architecture`);
-  return selected;
-}
-
-/** CI coverage is independent of the local check default. Roots may narrow the selected environments. */
-export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig(root)) {
-  const roots = readLanguageRoots(root);
-  if (config.ci === undefined) {
-    if (
-      roots.some(
-        (entry) =>
-          entry.ci_environments !== undefined ||
-          entry.ci_versions !== undefined ||
-          entry.ci_platforms !== undefined ||
-          entry.ci_compatibility !== undefined,
-      )
-    )
-      throw new Error("language_root CI selections require [ci] configuration");
-    return undefined;
-  }
-  const operatingSystems = selection(
-    config.ci.operating_systems,
-    [...new Set(Object.values(ciPlatforms).map((platform) => platform.os))],
-    "ci.operating_systems",
-  );
-  if (!operatingSystems.length) throw new Error("ci.operating_systems must select at least one operating system");
-  const selected = selection(config.ci.environments ?? [], environments, "ci.environments");
-  const platforms = operatingSystems.flatMap((os) =>
-    ciArchitectures(config, os as "linux" | "macos" | "windows").map((architecture) => ({ os, architecture })),
-  );
-  const paths = new Map<
-    string,
-    { path: string; languages: string[]; environments: string[]; platforms: typeof platforms; compatibility: boolean }
-  >();
-  for (const entry of roots) {
-    if (entry.ci_compatibility === false && entry.ci_versions !== undefined)
-      throw new Error(`${entry.path}: ci_versions conflicts with ci_compatibility = false`);
-    const enabled = [
-      ...selection(entry.ci_environments ?? selected, selected, `${entry.path}: ci_environments`),
-    ].sort();
-    const allowed = platforms.map((platform) => `${platform.os}-${platform.architecture}`);
-    const selectedPlatforms = selection(entry.ci_platforms ?? allowed, allowed, `${entry.path}: ci_platforms`);
-    if (!selectedPlatforms.length) throw new Error(`${entry.path}: ci_platforms must select at least one platform`);
-    const rootPlatforms = platforms.filter((platform) =>
-      selectedPlatforms.includes(`${platform.os}-${platform.architecture}`),
-    );
-    const compatibility = entry.ci_compatibility ?? true;
-    const existing = paths.get(entry.path);
-    if (existing) {
-      if (
-        JSON.stringify(existing.environments) !== JSON.stringify(enabled) ||
-        JSON.stringify(existing.platforms) !== JSON.stringify(rootPlatforms) ||
-        existing.compatibility !== compatibility
-      )
-        throw new Error(
-          `${entry.path}: languages sharing a check root must select the same CI environments, platforms, and compatibility policy`,
-        );
-      existing.languages.push(entry.language);
-    } else
-      paths.set(entry.path, {
-        path: entry.path,
-        languages: [entry.language],
-        environments: enabled,
-        platforms: rootPlatforms,
-        compatibility,
-      });
-  }
-  const profiles = toolProfiles(root);
-  const selectedProfiles = config.ci.toolchains ?? [];
-  if (
-    new Set(selectedProfiles).size !== selectedProfiles.length ||
-    selectedProfiles.some((name) => !profiles.some((p) => p.name === name))
-  )
-    throw new Error("ci.toolchains must select distinct configured tool profiles");
-  if (!paths.size) throw new Error("[ci] requires at least one registered language root");
-  return { operatingSystems, platforms, roots: [...paths.values()] };
-}
 
 /** Require the same image recipes for artifact builds and the configured CI target matrix. */
 function validatePreparedCIProfiles(
@@ -239,7 +149,7 @@ export function ciMatrix(root: string) {
               });
       }
     }
-    for (const platform of entry.platforms) {
+    for (const { toolchains, ...platform } of entry.platforms) {
       native.push({
         path: entry.path,
         ...platform,
@@ -248,10 +158,7 @@ export function ciMatrix(root: string) {
         node,
         toolchain: undefined as string | undefined,
       });
-      for (const profile of toolProfiles(root).filter(
-        (profile) => config.ci?.toolchains?.includes(profile.name) && profile.paths.includes(entry.path),
-      )) {
-        if (profile.platforms && !profile.platforms.includes(`${platform.os}-${platform.architecture}`)) continue;
+      for (const profile of toolchains) {
         native.push({
           path: entry.path,
           ...platform,

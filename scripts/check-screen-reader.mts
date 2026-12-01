@@ -202,7 +202,7 @@ async function main() {
       ),
       page.keyboard.press("Enter"),
     ]);
-    await heading("next-review-heading", /observation\.txt/i);
+    await heading("next-review-heading", /\bobservation(?:\.|\s+dot\s+)txt\b/i);
     await page.goto(url + "/reviews");
     assert.equal(await page.getByRole("link", { name: reviewTitle, exact: true }).count(), 0);
     passed = true;

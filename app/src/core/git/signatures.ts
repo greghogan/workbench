@@ -155,9 +155,15 @@ export function withDatedCommitSigner<T>(root: string, use: (sign: typeof runGit
         { ...env, WORKBENCH_GPG_PROGRAM: program, WORKBENCH_GPG_TIME: String(seconds) },
       );
       if (!signed.error && signed.status === 0) {
-        const actual = signatureDetails(root, "commit", signed.stdout.trim());
-        if (actual?.key !== fingerprint || actual.seconds !== seconds)
-          throw new StateConflict("OpenPGP signature did not preserve the requested key and timestamp");
+        const revision = signed.stdout.trim();
+        const actual = signatureDetails(root, "commit", revision);
+        if (!actual?.key) throw new StateConflict(`Git could not verify the new OpenPGP signature on ${revision}`);
+        if (actual.key !== fingerprint)
+          throw new StateConflict(`OpenPGP signed ${revision} with ${actual.key} instead of ${fingerprint}`);
+        if (actual.seconds !== seconds)
+          throw new StateConflict(
+            `Expected OpenPGP signature timestamp ${String(seconds)} on ${revision}, received ${String(actual.seconds)}`,
+          );
       }
       return signed;
     });

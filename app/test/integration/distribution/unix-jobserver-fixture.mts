@@ -46,6 +46,7 @@ if (process.argv[2] === "command") {
         HOME: home,
         PATH: "/usr/bin:/bin",
         WORKBENCH_DATA_HOME: join(home, "jobserver-data"),
+        WORKBENCH_STATE_HOME: join(home, "jobserver-state"),
         WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: runtime,
       },
     };

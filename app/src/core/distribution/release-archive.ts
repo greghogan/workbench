@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { extractArchive } from "../toolchains/tool-downloads.js";
+import { record } from "../runtime/values.mjs";
 import { readDistributionManifest } from "./distribution-source-manifest.js";
 
 const releaseArchiveName = "workbench.tar.gz";
@@ -33,5 +34,17 @@ export async function stageReleaseArchive(source: string, sha256: string, scratc
     strip: 1,
     bin: "bin",
   });
+  const runtime = record(
+    JSON.parse(readBoundedFile(join(directory, "package.json"), 1024 * 1024, "Workbench package manifest").toString()),
+    "Invalid Workbench package manifest",
+  );
+  for (const [field, host] of [
+    ["os", process.platform],
+    ["cpu", process.arch],
+  ] as const) {
+    const selection = runtime[field];
+    if (selection !== undefined && !(Array.isArray(selection) && selection.includes(host)))
+      throw new Error(`Workbench package requires ${field} ${JSON.stringify(selection)}; this host uses ${host}`);
+  }
   return { archive, directory, manifest: readDistributionManifest(directory) };
 }

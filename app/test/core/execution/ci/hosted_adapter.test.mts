@@ -139,10 +139,32 @@ test("the hosted planner emits executable configuration and retained matrix evid
       repository,
     );
     expect(JSON.parse(readFileSync(join(root, "workbench-ci-plan.json"), "utf8"))).toEqual(matrix);
-    expect(readFileSync(output, "utf8")).toBe(
+    expect(readFileSync(output, "utf8")).toContain(
       `matrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
     );
     expect(readFileSync(summary, "utf8")).toContain("Every configured root is checked");
+    mkdirSync(join(root, "bin"));
+    for (const os of ["linux", "macos", "windows"]) {
+      const include = matrix.native.include.filter((target) => target.os === os);
+      const selected = {
+        ...matrix,
+        native: { include },
+        compatibility: { include: [] },
+        environments: { include: [] },
+      };
+      if (matrix.packages)
+        selected.packages = { ...matrix.packages, include: matrix.packages.include.filter((job) => job.os === os) };
+      writeFileSync(join(root, "bin/workbench.mjs"), `console.log(${JSON.stringify(JSON.stringify(selected))});`);
+      const platformOutput = join(root, os);
+      planCI({ GITHUB_OUTPUT: platformOutput }, root);
+      const lines = readFileSync(platformOutput, "utf8").split("\n");
+      expect(include.length).toBeGreaterThan(0);
+      expect(lines).toContain(`releases=${JSON.stringify(include.map((target) => os + "-" + target.architecture))}`);
+      const readers = include.flatMap(({ runner }) =>
+        os === "linux" ? [] : [{ reader: os === "macos" ? "VoiceOver" : "NVDA", runner }],
+      );
+      expect(lines).toContain(`readers=${JSON.stringify({ include: readers })}`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

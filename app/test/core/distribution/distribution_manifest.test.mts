@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
+import { tarBytes } from "../../fixtures/oci-image.mts";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { prepareWorkbenchPackage } from "../../../src/core/artifacts/package.ts";
@@ -45,6 +47,7 @@ test("a prepared candidate retains its original manifest independently of subseq
     sha256: createHash("sha256").update(contents).digest("hex"),
   });
   const runtime = JSON.parse(readFileSync(join(staged.directory, "package.json"), "utf8")) as Record<string, unknown>;
+  expect(runtime).toMatchObject({ os: [process.platform], cpu: [process.arch] });
   expect(runtime.scripts).toBeUndefined();
   expect(runtime.devDependencies).toBeUndefined();
   const rejected = fixture();
@@ -60,4 +63,20 @@ test.each(["malformed", "array", "oversized"])("%s manifests are rejected", (kin
     kind === "malformed" ? "{" : kind === "array" ? "[]" : " ".repeat(1024 * 1024 + 1),
   );
   expect(() => readDistributionManifest(root)).toThrow();
+});
+
+test.each(["os", "cpu"])("archive-managed installs reject a package for a different %s", async (field) => {
+  const root = fixture();
+  const bytes = gzipSync(
+    await tarBytes([
+      ["workbench/package.json", JSON.stringify({ [field]: ["different"] })],
+      ["workbench/workbench-source-manifest.json", "{}"],
+      ["workbench/bin/workbench.mjs", "throw new Error('should not start');"],
+    ]),
+  );
+  const path = join(root, "foreign.tar.gz");
+  writeFileSync(path, bytes);
+  await expect(stageReleaseArchive(path, createHash("sha256").update(bytes).digest("hex"), fixture())).rejects.toThrow(
+    "Workbench package requires " + field,
+  );
 });
