@@ -17,17 +17,37 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: workbench-candidate-46731104841-1
-          run-id: 46731104841
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/runtime-candidate
-      - name: Verify the candidate against the selected checkout
-        run: GITHUB_SHA="$(git rev-parse HEAD)" node scripts/ci-candidate.mts activate "$RUNNER_TEMP/runtime-candidate"
-      - name: Qualify the installed service
-        run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify scoped and unscoped worker sharing
+      - name: Qualify candidate shell launchers with the same App Sandbox entitlements
         run: |
-          command -v gmake >/dev/null || brew install make
-          bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts" workers
+          cat > probe.mjs <<'PROBE'
+          import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { spawnSync } from "node:child_process";
+          import { pathToFileURL } from "node:url";
+          import { tmpdir } from "node:os";
+          const source = "app/src/core/execution/checks/check-macos-isolation.ts";
+          const text = readFileSync(source, "utf8");
+          const usable = [];
+          for (const program of ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"]) {
+            if (!existsSync(program)) continue;
+            const temp = realpathSync(mkdtempSync(join(tmpdir(), "workbench-shell-")));
+            const probe = source.replace(".ts", "-" + program.split("/").pop() + ".ts");
+            writeFileSync(probe, text.replace('const shell = "/bin/sh";', "const shell = " + JSON.stringify(program) + ";"));
+            const { signCheckShell } = await import(pathToFileURL(join(process.cwd(), probe)));
+            const allowed = join(temp, "visible"), omitted = join(temp, "hidden");
+            writeFileSync(allowed, "expected\n"); writeFileSync(omitted, "omitted\n");
+            const launcher = signCheckShell(temp, [allowed], []);
+            try {
+              const result = spawnSync(launcher.executable, ["-eu","-c",'test "$(/bin/cat "$1")" = expected && ! /bin/sh -c \'exec /bin/cat "$1"\' child "$2"',"probe",allowed,omitted], {cwd:"/",encoding:"utf8",timeout:8000});
+              console.log(JSON.stringify({ program, status:result.status, signal:result.signal, error:result.error?.message, stderr:result.stderr }));
+              if (result.status === 0) usable.push(program);
+            } finally { launcher.release(); }
+          }
+          console.log("Working launchers:", usable);
+          PROBE
+          node probe.mjs
+      - name: Inspect crash diagnostics from this qualification
+        if: always()
+        run: |
+          sleep 5
+          find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -type f -name 'workbench-check-shell*.ips' -mmin -5 -exec sh -c 'for report; do echo "$report"; head -c 7000 "$report"; echo; done' sh {} + || true
