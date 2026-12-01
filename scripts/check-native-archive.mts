@@ -156,12 +156,13 @@ inputs = [".go-version"]
       assert.equal(Number(observed.trim()), method);
     }
     publisher.sign(archive, `${archive}.sig`, "toolchain");
-    run(receiver, ["artifact", "import", "portable-go", archive, ...selection], true);
-    const output = run(
-      receiver,
-      ["shell", "--artifact", "portable-go", "--kind", "toolchain", "--", "go", "env", "-json", "GOVERSION", "GOROOT"],
-      true,
-    );
+    const imported = JSON.parse(
+      run(receiver, ["artifact", "import", "portable-go", archive, ...selection, "--json"], true),
+    ) as { generation: string };
+    assert.match(imported.generation, /^[a-f0-9]{64}$/);
+    const shell = ["shell", "--artifact", "portable-go", "--kind", "toolchain"];
+    if (index > 0) shell.push("--generation", imported.generation);
+    const output = run(receiver, [...shell, "--", "go", "env", "-json", "GOVERSION", "GOROOT"], true);
     const result = JSON.parse(output.slice(output.indexOf("{"))) as { GOVERSION: string; GOROOT: string };
     assert.equal(result.GOVERSION, `go${version}`);
     const installed = relative(realpathSync.native(`${receiver}-cache`), realpathSync.native(result.GOROOT));
