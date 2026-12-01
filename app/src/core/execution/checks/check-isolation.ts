@@ -111,25 +111,35 @@ function overlaps(left: string, right: string): boolean {
 
 const linuxOfflineNamespace = ["--unshare-user", "--unshare-net", "--die-with-parent", "--dev-bind", "/", "/"];
 
-function probeLinuxBackend(env: NodeJS.ProcessEnv, namespace: string[]): CheckIsolationBackend | undefined {
-  if (process.platform !== "linux") return undefined;
+function probeLinuxBackend(env: NodeJS.ProcessEnv, namespace: string[]): CheckIsolationBackend | string {
+  let reason = "bwrap was not found on PATH";
+  const tried = new Set<string>();
   for (const path of (env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
     const candidate = join(path, "bwrap");
     try {
       accessSync(candidate, constants.X_OK);
       const executable = realpathSync(candidate);
-      const probe = spawnSync(executable, [...namespace, "--", "/usr/bin/true"], { timeout: 5000, stdio: "ignore" });
+      if (tried.has(executable)) continue;
+      tried.add(executable);
+      const probe = spawnSync(executable, [...namespace, "--", "/usr/bin/true"], {
+        timeout: 5000,
+        encoding: "utf8",
+        stdio: ["ignore", "ignore", "pipe"],
+        maxBuffer: 8192,
+      });
       if (probe.status === 0)
         return { kind: "linux", executable, identity: inputDigest(["bubblewrap", 1, fileDigest(executable)]) };
+      reason = `${executable}: ${probe.error?.message ?? (probe.stderr.trim().slice(0, 512) || `exit ${probe.status}`)}`;
     } catch {
       /* Try the next native launcher. The complete gate can run without scoped evidence. */
     }
   }
-  return undefined;
+  return reason;
 }
 
 export function linuxCheckBackend(env: NodeJS.ProcessEnv = process.env): CheckIsolationBackend | undefined {
-  return probeLinuxBackend(env, [
+  if (process.platform !== "linux") return undefined;
+  const backend = probeLinuxBackend(env, [
     "--unshare-user",
     "--unshare-pid",
     "--disable-userns",
@@ -140,6 +150,7 @@ export function linuxCheckBackend(env: NodeJS.ProcessEnv = process.env): CheckIs
     "--dev",
     "/dev",
   ]);
+  return typeof backend === "string" ? undefined : backend;
 }
 
 /** Verify an existing offline container or give the command a private network with only loopback. */
@@ -148,7 +159,8 @@ export function linuxOfflineCommand(command: string[], env: NodeJS.ProcessEnv): 
   const interfaces = Object.values(networkInterfaces()).flat();
   if (interfaces.length && interfaces.every((address) => address?.internal)) return command;
   const backend = probeLinuxBackend(env, linuxOfflineNamespace);
-  if (!backend) throw new Error("Offline Linux execution needs Bubblewrap with working user and network namespaces");
+  if (typeof backend === "string")
+    throw new Error(`Offline Linux execution needs Bubblewrap with working user and network namespaces: ${backend}`);
   return [backend.executable, ...linuxOfflineNamespace, "--", ...command];
 }
 

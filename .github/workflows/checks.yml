@@ -7,7 +7,7 @@ permissions:
 jobs:
   qualify:
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 6
+    timeout-minutes: 18
     steps:
       - name: Inspect the host sandbox prerequisites
         run: |
@@ -16,3 +16,15 @@ jobs:
           dpkg-query -W apparmor bubblewrap
           test ! -f /etc/apparmor.d/bwrap-userns-restrict || cat /etc/apparmor.d/bwrap-userns-restrict
           bwrap --unshare-user --unshare-net --die-with-parent --dev-bind / / -- /usr/bin/true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/setup-development.mjs --build-only
+      - name: Exercise a TypeScript consumer including its Git hooks
+        run: node scripts/check-consumers.mjs --language typescript --output "$RUNNER_TEMP/consumer"
+      - if: failure()
+        run: |
+          find "$RUNNER_TEMP/consumer" -name '*commit.stderr.log' -exec tail -35 {} \;
