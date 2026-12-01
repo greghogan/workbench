@@ -1,3 +1,4 @@
+import { processFailure } from "../../runtime/process-outcome.mjs";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
@@ -63,8 +64,12 @@ export function signCheckShell(parent: string, readOnly: readonly string[], writ
     ["--force", "--sign", "-", "--entitlements", entitlements, bundle],
     ["--verify", "--strict", bundle],
   ]) {
-    const result = spawnSync(codesign, args, { encoding: "utf8", timeout: 5000 });
-    if (result.status !== 0) throw new Error("Cannot sign the macOS scoped check launcher", { cause: result.error });
+    const result = spawnSync(codesign, args, { encoding: "utf8", timeout: 5000, maxBuffer: 8192 });
+    const failure = processFailure("Sign or verify macOS scoped check launcher", result, {
+      stderr: result.stderr,
+      limit: 2048,
+    });
+    if (failure) throw failure;
   }
   return {
     executable,

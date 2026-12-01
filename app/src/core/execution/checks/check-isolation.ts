@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
+import { processFailure } from "../../runtime/process-outcome.mjs";
 import {
   accessSync,
   constants,
@@ -154,7 +156,17 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
   if (project && (process.platform === "linux" || process.platform === "darwin")) {
     const owner = registrationRoot(project);
     const runtime = distributionRoot(project);
-    if (runtime !== project && [project, owner].some((root) => overlaps(runtime, root))) return undefined;
+    if (runtime !== project && [project, owner].some((root) => overlaps(runtime, root))) {
+      diagnostic(
+        LogLevel.Info,
+        DiagnosticOperation.CheckCache,
+        DiagnosticOutcome.Unavailable,
+        { backend: process.platform, project, owner, runtime },
+        undefined,
+        "The runtime overlaps the scoped checkout",
+      );
+      return undefined;
+    }
     if (process.platform === "linux" && linuxRuntime.some((path) => within(path, project) || within(path, owner)))
       return undefined;
   }
@@ -174,21 +186,32 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
       [
         "-eu",
         "-c",
-        'test "$(cat "$1")" = expected; if /bin/sh -c \'cat "$1"\' child "$2"; then exit 1; fi',
+        [
+          'value=$(/bin/cat "$1") || { echo "Cannot read declared input" >&2; exit 1; }',
+          'test "$value" = expected || { echo "Declared input had unexpected contents" >&2; exit 1; }',
+          `if /bin/sh -c 'exec /bin/cat "$1"' child "$2" >/dev/null 2>&1; then echo "Child could read omitted input" >&2; exit 1; fi`,
+        ].join("\n"),
         "workbench",
         visible,
         hidden,
       ],
-      { timeout: 5000, stdio: "ignore" },
+      { cwd: "/", encoding: "utf8", timeout: 5000, maxBuffer: 8192 },
     );
-    if (result.status === 0)
-      return {
-        kind: "macos",
-        executable: macosCheckTools[0],
-        identity: inputDigest(["macos-app-sandbox", 1, ...macosCheckTools.map(fileDigest)]),
-      };
-  } catch {
-    /* An unqualified launcher supplies no scoped evidence. */
+    const failure = processFailure("Verify macOS scoped input access", result, { stderr: result.stderr, limit: 2048 });
+    if (failure) throw failure;
+    return {
+      kind: "macos",
+      executable: macosCheckTools[0],
+      identity: inputDigest(["macos-app-sandbox", 1, ...macosCheckTools.map(fileDigest)]),
+    };
+  } catch (error) {
+    diagnostic(
+      LogLevel.Info,
+      DiagnosticOperation.CheckCache,
+      DiagnosticOutcome.Unavailable,
+      { backend: "macOS App Sandbox" },
+      error,
+    );
   } finally {
     try {
       launcher?.release();

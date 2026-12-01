@@ -333,14 +333,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [port, runtime, firstAccount, secondAccount, secondHome, ...registries] = process.argv.slice(1);
+const [port, runtime, firstAccount, secondAccount, firstHome, secondHome, ...registries] = process.argv.slice(1);
 const origin = new URL(`http://127.0.0.1:${port}`).origin;
 const signIns = Array.from(readFileSync(0, "utf8").matchAll(/^Sign-in username: ([^\r\n:]+)\nSign-in password: ([A-Za-z0-9_-]{43})$/gm));
 assert.deepEqual(signIns.map((entry) => entry[1]), [firstAccount, secondAccount]);
 assert.equal(new Set(signIns.map((entry) => entry[2])).size, 2, "Independent OS accounts must have different credentials");
 const users = registries.map((registry, index) => {
   const projects = JSON.parse(registry);
-  assert.equal(projects.length, 1, "Each OS account should own one registration");
+  const home = index === 0 ? firstHome : secondHome;
+  assert.deepEqual(projects.map((project) => project.path), [home + "/project"],
+    `Unexpected project registrations for ${signIns[index][1]}`);
   return {
     href: `/projects/${projects[0].id}/`,
     authorization: "Basic " + Buffer.from(signIns[index][1] + ":" + signIns[index][2]).toString("base64"),
@@ -409,7 +411,7 @@ assert.equal(signedOut.status, 200);
 assert.equal((await browse(users[0])).status, 401);
 assert.equal((await browse(users[1])).status, 200);
 JS
-    )" "$port" "$fixture/runtime" "$account" "$second_account" "$second_home" "$first_projects" "$second_projects"
+    )" "$port" "$fixture/runtime" "$account" "$second_account" "$home" "$second_home" "$first_projects" "$second_projects"
     echo 'Verified isolated project access, account revalidation at worker startup, and independent sign-out.'
 fi
 
