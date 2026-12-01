@@ -252,7 +252,7 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   };
   await expect(publishArtifactFiles(root, rows, selection)).rejects.toThrow(/verify this artifact.*reviewed source/);
   await expect(publishArtifactFiles(root, [row], selection)).rejects.toThrow(
-    /does not match a selected release recipe/,
+    /does not match a selected artifact recipe/,
   );
   expect(fetch).not.toHaveBeenCalled();
   const verified = await verifyFileArtifact(root, row, undefined, imported.generation);
@@ -492,7 +492,19 @@ test.skipIf(process.platform === "win32")(
     expect(registered.status, registered.stderr).toBe(0);
     const child = spawn(
       process.execPath,
-      [entry, "artifact", "build", "standard", "active", "queued", "--kind", "release", "--json"],
+      [
+        entry,
+        "artifact",
+        "build",
+        "standard",
+        "active",
+        "queued",
+        "--target",
+        "workstation",
+        "--kind",
+        "release",
+        "--json",
+      ],
       {
         cwd: root,
         env,
@@ -818,6 +830,21 @@ function archiveIdentity(kind: NativeArchiveIdentity["kind"], platform = archive
   const target = required(platform, "Expected a supported archive host");
   return { platform: target, kind, profile: "native", inputs: "a".repeat(64), requirements: { platform: target } };
 }
+
+test.skipIf(process.platform !== "linux")(
+  "a missing compression tool identifies the unavailable executable",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "workbench-missing-compressor-"));
+    scratch.push(root);
+    const cache = join(root, "cache");
+    mkdirSync(join(cache, "downloads"), { recursive: true });
+    writeFileSync(join(cache, "downloads", "payload"), "verified bytes");
+    vi.stubEnv("PATH", root);
+    await expect(
+      writeNativeArchive(cache, join(root, "toolchain.tar.bz2"), archiveIdentity("toolchain")),
+    ).rejects.toThrow(/bzip2.*ENOENT/);
+  },
+);
 
 test.skipIf(process.platform !== "linux").each(["tar", "tar.gz", "tar.bz2", "tar.zst"])(
   "native %s archive restores the verified cache bytes",

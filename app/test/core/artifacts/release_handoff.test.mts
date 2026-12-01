@@ -3,7 +3,6 @@ import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import { publishRelease } from "../../../../scripts/publish-release.mts";
-import { checkedWorkbenchZipArtifact, workbenchZipTargets } from "../../../../scripts/release-contract.mts";
 import type { PublishedRelease } from "../../../src/core/artifacts/github-release.mts";
 import { addRelease, parseRelease } from "../../../src/core/records/releases.ts";
 import { webFixture } from "../../fixtures/web.mjs";
@@ -28,55 +27,21 @@ test("the hosted release handoff promotes only the signed archives from the sele
     git(root, "commit", "-qm", "Version the release source");
     const revision = git(root, "rev-parse", "HEAD").trim();
     const source = join(root, "run-artifacts");
-    const inputs = join(source, candidateName, "workbench-artifacts");
-    mkdirSync(inputs, { recursive: true });
-    const portable = "verified, portable runtime archive";
-    const digest = hash(portable);
-    writeFileSync(join(inputs, "workbench.tar.gz"), portable);
-    writeFileSync(join(inputs, "SHA256SUMS"), `${digest}  workbench.tar.gz\n`);
-    writeFileSync(
-      join(source, candidateName, "candidate.json"),
-      JSON.stringify({ version: 1, repository, revision, sha256: digest, release: version }),
-    );
-
-    const zips = Object.fromEntries(
-      workbenchZipTargets.map((target) => {
-        const bytes = `verified ZIP bytes for ${target}`;
+    const targets = ["linux-arm64", "linux-x64"];
+    const packages = Object.fromEntries(
+      targets.map((target) => {
+        const artifact = join(source, candidateName + "-" + target);
+        const inputs = join(artifact, "workbench-artifacts");
+        mkdirSync(inputs, { recursive: true });
+        const bytes = "verified npm package for " + target;
         const sha256 = hash(bytes);
-        const recipe = `fixture-${target}`;
-        const manifest = JSON.stringify({
-          version: 1,
-          file: "artifact.zip",
-          revision,
-          recipe,
-          sha256,
-          bytes: Buffer.byteLength(bytes),
-          verification: { platform: target, revision, sha256 },
-        });
-        const manifestSha256 = hash(manifest);
-        const directory = `artifact-${manifestSha256}`;
-        const report = join(source, checkedWorkbenchZipArtifact(target, candidateName));
-        mkdirSync(join(report, directory), { recursive: true });
-        writeFileSync(join(report, directory, "artifact.zip"), bytes);
-        writeFileSync(join(report, directory, "workbench-artifact.json"), manifest);
+        writeFileSync(join(inputs, "workbench.tar.gz"), bytes);
+        writeFileSync(join(inputs, "SHA256SUMS"), `${sha256}  workbench.tar.gz\n`);
         writeFileSync(
-          join(report, "packages.json"),
-          JSON.stringify({
-            version: 1,
-            revision,
-            packages: [
-              {
-                id: `native.${target}.archive.workbench-release`,
-                status: "verified",
-                manifestSha256,
-                directory,
-                recipe,
-                sha256,
-              },
-            ],
-          }),
+          join(artifact, "candidate.json"),
+          JSON.stringify({ version: 1, repository, revision, release: version, target, sha256 }),
         );
-        return [target, sha256];
+        return [target, { sha256 }];
       }),
     );
     const evidence = join(source, `release-ready-${id}-${attempt}`);
@@ -84,15 +49,14 @@ test("the hosted release handoff promotes only the signed archives from the sele
     writeFileSync(
       join(evidence, "release-ready.json"),
       JSON.stringify({
-        version: 2,
+        version: 3,
         repository,
         revision,
         run: id,
         attempt,
         artifact: candidateName,
-        sha256: digest,
         release: version,
-        zips,
+        packages,
       }),
     );
     const uploads = new Map<string, Buffer>();
@@ -158,11 +122,10 @@ test("the hosted release handoff promotes only the signed archives from the sele
     await publishRelease(id, prepared, { ...options, prepare: true });
     expect(github.downloadRun.mock.calls.map(([, name]) => name)).toEqual([
       `release-ready-${id}-${attempt}`,
-      candidateName,
-      ...workbenchZipTargets.map((target) => checkedWorkbenchZipArtifact(target, candidateName)),
+      ...targets.map((target) => candidateName + "-" + target),
     ]);
     const names = readdirSync(prepared);
-    expect(names).toHaveLength(3);
+    expect(names).toHaveLength(targets.length);
     const signatures = Object.fromEntries(
       names.map((name) => {
         const file = join(prepared, name);

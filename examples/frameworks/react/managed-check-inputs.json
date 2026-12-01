@@ -3,10 +3,10 @@
   "source_hashes": {
     ".pnpmfile.cjs": "f86866d38ce12eb27bf417f7a0be1bdc0ed1c67729320fff8118d7ff058a975c",
     "managed-bootstrap.json": "4beffd43cc7a18fec6d71ee449a7851024d2f2acd0347257b6c86104edbf3d3e",
-    "managed-registry.json.br": "1a6bbd905a60109d6c34ab18fe6af94b128b7db1b771ab825d14d855776ae3f6",
+    "managed-registry.json.br": "0b223cfe0769939300880af95bf10d955b08c12d96d201b5e286bbddc927e62f",
     "package.json": "3504b611005656018e220b1036d10c5f3f397288adc6b9a5e32bb4e69c9aaaa6",
-    "pnpm-lock.yaml": "bbac01e2e6f564a50bd36efad63a998fc68def91b8008ddf83f8051b0d2228c7",
-    "pnpm-workspace.yaml": "008014f3d1afe6ede2f9ffb91802fc7475fbf9bf656aa551652757a238f36540"
+    "pnpm-lock.yaml": "c25a1667143f167fc16d407822f7cb9d47116ba16ee9fbe8371fa96f2bcb712d",
+    "pnpm-workspace.yaml": "b35c0884f1501ac501fe346452c36ce750f744c03cb93bea179c45c4076717fb"
   },
   "bootstrap": true,
   "registry": true,
@@ -1620,9 +1620,9 @@
       ]
     },
     {
-      "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz",
-      "hash": "sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw==",
-      "destination": "npm/minimatch-11.0.3.tgz",
+      "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.8.tgz",
+      "hash": "sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==",
+      "destination": "npm/minimatch-11.0.8.tgz",
       "platforms": [
         "linux-x64",
         "linux-arm64"

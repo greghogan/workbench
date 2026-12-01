@@ -79,6 +79,7 @@ await runCIEntry("Native platform operation", async () => {
         candidate,
         required(process.env.GITHUB_REPOSITORY, "Missing repository"),
         required(process.env.GITHUB_SHA, "Missing revision"),
+        os + "-" + architecture,
       );
       const job = required(
         jobs.find((item) => item.artifact === process.env.CI_OPERATION),

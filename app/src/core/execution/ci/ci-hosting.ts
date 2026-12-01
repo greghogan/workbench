@@ -17,7 +17,7 @@ export interface CIDestination {
 export const ciPlatforms = {
   "linux-x64": { os: "linux", architecture: "x64", github: "ubuntu-26.04" },
   "linux-arm64": { os: "linux", architecture: "arm64", github: "ubuntu-26.04-arm" },
-  "macos-arm64": { os: "macos", architecture: "arm64", github: "macos-15" },
+  "macos-arm64": { os: "macos", architecture: "arm64", github: "macos-26" },
   "windows-x64": { os: "windows", architecture: "x64", github: "windows-2025" },
 } as const;
 export type CIPlatform = keyof typeof ciPlatforms;

@@ -997,7 +997,7 @@ export function inspectFileArtifactGenerations(
     if (!existsSync(directory)) throw new InvalidInput(`Artifact generation ${generation} is unavailable`);
     const value = manifestValue(manifestBytes(directory));
     const row = recipes.get(digest(value.recipe, "recipe"));
-    if (!row) throw new InvalidInput(`Artifact generation ${generation} does not match a selected release recipe`);
+    if (!row) throw new InvalidInput(`Artifact generation ${generation} does not match a selected artifact recipe`);
     const manifest = decodeManifest(value, row, toolchain);
     if (manifest.inputs !== generation && transferGeneration(manifest) !== generation)
       throw new StateConflict("Artifact cache belongs to a different generation");
@@ -1006,7 +1006,7 @@ export function inspectFileArtifactGenerations(
   });
   const profiles = new Set(matched.map(({ row }) => row.profile));
   for (const { profile } of rows)
-    if (!profiles.has(profile)) throw new InvalidInput(`${profile}: select a release generation for this profile`);
+    if (!profiles.has(profile)) throw new InvalidInput(`${profile}: select an artifact generation for this profile`);
   return matched;
 }
 
@@ -1037,10 +1037,25 @@ export async function verifyFileArtifact(
 /** Keep the selected generation in use while its verified inputs supply the local session. */
 export async function useDevelopmentArchive(
   root: string,
-  row: ArtifactPlanEntry,
+  rows: ArtifactPlanEntry[],
   command: string[],
   options: { path?: string; generation?: string; toolchain?: string },
 ): Promise<number> {
+  const { generation, toolchain } = options;
+  if (!generation && new Set(rows.map(({ target }) => target)).size > 1)
+    throw new InvalidInput("Select one archive target with --target");
+  const matches = generation
+    ? inspectFileArtifactGenerations(root, rows, [generation], toolchain)
+    : selectFileArtifacts(root, rows, toolchain).flatMap(({ row, artifact }) => (artifact ? [{ row, artifact }] : []));
+  const verified = matches.filter(({ artifact }) => artifact.manifest.verification);
+  const available = verified.length ? verified : matches;
+  const [match] = available;
+  if (!match) throw new InvalidInput("Build or import the selected archive before using it");
+  if (available.length > 1)
+    throw new InvalidInput(
+      `Several archives are available. Select --generation from:\n${available.map(({ artifact }) => artifact.generation).join("\n")}`,
+    );
+  const { row, artifact: selected } = match;
   requireLocalHost(row);
   const recipe = row.definition;
   const native = "nativeProfile" in recipe ? nativeSelection(root, row, recipe) : undefined;
@@ -1054,9 +1069,6 @@ export async function useDevelopmentArchive(
   const path = options.path ?? (roots.length === 1 ? roots[0] : roots.includes(".") ? "." : undefined);
   if (path === undefined || !roots.includes(path))
     throw new InvalidInput(`Select a language root covered by this archive with --path (${roots.join(", ")})`);
-  const { generation: requested, toolchain } = options;
-  const selected = inspectFileArtifact(root, row, toolchain, requested);
-  if (!selected) throw new InvalidInput("Build or import the selected archive before using it");
   const cancellation = processCancellation();
   try {
     return await withCacheLock(

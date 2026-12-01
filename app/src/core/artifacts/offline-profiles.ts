@@ -14,6 +14,7 @@ import {
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
 import { git } from "../distribution/update-git.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
+import { ciCoverage } from "../execution/ci/ci-coverage.js";
 import { snapshotCIProject } from "../execution/ci/ci-workspace.js";
 import { CILifecycle, executeCI, withCIProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { builderExecutionResources, executionEnvironment } from "../execution/environments/execution-resources.js";
@@ -46,6 +47,7 @@ import { completeManagedPreparation } from "../storage/managed-preparation.js";
 import { userDirectory } from "../storage/storage.js";
 import { acquireRegistryImage } from "../toolchains/acquisition/image-acquisition.mts";
 import { dependencyInputHash } from "../toolchains/dependency-identity.mjs";
+import { toolProfile } from "../toolchains/tool-profiles.js";
 import { nativeEnvironment } from "../toolchains/native/native-tools.js";
 import { currentBuildkitCacheKeys, withProjectBuilder } from "./buildkit.js";
 import { imageReference } from "./container-references.js";
@@ -80,7 +82,7 @@ import {
   recordPreparedImage,
   registryImageStatus,
 } from "./prepared-images.js";
-import type { DevelopmentProfile } from "./profile-schema.js";
+import type { DevelopmentProfile, ToolProfile } from "./profile-schema.js";
 import { acquireManagedArtifactInputs } from "./managed-artifact-inputs.js";
 import {
   restoredProfileDirectory,
@@ -205,6 +207,26 @@ export function offlineProfile(
   };
 }
 
+function nativeImageToolchains(root: string, explicit: string | undefined, paths: Set<string>, architecture: string) {
+  const config = readConfig(root);
+  const selected = new Set<ToolProfile>();
+  if (explicit) {
+    selected.add(required(toolProfile(root, explicit), "Expected the selected image toolchain"));
+  } else if (config.ci?.toolchains?.length) {
+    for (const entry of ciCoverage(root, config)?.roots ?? []) {
+      if (!paths.has(entry.path)) continue;
+      const target = entry.platforms.find(
+        (platform) => platform.os === "linux" && platform.architecture === architecture,
+      );
+      for (const toolchain of target?.toolchains ?? []) selected.add(toolchain);
+    }
+  }
+  // Platform restrictions select profiles; only the selected installation inputs describe this image.
+  return selected.size
+    ? [...selected].map(({ name, paths, tools, compiler }) => ({ name, paths, tools, compiler }))
+    : undefined;
+}
+
 export function offlineInputManifest(root: string, profile: DevelopmentProfile, architecture: string = process.arch) {
   if (!profile.offline || !profile.container_config) throw new Error("offline profile is incomplete");
   const files: [string, string, number][] = [];
@@ -247,21 +269,20 @@ export function offlineInputManifest(root: string, profile: DevelopmentProfile, 
   if (profile.builder === "guix")
     for (const entry of roots)
       visit(relative(root, guixChannelFile(root, join(root, entry.path))).replaceAll("\\", "/"), true);
-  const config = readConfig(root);
+  const paths = new Set(roots.map((entry) => entry.path));
   return {
     // Execution, publication, and verification settings do not change the dependency image.
     profile: {
       builder: profile.builder,
       kind: profile.offline.kind,
       toolchain: profile.toolchain,
-      paths: profile.offline.paths ?? [...new Set(roots.map((entry) => entry.path))],
+      paths: profile.offline.paths ?? [...paths],
     },
     native:
       profile.builder === "native"
         ? {
             roots: roots.map(({ path, language, compiler }) => ({ path, language, compiler })),
-            toolchains: config.toolchains?.profiles,
-            ciToolchains: config.ci?.toolchains,
+            toolchains: nativeImageToolchains(root, profile.toolchain, paths, architecture),
           }
         : undefined,
     platform: `linux-${architecture}`,

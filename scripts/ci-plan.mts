@@ -15,6 +15,20 @@ export function planCI(environment = process.env, root = process.cwd()) {
       }),
     ),
   );
+  const platforms = matrix.native.include.map((platform) => ({
+    ...platform,
+    packages:
+      matrix.packages?.include.filter((job) => job.os === platform.os && job.architecture === platform.architecture) ??
+      [],
+  }));
+  const readers = platforms.flatMap(({ os, runner }) =>
+    os === "macos" || os === "windows" ? [{ reader: os === "macos" ? "VoiceOver" : "NVDA", runner }] : [],
+  );
+  const releases = platforms
+    .filter(({ os, architecture, packages }) =>
+      packages.some((job) => job.packages.includes(`native.${os}-${architecture}.archive.workbench-release`)),
+    )
+    .map(({ os, architecture }) => os + "-" + architecture);
   const summary =
     `## CI coverage\n\n${String(matrix.native.include.length)} native platform jobs, ` +
     `${String(matrix.environments.include.length)} managed environments, ` +
@@ -24,7 +38,7 @@ export function planCI(environment = process.env, root = process.cwd()) {
   if (environment.GITHUB_OUTPUT)
     appendFileSync(
       environment.GITHUB_OUTPUT,
-      `matrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${environment.GITHUB_RUN_ID ?? "local"}-${environment.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
+      `platforms=${JSON.stringify({ include: platforms })}\nreaders=${JSON.stringify({ include: readers })}\nreleases=${JSON.stringify(releases)}\nmatrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${environment.GITHUB_RUN_ID ?? "local"}-${environment.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
     );
   if (environment.RUNNER_TEMP)
     writeFileSync(join(environment.RUNNER_TEMP, "workbench-ci-plan.json"), JSON.stringify(matrix) + "\n");

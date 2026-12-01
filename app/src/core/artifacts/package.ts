@@ -238,7 +238,7 @@ async function archive(
   return bytes;
 }
 
-/** Build the platform-neutral Node package and a deterministic archive without publishing it. */
+/** Build the native Node package and a deterministic archive without publishing it. */
 export async function prepareWorkbenchPackage(
   root: string = process.cwd(),
   options: { output?: string; generated?: readonly { path: string; contents: Uint8Array; executable?: true }[] } = {},
@@ -304,7 +304,7 @@ export async function prepareWorkbenchPackage(
         JSON.stringify({ schema_version: 1, repository: source.repository, revision: source.revision }, null, 2) + "\n",
       );
     }
-    const runtime = { ...metadata };
+    const runtime = { ...metadata, os: [process.platform], cpu: [process.arch] };
     Reflect.deleteProperty(runtime, "devDependencies");
     Reflect.deleteProperty(runtime, "scripts");
     writeFileSync(join(output, distributionManifestFile), metadataBytes);

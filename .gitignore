@@ -91,6 +91,7 @@ __pycache__/
 !/app/src/core/diagnostics/diagnostics.mjs
 !/scripts/elf.mjs
 !/app/src/core/artifacts/engineering-run.mjs
+!/app/src/core/artifacts/image-tool-progress.mjs
 !/scripts/executable-hardening.mjs
 !/app/src/core/runtime/file-publication.mjs
 !/scripts/guix-profile-command.mjs

@@ -163,7 +163,7 @@ MAKE
     "$developer_git" -C "$project" add .
     "$developer_git" -C "$project" -c user.name=Qualification -c user.email=qualification@example.invalid \
         commit -qm 'Jobserver fixture'
-    job_client=(env "PATH=$make_path" "WORKBENCH_STATE_HOME=$fixture/job-state" "$node" "$install_bin/workbench")
+    job_client=(env "PATH=$make_path" WORKBENCH_LOG_LEVEL=info "WORKBENCH_STATE_HOME=$fixture/job-state" "$node" "$install_bin/workbench")
     "${job_client[@]}" project add "$project" >/dev/null
     for ((waited = 0; waited < 80; waited++)); do
         [[ -S "$runtime/jobs.sock" ]] && break

@@ -112,7 +112,9 @@ try {
     container(["cp", `${name}:/tmp/verified-site`, site]);
     const root = resolve(required(repository, "Missing site verifier project"));
     const cli = resolve(import.meta.dirname, "../bin/workbench.mjs");
-    const selection = ["--path", relative(root, sourceRoot).split(sep).join("/"), "--environment", "native"];
+    const selectedRoot = ["--path", relative(root, sourceRoot).split(sep).join("/")];
+    execute(process.execPath, [cli, "tools", "install", ...selectedRoot], { cwd: root });
+    const selection = [...selectedRoot, "--environment", "native"];
     execute(process.execPath, [cli, "prepare", ...selection], { cwd: root });
     execute(process.execPath, [cli, "check", "--role", "release-verify", "--no-cache", ...selection], {
       cwd: root,

@@ -91,12 +91,12 @@ export function saveBundleCache(
   writeAtomic(join(root, "bundle/.npmignore"), bundleIgnore);
 }
 
-/** Reuse only complete, intact outputs for identical source and build inputs. */
-export function reuseBundles(
+/** Read complete, verified bundle bytes for the requested checkout. */
+export function readPreparedBundles(
   source: string,
-  destination = source,
-  { receiptFile = bundleCacheFile, destinationInputs = () => bundleInputDigest(destination) } = {},
-): boolean {
+  receiptFile = bundleCacheFile,
+  destinationInputs = () => bundleInputDigest(source),
+) {
   let value: unknown;
   try {
     const path = join(source, receiptFile);
@@ -107,16 +107,16 @@ export function reuseBundles(
       error instanceof InvalidInput ||
       (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code)))
     )
-      return false;
+      return undefined;
     throw error;
   }
   if (!isRecord(value) || value.version !== 1 || typeof value.inputs !== "string" || !isRecord(value.outputs))
-    return false;
+    return undefined;
   const entries = Object.entries(value.outputs);
   const outputs = value.outputs;
   if (
     !bundleEntries.every((name) => {
-      if (!Object.hasOwn(outputs, `bundle/${name}.cjs`)) return false;
+      if (!Object.hasOwn(outputs, `bundle/${name}.cjs`)) return undefined;
       const payloads = ["br", "gz", "zst"].filter((suffix) => Object.hasOwn(outputs, `bundle/${name}.cjs.${suffix}`));
       return bundles[name].compression === "none"
         ? payloads.length === 0
@@ -126,7 +126,7 @@ export function reuseBundles(
     entries.length !==
       bundleEntries.length + bundleEntries.filter((name) => bundles[name].compression !== "none").length + 1
   )
-    return false;
+    return undefined;
   const files: { path: string; bytes: Buffer }[] = [];
   let total = 0;
   for (const [path, expected] of entries) {
@@ -137,7 +137,7 @@ export function reuseBundles(
       typeof expected !== "string" ||
       !/^[a-f0-9]{64}$/.test(expected)
     )
-      return false;
+      return undefined;
     try {
       const metadata = lstatSync(join(source, path));
       total += metadata.size;
@@ -147,19 +147,32 @@ export function reuseBundles(
         metadata.size > 16 * 1024 * 1024 ||
         total > 64 * 1024 * 1024
       )
-        return false;
+        return undefined;
       const bytes = readFileSync(join(source, path));
-      if (digest(bytes) !== expected) return false;
+      if (digest(bytes) !== expected) return undefined;
       files.push({ path, bytes });
     } catch (error) {
-      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code))) return false;
+      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR"].includes(String(error.code)))
+        return undefined;
       throw error;
     }
   }
-  if (destinationInputs() !== value.inputs) return false;
+  if (destinationInputs() !== value.inputs) return undefined;
   const obsolete = bundleEntries.flatMap((name) =>
     ["br", "gz", "zst"].map((suffix) => `bundle/${name}.cjs.${suffix}`).filter((path) => !Object.hasOwn(outputs, path)),
   );
+  return { value, files, obsolete };
+}
+
+/** Reuse only complete, intact outputs for identical source and build inputs. */
+export function reuseBundles(
+  source: string,
+  destination = source,
+  { receiptFile = bundleCacheFile, destinationInputs = () => bundleInputDigest(destination) } = {},
+): boolean {
+  const prepared = readPreparedBundles(source, receiptFile, destinationInputs);
+  if (!prepared) return false;
+  const { value, files, obsolete } = prepared;
   if (destination === source && obsolete.some((path) => existsSync(join(destination, path)))) return false;
   if (destination !== source) {
     for (const { path, bytes } of files) writeAtomic(join(destination, path), bytes);

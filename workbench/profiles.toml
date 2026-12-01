@@ -793,6 +793,11 @@ container_config = ".devcontainer/toolchain.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-native"
+verify = [
+  "sh", "-ec",
+  'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native',
+  "verify-native-tools", "{workbench}",
+]
 inputs = [
   ".devcontainer/Dockerfile",
   ".node-version",

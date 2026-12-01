@@ -68,17 +68,25 @@ test.skipIf(process.platform === "win32")(
       const revision = git("rev-parse", "HEAD").trim();
       const host = releaseHost(root);
       const fixture = join(root, "fixture");
-      const artifact = "workbench-candidate-123-1",
-        candidate = join(fixture, artifact);
-      const bytes = Buffer.from("exact tested archive; this content is never executed");
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      mkdirSync(join(candidate, "workbench-artifacts"), { recursive: true });
-      writeFileSync(join(candidate, "workbench-artifacts/workbench.tar.gz"), bytes);
-      writeFileSync(join(candidate, "workbench-artifacts/SHA256SUMS"), `${sha256}  workbench.tar.gz\n`);
-      const metadata = { version: 1, repository, revision, release, sha256 };
-      writeFileSync(join(candidate, "candidate.json"), JSON.stringify(metadata));
+      const artifact = "workbench-candidate-123-1";
       const proof = join(fixture, "release-ready-123-2");
-      mkdirSync(proof);
+      const targets = ["linux-x64", "macos-arm64", "windows-x64"];
+      const npmPackages = targets.map((target) => {
+        const dir = artifact + "-" + target;
+        const candidate = join(fixture, dir);
+        const bytes = Buffer.from("exact npm package for " + target);
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        mkdirSync(join(candidate, "workbench-artifacts"), { recursive: true });
+        writeFileSync(join(candidate, "workbench-artifacts/workbench.tar.gz"), bytes);
+        writeFileSync(join(candidate, "workbench-artifacts/SHA256SUMS"), `${sha256}  workbench.tar.gz\n`);
+        writeFileSync(
+          join(candidate, "candidate.json"),
+          JSON.stringify({ version: 1, repository, revision, release, target, sha256 }),
+        );
+        cpSync(candidate, join(proof, "platform-packages", dir), { recursive: true });
+        return { target, bytes, sha256, name: `workbench-${release}-${target}.tar.gz` };
+      });
+      const { bytes, name: portable } = required(npmPackages[0], "Linux npm package fixture");
       const writePackage = (target: string, bytes: Buffer) => {
         const sha256 = createHash("sha256").update(bytes).digest("hex");
         const recipe = "a".repeat(64);
@@ -135,7 +143,7 @@ test.skipIf(process.platform === "win32")(
             RUNNER_TEMP: proof,
             GITHUB_REPOSITORY: repository,
             GITHUB_SHA: revision,
-            WORKBENCH_CI_CANDIDATE: candidate,
+            RELEASE_TARGETS: JSON.stringify(targets),
             CANDIDATE_ARTIFACT: artifact,
             GITHUB_RUN_ID: "123",
             GITHUB_RUN_ATTEMPT: "2",
@@ -204,10 +212,9 @@ test.skipIf(process.platform === "win32")(
       const prepared = run("prepare", "123", preparedDirectory);
       expect(prepared.status, prepared.stdout + prepared.stderr).toBe(0);
       expect(existsSync(join(fixture, "state.json"))).toBe(false);
-      const portable = `workbench-${release}-any-any.tar.gz`;
       const zipName = (target: string) => `workbench-${release}-${target}.zip`;
       expect(readFileSync(join(preparedDirectory, portable))).toEqual(bytes);
-      const names = [portable, ...zips.map(({ target }) => zipName(target))];
+      const names = [...npmPackages.map((p) => p.name), ...zips.map(({ target }) => zipName(target))];
       env.WORKBENCH_RELEASE_SIGNATURES = JSON.stringify(
         Object.fromEntries(
           names.map((filename) => {
@@ -243,20 +250,17 @@ test.skipIf(process.platform === "win32")(
         revision,
         released: "2026-10-01",
         artifacts: [
-          {
-            target: "any-any",
-            file: portable,
-            url: `https://github.com/owner/project/releases/download/v1.2.3/${portable}`,
-            sha256,
-            bytes: bytes.length,
-          },
-          ...zips.map(({ target, bytes, sha256 }) => ({
-            target,
-            file: zipName(target),
-            bytes: bytes.length,
-            sha256,
-            url: `https://github.com/owner/project/releases/download/v1.2.3/${zipName(target)}`,
-          })),
+          ...npmPackages.flatMap((pkg) => {
+            const zip = zips.find((item) => item.target === pkg.target);
+            const archives = [pkg, ...(zip ? [{ ...zip, name: zipName(zip.target) }] : [])];
+            return archives.map(({ name, target, bytes, sha256 }) => ({
+              file: name,
+              target,
+              bytes: bytes.length,
+              sha256,
+              url: `https://github.com/owner/project/releases/download/v1.2.3/${name}`,
+            }));
+          }),
         ],
       });
       const recordRetry = run("record", join(root, "retried-publication"), join(root, "retried-record"));
@@ -267,7 +271,7 @@ test.skipIf(process.platform === "win32")(
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as string[]);
-      expect(events.filter((args) => args[0] === "release" && args[1] === "upload")).toHaveLength(6);
+      expect(events.filter((args) => args[0] === "release" && args[1] === "upload")).toHaveLength(2 * names.length);
       expect(events.filter((args) => args[0] === "release" && args[1] === "create")).toHaveLength(1);
       // A partial owned draft resumes only its missing asset, then verifies and publishes the same bytes.
       const draft = JSON.parse(readFileSync(join(fixture, "state.json"), "utf8")) as {

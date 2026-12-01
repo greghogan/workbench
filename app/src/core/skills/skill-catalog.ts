@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { parse } from "yaml";
 import { readConfig, readLanguageRoots } from "../projects/project-configuration.js";
 import { hasCollectionProject } from "../collections/collections.js";
-import { ciCoverage } from "../execution/ci/ci.js";
+import { ciCoverage } from "../execution/ci/ci-coverage.js";
 import { readChecks } from "../execution/checks/check-configuration.js";
 
 export interface SkillIdentity {

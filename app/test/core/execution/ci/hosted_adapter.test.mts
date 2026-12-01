@@ -139,7 +139,7 @@ test("the hosted planner emits executable configuration and retained matrix evid
       repository,
     );
     expect(JSON.parse(readFileSync(join(root, "workbench-ci-plan.json"), "utf8"))).toEqual(matrix);
-    expect(readFileSync(output, "utf8")).toBe(
+    expect(readFileSync(output, "utf8")).toContain(
       `matrix=${JSON.stringify(matrix)}\nartifact=ci-plan-${process.env.GITHUB_RUN_ID ?? "local"}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}\n`,
     );
     expect(readFileSync(summary, "utf8")).toContain("Every configured root is checked");

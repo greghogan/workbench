@@ -340,7 +340,10 @@ export async function runNativeArchivePreparation(
             env: { ...process.env, ...env, WORKBENCH_LOCAL_CONFIG_ROOT: source },
             signal: cancellation.signal,
             ...(owner ? { owner } : {}),
-            inheritOutput: true,
+            output(stdout, stderr) {
+              stdout.pipe(process.stderr, { end: false });
+              stderr.pipe(process.stderr, { end: false });
+            },
             stopDescendantsOnExit: true,
           },
         );

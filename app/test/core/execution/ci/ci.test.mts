@@ -224,7 +224,7 @@ test("CI selects native OS architectures and expands managed environments across
   ).toEqual([
     { os: "linux", architecture: "x64", runner: "ubuntu-26.04" },
     { os: "linux", architecture: "arm64", runner: "ubuntu-26.04-arm" },
-    { os: "macos", architecture: "arm64", runner: "macos-15" },
+    { os: "macos", architecture: "arm64", runner: "macos-26" },
     { os: "windows", architecture: "x64", runner: "windows-2025" },
   ]);
   expect(matrix.native.include.filter(({ path }) => path === "service")).toHaveLength(4);

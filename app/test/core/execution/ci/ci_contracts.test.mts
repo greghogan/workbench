@@ -49,7 +49,7 @@ test("release proofs bind exact attempts, source versions and candidate bytes be
     repository = "owner/project",
     id = "123";
   const raw = {
-    version: 2,
+    version: 3,
     run: id,
     attempt: "2",
     repository,
@@ -57,18 +57,20 @@ test("release proofs bind exact attempts, source versions and candidate bytes be
     artifact: "workbench-candidate-123-1",
     sha256: "b".repeat(64),
     release: "1.2.3",
-    zips: { "macos-arm64": "c".repeat(64), "windows-x64": "d".repeat(64) },
+    packages: { "linux-x64": { sha256: "b".repeat(64) } },
   };
   const proof = readReleaseProof(raw, repository, id, selected);
-  expect(Object.fromEntries(proof.zipDigests)).toEqual(raw.zips);
+  expect(proof.packages).toEqual([{ target: "linux-x64", sha256: raw.sha256 }]);
+  const selectedPackage = { release: proof.release, sha256: raw.sha256 };
   const candidate = {
+    target: "linux-x64",
     version: 1 as const,
     repository,
     revision: selected.revision,
     release: "1.2.3",
     sha256: raw.sha256,
   };
-  verifyReleaseCandidate(proof, candidate, { version: "1.2.3" });
+  verifyReleaseCandidate(selectedPackage, candidate, { version: "1.2.3" });
   for (const changed of [
     { attempt: "1" },
     { repository: "fork/project" },
@@ -78,9 +80,9 @@ test("release proofs bind exact attempts, source versions and candidate bytes be
   ])
     expect(() => readReleaseProof({ ...raw, ...changed }, repository, id, selected)).toThrow(/another run or revision/);
   expect(() => {
-    verifyReleaseCandidate(proof, { ...candidate, sha256: "c".repeat(64) }, { version: "1.2.3" });
+    verifyReleaseCandidate(selectedPackage, { ...candidate, sha256: "c".repeat(64) }, { version: "1.2.3" });
   }).toThrow(/differs from the tested/);
   expect(() => {
-    verifyReleaseCandidate(proof, candidate, { version: "2.0.0" });
+    verifyReleaseCandidate(selectedPackage, candidate, { version: "2.0.0" });
   }).toThrow(/version differs/);
 });

@@ -7,7 +7,7 @@ import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import tar from "tar-stream";
 import { expect, test } from "vitest";
-import { activateCandidate, readCandidate } from "../../../../../scripts/ci-candidate.mts";
+import { hostTarget, activateCandidate, readCandidate } from "../../../../../scripts/ci-candidate.mts";
 import { bundleCacheFile, bundleInputDigest, saveBundleCache } from "../../../../../scripts/bundle-cache.mts";
 import { bundleEntries, bundles } from "../../../../src/core/distribution/bundle-layout.mts";
 import { successfulReleaseRun } from "../../../../../scripts/release-contract.mts";
@@ -59,7 +59,7 @@ test("portable candidates reject changed bytes, source identity, version, and ch
       sha256 = createHash("sha256").update(bytes).digest("hex");
     writeFileSync(join(directory, "workbench.tar.gz"), bytes);
     writeFileSync(join(directory, "SHA256SUMS"), `${sha256}  workbench.tar.gz\n`);
-    const metadata = { version: 1, repository, revision, release: "1.2.3", sha256 };
+    const metadata = { version: 1, target: hostTarget(), repository, revision, release: "1.2.3", sha256 };
     const manifest = join(root, "candidate.json");
     writeFileSync(manifest, JSON.stringify(metadata));
     expect(readCandidate(root, repository, revision)).toEqual(metadata);
@@ -106,6 +106,7 @@ test("portable runtime activation binds intact bundle bytes to the receiving sou
       join(candidate, "candidate.json"),
       JSON.stringify({
         version: 1,
+        target: hostTarget(),
         repository,
         revision,
         release: "1.2.3",
@@ -175,6 +176,7 @@ test("catalog packaging reuses the same-run candidate from a clean checkout with
       join(candidate, "candidate.json"),
       JSON.stringify({
         version: 1,
+        target: hostTarget(),
         repository,
         revision: git("rev-parse", "HEAD"),
         release: "1.2.3",

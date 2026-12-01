@@ -142,7 +142,7 @@ export function matrixJobGroups(matrix: unknown): Record<string, boolean> {
     native: matrix.native.include.length > 0,
     environments: matrix.environments.include.length > 0,
     devcontainer: matrix.devcontainer.paths.length > 0,
-    ...(matrix.packages ? { "release-packages": matrix.packages.include.length > 0 } : {}),
+    "screen-reader": matrix.native.include.some((job) => job.os === "macos" || job.os === "windows"),
   };
 }
 
