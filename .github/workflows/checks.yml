@@ -7,7 +7,7 @@ jobs:
   service:
     name: Installed Windows service
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,6 +27,20 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP candidate/workbench-artifacts/workbench.tar.gz
           $node = (Get-Command node.exe).Source
           $sha = 'd92ecb89ad66f507ffac0276d851994986a819157ee7597a0b18d32c7bd16cf8'
+          $installed = Join-Path $env:RUNNER_TEMP verified-release
+          New-Item -ItemType Directory -Path $installed | Out-Null
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw 'Candidate digest changed' }
+          tar.exe -xzf $archive -C $installed
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract package' }
+          $cli = Join-Path $installed workbench/bin/workbench.mjs
+          & $node $cli project add .
+          if ($LASTEXITCODE -ne 0) { throw 'Could not register source checkout' }
+          & $node $cli tools install --path examples/languages/c --tool ninja
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install managed Ninja' }
+          $tools = & $node $cli tools --path examples/languages/c --json | ConvertFrom-Json
+          $ninja = ($tools | Where-Object tool -eq ninja).executables | Where-Object name -eq ninja.exe
+          if (-not $ninja.path) { throw 'Missing verified Ninja' }
+          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $sha -WorkerNinja $ninja.path
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $sha -ResumeWorker -IdleWorkers -Handoff
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $sha -PrivateService
           & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $sha -Recovery
