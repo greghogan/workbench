@@ -23,6 +23,10 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node scripts/setup-development.mjs --build-only
+      - name: Prepare the pinned workflow linter for consumer qualification
+        run: |
+          node bin/workbench.mjs project add .
+          node bin/workbench.mjs tools install --path . --tool actionlint
       - name: Exercise a TypeScript consumer including its Git hooks
         run: node scripts/check-consumers.mjs --language typescript --output "$RUNNER_TEMP/consumer"
       - if: failure()

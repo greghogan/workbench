@@ -129,7 +129,8 @@ function probeLinuxBackend(env: NodeJS.ProcessEnv, namespace: string[]): CheckIs
       });
       if (probe.status === 0)
         return { kind: "linux", executable, identity: inputDigest(["bubblewrap", 1, fileDigest(executable)]) };
-      reason = `${executable}: ${probe.error?.message ?? (probe.stderr.trim().slice(0, 512) || `exit ${probe.status}`)}`;
+      const detail = probe.error?.message ?? probe.stderr.trim().slice(0, 512);
+      reason = `${executable}: ${detail || probe.signal || `exit ${String(probe.status)}`}`;
     } catch {
       /* Try the next native launcher. The complete gate can run without scoped evidence. */
     }
