@@ -28,3 +28,7 @@ jobs:
       - if: failure()
         run: |
           find "$RUNNER_TEMP/consumer" -name '*commit.stderr.log' -exec tail -35 {} \;
+      - if: failure()
+        name: Identify the failing sandbox boundary
+        run: |
+          sudo journalctl -k --since '20 min ago' | grep -iE 'apparmor|userns|bwrap' | tail -45 || true
