@@ -135,10 +135,16 @@ jobs:
           }
           if (-not (Test-Path "$bin\gpg-agent.exe")) { throw 'Native GnuPG agent is missing.' }
           $bin >> $env:GITHUB_PATH
-      - name: Qualify signed native toolchain ZIP imports
-        if: (runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64') || (runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64')
+      - name: Qualify signed native toolchain ZIP imports on Windows
+        if: runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64'
         timeout-minutes: 12
-        shell: ${{ fromJSON(inputs.platform).os == 'windows' && 'pwsh' || 'bash' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ""
+        run: node scripts/check-native-archive.mts
+      - name: Qualify signed native toolchain ZIP imports on macOS
+        if: runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64'
+        timeout-minutes: 12
         env:
           GH_TOKEN: ""
         run: node scripts/check-native-archive.mts
