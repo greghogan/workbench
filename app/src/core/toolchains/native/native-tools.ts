@@ -212,6 +212,15 @@ export function nativeInstallationPlan(root: string, selected?: string, selectio
   );
 }
 
+export function nativePinDeclarations(root: string, selected?: string, selection: NativeToolSelection = {}) {
+  return resolveNativeInstallation(root, selected, selection).flatMap(({ path, tools }) =>
+    tools.map((installation) => ({
+      ...installationPlan(path, installation),
+      source: installation.tool.source,
+    })),
+  );
+}
+
 function installationPlan(path: string, { tool, asset, destination, provider }: NativeInstallation) {
   return {
     root: path,

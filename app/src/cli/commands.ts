@@ -196,9 +196,12 @@ const commands: Record<string, Admission> = {
   sync: { project: true, registration: true },
 
   tools: {
-    project: true,
     registration: true,
-    children: { profiles: { policy: false }, install: { policy: true }, maven: { policy: true } },
+    children: {
+      profiles: { project: true, policy: false },
+      install: { project: true, policy: true },
+      maven: { project: true, policy: true },
+    },
   },
 
   "tools-install": { internal: true, policy: true },
