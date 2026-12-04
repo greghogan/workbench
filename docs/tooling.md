@@ -6,11 +6,18 @@ distribution.
 Install the declared native tools without Guix, Nix, or a universal version manager:
 
 ```sh
-./bin/workbench tools                        # Pins and installation locations
+./bin/workbench tools                        # Pins in the current checkout
+./bin/workbench tools --all --tool rust      # Compare Rust pins across registered checkouts
 ./bin/workbench tools install                # All registered roots
 ./bin/workbench tools install --path examples/languages/rust
 make build
 ```
+
+Outside a Workbench project, `workbench tools` compares registered checkouts by default. The comparison includes native
+tools and Workbench executable pins. Nix and Guix environments have their own package definitions. **Installed size**
+counts matching local installations once. The report labels incomplete estimates and keeps declared pins visible even
+if they are absent from the local cache. Workbench entries show the package version, Git revision, and commit date when
+available. Latest stable releases are advisory. Lookup uses official sources and preserves cached results offline.
 
 Bootstrap with a Node version satisfying `package.json`'s `engines.node`, Git, Bash, and the system archive tools (`tar`
 and `xz` on POSIX; Windows includes `tar.exe` and needs Git Bash). Workbench downloads verified upstream artifacts for
@@ -154,7 +161,7 @@ installations under the [automatic retention rules](#build-and-dependency-storag
 explicit. Existing installations in the former data directory are not moved automatically; reinstall into the selected
 cache and preserve any installation still used elsewhere.
 
-`workbench tools` reports expected installation paths and receipt status. This inspection does not rehash installed
+`workbench tools --path ROOT` reports expected installation paths and receipt status. This inspection does not rehash installed
 files; explicit installation verifies filtered cache contents before reuse. Filtered LLVM installation streams the
 authenticated archive without retaining it. When selecting archive inputs, prefer suitable upstream Zstandard archives.
 The following sizes are decimal approximations of byte limits. LLVM 23's pinned Zstandard artifacts require an explicit
