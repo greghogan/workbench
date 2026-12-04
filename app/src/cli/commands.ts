@@ -219,6 +219,7 @@ const commands: Record<string, Admission> = {
   "vcpkg-prepare": { internal: true, policy: true },
 
   "web-account": { internal: true, explicitRoot: true },
+  "web-pinned": { internal: true, explicitRoot: true },
 
   "web-collection": { internal: true },
 
