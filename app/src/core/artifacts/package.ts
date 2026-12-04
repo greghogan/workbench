@@ -47,6 +47,7 @@ interface PackageMetadata {
 interface CommittedSource {
   repository: string;
   revision: string;
+  committedAt: string;
   files: Map<string, { mode: string; type: string; object: string }>;
 }
 interface PackageEntry {
@@ -108,6 +109,10 @@ function committedSource(root: string, metadata: PackageMetadata): CommittedSour
     throw new Error("Release repository must be an HTTPS or SSH Git URL without embedded credentials");
   const tree = git(root, ["ls-tree", "-rz", "--full-tree", revision]);
   if (tree.status !== 0) throw new Error("Cannot inspect committed Workbench source");
+  const date = git(root, ["show", "-s", "--format=%cI", revision]);
+  const timestamp = Date.parse(date.stdout.trim());
+  if (date.status !== 0 || !Number.isFinite(timestamp))
+    throw new Error("Cannot identify the Workbench source commit date");
   const files: CommittedSource["files"] = new Map();
   for (const entry of tree.stdout.split("\0").filter(Boolean)) {
     const tab = entry.indexOf("\t");
@@ -115,7 +120,7 @@ function committedSource(root: string, metadata: PackageMetadata): CommittedSour
     if (tab < 0 || !mode || !type || !object) throw new Error("Invalid committed source tree entry");
     files.set(entry.slice(tab + 1), { mode, type, object });
   }
-  return { repository: repository.href, revision, files };
+  return { repository: repository.href, revision, committedAt: new Date(timestamp).toISOString(), files };
 }
 
 function verifyCommittedFile(source: CommittedSource, name: string, bytes: Buffer, mode: number, link: boolean): void {
@@ -304,7 +309,12 @@ export async function prepareWorkbenchPackage(
         JSON.stringify({ schema_version: 1, repository: source.repository, revision: source.revision }, null, 2) + "\n",
       );
     }
-    const runtime = { ...metadata, os: [process.platform], cpu: [process.arch] };
+    const runtime = {
+      ...metadata,
+      os: [process.platform],
+      cpu: [process.arch],
+      ...(source ? { workbenchSourceCommittedAt: source.committedAt } : {}),
+    };
     Reflect.deleteProperty(runtime, "devDependencies");
     Reflect.deleteProperty(runtime, "scripts");
     writeFileSync(join(output, distributionManifestFile), metadataBytes);

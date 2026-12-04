@@ -39,7 +39,7 @@ export function toolSpecification(value: unknown): string {
 }
 
 /** Public forge transports name the same repository; other SSH users, ports and aliases remain distinct. */
-function toolIdentity(pin: ToolPin): string {
+export function toolPinIdentity(pin: ToolPin): string {
   const repository = new URL(pin.repository.replace(/^git\+/, "")),
     host = repository.hostname.toLowerCase();
   if (
@@ -55,7 +55,7 @@ function toolIdentity(pin: ToolPin): string {
 }
 
 export function sameToolPin(left: ToolPin, right: ToolPin): boolean {
-  return toolIdentity(toolPin(left)) === toolIdentity(toolPin(right));
+  return toolPinIdentity(toolPin(left)) === toolPinIdentity(toolPin(right));
 }
 
 export function specificationPin(value: unknown): ToolPin | undefined {
