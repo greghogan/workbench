@@ -6,11 +6,18 @@ import { collect, registerCommand } from "./commands.js";
 import { registerMavenCommands } from "./maven.js";
 import { listNativeTools } from "./native-tool-output.js";
 import { listToolProfiles } from "./tool-profile-output.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { projectPaths } from "../core/projects/project-paths.js";
+import { listToolPins } from "./tool-pin-output.js";
+import { requireProjectRegistration } from "./project-admission.js";
 
 export function registerToolCommands(program: Command, root: string): void {
   const tools = registerCommand(program, "tools")
     .description("Show native tool pins and installation locations")
     .option("--toolchain <name>", "Select a named native compiler/runtime profile")
+    .option("--all", "Compare native and Workbench executable pins across registered checkouts")
+    .option("--tool <name>", "Show only the selected tool")
     .option("--path <path>", "Select one registered language root; default: all roots")
     .option(
       "--json",
@@ -19,10 +26,27 @@ export function registerToolCommands(program: Command, root: string): void {
     .option("--exclude-tool <name>", "Omit a declared tool from this plan; repeat to omit several", collect, [])
     .addOption(new Option("--compiler <family>", "Inspect a supported C/C++ compiler").choices(compilerFamilies))
     .option("--compiler-version <version>", "Inspect an exact compiler compatibility target")
-    .action((options: NativeToolSelection & { path?: string; json?: boolean }) => {
+    .action(async (options: NativeToolSelection & { path?: string; json?: boolean; all?: boolean; tool?: string }) => {
       if ((options.compiler || options.compilerVersion) && options.path === undefined)
         throw new Error("compiler overrides require --path");
-      listNativeTools(root, options.path, options.json, options);
+      const scoped =
+        (options.path ?? options.toolchain ?? options.compiler) !== undefined || Boolean(options.excludeTool?.length);
+      if (options.all && scoped) throw new Error("Select --all or checkout-specific tool selectors");
+      const tool = options.tool?.trim().toLowerCase();
+      if (tool === "") throw new Error("--tool requires a tool name");
+      const inProject = existsSync(join(root, projectPaths.projects));
+      if (scoped && !inProject)
+        throw new Error("Checkout-specific tool selectors require a configured Workbench project");
+      if (inProject && !options.all) await requireProjectRegistration(root);
+      if (scoped || (!options.all && inProject && options.json && !tool)) {
+        listNativeTools(root, options.path, options.json, options, tool);
+        return;
+      }
+      await listToolPins(root, {
+        ...(options.all || !inProject ? {} : { checkout: root }),
+        ...(tool ? { tool } : {}),
+        json: options.json ?? false,
+      });
     });
   registerMavenCommands(tools, root);
   tools

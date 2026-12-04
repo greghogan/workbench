@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="806" viewBox="0 0 1000 806" role="img" aria-labelledby="title desc">
+  <title id="title">Toolchains in Workbench</title>
+  <desc id="desc">Projects and Caches sit beside the Workbench logo. The Toolchains table is sorted by tool and groups node under JavaScript and TypeScript and Workbench under General tools. The expanded Workbench row lists versions, commits, dates, projects, pin sources, and installed sizes.</desc>
+  <rect width="1000" height="806" fill="#f5f6f8"/>
+  <rect x="24.5" y="32.5" width="951" height="741" rx="10" fill="#fff" stroke="#dce1e8"/>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#222b3d">
+    <path d="M25 105.5H975 M25 154.5H975" stroke="#dce1e8"/>
+    <g transform="translate(65 54) scale(.94)" fill="none" stroke="#4358a8" stroke-linecap="round">
+      <path d="M6 5H3v22h3M26 5h3v22h-3" stroke-width="2"/>
+      <path d="m8 10 4 12 4-8 4 8 4-12" stroke-width="2.6" stroke-linejoin="round"/>
+    </g>
+    <text x="105" y="77" font-size="21" font-weight="650">Workbench</text>
+    <rect x="237.5" y="49.5" width="84" height="39" rx="7" fill="#fff" stroke="#dce1e8"/>
+    <rect x="330.5" y="49.5" width="79" height="39" rx="7" fill="#edf0fc" stroke="#dce1e8"/>
+    <text x="251" y="74" font-weight="600">Projects</text>
+    <text x="345" y="74" font-weight="600" fill="#4358a8">Caches</text>
+    <text x="65" y="134" fill="#566379">Storage</text>
+    <text x="134" y="134" font-weight="650" fill="#4358a8">Toolchains</text>
+    <path d="M134 153H210" stroke="#4358a8" stroke-width="2"/>
+
+    <text x="49" y="214" font-size="29" font-weight="650">Toolchains</text>
+    <text x="49" y="252">Native toolchains and Workbench executable pins across registered checkouts.</text>
+    <g font-size="13" font-weight="650">
+      <g fill="#4358a8">
+        <text x="61" y="306">Tool ↑</text>
+        <text x="330" y="306">Pins</text>
+        <text x="464" y="306">Projects</text>
+        <text x="627" y="306">Installed size</text>
+      </g>
+      <text x="817" y="306">Latest stable</text>
+      <text x="61" y="359">JavaScript and TypeScript</text>
+      <text x="61" y="459">General tools</text>
+    </g>
+    <rect x="49" y="377" width="902" height="56" fill="#f5f6f8"/>
+    <rect x="49" y="477" width="902" height="56" fill="#edf0fc"/>
+    <path d="M49 324.5H951 M49 377.5H951 M49 433.5H951 M49 477.5H951 M49 533.5H951 M49 579.5H951 M49 625.5H951 M49 678.5H951 M49 731.5H951" stroke="#dce1e8"/>
+    <g font-size="13">
+      <g fill="none" stroke="#4358a8" stroke-width="2">
+        <path d="m61 400 5 5-5 5"/>
+        <path d="m60 504 5 5 5-5"/>
+      </g>
+      <text x="81" y="410" font-weight="650">node</text>
+      <text x="330" y="410">2</text>
+      <text x="464" y="410">2</text>
+      <text x="627" y="410">221 MiB</text>
+      <text x="817" y="410" fill="#4358a8">26.14.0</text>
+      <text x="81" y="510" font-weight="650">Workbench</text>
+      <text x="330" y="510">2</text>
+      <text x="464" y="510">2</text>
+      <text x="627" y="510">172 MiB</text>
+      <text x="817" y="510">No releases</text>
+
+      <g font-weight="650">
+        <text x="61" y="560">Version</text>
+        <text x="167" y="560">Commit</text>
+        <text x="355" y="560">Commit date</text>
+        <text x="509" y="560">Projects and sub-projects</text>
+        <text x="783" y="560">Installed size</text>
+      </g>
+      <text x="61" y="607" fill="#566379">git+https://github.com/example/workbench.git</text>
+      <text x="61" y="657">0.1.0</text>
+      <text x="167" y="657" font-family="monospace" font-weight="650">e36a2bf0193…</text>
+      <text x="355" y="657">Nov 30, 2026</text>
+      <text x="509" y="650" fill="#4358a8">harbor</text>
+      <text x="509" y="669" font-size="11" fill="#566379">workbench/config.toml</text>
+      <text x="783" y="657">172 MiB</text>
+      <text x="61" y="710">—</text>
+      <text x="167" y="710" font-family="monospace" font-weight="650">b427f10ad8c…</text>
+      <text x="355" y="710">Nov 28, 2026</text>
+      <text x="509" y="703" fill="#4358a8">ledger</text>
+      <text x="509" y="722" font-size="11" fill="#566379">workbench/config.toml</text>
+      <text x="783" y="710">Not found locally</text>
+    </g>
+  </g>
+</svg>

@@ -118,6 +118,7 @@ export function inspectToolCache(
     requirements: ReturnType<typeof projectRequirementSnapshot>;
     references: ToolReferences;
     overview?: boolean;
+    tools?: ReadonlySet<string>;
   },
 ): ToolCacheReport {
   const registry = context?.registry ?? projectRegistrySnapshot();
@@ -125,6 +126,8 @@ export function inspectToolCache(
   const keptAssets = registry.kept;
   const entries: ToolCacheEntry[] = [],
     issues: string[] = [];
+  const includes = (tool: string) => !context?.tools || context.tools.has(tool);
+  const executable = realpathSync(process.execPath);
   const operations = context?.overview ? [] : vcpkgCacheOperations();
   const activity = inspectToolCacheActivity();
   const blockedBy = activity.blockedBy;
@@ -170,7 +173,7 @@ export function inspectToolCache(
       )
         block("active", `active Workbench command: ${String(use.pid)}`);
     const comparable = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
-    if (comparable(realpathSync(process.execPath)).startsWith(`${comparable(realpathSync(entry.directory))}${sep}`))
+    if (comparable(executable).startsWith(`${comparable(realpathSync(entry.directory))}${sep}`))
       block("active", "running Workbench");
     entries.push({
       ...entry,
@@ -188,6 +191,7 @@ export function inspectToolCache(
   for (const target of toolInstallationGroups()) {
     const version = dirname(target),
       tool = dirname(version);
+    if (!includes(basename(tool))) continue;
     if (!context?.overview) operations.push(...inspectCacheOperations(target));
     for (const directory of directories(target)) {
       const receipt = ownedPath(directory, ".workbench-artifact");
@@ -230,7 +234,7 @@ export function inspectToolCache(
     }
   }
   const rustHome = resolve(process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"));
-  if (existsSync(join(rustHome, "toolchains"))) {
+  if (includes("rust") && existsSync(join(rustHome, "toolchains"))) {
     try {
       const output = manager("rustup", ["toolchain", "list", "--verbose"], env);
       if (output === undefined) throw new Error("Rust toolchains exist, but rustup is unavailable on PATH");
@@ -264,7 +268,7 @@ export function inspectToolCache(
       issues.push(String(error));
     }
   }
-  if (!process.env.UV_PYTHON_INSTALL_DIR || existsSync(process.env.UV_PYTHON_INSTALL_DIR)) {
+  if (includes("python") && (!process.env.UV_PYTHON_INSTALL_DIR || existsSync(process.env.UV_PYTHON_INSTALL_DIR))) {
     try {
       const pythonHome = manager("uv", ["python", "dir"], env);
       if (pythonHome && existsSync(pythonHome)) {

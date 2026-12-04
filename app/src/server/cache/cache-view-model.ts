@@ -1,3 +1,4 @@
+import { groupByOwner } from "../../core/storage/cache-groups.js";
 import type { ProjectDirectoryView } from "../projects/project-directory.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -13,17 +14,6 @@ import type { CacheMeasurement } from "./size-protocol.js";
 import type { Quantity } from "./cache-quantity.js";
 import type { ProjectCacheSizeUpdate } from "./inventory-protocol.js";
 
-function groupByOwner<T>(entries: readonly T[], owner: (entry: T) => string | undefined): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
-  for (const entry of entries) {
-    const path = owner(entry);
-    if (path === undefined) continue;
-    const group = groups.get(path);
-    if (group) group.push(entry);
-    else groups.set(path, [entry]);
-  }
-  return groups;
-}
 const toolFamily = (tool: InventoryTool) => JSON.stringify([tool.provider, tool.platform, tool.tool]);
 /** One presentation owns its indexes; no expiry or filesystem measurement policy changes. */
 export class InventoryIndex {
