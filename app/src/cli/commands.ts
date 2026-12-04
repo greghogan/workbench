@@ -1,7 +1,9 @@
 import type { Command } from "commander";
 import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
 interface Admission {
+  launcher?: boolean;
   internal?: boolean;
+  inspection?: readonly string[];
   project?: boolean;
   registration?: boolean;
   policy?: boolean;
@@ -27,6 +29,7 @@ const commands: Record<string, Admission> = {
   "cache-auto-prune": { internal: true, explicitRoot: true },
 
   check: {
+    inspection: ["list"],
     project: true,
     registration: true,
     policy: true,
@@ -37,7 +40,13 @@ const commands: Record<string, Admission> = {
   "checks-session": { internal: true, policy: true },
   "admitted-check": { internal: true },
 
-  ci: { project: true, registration: true, policy: true, children: { validate: { policy: false } } },
+  ci: {
+    inspection: ["plan", "json"],
+    project: true,
+    registration: true,
+    policy: true,
+    children: { validate: { policy: false } },
+  },
 
   "ci-cache-plan": { internal: true },
 
@@ -60,11 +69,11 @@ const commands: Record<string, Admission> = {
     children: { check: { project: false, registration: false, policy: true } },
   },
 
-  "compatibility-exec": { internal: true, policy: true },
+  "compatibility-exec": { inspection: ["plan"], internal: true, policy: true },
 
-  complete: { internal: true, explicitRoot: true },
+  complete: { launcher: true, internal: true, explicitRoot: true },
 
-  completion: { explicitRoot: true },
+  completion: { launcher: true, explicitRoot: true },
 
   config: { explicitRoot: true },
 
@@ -97,17 +106,17 @@ const commands: Record<string, Admission> = {
 
   format: { project: true, registration: true },
 
-  help: { explicitRoot: true },
+  help: { launcher: true, explicitRoot: true },
 
   "image-finalize": { internal: true, policy: true },
 
   init: {},
 
-  install: { explicitRoot: true },
+  install: { launcher: true, explicitRoot: true },
 
   language: { registration: true, children: { roots: { project: true }, init: { project: true } } },
 
-  logs: { explicitRoot: true },
+  logs: { launcher: true, explicitRoot: true },
 
   "managed-builder-store": { internal: true, policy: true },
 
@@ -142,13 +151,13 @@ const commands: Record<string, Admission> = {
 
   "pnpm-config": { internal: true },
 
-  "pre-commit": { project: true, registration: true, policy: true, explicitRoot: true },
+  "pre-commit": { inspection: ["list"], project: true, registration: true, policy: true, explicitRoot: true },
 
-  "pre-push": { project: true, registration: true, policy: true, explicitRoot: true },
+  "pre-push": { inspection: ["list"], project: true, registration: true, policy: true, explicitRoot: true },
 
   prepare: { project: true, registration: true, policy: true, explicitRoot: true },
 
-  project: { explicitRoot: true },
+  project: { launcher: true, explicitRoot: true },
 
   rebase: { project: true, registration: true, policy: true },
 
@@ -179,7 +188,7 @@ const commands: Record<string, Admission> = {
 
   secrets: { registration: true, explicitRoot: true },
 
-  serve: { registration: true, explicitRoot: true },
+  serve: { launcher: true, registration: true, explicitRoot: true },
 
   "setup-project": { internal: true, explicitRoot: true },
 
@@ -206,9 +215,9 @@ const commands: Record<string, Admission> = {
 
   "tools-install": { internal: true, policy: true },
 
-  update: { project: true, registration: true, policy: true, explicitRoot: true },
+  update: { launcher: true, project: true, registration: true, policy: true, explicitRoot: true },
 
-  uninstall: { explicitRoot: true },
+  uninstall: { launcher: true, explicitRoot: true },
 
   "update-prepare": { internal: true, policy: true, explicitRoot: true },
 
@@ -230,18 +239,21 @@ const commands: Record<string, Admission> = {
 
   "web-windows-system": { internal: true, explicitRoot: true },
 };
-export function commandAdmission(path: string) {
+export function commandAdmission(path: string, enabled?: (flag: string) => boolean) {
   const [top = "", ...rest] = path.split(" ");
   const base = commands[top] ?? {};
   let selected = { ...base };
   for (let depth = 1; depth <= rest.length; depth++)
     selected = { ...selected, ...base.children?.[rest.slice(0, depth).join(" ")] };
+  const inspection = !!enabled && !!selected.inspection?.some(enabled);
   const installedUpdate = top === "update" && Boolean(process.env[archiveInstallationEnvironment]);
   return {
+    launcher: selected.launcher === true,
     internal: selected.internal === true,
     project: !installedUpdate && selected.project === true,
-    registration: !installedUpdate && selected.registration === true,
-    policy: !installedUpdate && selected.policy === true,
+    inspection,
+    registration: !inspection && !installedUpdate && selected.registration === true,
+    policy: !inspection && !installedUpdate && selected.policy === true,
     explicitRoot: selected.explicitRoot === true,
   };
 }

@@ -36,10 +36,14 @@ export function hasPublisherSigningPolicy(root: string): boolean {
 export function publisherSigningPolicy(root: string): PublisherSigningPolicy {
   const settings = join(root, projectPaths.artifactSigning);
   if (!existsSync(settings)) throw new Error(`Configure publisher trust in ${projectPaths.artifactSigning}`);
-  const data = record(
+  return readPublisherSigningPolicy(
     parse(readBoundedFile(settings, 8192, "artifact signing configuration").toString("utf8")),
-    projectPaths.artifactSigning,
+    root,
   );
+}
+
+export function readPublisherSigningPolicy(value: unknown, root: string): PublisherSigningPolicy {
+  const data = record(value, "Invalid artifact signing configuration");
   if (Object.keys(data).some((key) => !["certificate", "primary", "release", "toolchain"].includes(key)))
     throw new Error("Unknown artifact signing setting");
   const fingerprint = (value: unknown) => {
