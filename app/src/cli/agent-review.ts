@@ -1,3 +1,4 @@
+import { workbenchCommand } from "../core/distribution/launcher-identity.js";
 import type { Command } from "commander";
 import {
   AgentReviewKind,
@@ -92,7 +93,7 @@ export function registerAgentReviewCommands(review: Command, root: string): void
         DiagnosticOutcome.Degraded,
         {},
         error,
-        "Commit saved; finish the planning handoff with workbench task plan recover",
+        `Commit saved; finish the planning handoff with ${workbenchCommand(root)} task plan recover`,
       );
     }
     await wakeFinalization(root);
