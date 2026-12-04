@@ -47,6 +47,9 @@ test("a rehearsal uses its materialized distribution for nested image build snap
     mkdirSync(join(root, "bundle"), { recursive: true });
     writeFileSync(join(root, "languages/index.toml"), "");
     writeFileSync(join(root, "bundle/launcher.cjs"), root);
+    writeFileSync(join(root, "bundle/.workbench-build.json"), root);
+    mkdirSync(join(root, "scripts"));
+    writeFileSync(join(root, "scripts/check-pgo.mjs"), root);
   }
   const alias = join(parent, "source-alias");
   symlinkSync(source, alias, process.platform === "win32" ? "junction" : "dir");
@@ -55,6 +58,8 @@ test("a rehearsal uses its materialized distribution for nested image build snap
     expect(materializeDistribution(alias, destination, "")).toBe(destination);
   });
   expect(readFileSync(join(destination, "bundle/launcher.cjs"), "utf8")).toBe(source);
+  expect(readFileSync(join(destination, "bundle/.workbench-build.json"), "utf8")).toBe(source);
+  expect(readFileSync(join(destination, "scripts/check-pgo.mjs"), "utf8")).toBe(source);
 });
 
 test("source capture includes working and new source files without changing the caller's staged contents or refs", async () => {

@@ -138,6 +138,8 @@ export function checkGeneratedDevelopmentSources(root: string): void {
     const stale = () => new Error(`${artifact.output} is stale; run pnpm run tooling:build`);
     if (!existsSync(output)) throw stale();
     const map = readInlineSourceMap(readFileSync(output, "utf8"));
+    // The checkout bootstrap has no inline map. Its emitted bytes are checked by tooling:build --check.
+    if (artifact.source === "bin/checkout.cts") continue;
     if (!map) throw stale();
     for (const [index, source] of map.sources.entries()) {
       if (!source) continue;
@@ -311,7 +313,12 @@ export async function buildTooling({
         rmSync(join(root, obsolete));
       }
     }
-    if (policy.emission === "none" || (check && !policy.tracked) || (maintainersOnly && policy.tracked)) return;
+    if (
+      policy.emission === "none" ||
+      (check && !policy.tracked && !policy.shipped) ||
+      (maintainersOnly && policy.tracked)
+    )
+      return;
     const source = join(root, policy.source);
     const reference = relative(root, source).split("\\").join("/").startsWith("examples/");
     const commonjs = source.endsWith(".cts");
@@ -326,18 +333,20 @@ export async function buildTooling({
         bundle: true,
         packages: policy.category === "runtime" ? "bundle" : "external",
         platform: "node",
-        target: "es2022",
-        format: "esm",
+        target: commonjs ? "node18" : "es2022",
+        format: commonjs ? "cjs" : "esm",
         // Physical dependency-store labels must not enter portable generated files.
         minify: policy.category === "runtime",
         // XML character tables contain significant newlines and tabs. Keep them escaped in generated strings.
         supported: { "template-literal": false },
-        sourcemap: "inline",
+        // The self-contained checkout entry runs before dependencies or coverage exist. Its
+        // generated copy must not replicate the SDK installer's entire source graph in Git.
+        sourcemap: policy.source === "bin/checkout.cts" ? false : "inline",
         sourcesContent: true,
         banner: {
           js: [
             banner,
-            ...(policy.category === "runtime"
+            ...(policy.category === "runtime" && !commonjs
               ? [
                   'import { createRequire as __workbenchCreateRequire } from "node:module";',
                   "const require = __workbenchCreateRequire(import.meta.url);",
@@ -349,7 +358,8 @@ export async function buildTooling({
         metafile: true,
         plugins: [authoredTooling()],
       });
-      if (policy.tracked) for (const path of Object.keys(result.metafile.inputs)) retainedBundleInputs.add(path);
+      if (policy.tracked || policy.shipped)
+        for (const path of Object.keys(result.metafile.inputs)) retainedBundleInputs.add(path);
       const output = result.outputFiles[0];
       if (!output) throw new Error(`${source}: fixture compilation produced no output`);
       code = output.text;
@@ -406,6 +416,8 @@ export async function buildTooling({
         return prefix + Buffer.from(JSON.stringify(map)).toString("base64");
       },
     );
+    // Verification needs the shipped dependency graph for notices, even for disposable outputs.
+    if (check && !policy.tracked) return;
     if (check) {
       if (!existsSync(destination) || readFileSync(destination, "utf8") !== code)
         throw new Error(`${relative(root, destination)} is stale; run pnpm run tooling:build`);

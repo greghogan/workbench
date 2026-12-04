@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 export async function launchProcess(
   command: string,
   args: string[],
-  options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
+  options: { env?: NodeJS.ProcessEnv; cwd?: string; stdio?: ["inherit", 2, "inherit"] } = {},
 ): Promise<void> {
   await new Promise<void>((finish, reject) => {
     const child = spawn(command, args, { stdio: "inherit", ...options });

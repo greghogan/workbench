@@ -62,7 +62,6 @@ __pycache__/
 !/app/src/core/execution/checks/check-detail-data.mjs
 !/app/src/core/execution/checks/coverage-contract.mjs
 !/scripts/check-node-runtime.mjs
-!/scripts/check-pgo.mjs
 !/scripts/check-python.mjs
 !/scripts/check-rust.mjs
 !/scripts/rust-doctests.mjs
@@ -103,10 +102,6 @@ __pycache__/
 !/scripts/verify-release-executable.mjs
 !/scripts/cpu-budget.mjs
 !/scripts/check-helpers.mjs
-!/scripts/java-check.mjs
-!/scripts/java-coverage.mjs
-!/scripts/java-test-reports.mjs
-!/scripts/java-sources.mjs
 !/app/src/core/execution/environments/managed/npm-registry.mjs
 !/app/src/core/execution/environments/managed/managed-check-inputs.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
@@ -123,8 +118,6 @@ __pycache__/
 !/scripts/native-coverage.mjs
 !/scripts/cmake-targets.mjs
 !/app/src/core/toolchains/native/native-host-requirements.mjs
-!/scripts/native-pgo.mjs
-!/scripts/optimization-artifact.mjs
 !/app/src/core/runtime/owned-child.mjs
 !/app/src/core/runtime/windows-process.mjs
 !/app/src/core/runtime/owned-scratch.mjs
@@ -168,6 +161,7 @@ __pycache__/
 /app/src/core/toolchains/acquisition/image-acquisition.mjs
 /app/src/core/toolchains/acquisition/network-retry.mjs
 /app/src/core/toolchains/acquisition/network-command.mjs
+/app/src/core/distribution/bundle-inputs.mjs
 /app/src/core/distribution/bundle-layout.mjs
 /app/src/core/distribution/bundle-receipt.mjs
 /app/src/core/artifacts/github-release.mjs
