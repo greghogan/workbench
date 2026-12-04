@@ -39,6 +39,7 @@ export interface ToolPinVersion {
 
 export interface ToolPins {
   tool: string;
+  languages: string[];
   projects: number;
   installedBytes: number;
   sizeComplete: boolean;
@@ -48,6 +49,17 @@ export interface ToolPins {
 export interface PinInventory {
   tools: ToolPins[];
   issues: string[];
+}
+
+export interface PinOverview {
+  tools: (Omit<ToolPins, "versions"> & { count: number; repositories?: string[]; versions?: ToolPinVersion[] })[];
+  issues: string[];
+}
+
+interface PinOptions {
+  checkout?: string;
+  tool?: string;
+  signal?: AbortSignal;
 }
 
 type Pin = Omit<ToolPinVersion, "installations" | "installedBytes" | "sizeComplete"> & {
@@ -82,16 +94,25 @@ function pinOrder(left: Pin, right: Pin) {
 }
 
 /** Compare current declarations using read-only local installation evidence. */
+export function pinInventory(
+  distribution: string,
+  options: PinOptions & { summary: true; expand?: string },
+): Promise<PinOverview>;
+export function pinInventory(distribution: string, options?: PinOptions): Promise<PinInventory>;
 export async function pinInventory(
   distribution: string,
-  options: { checkout?: string; tool?: string; signal?: AbortSignal } = {},
-): Promise<PinInventory> {
+  options: PinOptions & { summary?: true; expand?: string } = {},
+): Promise<{ tools: (ToolPins | PinOverview["tools"][number])[]; issues: string[] }> {
   const registry = projectRegistrySnapshot();
   const projects = options.checkout
     ? [registry.atPath(options.checkout) ?? { path: resolve(options.checkout), name: options.checkout }]
     : registry.projects;
   const reports = new Map<string, Map<string, Pin>>();
   const issues: string[] = [];
+  const projectsByTool = new Map<string, Set<string>>();
+  const expanded = options.expand?.trim().toLowerCase();
+  const includeConsumers = (tool: string) => !options.summary || tool === expanded;
+  const languagesByTool = new Map<string, Set<string>>();
   const workbench = new Map<string, { source: ToolPin; pin: Pin }>();
   const native = new Map<string, { pin: Pin; requirement: ReturnType<typeof declaredNativePins>[number] }[]>();
   const selected = options.tool?.trim().toLowerCase();
@@ -105,7 +126,10 @@ export async function pinInventory(
       installations: new Map(),
     };
     versions.set(key, pin);
-    pin.consumers.push(use);
+    const consumers = projectsByTool.get(tool) ?? new Set<string>();
+    consumers.add(use.path);
+    projectsByTool.set(tool, consumers);
+    if (includeConsumers(tool)) pin.consumers.push(use);
     return pin;
   };
   for (const project of projects) {
@@ -119,7 +143,10 @@ export async function pinInventory(
       try {
         for (const requirement of declaredNativePins(project.path)) {
           if (selected && requirement.tool !== selected) continue;
-          const { tool, version, root, profile, source } = requirement;
+          const { tool, version, root, profile, source, languages } = requirement;
+          const usedBy = languagesByTool.get(tool) ?? new Set<string>();
+          for (const language of languages) usedBy.add(language);
+          languagesByTool.set(tool, usedBy);
           const pin = insert(tool, version, version, { ...checkout, root, profile, source });
           const key = JSON.stringify([tool, version]);
           const entries = native.get(key) ?? [];
@@ -194,21 +221,43 @@ export async function pinInventory(
     tools: [...reports]
       .sort(([left], [right]) => compare(left, right))
       .map(([tool, versions]) => {
-        const projects = new Set<string>();
         const installations = new Map<string, PinInstallation>();
-        const rows = [...versions.values()].sort(pinOrder).map(({ installations: local, ...pin }) => {
-          for (const use of pin.consumers) projects.add(use.path);
-          for (const [key, entry] of local) installations.set(key, entry);
-          pin.consumers.sort(
-            (a, b) =>
-              compare(a.project, b.project) ||
-              compare(a.path, b.path) ||
-              compare(a.root, b.root) ||
-              compare(a.profile, b.profile),
-          );
-          return { ...pin, installations: local.size, ...size(local) };
-        });
-        return { tool, projects: projects.size, ...size(installations), versions: rows };
+        for (const pin of versions.values())
+          for (const [key, installation] of pin.installations) installations.set(key, installation);
+        const details = () =>
+          [...versions.values()].sort(pinOrder).map(({ installations: local, ...pin }) => ({
+            ...pin,
+            consumers: pin.consumers.sort(
+              (a, b) =>
+                compare(a.project, b.project) ||
+                compare(a.path, b.path) ||
+                compare(a.root, b.root) ||
+                compare(a.profile, b.profile),
+            ),
+            installations: local.size,
+            ...size(local),
+          }));
+        const metadata = {
+          tool,
+          languages: [...(languagesByTool.get(tool) ?? [])].sort(compare),
+          projects: projectsByTool.get(tool)?.size ?? 0,
+          ...size(installations),
+        };
+        if (!options.summary) return { ...metadata, versions: details() };
+        return {
+          ...metadata,
+          count: versions.size,
+          ...(tool === "workbench"
+            ? {
+                repositories: [
+                  ...new Set(
+                    [...versions.values()].sort(pinOrder).flatMap(({ repository }) => (repository ? [repository] : [])),
+                  ),
+                ],
+              }
+            : {}),
+          ...(includeConsumers(tool) ? { versions: details() } : {}),
+        };
       }),
     issues: [...new Set(issues)],
   };

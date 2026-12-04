@@ -27,13 +27,21 @@ export function projectRequirements(root: string): ProjectRequirement[] {
   }));
 }
 
-export function declaredNativePins(root: string): (ProjectRequirement & { source: string })[] {
+type ProjectPin = ProjectRequirement & { source: string; languages: string[] };
+
+export function declaredNativePins(root: string): ProjectPin[] {
   return withConfigurationSnapshot(() => configuredPins(root));
 }
 
-function configuredPins(root: string): (ProjectRequirement & { source: string })[] {
+function configuredPins(root: string): ProjectPin[] {
   if (!existsSync(join(root, projectPaths.projects))) throw new Error(`Registered project is unavailable: ${root}`);
-  if (!readLanguageRoots(root).length) return [];
+  const languages = new Map<string, string[]>();
+  for (const { path, language } of readLanguageRoots(root)) {
+    const entries = languages.get(path) ?? [];
+    entries.push(language);
+    languages.set(path, entries);
+  }
+  if (!languages.size) return [];
   const platform = `${process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
   const profiles = (readConfig(root).toolchains?.profiles ?? []).filter(
     (profile) => !profile.platforms || profile.platforms.includes(platform),
@@ -56,6 +64,7 @@ function configuredPins(root: string): (ProjectRequirement & { source: string })
     root: entry.root,
     profile: entry.profile,
     source: entry.source,
+    languages: languages.get(entry.root) ?? [],
   }));
 }
 export function refreshProjectRequirements(

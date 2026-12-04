@@ -1,21 +1,59 @@
+.hub-shell {
+  width: min(1140px, calc(100% - 2 * var(--space-6)));
+  margin: var(--space-7) auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+}
 .hub-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-8);
-  background: var(--paper);
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-8);
   border-bottom: 1px solid var(--line);
 }
 .hub-header .brand {
   margin-bottom: 0;
 }
-.hub-header nav {
+.hub-header nav,
+.cache-navigation {
   display: flex;
-  gap: var(--space-6);
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
-.projects-main {
-  max-width: 1140px;
+.hub-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding-inline: var(--control-padding-inline);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  color: var(--ink);
+  font-weight: 600;
+}
+.hub-header nav a:hover,
+.hub-header nav a[aria-current="page"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.hub-sign-out {
+  margin-inline-start: auto;
+}
+.cache-navigation {
+  gap: var(--space-5);
+  padding-inline: var(--space-8);
+  border-bottom: 1px solid var(--line);
+}
+.cache-navigation a {
+  padding-block: var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+.cache-navigation a[aria-current="page"] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 .table-scroll {
   overflow-x: auto;
@@ -91,14 +129,92 @@
   white-space: nowrap;
 }
 
-.hub-header nav a[aria-current="page"] {
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+.tool-pin-projects {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.toolchain-report .toolchain-table > thead > tr > th {
+  background: var(--paper);
+  white-space: nowrap;
+}
+.toolchain-report .toolchain-table > tbody > tr > th:first-child,
+.toolchain-report .toolchain-table > thead > tr > th:first-child {
+  width: 1%;
+  white-space: nowrap;
+  padding-inline-end: var(--space-6);
+}
+.toolchain-report .toolchain-table > tbody > .toolchain-group > th {
+  padding-block-start: var(--space-5);
+  background: var(--paper);
+}
+.tool-pin-summary {
+  background: var(--bg);
+}
+.tool-pin-summary:has([aria-expanded="true"]) {
+  background: var(--soft);
+}
+.tool-pin-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  color: var(--ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.toolchain-report .toolchain-expanded > td {
+  padding: 0;
+}
+.tool-pin-expand::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.tool-pin-expand[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+.tool-pin-repository,
+.tool-pin-source {
+  color: var(--muted);
+}
+.tool-pin-source {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.tool-pin-details {
+  margin-block: 0 var(--space-4);
+}
+.tool-pin-details .tool-pin-repository td {
+  overflow-wrap: anywhere;
+}
+.tool-pin-details table {
+  min-width: min(32rem, 100%);
+}
+.tool-pin-commit {
+  display: block;
+  max-width: 13ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-width: 680px) {
+  .hub-shell {
+    width: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .hub-header,
+  .cache-navigation,
+  .hub-shell > main {
+    padding-inline: var(--space-4);
+  }
   .hub-header {
-    flex-wrap: wrap;
-    padding: var(--space-4);
+    gap: var(--space-2) var(--space-4);
   }
 }
