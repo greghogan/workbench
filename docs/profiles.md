@@ -273,9 +273,17 @@ workbench check --profile native --workspace host --path examples/languages/go
 workbench config set development.workspace devcontainer
 ```
 
-Selection writes `workbench/local.toml` without changing shared configuration, CI, or releases. A profile declares its
-builder, default `workspace`, and optional `container_config` and `offline` preparation inputs. A host profile can carry
-its container recipe. `--workspace` overrides the local preference for one command; it requires a configured profile.
+Checkout selection writes `workbench/local.toml`. A profile declares its builder, default `workspace`, and optional
+`container_config` and `offline` preparation inputs. A host profile can carry its container recipe. `--workspace`
+overrides the checkout preference for one command and requires a configured profile.
+
+Set personal defaults across projects with `workbench config set development.builder nix --scope global` and
+`workbench config set development.workspace devcontainer --scope global`. Set either preference independently. Explicit
+command choices, the active Workbench shell, and checkout selections take precedence. Workbench matches a personal
+preference to a compatible named project profile, preferring a matching project default or a profile named for the
+builder. Without a clear match it uses the project defaults. A workspace preference alone retains the project's default
+builder or uses the native builder when the project has no named default. Use `workbench development profiles` to see the
+result. These preferences apply to local development. Project configuration controls CI and releases.
 `--environment` selects an execution environment directly and cannot be combined with `--profile` or `--workspace`.
 Managed shells remain bound to their builder and language root; leave the shell before changing that selection.
 
@@ -354,9 +362,9 @@ executable and project sources are supplied when starting the container; updatin
 image. Preparation establishes matching offline verification evidence; publication verifies the current checkout through
 a fresh offline build and execution. By default, verification uses the shared recipe's `build` and `smoke` roles for the
 profile's `offline.paths`, or all registered language roots when paths are omitted. It does not require matching CI
-targets. All ten bundled language starters use executable README console examples as their smoke commands, reusing their
-ordinary documentation checks. Project-owned language definitions or additional checks can supply application smoke
-commands; `offline.verify` optionally replaces the complete verifier. The native shared preparation recipe also runs
+targets. Starters with executable README console examples can reuse their documentation checks as smoke commands.
+Project-owned language definitions or additional checks can supply application smoke commands. Set `offline.verify`
+to replace the complete verifier. The native shared preparation recipe also runs
 each root's `acquire` role to retain locked inputs without executing full test suites. Complete lint, unit, coverage,
 and browser suites run through CI, independently of image qualification.
 
@@ -379,22 +387,25 @@ workbench artifact build go-native --kind release --export /path/to/transfers
 workbench artifact build go-nix-portable go-guix-portable --kind release
 ```
 
+A command recipe can set `path` to a registered language root within its project owner. Workbench runs the build there
+and prepares that root's tools in CI. This lets a project package applications from separate roots under the same
+owner.
+
 The shared catalog associates each recipe with its owning project. A profile selects target variants and formats.
 `workbench tools profiles` lists compiler and runtime choices independently. `make release` runs the language's
 local release check roles.
 
-The example profiles target Linux x64, with an additional ARM64 Rust musl profile. A foreign platform fails before
-building; preparation does not automatically emulate another architecture. Use a builder native to the declared
-platform. The provided reference recipes are:
+Run `workbench artifact list` to see the targets and formats for each profile. Use a builder native to the declared
+release target. Preparation rejects a foreign target before building. The reference recipes include:
 
 | Builder | Formats                                                                                                  | Verification                                                               |
 | ------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Native  | Go, Java, and Rust musl archives                                                                         | Copied executable; musl linkage checks and offline Ubuntu/Alpine execution |
+| Native  | Application archives                                                                                     | Relocated commands and offline Ubuntu and Alpine checks for Rust musl      |
 | Nix     | Exported closure, portable static tarball, Docker archive                                                | Fresh store import or offline container execution                          |
 | Guix    | Relocatable (`-R`) and really relocatable (`-RR`) tarballs, Docker archive, Squashfs, Apptainer workflow | Offline container execution without the application's builder store        |
 
-All eleven examples provide a Nix closure and a really relocatable Guix tarball, prepared from the same package
-definition used by their development environment. Go additionally demonstrates the other formats above. For example:
+The reference projects provide Nix closures and really relocatable Guix tarballs built from the same package definitions
+as their development environments. Go demonstrates additional formats. For example:
 
 ```sh
 workbench artifact build cpp-nix-closure cpp-guix-portable --kind release
