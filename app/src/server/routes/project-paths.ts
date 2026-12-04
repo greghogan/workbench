@@ -18,6 +18,11 @@ export function projectPath(path: string, base = scope.getStore()?.base ?? ""): 
   return base + path;
 }
 
+export function projectAssetPath(path: string): string {
+  const base = scope.getStore()?.base;
+  return base?.includes("/_release/") ? base + path : path;
+}
+
 export function comparisonPreferenceForRequest() {
   return scope.getStore()?.comparison;
 }
