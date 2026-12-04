@@ -13,12 +13,25 @@ if (different !== -1 && node[different] < floor[different]) {
   process.exit(1);
 }
 const distribution = dirname(dirname(fileURLToPath(import.meta.url)));
-if (!existsSync(join(distribution, "bundle/launcher.cjs"))) {
-  console.error(
-    existsSync(join(distribution, "scripts/setup-development.mjs"))
-      ? "workbench: local bundles are missing; with the pinned development Node, run:\n  node scripts/setup-development.mjs"
-      : "workbench: the installed runtime is incomplete; reinstall this release",
-  );
+// A Git checkout can change before its ignored launcher gets a chance to run.
+// Read-only check scopes and prepared source copies run their supplied CLI. Only a Git
+// checkout has a moving revision; an unpacked source tree also needs its first build.
+// Installed distributions have no CLI TypeScript entry point and never build on startup.
+if (
+  process.env.WORKBENCH_CHECK_SCOPED !== "1" &&
+  (existsSync(join(distribution, ".git")) || !existsSync(join(distribution, "bundle/launcher.cjs"))) &&
+  !(process.env.WORKBENCH_SOURCE_SETUP === "1" && process.argv[2] === "package-manager-exec") &&
+  existsSync(join(distribution, "app/src/cli/launcher.ts")) &&
+  existsSync(join(distribution, "scripts/setup-development.mts"))
+) {
+  const { default: checkout } = await import("./checkout.cjs");
+  await checkout.ensureCheckout(distribution).catch((error) => {
+    console.error("workbench: " + (error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  });
+  if (process.exitCode) process.exit(process.exitCode);
+} else if (!existsSync(join(distribution, "bundle/launcher.cjs"))) {
+  console.error("workbench: the installed runtime is incomplete; reinstall this release");
   process.exit(1);
 }
 // The CLI discovers the project from the working directory, or honors an explicit

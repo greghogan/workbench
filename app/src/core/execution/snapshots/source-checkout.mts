@@ -70,7 +70,7 @@ export const sourceCheckoutPaths = [
   "check-inputs.scm",
   "managed-check-inputs.json",
   "managed-bootstrap.json",
-  "managed-registry.json.br",
+  "managed-registry.sha256",
   ".envrc",
   ".node-version",
   ".tool-versions",

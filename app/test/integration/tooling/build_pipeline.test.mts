@@ -1,3 +1,4 @@
+import { requireCurrentDevelopmentBundle } from "../../../src/core/distribution/bundle-inputs.mts";
 import { npmCommand } from "../../../src/core/toolchains/npm-command.ts";
 import { bundleSource, lazyBundles } from "../../../src/core/distribution/bundle-artifacts.mts";
 import {
@@ -69,6 +70,25 @@ function fixture() {
   return root;
 }
 
+test("a prepared source copy can run without Git metadata, a writable build tree or developer dependencies", () => {
+  const root = fixture();
+  const source = fileURLToPath(new URL("../../../../", import.meta.url));
+  for (const file of ["bin/workbench.mjs", "bin/checkout.cjs"]) cpSync(join(source, file), join(root, file));
+  writeFileSync(join(root, "scripts/setup-development.mts"), "");
+  writeFileSync(join(root, "scripts/setup-development.mjs"), "throw Error('unexpected setup')");
+  writeFileSync(join(root, "bundle/launcher.cjs"), "exports.launch=async argv=>console.log(JSON.stringify(argv));");
+  const launch = () =>
+    spawnSync(process.execPath, [join(root, "bin/workbench.mjs"), "--help"], { cwd: root, encoding: "utf8" });
+  const ready = launch();
+  expect(ready.status, ready.stderr).toBe(0);
+  expect(ready.stdout).toBe('["--help"]\n');
+  expect(existsSync(join(root, "build"))).toBe(false);
+  rmSync(join(root, "bundle/launcher.cjs"));
+  const cold = launch();
+  expect(cold.status).not.toBe(0);
+  expect(cold.stderr).toContain("unexpected setup");
+});
+
 test("development setup reuses intact helpers and repairs damaged output", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-development-tooling-"));
   temporary.push(root);
@@ -133,6 +153,23 @@ test("bundle candidates are read-only, ordered for publication, executable, and 
   expect(() => {
     verifyBundles(root, candidates);
   }).toThrow(/bundle\/main.cjs is stale/);
+});
+
+test("only a development launcher needs a build matching its editable sources", async () => {
+  const root = fixture();
+  requireCurrentDevelopmentBundle(root);
+  mkdirSync(join(root, "app/src/cli"), { recursive: true });
+  writeFileSync(join(root, "app/src/cli/launcher.ts"), "export const value=42;\n");
+  writeFileSync(join(root, "scripts/setup-development.mts"), "");
+  expect(() => {
+    requireCurrentDevelopmentBundle(root);
+  }).toThrow(/setup-development/);
+  publishBundles(root, await compileBundles(root));
+  requireCurrentDevelopmentBundle(root);
+  writeFileSync(join(root, "scripts/setup-development.mts"), "export const changed=true;\n");
+  expect(() => {
+    requireCurrentDevelopmentBundle(root);
+  }).toThrow(/stale/);
 });
 
 test("source snapshots reuse intact bundles only for matching canonical build inputs", async () => {

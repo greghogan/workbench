@@ -22,6 +22,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "app/src/core/toolchains/acquisition/network-command.mts",
   "scripts/ci-candidate.mts",
   "scripts/bundle-cache.mts",
+  "app/src/core/distribution/bundle-inputs.mts",
   "app/src/core/distribution/bundle-layout.mts",
   "app/src/core/distribution/bundle-receipt.mts",
   "scripts/ci-hosted.mts",
@@ -59,6 +60,17 @@ export const consumerHelpers = {
   "scripts/java-check.mts": ["runJavaCheck", "runJavaCheckCommand", "decodeJavaRuntime", "javaRuntimeArguments"],
 } as const;
 
+/** Setup builds these check helpers before use. Installed projects receive the compiled files. */
+const preparedRuntimeSources = [
+  "scripts/check-pgo.mts",
+  "scripts/java-check.mts",
+  "scripts/java-coverage.mts",
+  "scripts/java-sources.mts",
+  "scripts/java-test-reports.mts",
+  "scripts/native-pgo.mts",
+  "scripts/optimization-artifact.mts",
+];
+
 /** Standalone helpers required by fresh Git installations before development setup. */
 export const bootstrapSources: ReadonlySet<string> = new Set([
   ".githooks/push-destination.mts",
@@ -70,11 +82,11 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/cache-ownership.mts",
   "scripts/bootstrap-environment.mts",
   "scripts/check-bootstrap.mts",
+  // Coverage collection starts before a scoped check can see the generated tools.
   "scripts/check-coverage-summary.mts",
   "app/src/core/execution/checks/check-detail-data.mts",
   "app/src/core/execution/checks/coverage-contract.mts",
   "scripts/check-node-runtime.mts",
-  "scripts/check-pgo.mts",
   "scripts/check-python.mts",
   "scripts/check-rust.mts",
   "scripts/rust-doctests.mts",
@@ -112,12 +124,9 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/executable-hardening.mts",
   "app/src/core/runtime/file-publication.mts",
   "scripts/guix-profile-command.mts",
-  ...Object.keys(consumerHelpers),
-  "scripts/java-coverage.mts",
-  "scripts/java-test-reports.mts",
-  "scripts/java-sources.mts",
-  "app/src/core/execution/environments/managed/managed-check-inputs.mts",
+  ...Object.keys(consumerHelpers).filter((source) => !preparedRuntimeSources.includes(source)),
   "app/src/core/execution/environments/managed/npm-registry.mts",
+  "app/src/core/execution/environments/managed/managed-check-inputs.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "scripts/managed-files.mts",
@@ -132,8 +141,6 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/native-coverage.mts",
   "scripts/cmake-targets.mts",
   "app/src/core/toolchains/native/native-host-requirements.mts",
-  "scripts/native-pgo.mts",
-  "scripts/optimization-artifact.mts",
   "app/src/core/runtime/owned-child.mts",
   "app/src/core/runtime/windows-process.mts",
   "app/src/core/runtime/owned-scratch.mts",
@@ -231,6 +238,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
   ].map((name) => `scripts/${name}.mts`),
 ]);
 const bundledSources = new Set<string>([
+  "bin/checkout.cts",
   "scripts/managed-attestations.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   ".githooks/push-destination.mts",
@@ -285,7 +293,7 @@ const bundledSources = new Set<string>([
 
 /** Shipment is independent of the bootstrap files retained in Git. */
 export const shippedSources: ReadonlySet<string> = new Set(
-  [...bootstrapSources].filter((source) => !maintainerSources.has(source)),
+  [...bootstrapSources, ...preparedRuntimeSources].filter((source) => !maintainerSources.has(source)),
 );
 
 interface ArtifactIdentity {
@@ -323,7 +331,10 @@ export const bundledOutputs = [...bundledSources].flatMap((source) => {
   return artifact.output === null ? [] : [artifact.output];
 });
 
+export const preparedRuntimeOutputs = preparedRuntimeSources.flatMap((source) => toolingArtifact(source).output ?? []);
+
 export const untrackedToolingOutputs = [
+  ...preparedRuntimeOutputs,
   "scripts/maintenance/**/*.mjs",
   "scripts/maintenance/**/*.cjs",
   ...[...maintainerSources].flatMap((source) => {
@@ -333,7 +344,7 @@ export const untrackedToolingOutputs = [
   }),
 ];
 
-/** Emitted development helpers are disposable and do not belong in the installed distribution. */
+/** A source snapshot regenerates these helpers even when the release ships them. */
 export function untrackedToolingOutput(path: string): boolean {
   const source = generatedSource(path);
   if (!source || (!source.startsWith("scripts/") && !source.startsWith("app/src/") && !maintainerSources.has(source)))

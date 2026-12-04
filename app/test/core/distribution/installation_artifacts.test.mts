@@ -25,11 +25,32 @@ import { materializeDistribution } from "../../../src/core/distribution/runtime-
 import { sourceCheckoutPathIncluded } from "../../../src/core/execution/snapshots/source-checkout.mjs";
 import { readReleaseChecksum, stageReleaseArchive } from "../../../src/core/distribution/release-archive.ts";
 import { prepareWorkbenchPackage } from "../../../src/core/artifacts/package.ts";
+import { buildWorkbenchPin } from "../../../src/core/distribution/workbench-pin-acquisition.ts";
 import { distribution, git } from "../../fixtures/adoption.mjs";
 import { installationFixtures, pin } from "../../fixtures/installations.mjs";
 import { goCountFixture } from "../../fixtures/go-starter.mjs";
 
 const { fixture } = installationFixtures();
+
+test.each(["sha1", "sha256"])("a pinned source build checks out the requested %s commit", async (format) => {
+  const source = fixture();
+  const scratch = fixture();
+  git(source, "init", "--quiet", `--object-format=${format}`);
+  mkdirSync(join(source, "scripts"));
+  writeFileSync(join(source, ".node-version"), process.versions.node);
+  writeFileSync(join(source, "scripts/setup-development.mjs"), "");
+  writeFileSync(
+    join(source, "scripts/package-workbench.mjs"),
+    'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[3], "built");',
+  );
+  git(source, "add", "--force", ".");
+  git(source, "commit", "--quiet", "-m", "Pinned build fixture");
+  const revision = git(source, "rev-parse", "HEAD");
+  git(source, "commit", "--quiet", "--allow-empty", "-m", "Newer revision");
+  const archive = await buildWorkbenchPin({ repository: source, revision }, scratch, new AbortController().signal);
+  expect(git(join(scratch, "source"), "rev-parse", "HEAD")).toBe(revision);
+  expect(readFileSync(archive.archive, "utf8")).toBe("built");
+});
 
 test("artifact seals permit omitted reference sources while rejecting unsealed files", () => {
   const root = fixture();

@@ -1,6 +1,7 @@
 # Distribution and updates
 
 - `bin/workbench.mjs`, `bin/workbench`, `bin/workbench.cmd`: Start Workbench from its source or npm package.
+- `bin/checkout.cts`, `bin/checkout.cjs`: Prepare missing or stale checkout bundles before loading the CLI.
 - `bin/bundle-runtime.cts`, `bin/bundle-runtime.cjs`: Decompresses and executes bundles in memory.
 - `bundle`: Contains runnable distributable JavaScript and its standalone launcher.
 - `scripts/build-bundle.mts`, `scripts/check-bundle.mts`: Build bundles and establish source parity.
