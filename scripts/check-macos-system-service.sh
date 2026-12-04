@@ -27,7 +27,8 @@ if sudo -n launchctl print "$target" >/dev/null 2>&1; then
 fi
 
 node=$(command -v node)
-archive_fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/service-update-fixture.mts
+scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+archive_fixture=$scripts/service-update-fixture.mts
 developer_git="$(/usr/bin/xcode-select --print-path)/usr/bin/git"
 [[ -x "$developer_git" ]]
 fixture=$(sudo -n mktemp -d /private/var/db/workbench-qualification.XXXXXXXX)
@@ -214,6 +215,9 @@ for variant in successor failing; do
     sudo -n install -m 0644 "$variants/$variant.tar.gz" "$fixture/$variant.tar.gz"
 done
 
+pinned_fixture="$fixture/service-pinned-fixture.mts"
+sudo -n install -m 0644 "$scripts/service-pinned-fixture.mts" "$pinned_fixture"
+pinned_workers=()
 for index in 0 1; do
     account="wb${fixture##*.}$index"
     uid=$((8100 + index))
@@ -232,24 +236,22 @@ for index in 0 1; do
     sudo -n install -d -o "$uid" -g staff -m 0700 "$home" "$home/project" "$home/project/workbench"
     printf '[[project]]\nid = "qualification"\nname = "macOS service project %s"\npath = "."\n' "$index" |
         sudo -n -u "$account" tee "$home/project/workbench/projects.toml" >/dev/null
-    printf 'schema_version = 1\n%s\n[compatibility]\nrequired = false\n[markdown]\nwrap_width = 100\n' "$tool_pin" |
-        sudo -n -u "$account" tee "$home/project/workbench/config.toml" >/dev/null
-    project_git=(sudo -n -u "$account" /usr/bin/env -i "HOME=$home" PATH=/usr/bin:/bin
-        "$developer_git" -C "$home/project")
-    "${project_git[@]}" init -q
-    "${project_git[@]}" add workbench
-    "${project_git[@]}" -c user.name=Qualification -c user.email=qualification@example.invalid commit -qm "Baseline"
+    pinned_workers+=("$(sudo -n -u "$account" /usr/bin/env -i "HOME=$home" PATH=/usr/bin:/bin \
+        "$fixture/node" "$pinned_fixture" prepare "$fixture/workbench" "$home/Library/Caches/workbench" \
+        "$home/project" "$checksum" "$developer_git")")
     sudo -n -u "$account" /usr/bin/env -i "HOME=$home" PATH=/usr/bin:/bin \
         "$fixture/node" "$install_bin/workbench" project add "$home/project" >/dev/null
 done
 sudo -n launchctl bootstrap system "$definition"
-"$node" --input-type=module - "$fixture" "$port" "$target" "$runtime" "$checksum" "$successor" "$failing" "${accounts[@]}" <<'JS'
+"$node" --input-type=module - "$fixture" "$port" "$target" "$runtime" "$checksum" "$successor" "$failing" \
+    "$pinned_fixture" "${pinned_workers[@]}" "${accounts[@]}" <<'JS'
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [fixture, port, target, runtime, original, successor, failing, ...users] = process.argv.slice(2);
+const [fixture, port, target, runtime, original, successor, failing, pinnedFixture, firstPinned, secondPinned,
+  ...users] = process.argv.slice(2);
 const origin = `http://127.0.0.1:${port}`;
 const launchctl = (...args) => execFileSync("sudo", ["-n", "/bin/launchctl", ...args], { encoding: "utf8" });
 const pid = () => Number(/^\s*pid = (\d+)$/m.exec(launchctl("print", target))?.[1] ?? 0);
@@ -291,6 +293,14 @@ for (const [index, access] of firstAccess.entries()) {
   assert.equal(rejected.status, 401);
   await rejected.text();
 }
+execFileSync(process.execPath, [pinnedFixture, "verify", origin], {
+  input: JSON.stringify(firstAccess.map(({ authorization }, index) => ({
+    authorization,
+    executable: [firstPinned, secondPinned][index],
+    uid: execFileSync("id", ["-u", users[index]], { encoding: "utf8" }).trim(),
+  }))),
+  stdio: ["pipe", "inherit", "inherit"],
+});
 console.log("Stop the shared process while launchd retains its endpoint.");
 const first = pid();
 assert.ok(first > 0);
