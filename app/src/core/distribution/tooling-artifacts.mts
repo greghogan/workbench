@@ -22,6 +22,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "app/src/core/toolchains/acquisition/network-command.mts",
   "scripts/ci-candidate.mts",
   "scripts/bundle-cache.mts",
+  "app/src/core/distribution/bundle-inputs.mts",
   "app/src/core/distribution/bundle-layout.mts",
   "app/src/core/distribution/bundle-receipt.mts",
   "scripts/ci-hosted.mts",
