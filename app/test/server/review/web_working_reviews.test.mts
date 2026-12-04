@@ -218,7 +218,11 @@ test("review shows current contents independently of the staged commit", async (
   expect(breadcrumbs.map((link) => link.textContent)).toEqual(["demo", "Reviews"]);
   expect(new URL(breadcrumbs.at(-1)?.getAttribute("href") ?? "", web.url).searchParams.has("path")).toBe(false);
   expect(html).not.toContain("Staged sentence.");
-  expect((await readWebPage(web, `/review?path=${path}&review_source=staged`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&review_source=staged`);
+  expect(legacy.response.redirected).toBe(true);
+  const legacyDiff = parseDOM(legacy.html).window.document.querySelector(".document-diff")?.textContent;
+  expect(legacyDiff).toContain("Working sentence.");
+  expect(legacyDiff).not.toContain("Staged sentence.");
   const values = {
     csrf: hiddenValue(html, "csrf"),
     path,
@@ -300,12 +304,8 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   writeFileSync(join(root, path), text("A revised version."));
   const web = await fixture.start(root);
   const first = parseDOM((await readWebPage(web, `/review?path=${path}`)).html, { url: web.url }).window.document;
-  const control = first.querySelector('nav[aria-label="Difference layout"]');
-  expect([...(control?.querySelectorAll("a") ?? [])].map((tab) => tab.textContent)).toEqual([
-    "Unified",
-    "Side-by-side",
-  ]);
-  expect(control?.querySelector('[aria-current="page"]')?.textContent).toBe("Unified");
+  const control = first.querySelector('[aria-label="Difference layout"]');
+  expect(control?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Auto");
   expect(first.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
   expect(first.querySelector("details.source-comparison")).toBeNull();
   expect(first.querySelector('main a[href*="/review-file"]')).toBeNull();
@@ -315,11 +315,8 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   for (const added of paragraph.querySelectorAll("ins,.diff-separator")) added.remove();
   expect(paragraph.textContent.trim()).toBe("A reviewed version.");
   expect(first.querySelector(".document-diff")?.textContent).toContain("revised");
-  const link = [...(control?.querySelectorAll("a") ?? [])].find((a) => a.textContent === "Side-by-side");
-  expect(link).toHaveProperty("pathname", "/records/demo:ADR-0/review");
-  const second = parseDOM((await readWebPage(web, link?.getAttribute("href") ?? "")).html, { url: web.url }).window
-    .document;
-  expect(second.querySelector('nav[aria-label="Difference layout"] [aria-current="page"]')?.textContent).toBe(
+  const second = parseDOM((await readWebPage(web, "/records/demo:ADR-0/review", "split")).html).window.document;
+  expect(second.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe(
     "Side-by-side",
   );
   expect(second.querySelector('[data-diff-side="before"] .document')?.textContent).toContain("A reviewed version.");
@@ -328,7 +325,15 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   expect(workingChange(root).approved).toBe(false);
   for (const view of ["previous", "current", "raw", "invalid"])
     expect((await readWebPage(web, `/review?path=${path}&view=${view}`)).response.status).toBe(400);
-  expect((await readWebPage(web, `/review?path=${path}&baseline=head`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&baseline=head`, "split");
+  expect(legacy.response.redirected).toBe(true);
+  const cleanedReview = parseDOM(legacy.html).window.document;
+  expect(cleanedReview.querySelector('[data-diff-side="before"] .document')?.textContent).toContain(
+    "A reviewed version.",
+  );
+  expect(cleanedReview.querySelector('[data-diff-side="after"] .document')?.textContent).toContain(
+    "A revised version.",
+  );
 });
 
 test.each([false, true])(
@@ -343,7 +348,7 @@ test.each([false, true])(
     writeFileSync(join(root, last), "---\nstatus: Planned\n---\n\n# EXP-0: Evidence\n\nReview evidence.\n");
     if (skipMiddle) approveReviewFiles(root, [workingChange(root, middle)], false, ReviewSource.Working);
     const web = await fixture.start(root);
-    let location = "/records/demo:ADR-0/review?layout=split";
+    let location = "/records/demo:ADR-0/review";
     for (const expected of skipMiddle ? [path, last] : [path, middle, last]) {
       const document = parseDOM((await readWebPage(web, location)).html, { url: web.url }).window.document;
       expect(document.querySelector('input[name="path"]')?.getAttribute("value")).toBe(expected);
@@ -364,7 +369,7 @@ test.each([false, true])(
       const result = (await response.json()) as { redirect: string };
       location = result.redirect;
       expect(workingChange(root, expected).approved).toBe(true);
-      if (expected !== last) expect(new URL(location, web.url).searchParams.get("layout")).toBe("split");
+      expect(new URL(location, web.url).searchParams.has("layout")).toBe(false);
     }
     expect(new URL(location, web.url).pathname).toBe("/reviews");
     expect(new URL(location, web.url).searchParams.has("path")).toBe(false);
@@ -437,4 +442,25 @@ test("a supporting-only change opens its unchanged record and retains exact per-
   const file = parseDOM((await readWebPage(web, link)).html).window.document;
   expect(file.querySelector(`[data-review-file="${supporting}"] pre`)?.textContent).toBe("Revised notes.\n");
   expect(file.querySelector('input[name="path"]')?.getAttribute("value")).toBe(supporting);
+});
+
+test("comparison choice is a session setting and never changes the review destination", async () => {
+  const root = fixture.project();
+  writeFileSync(join(root, path), text("Revised rationale."));
+  const web = await fixture.start(root);
+  const destination = "/records/demo:ADR-0/review?scope=demo";
+  const { html } = await readWebPage(web, destination);
+  const csrf = hiddenValue(html, "csrf");
+  const action = "/actions/comparison-choice";
+  for (const mode of ["split", "unified", "auto"]) {
+    const result = await postWebForm(web, action, { csrf, mode, destination });
+    expect(result.status).toBe(303);
+    expect(result.headers.get("location")).toBe(destination);
+    expect(result.headers.get("set-cookie")).toBe("workbench-layout=" + mode + "; Path=/; HttpOnly; SameSite=Strict");
+  }
+  for (const bad of [
+    { mode: "other", destination },
+    { mode: "split", destination: "//example.org/" },
+  ])
+    expect((await postWebForm(web, action, { csrf, ...bad })).status).toBe(400);
 });
