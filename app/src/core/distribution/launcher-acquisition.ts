@@ -112,6 +112,15 @@ export async function findCachedWorkbench(
   environment: NodeJS.ProcessEnv = process.env,
   signal = new AbortController().signal,
 ): Promise<string | undefined> {
+  const cache = await localNpmCache(cwd, environment, signal);
+  return cache ? cachedNpmWorkbench(cache, specification, signal) : undefined;
+}
+
+export async function localNpmCache(
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   const env = npmRuntimeEnvironment(environment);
   let cache = Object.entries(env).find(([name]) => name.toLowerCase() === "npm_config_cache")?.[1];
   if (!cache) {
@@ -128,5 +137,5 @@ export async function findCachedWorkbench(
     }
   }
   signal.throwIfAborted();
-  return cache ? cachedNpmWorkbench(cache, specification, signal) : undefined;
+  return cache;
 }
