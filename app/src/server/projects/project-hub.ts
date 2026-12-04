@@ -9,7 +9,14 @@ import {
   closeLocalServer,
 } from "../http/http-listener.js";
 import { WorkerGeneration } from "../workspace/worker-generation.js";
-import { knownRoute, routeContracts, decodeRoute, routeOperation, Route } from "../routes/routes.js";
+import {
+  knownRoute,
+  routeContracts,
+  cleanBrowserLocation,
+  decodeRoute,
+  routeOperation,
+  Route,
+} from "../routes/routes.js";
 import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { Server as HttpServer, ServerResponse } from "node:http";
@@ -24,6 +31,9 @@ import {
 import { userConfigValues } from "../../core/configuration/user-config.js";
 import { registeredProjects, projectRegistrySnapshot } from "../../core/projects/project-registry.js";
 import { imageHash } from "../../core/artifacts/image-contract.js";
+import { refreshPinUpstream } from "../../core/toolchains/pin-upstream.js";
+import { toolchainRelease } from "../cache/toolchain-release.js";
+import { toolchainPinsPage } from "../views/toolchain-pins.js";
 import { activeImageBuilds } from "../../core/artifacts/image-build-progress.js";
 import { serveAsset } from "../http/asset-response.js";
 import type { CacheProgress } from "../cache/cache-inventory.js";
@@ -337,6 +347,11 @@ export async function startProjectHub(
           return;
         }
       }
+      const cleanLocation = cleanBrowserLocation(url, request.method);
+      if (cleanLocation) {
+        redirect(response, cleanLocation);
+        return;
+      }
       const decoded = route === "unknown" ? undefined : decodeRoute(route, url.searchParams);
       if (decoded?.route === Route.Style || decoded?.route === Route.Client || decoded?.route === Route.Diagrams) {
         await serveAsset(
@@ -590,6 +605,43 @@ export async function startProjectHub(
             recovery: { href: routeURL(Route.Caches, {}), label: "Return to caches" },
           });
         send(response, 200, "text/html", cleanupPage(proposal, csrf, token));
+        return;
+      }
+      if (decoded?.route === Route.ToolchainPins || decoded?.route === Route.ToolchainUpstream) {
+        const controller = new AbortController();
+        const cancel = () => {
+          controller.abort();
+        };
+        response.once("close", cancel);
+        try {
+          if (decoded.route === Route.ToolchainUpstream) {
+            const tools = decoded.query.tools?.split(",") ?? [];
+            const upstream = await refreshPinUpstream(tools, { signal: controller.signal });
+            send(
+              response,
+              200,
+              "application/json",
+              JSON.stringify(
+                Object.fromEntries(
+                  Object.entries(upstream).map(([tool, value]) => [tool, toolchainRelease(tool, value)]),
+                ),
+              ),
+            );
+          } else {
+            const view = await tasks.run(
+              {
+                kind: "pins",
+                distribution,
+                ...(decoded.query.expand ? { expand: decoded.query.expand } : {}),
+              },
+              undefined,
+              controller.signal,
+            );
+            send(response, 200, "text/html", toolchainPinsPage(view, decoded.query));
+          }
+        } finally {
+          response.off("close", cancel);
+        }
         return;
       }
       const query = decoded?.route === Route.Caches || decoded?.route === Route.Projects ? decoded.query : {};

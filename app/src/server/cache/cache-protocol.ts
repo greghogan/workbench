@@ -239,6 +239,28 @@ function overview(value: unknown): ProjectCacheOverview {
   }
   return data as unknown as ProjectCacheOverview;
 }
+function pinOverview(data: ObjectValue): void {
+  strings(data.issues);
+  const storage = (entry: ObjectValue) => bytes(entry.installedBytes) && typeof entry.sizeComplete === "boolean";
+  list(data.tools, (value) => {
+    const tool = object(value);
+    check(text(tool.tool) && bytes(tool.projects) && bytes(tool.count) && storage(tool));
+    strings(tool.languages);
+    if (tool.versions !== undefined)
+      list(tool.versions, (value) => {
+        const pin = object(value);
+        check(text(pin.pin) && storage(pin) && bytes(pin.installations));
+        for (const field of ["repository", "packageVersion", "committedAt"])
+          check(pin[field] === undefined || text(pin[field]));
+        list(pin.consumers, (value) => {
+          const project = object(value);
+          check(path(project.path) && (project.id === undefined || text(project.id)));
+          for (const field of ["project", "root", "profile", "source"]) check(text(project[field]));
+        });
+      });
+  });
+}
+
 export function decodeCacheTask(value: unknown): CacheTask {
   const data = object(value);
   switch (data.kind) {
@@ -250,6 +272,9 @@ export function decodeCacheTask(value: unknown): CacheTask {
       check(data.priority === undefined || path(data.priority));
       break;
     case "overview":
+      break;
+    case "pins":
+      check(path(data.distribution) && (data.expand === undefined || text(data.expand)));
       break;
     case "register":
       check(text(data.path));
@@ -283,6 +308,9 @@ export function decodeCacheResult<T extends keyof CacheResults>(kind: T, value: 
       break;
     case "inventory":
       inventory(data);
+      break;
+    case "pins":
+      pinOverview(data);
       break;
     case "overview":
       overview(data);
