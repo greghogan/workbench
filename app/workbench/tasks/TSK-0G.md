@@ -61,7 +61,7 @@ executable pin uses the service release.
 ## Delivery checklist
 
 - [x] Record the source commit date in packaged Workbench metadata and add cross-checkout pin summaries to the CLI.
-- [ ] Report latest stable releases and lookup status through the shared inventory.
+- [x] Report latest stable releases and lookup status through the shared inventory.
 - [ ] Add the Toolchains view under Caches.
 - [ ] Install and reuse verified Workbench pins from managed storage and include them in inventory and pruning.
 - [ ] Run pinned project workers behind the existing browser listener.
@@ -126,3 +126,7 @@ access each other's projects.
 The CLI compares declared native pins across registered checkouts using verified local installation evidence. Workbench
 packages carry the source commit timestamp in the runtime manifest alongside the package version. The comparison
 resolves the existing repository and commit identity and can read dates from a local source checkout.
+
+The upstream report uses fixed release sources and shares cached observations across checkouts. The CLI shows the latest
+stable release, last successful lookup, and stale or unavailable status. Workbench pin inspection scans the local npm
+cache once for the requested revisions.

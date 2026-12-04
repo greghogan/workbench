@@ -35,6 +35,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/release-contract.mts",
   "scripts/publish-release.mts",
   "app/src/core/toolchains/acquisition/metadata-http.mts",
+  "app/src/core/toolchains/release-versions.mts",
 ]);
 /** These modules are consumed inside bundles and need no standalone JavaScript file. */
 export const bundledOnlySources: ReadonlySet<string> = new Set([
