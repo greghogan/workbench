@@ -79,6 +79,12 @@ Owned, eligible, and retained filesystem totals are shown separately from logica
 reclamation remains unknown. A failed inventory component reports its cause while other components remain available.
 Docker volume accounting only delays totals for projects with a recorded BuildKit builder.
 
+Open **Caches → Toolchains** to compare native toolchain and Workbench pins across registered checkouts. Sorting by
+**Tool** groups C with C++ and JavaScript with TypeScript and keeps **General tools** last. Other columns sort all tools
+together. Expand a tool to see its versions, consumers, pin sources, and local installed sizes. The page shows local
+declarations first and checks official upstream release sources in the background. The **Storage** tab retains checkout
+and shared cache totals, including Workbench-managed Nix and Guix storage.
+
 Saved cache measurements survive server restarts and are reused while their directories are unchanged. Automatic
 inventory refreshes are spaced fifteen minutes apart; explicit refreshes and cache maintenance can refresh sooner.
 Filesystem notifications invalidate affected directory measurements without rediscovering the whole inventory. Periodic
@@ -366,6 +372,7 @@ moving a checkout. Cold navigation and reload require no preceding dashboard vis
 including `layout=unified`, remain in links; omitting a choice means following the current default. Background event,
 review-status, and inventory locations are supplied by the page rather than derived by browser controllers. Supporting
 files retain independent exact-file acknowledgments within their record's review page.
+Opening a known route redirects any URL with unrecognized query parameters to its cleaned address.
 
 Inspect the record and its supporting evidence, then select **Confirm new file**, **Confirm changes**, or **Confirm
 deletion**. Use **Previous** and **Next** to move

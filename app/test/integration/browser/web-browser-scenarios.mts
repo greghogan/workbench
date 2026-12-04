@@ -412,7 +412,83 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
             .getAttribute("aria-current"),
           "page",
         );
-        await page.goto(base + "/records/demo:TSK-0");
+        const unknownRelease = await page.request.get(origin + "/caches/toolchains/upstream?tools=unknown-tool");
+        assert.equal(unknownRelease.status(), 200);
+        assert.deepEqual(await unknownRelease.json(), {
+          "unknown-tool": { label: "—", description: "No upstream release source is configured." },
+        });
+        await page.route("**/caches/toolchains/upstream?*", async (route) => {
+          await route.fulfill({
+            json: {
+              workbench: { label: "1.2.3", url: "https://github.com/greghogan/workbench/releases" },
+            },
+          });
+        });
+        await page.getByRole("link", { name: "Toolchains", exact: true }).click();
+        await page.getByRole("heading", { name: "Toolchains", exact: true }).waitFor();
+        const pins = page.getByRole("main").getByRole("link", { name: "Workbench", exact: true });
+        await pins.waitFor();
+        assert.equal(await pins.getAttribute("aria-expanded"), "false");
+        await page.getByRole("link", { name: "1.2.3", exact: true }).waitFor();
+        const report = page.getByRole("table", { name: "Toolchains", exact: true });
+        await report.getByRole("rowheader", { name: "JavaScript and TypeScript", exact: true }).waitFor();
+        await report.getByRole("rowheader", { name: "General tools", exact: true }).waitFor();
+        const projectsSort = report.getByRole("link", { name: "Projects", exact: true });
+        await projectsSort.click();
+        assert.equal(
+          await report.getByRole("columnheader", { name: "Projects", exact: true }).getAttribute("aria-sort"),
+          "descending",
+        );
+        assert.equal(await report.locator(".tool-pin-summary").first().getAttribute("id"), "workbench");
+        assert.equal(await report.locator(".toolchain-group").count(), 0);
+        const chromium = await report.getByRole("link", { name: "chromium-headless-shell", exact: true }).boundingBox();
+        const firstCount = await report.locator("#chromium-headless-shell td").first().boundingBox();
+        const otherCount = await report.locator("#workbench td").first().boundingBox();
+        assert(chromium && firstCount && otherCount);
+        assert(chromium.x + chromium.width <= firstCount.x, "The widest tool name fits before the next column");
+        assert.equal(firstCount.x, otherCount.x, "Numeric columns align across tool rows");
+        await pins.click();
+        await page.getByRole("table", { name: "Workbench executable pins", exact: true }).waitFor();
+        assert.equal(await pins.getAttribute("aria-expanded"), "true");
+        await page.getByText("a".repeat(40), { exact: true }).waitFor();
+        if (viewport) {
+          await page.setViewportSize({ width: 1440, height: 900 });
+          const brand = await page.locator(".hub-header .brand").boundingBox();
+          const primary = await page.getByRole("navigation", { name: "Workbench", exact: true }).boundingBox();
+          const heading = await page.getByRole("heading", { name: "Toolchains", exact: true }).boundingBox();
+          assert(brand && primary && heading, "The hub shows its brand, navigation, and heading");
+          assert.equal(brand.x, heading.x, "The header and report share the content edge");
+          assert(primary.x - (brand.x + brand.width) <= 32, "Primary navigation sits beside the brand");
+          assert(brand.x > 100, "The full page is centered within a readable desktop width");
+          await page.screenshot({ path: join(directory, "toolchain-pins-desktop.png"), fullPage: true });
+          await page.setViewportSize({ width: 390, height: 900 });
+          assert(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            "The expanded toolchain pins table stays inside the page on narrow screens",
+          );
+          await page.screenshot({ path: join(directory, "toolchain-pins-narrow.png"), fullPage: true });
+          await page.setViewportSize(viewport);
+        }
+        await report.getByRole("link", { name: "Tool", exact: true }).click();
+        await report.getByRole("rowheader", { name: "JavaScript and TypeScript", exact: true }).waitFor();
+        await report.getByRole("rowheader", { name: "General tools", exact: true }).waitFor();
+        assert.equal(await page.getByRole("checkbox", { name: "Multiple pins only" }).count(), 0);
+        assert.equal(await page.getByRole("textbox", { name: "Tool", exact: true }).count(), 0);
+        const recovered = await page.goto(
+          origin +
+            "/caches/toolchains?group=language&tool=workbench&multiple=1&sort=projects&order=desc&expand=workbench",
+        );
+        assert.equal(recovered?.status(), 200);
+        assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {
+          sort: "projects",
+          order: "desc",
+          expand: "workbench",
+        });
+        assert.equal(await pins.getAttribute("aria-expanded"), "true");
+        assert.equal(await report.locator(".toolchain-group").count(), 0);
+        await page.unroute("**/caches/toolchains/upstream?*");
+        await page.goto(base + "/records/demo:TSK-0?view=read&obsolete=1");
+        assert.equal(page.url(), base + "/records/demo:TSK-0?view=read");
         const reference = page.getByRole("link", { name: "the governing decision", exact: true });
         await reference.focus();
         await page.getByRole("tooltip").waitFor();

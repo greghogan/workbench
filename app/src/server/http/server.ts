@@ -26,6 +26,7 @@ import { plansPage, workPage } from "../views/workflow-pages.js";
 import { reviewsPage } from "../views/review-list.js";
 import {
   routeContracts,
+  cleanBrowserLocation,
   decodeRequest,
   sourceSelection,
   type DecodedRoute,
@@ -184,6 +185,12 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
       const origin = requestOrigin(request);
       url = new URL(request.url ?? Route.Charters, origin);
       if (url.origin !== origin) throw new WebError(400, "request URL is outside this service");
+      const cleanLocation = cleanBrowserLocation(url, request.method);
+      if (cleanLocation) {
+        response.writeHead(303, { location: projectPath(cleanLocation, options.basePath) });
+        response.end();
+        return;
+      }
       const decoded = decodeRequest(url.pathname, url.searchParams);
       if (!decoded) {
         send(response, 404, "text/plain", "View not found.");
@@ -629,6 +636,8 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
           case Route.Save:
           case Route.WorkspaceRetry:
           case Route.Caches:
+          case Route.ToolchainPins:
+          case Route.ToolchainUpstream:
           case Route.CacheKeep:
           case Route.CachePrepare:
           case Route.CacheUnused:
