@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { parse } from "smol-toml";
 import { editToml } from "../../../src/core/configuration/toml-edit.js";
 import { readExecutableIdentity } from "../../../src/core/distribution/executable-identity.js";
-import { toolSpecification } from "../../../src/core/toolchains/tool-pin.js";
+import { toolPin, toolPinIdentity, toolSpecification } from "../../../src/core/toolchains/tool-pin.js";
 import { required } from "../../../src/core/runtime/invariants.js";
 import type { ConsumerScenarios } from "./consumer-integration-scenarios.js";
 import { distributionSourceFile } from "../../../src/core/distribution/distribution-identity.js";
@@ -29,6 +29,7 @@ import {
 } from "./consumer-integration-runner.js";
 import { windowsBatchArgument } from "../../../src/core/runtime/windows-batch.js";
 import { npmCommand } from "../../../src/core/toolchains/npm-command.js";
+import { publisherSigningFixture } from "../../fixtures/publisher-signing.mjs";
 
 /** Exercise the executable selected by PATH, including npm's native Windows command shim. */
 export function consumerPathCommand(
@@ -143,6 +144,7 @@ export async function exerciseConsumerInstallations(
   });
 
   const source = join(root, "source"),
+    releases = join(root, "releases"),
     repository = "https://workbench-installation.invalid/workbench.git";
   const userBin =
     process.platform === "win32" ? join(env.LOCALAPPDATA ?? "", "workbench/bin") : join(env.HOME ?? "", ".local/bin");
@@ -211,6 +213,51 @@ export async function exerciseConsumerInstallations(
       existsSync(join(userBin, process.platform === "win32" ? "workbench.cmd" : "workbench")),
       "Installation must create the native user command",
     );
+    mkdirSync(releases);
+    const signing = publisherSigningFixture(
+      releases,
+      (reason) => {
+        throw new Error(reason);
+      },
+      userEnv,
+    );
+    try {
+      const config = required(userEnv.WORKBENCH_CONFIG_HOME, "Missing fixture config");
+      mkdirSync(config, { recursive: true });
+      cpSync(join(releases, "workbench/publisher.asc"), join(config, "publisher.asc"));
+      const policy = readFileSync(join(releases, "workbench/artifact-signing.toml"), "utf8").replace(
+        "workbench/publisher.asc",
+        "publisher.asc",
+      );
+      const repositoryKey = toolPinIdentity(toolPin({ repository, revision: first })).split("#")[0];
+      writeFileSync(join(config, "publishers.toml"), `[publishers.${JSON.stringify(repositoryKey)}]\n${policy}`);
+      for (const revision of revisions) {
+        const archive = join(releases, `${revision}.tar.gz`);
+        const sourceIdentity = join(releases, distributionSourceFile);
+        writeFileSync(sourceIdentity, JSON.stringify({ schema_version: 1, ...toolPin({ repository, revision }) }));
+        await git(
+          `install-archive-${revision.slice(0, 8)}`,
+          [
+            "archive",
+            "--format=tar.gz",
+            "--prefix=release/",
+            `--output=${archive}`,
+            `--add-file=${sourceIdentity}`,
+            revision,
+          ],
+          source,
+        );
+        signing.sign(archive, archive + ".sig");
+        await run(
+          `install-verified-${revision.slice(0, 8)}`,
+          ["install", "--pin", "--revision", revision, "--archive", archive],
+          root,
+          userEnv,
+        );
+      }
+    } finally {
+      signing.finish();
+    }
     await selected("install-user-default", root, userEnv, first);
     const consumer = await project("user-launcher", userEnv);
     return { first, second, consumer };
@@ -257,7 +304,7 @@ export async function exerciseConsumerInstallations(
       assert.equal(
         await selected("install-offline-project-B", join(consumer, "nested directory 雪"), offline, second),
         acquired,
-        "Offline dispatch must reuse the acquired revision",
+        "Offline dispatch must reuse the installed revision",
       );
       await selected("install-offline-default-A", root, offline, first);
       const tasks = join(consumer, "workbench/tasks"),
