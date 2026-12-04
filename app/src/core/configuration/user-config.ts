@@ -8,8 +8,19 @@ import { userDirectory } from "../storage/storage.js";
 import { validateCollectionDirectories } from "../collections/collection-schema.js";
 import { PreparationStore } from "../execution/environments/managed/managed-contract.mjs";
 import { withCacheLockSync } from "../storage/cache-lock.js";
+import { readDistributionSource } from "../distribution/distribution-identity.js";
 
 export const userOptions = {
+  "development.builder": {
+    type: "development-builder",
+    local: false,
+    description: "Preferred builder for matching project profiles: native, nix, or guix (default: project selection)",
+  },
+  "development.workspace": {
+    type: "development-workspace",
+    local: false,
+    description: "Preferred workspace for matching project profiles: host or devcontainer (default: profile workspace)",
+  },
   "daemon.private_port": {
     type: "integer",
     local: false,
@@ -205,6 +216,8 @@ export const localUserOptionKeys = Object.entries(userOptions)
   .map(([key]) => key);
 export type UserOption = keyof typeof userOptions;
 export type UserValue = boolean | string | string[] | number;
+export const userDevelopmentBuilders = ["native", "nix", "guix"] as const;
+export const userDevelopmentWorkspaces = ["host", "devcontainer"] as const;
 type Values = Partial<Record<UserOption, UserValue>>;
 const userSections = [...new Set(Object.keys(userOptions).map((key) => key.slice(0, key.indexOf("."))))];
 
@@ -227,6 +240,12 @@ export function userConfigPath(schema = personalConfigSchema): string {
 
 export function validateUserOption(key: string, value: unknown): asserts key is UserOption {
   if (!Object.hasOwn(userOptions, key)) throw new Error(`unknown global option: ${key}`);
+  if (key === "development.builder" || key === "development.workspace") {
+    const choices: readonly string[] =
+      key === "development.builder" ? userDevelopmentBuilders : userDevelopmentWorkspaces;
+    if (typeof value !== "string" || !choices.includes(value)) throw new Error(`${key} requires ${choices.join(", ")}`);
+    return;
+  }
   if (key.startsWith("execution.") || key === "daemon.job_limit" || key === "daemon.worker_slots") {
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
       throw new Error(`${key} requires a positive integer`);
@@ -290,8 +309,16 @@ export function readUserConfig(): Values {
   const document = readToml(path) as Record<string, unknown>;
   const values: Values = {};
   for (const [section, fields] of Object.entries(document)) {
-    if (!userSections.includes(section) || !fields || typeof fields !== "object" || Array.isArray(fields))
-      throw new Error(`${path}: unknown global section: ${section}`);
+    if (!userSections.includes(section)) {
+      const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+      const revision = distribution ? readDistributionSource(distribution)?.revision : undefined;
+      const executable = distribution ? join(distribution, "bin", "workbench.mjs") : process.argv[1];
+      throw new Error(
+        `${path}: unknown global section: ${section}\nRunning Workbench: ${executable ?? "unknown"}${revision ? ` (${revision.slice(0, 12)})` : ""}. Run 'workbench executable --selection' to inspect executable selection.`,
+      );
+    }
+    if (!fields || typeof fields !== "object" || Array.isArray(fields))
+      throw new Error(`${path}: global section '${section}' must be a table`);
     for (const [field, value] of Object.entries(fields)) {
       const key = `${section}.${field}`;
       validateUserOption(key, value);
@@ -303,6 +330,8 @@ export function readUserConfig(): Values {
 
 export function userConfigValues(preferences = readUserConfig()): Record<UserOption, UserValue | undefined> {
   return {
+    "development.builder": undefined,
+    "development.workspace": undefined,
     "daemon.private_port": 8080,
     "daemon.system_port": 80,
     "daemon.worker_idle_seconds": 3600,

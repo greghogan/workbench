@@ -12,6 +12,11 @@ listener uses a protected endpoint and routes each authenticated account's reque
 Workers own project access and execution. Retain revocable browser credentials across shared listener restarts only
 while the browser origin remains protected.
 
+The account hub serves project selection and cache management. Project views, their actions, and their assets use the
+project's pinned Workbench revision. Start project workers as the authenticated OS account and check compatibility with
+the hub before routing requests. Keep page actions bound to the revision that rendered the page so a pin change requires
+a reload before a write can proceed. Report pins that are missing or incompatible from the existing listener.
+
 Use TypeScript JSX and pinned Preact for server-rendered HTML. Escape ordinary text and confine raw HTML to safe
 document rendering. Core navigation and forms remain usable without JavaScript; browser scripts enhance interaction.
 Ship application assets locally. Accessibility follows workbench:ADR-18, and resource navigation follows

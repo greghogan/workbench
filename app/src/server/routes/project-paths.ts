@@ -16,3 +16,8 @@ export function projectPath(path: string, base = scope.getStore() ?? ""): string
     return path;
   return base + path;
 }
+
+export function projectAssetPath(path: string): string {
+  const base = scope.getStore();
+  return base?.includes("/_release/") ? base + path : path;
+}
