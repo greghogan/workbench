@@ -10,6 +10,7 @@ import {
   type ProjectCacheSizeUpdate,
 } from "../cache/inventory-protocol.js";
 import { decodeCacheMeasurement as decodeSize } from "../cache/size-protocol.js";
+import { startPinUpstream } from "./pin-upstream-client.js";
 import { startCachePreviews } from "./cache-previews.js";
 import { decodeReviewCount, reviewCountLabel, type ReviewCountUpdate } from "../projects/review-count-protocol.js";
 /** Inventory events update measured cells and keyed rows, preserving focus and drafts. */
@@ -29,6 +30,10 @@ export function startHubUpdates(browser: Browser): () => void {
       link.textContent = problem?.recovery?.label ?? "Refresh";
     }
   };
+
+  const pins = document.querySelector<HTMLElement>("[data-pin-upstream-urls]")?.dataset.pinUpstreamUrls;
+  if (document.body.hasAttribute("data-toolchain-pins"))
+    return pins ? startPinUpstream(browser, pins) : () => undefined;
   const eventsUrl = document.body.dataset.eventsUrl;
   if (!eventsUrl) {
     notify(new ResponseProblem("Cache updates are unavailable. Refresh this page to reconnect."));
@@ -313,7 +318,17 @@ export function startHubUpdates(browser: Browser): () => void {
       }
     }
   }
+  let awaitingVisibility = false;
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (awaitingVisibility) schedule();
+    },
+    { signal: controller.signal },
+  );
   function schedule() {
+    awaitingVisibility = document.visibilityState === "hidden";
+    if (awaitingVisibility) return;
     if (stopped() || timer !== undefined) return;
     timer = browser.setTimeout(() => {
       timer = undefined;

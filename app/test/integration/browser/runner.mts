@@ -219,7 +219,20 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
         `schema_version=1\n[tool]\nrepository="${fixtureRepository}"\nrevision="${fixtureRevision}"\n` +
           '[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[citations]\nlibrary_dir="library/citations"\n',
       );
-      writeFileSync(join(path, "workbench/projects.toml"), `[[project]]\nid="${id}"\npath="."\n`);
+      const toolchainsExample = values.scenario === BrowserScenario.Projects && id === "demo";
+      writeFileSync(
+        join(path, "workbench/projects.toml"),
+        `[[project]]\nid="${id}"\npath="."\n` +
+          (toolchainsExample ? '\n[[language_root]]\nlanguage="typescript"\npath="."\n' : ""),
+      );
+      if (toolchainsExample) {
+        copyFileSync(join(repo, ".node-version"), join(path, ".node-version"));
+        const chromium = readFileSync(join(repo, ".tool-versions"), "utf8")
+          .split("\n")
+          .find((pin) => pin.startsWith("chromium-headless-shell "));
+        assert(chromium, "The distribution declares the Chromium browser pin");
+        writeFileSync(join(path, ".tool-versions"), chromium + "\n");
+      }
       writeFileSync(join(path, "workbench/CHARTER.md"), readFileSync(verificationCharterPath(repo)));
       writeFileSync(
         join(path, "workbench/decisions/ADR-00.md"),
