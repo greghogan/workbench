@@ -2,7 +2,7 @@ import { readBoundedFileAsync } from "../runtime/file-reads.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { distributionSourceFile, parseDistributionSource } from "../distribution/distribution-identity.js";
-import { sameToolPin, specificationPin, toolSpecification } from "./tool-pin.js";
+import { sameToolPin, specificationPin, toolPinIdentity, toolSpecification, type ToolPin } from "./tool-pin.js";
 
 /** Pure source binding: neither missing metadata nor inherited dispatch context can authorize a candidate. */
 export function npmCacheSpecification(value: unknown): string | undefined {
@@ -24,14 +24,26 @@ export async function cachedNpmWorkbench(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   signal?.throwIfAborted();
-  const requested = specificationPin(specification);
-  if (!requested) return;
+  const pin = specificationPin(specification);
+  if (!pin) return;
+  return (await cachedNpmWorkbenches(cache, [pin], signal)).get(toolPinIdentity(pin));
+}
+
+export async function cachedNpmWorkbenches(
+  cache: string,
+  pins: readonly ToolPin[],
+  signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  signal?.throwIfAborted();
+  const remaining = new Set(pins.map(toolPinIdentity));
+  const found = new Map<string, string>();
+  if (remaining.size === 0) return found;
   let entries;
   try {
     entries = await opendir(join(cache, "_npx"));
   } catch {
     signal?.throwIfAborted();
-    return;
+    return found;
   }
   try {
     for await (const entry of entries) {
@@ -47,7 +59,9 @@ export async function cachedNpmWorkbench(
           ),
         );
         const bound = specificationPin(binding);
-        if (!bound || !sameToolPin(bound, requested)) continue;
+        if (!bound) continue;
+        const identity = toolPinIdentity(bound);
+        if (!remaining.has(identity)) continue;
         const directory = await realpath(join(prefix, "node_modules/@workbench/cli")),
           base = await realpath(prefix),
           inside = relative(base, directory);
@@ -64,7 +78,9 @@ export async function cachedNpmWorkbench(
         const launcher = join(directory, "bin/workbench.mjs");
         if (!(await lstat(launcher)).isFile() || (await realpath(launcher)) !== launcher) continue;
         signal?.throwIfAborted();
-        return launcher;
+        found.set(identity, launcher);
+        remaining.delete(identity);
+        if (remaining.size === 0) break;
       } catch {
         // Incomplete, unsupported, and conflicting entries cannot authorize execution; keep looking.
         signal?.throwIfAborted();
@@ -74,5 +90,5 @@ export async function cachedNpmWorkbench(
     // npm may prune or replace its own directory while it is being inspected.
     signal?.throwIfAborted();
   }
-  return;
+  return found;
 }
