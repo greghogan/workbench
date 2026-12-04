@@ -1,13 +1,7 @@
 import type { ServerResponse } from "node:http";
-import {
-  settleCleanup,
-  diagnostic,
-  LogLevel,
-  DiagnosticOperation,
-  DiagnosticOutcome,
-} from "../../core/diagnostics/diagnostics.mjs";
+import { diagnostic, LogLevel, DiagnosticOperation, DiagnosticOutcome } from "../../core/diagnostics/diagnostics.mjs";
 import type { RegisteredProject } from "../../core/projects/project-registry.js";
-import { projectBase } from "./project-mounts.js";
+import { pinnedProjectBase, projectBase } from "./project-mounts.js";
 import { WebError } from "../http/errors.js";
 import { startWebServer } from "../http/server.js";
 import type { RuntimeBundles } from "../workspace/worker-generation.js";
@@ -73,14 +67,13 @@ export class ProjectViews {
   private sequence = 0;
   private closed = false;
   private readonly transitions = new Map<string, Promise<unknown>>();
-  private readonly retiringById = new Map<string, Promise<void>>();
-  private readonly retiring = new Set<Promise<void>>();
-  private readonly disposals = new WeakMap<ProjectView, Promise<void>>();
+  private readonly retiring = new Map<string, { entry: ProjectView; closing?: Promise<void> }>();
   constructor(
     private readonly capacity = 16,
     private readonly bundles?: RuntimeBundles,
     private readonly observe: (project: RegisteredProject, index?: WorkspaceIndex) => void = () => undefined,
     private readonly idleMilliseconds = 30 * 60 * 1000,
+    private readonly release?: string,
   ) {}
   private async transition<T>(id: string, action: () => T | Promise<T>): Promise<T> {
     const previous = this.transitions.get(id) ?? Promise.resolve();
@@ -119,39 +112,66 @@ export class ProjectViews {
     entry.expiry.unref();
   }
   private dispose(id: string, entry: ProjectView): Promise<void> {
-    const previous = this.disposals.get(entry);
-    if (previous) return previous;
     clearTimeout(entry.expiry);
-    entry.unsubscribe?.();
-    const work = entry.application.then(
-      (application) => application.close(),
-      () => undefined,
-    );
-    this.disposals.set(entry, work);
-    this.retiring.add(work);
-    this.retiringById.set(id, work);
-    void work.then(
-      () => {
-        this.retiring.delete(work);
-        if (this.retiringById.get(id) === work) this.retiringById.delete(id);
-      },
-      () => undefined,
-    );
-    return work;
+    const retirement = { entry };
+    this.retiring.set(id, retirement);
+    try {
+      entry.unsubscribe?.();
+    } catch (error) {
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.WorkspaceRefresh,
+        DiagnosticOutcome.Failed,
+        {
+          operation: "unsubscribe retired project",
+          project: id,
+        },
+        error,
+      );
+    }
+    delete entry.unsubscribe;
+    return this.finishRetirement(id, retirement);
+  }
+  private finishRetirement(id: string, retirement: { entry: ProjectView; closing?: Promise<void> }): Promise<void> {
+    retirement.closing ??= retirement.entry.application
+      .then(
+        (application) => application.close(),
+        () => undefined,
+      )
+      .then(
+        () => {
+          this.retiring.delete(id);
+        },
+        (error: unknown) => {
+          delete retirement.closing;
+          throw error;
+        },
+      );
+    return retirement.closing;
   }
   private acquire(project: RegisteredProject, cancelled: () => boolean): Promise<ProjectView> {
     if (this.closed) return Promise.reject(new WebError(503, "Project views are stopping"));
     if (this.blocked.has(project.id)) return Promise.reject(new WebError(409, "Project removal is in progress"));
-    return this.transition(project.id, () => {
+    const checkAdmission = () => {
       if (cancelled()) throw new DOMException("Request closed", "AbortError");
       if (this.closed) throw new WebError(503, "Project views are stopping");
       if (this.blocked.has(project.id)) throw new WebError(409, "Project removal is in progress");
+    };
+    return this.transition(project.id, async () => {
+      checkAdmission();
+      const retiring = this.retiring.get(project.id);
+      if (retiring) {
+        await this.finishRetirement(project.id, retiring);
+        checkAdmission();
+      }
+      while (this.entries.get(project.id)?.path !== project.path && this.retiring.size >= this.capacity) {
+        const failed = [...this.retiring].find(([, view]) => !view.closing);
+        if (!failed) throw new WebError(503, "Project views are being released; retry after cleanup completes");
+        await this.finishRetirement(...failed);
+        checkAdmission();
+      }
       let entry = this.entries.get(project.id);
-      if (entry?.path !== project.path && this.retiring.size >= this.capacity)
-        throw new WebError(503, "Project views are being released; retry after cleanup completes");
       const cleanup: Promise<void>[] = [];
-      const retiring = this.retiringById.get(project.id);
-      if (retiring) cleanup.push(retiring);
       if (entry && entry.path !== project.path) {
         this.entries.delete(project.id);
         cleanup.push(this.dispose(project.id, entry));
@@ -173,7 +193,7 @@ export class ProjectViews {
             return startWebServer(project.path, {
               listen: false,
               ...(this.bundles ? { bundles: this.bundles } : {}),
-              basePath: projectBase(project.id),
+              basePath: this.release ? pinnedProjectBase(project.id, this.release) : projectBase(project.id),
               projectName: project.name,
             });
           }),
@@ -253,7 +273,10 @@ export class ProjectViews {
         const entry = this.entries.get(id);
         this.entries.delete(id);
         if (entry) await this.dispose(id, entry);
-        else await this.retiringById.get(id);
+        else {
+          const retirement = this.retiring.get(id);
+          if (retirement) await this.finishRetirement(id, retirement);
+        }
       });
     } catch (error) {
       this.blocked.delete(id);
@@ -266,8 +289,21 @@ export class ProjectViews {
     await Promise.allSettled([...this.transitions.values()]);
     const entries = [...this.entries];
     this.entries.clear();
-    for (const [id, entry] of entries) void this.dispose(id, entry);
-    await settleCleanup([...this.retiring].map((work) => () => work));
+    const cleanup = [
+      ...[...this.retiring].map(
+        ([id, retirement]) =>
+          () =>
+            this.finishRetirement(id, retirement),
+      ),
+      ...entries.map(
+        ([id, entry]) =>
+          () =>
+            this.dispose(id, entry),
+      ),
+    ];
+    const settled = await Promise.allSettled(cleanup.map((action) => action()));
+    const failures = settled.flatMap((result): unknown[] => (result.status === "rejected" ? [result.reason] : []));
+    if (failures.length) throw new AggregateError(failures, "Could not close all project views");
   }
   get size(): number {
     return this.entries.size;

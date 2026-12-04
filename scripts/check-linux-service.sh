@@ -408,6 +408,8 @@ assert.equal((await browse(authorization)).status, scope === "user" ? 401 : 200)
 JS
 
 if [[ $scope == system ]]; then
+    pinned_fixture="$fixture/service-pinned-fixture.mts"
+    sudo -n install -m 0644 "$scripts/service-pinned-fixture.mts" "$pinned_fixture"
     register_fixture_project() {
         local name=$1 project=$2
         shift 2
@@ -419,6 +421,10 @@ if [[ $scope == system ]]; then
     }
     first_projects=$(register_fixture_project 'Native service project one' "$home/project" "${account_env[@]}")
     second_projects=$(register_fixture_project 'Native service project two' "$second_home/project" "${second_env[@]}")
+    first_pinned=$("${account_env[@]}" "$fixture/node" "$pinned_fixture" prepare "$fixture/workbench" \
+        "$home/.cache/workbench" "$home/project" "$checksum")
+    second_pinned=$("${second_env[@]}" "$fixture/node" "$pinned_fixture" prepare "$fixture/workbench" \
+        "$second_home/.cache/workbench" "$second_home/project" "$checksum")
     {
         "${account_env[@]}" "${release[@]}" serve
         "${second_env[@]}" "${release[@]}" serve
@@ -429,7 +435,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [port, runtime, firstAccount, secondAccount, firstHome, secondHome, ...registries] = process.argv.slice(1);
+const [port, runtime, firstAccount, secondAccount, firstHome, secondHome, pinnedFixture, firstPinned, secondPinned,
+  ...registries] = process.argv.slice(1);
 const origin = new URL(`http://127.0.0.1:${port}`).origin;
 const signIns = Array.from(readFileSync(0, "utf8").matchAll(/^Sign-in username: ([^\r\n:]+)\nSign-in password: ([A-Za-z0-9_-]{43})$/gm));
 assert.deepEqual(signIns.map((entry) => entry[1]), [firstAccount, secondAccount]);
@@ -471,6 +478,14 @@ async function checkProjectIsolation() {
   }));
 }
 await checkProjectIsolation();
+execFileSync(process.execPath, [pinnedFixture, "verify", origin], {
+  input: JSON.stringify(users.map((user, index) => ({
+    authorization: user.authorization,
+    executable: [firstPinned, secondPinned][index],
+    uid: execFileSync("id", ["-u", [firstAccount, secondAccount][index]], { encoding: "utf8" }).trim(),
+  }))),
+  stdio: ["pipe", "inherit", "inherit"],
+});
 const stream = await browse(users[0], "/events", { signal: AbortSignal.timeout(20_000) });
 assert.equal(stream.status, 200);
 assert.equal(stream.headers.get("content-type"), "text/event-stream");
@@ -507,7 +522,8 @@ assert.equal(signedOut.status, 200);
 assert.equal((await browse(users[0])).status, 401);
 assert.equal((await browse(users[1])).status, 200);
 JS
-    )" "$port" "$fixture/runtime" "$account" "$second_account" "$home" "$second_home" "$first_projects" "$second_projects"
+    )" "$port" "$fixture/runtime" "$account" "$second_account" "$home" "$second_home" \
+        "$pinned_fixture" "$first_pinned" "$second_pinned" "$first_projects" "$second_projects"
     echo 'Verified isolated project access, account revalidation at worker startup, and independent sign-out.'
 fi
 

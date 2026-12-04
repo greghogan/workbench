@@ -109,6 +109,9 @@ test("view cleanup attempts every close after a failure and a removal blocks new
   await expect(views.close()).rejects.toThrow();
   expect(apps.at(-1)?.close).toHaveBeenCalledOnce();
   expect(views.size).toBe(0);
+  await views.close();
+  expect(apps.find((app) => app.root.endsWith("/b"))?.close).toHaveBeenCalledTimes(2);
+  expect(apps.at(-1)?.close).toHaveBeenCalledOnce();
 });
 
 test("relocation and removal serialize one project while other projects remain responsive and disconnected waiters release capacity", async () => {
