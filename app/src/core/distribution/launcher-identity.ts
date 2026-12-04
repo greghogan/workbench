@@ -15,6 +15,13 @@ export function selfHostedCheckout(root: string, distribution = process.env.WORK
   );
 }
 
+export function selfHostedCheckSource(root: string, distribution?: string): boolean {
+  return (
+    selfHostedCheckout(root, distribution) ||
+    (process.env.WORKBENCH_EPHEMERAL_CHECKOUT === "1" && process.env.WORKBENCH_SELF_HOSTED_SOURCE === root)
+  );
+}
+
 export function toolProjectRoot(): string | undefined {
   if (process.env.WORKBENCH_PROJECT_ROOT) return resolve(process.env.WORKBENCH_PROJECT_ROOT);
   let directory = process.cwd();
@@ -30,20 +37,22 @@ export function toolProjectRoot(): string | undefined {
 export function readToolPin(root: string): ToolPin | undefined {
   const path = join(root, projectPaths.config);
   if (!existsSync(path)) return undefined;
-  const pin = parse(readFileSync(path, "utf8")).tool as unknown as ToolPin | undefined;
-  if (pin !== undefined) {
-    toolPin(pin);
-    return pin;
-  }
+  const pin = declaredToolPin(root);
+  if (pin) return pin;
   // Workbench develops and verifies the executable from the checkout itself.
-  if (
-    selfHostedCheckout(root) ||
-    (process.env.WORKBENCH_EPHEMERAL_CHECKOUT === "1" && process.env.WORKBENCH_SELF_HOSTED_SOURCE === root)
-  )
-    return undefined;
+  if (selfHostedCheckSource(root)) return undefined;
   throw new Error(
     `${path}: consuming projects require [tool] with repository and revision. Set them to the Workbench repository and full Git commit.`,
   );
+}
+
+export function declaredToolPin(root: string): ToolPin | undefined {
+  const path = join(root, projectPaths.config);
+  if (!existsSync(path)) return undefined;
+  const pin: unknown = parse(readFileSync(path, "utf8")).tool;
+  if (pin === undefined) return;
+  toolPin(pin);
+  return pin as ToolPin;
 }
 
 /** Package identity and npm installation metadata take precedence over inherited dispatch context. */

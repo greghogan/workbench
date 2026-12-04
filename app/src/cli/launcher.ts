@@ -2,18 +2,27 @@ import { projectPaths } from "../core/projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { minimumCliNode } from "../core/distribution/node-runtimes.mjs";
+import { minimumCliNode, supportsCliNode } from "../core/distribution/node-runtimes.mjs";
 import { diagnosticOptions } from "../core/diagnostics/diagnostic-contract.mjs";
 import { clipped, formatDiagnosticMessage } from "../core/diagnostics/diagnostic-text.mjs";
 import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
-import { findCachedWorkbench, npmWorkbench } from "../core/distribution/launcher-acquisition.js";
+import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
+import { installManagedWorkbench, managedWorkbench } from "../core/distribution/managed-workbench.js";
+import { buildWorkbenchPin } from "../core/distribution/workbench-pin-acquisition.js";
+import { processCancellation } from "../core/runtime/owned-child.mjs";
 import { archiveInstallationEnvironment, launchdSocketsActivated } from "../core/distribution/distribution-identity.js";
 import { executingToolPin, readToolPin, toolProjectRoot } from "../core/distribution/launcher-identity.js";
 import { ownsStartupRuntime } from "../core/distribution/launcher-runtime.js";
 import { projectRegistration, Registration } from "../core/projects/project-registry.js";
 import { projectRegistrationTarget } from "../core/projects/project-registration.js";
 import { enableRuntimeCompileCache } from "../core/storage/node-compile-cache.js";
-import { sameToolPin, specificationPin, toolSpecification, type ToolPin } from "../core/toolchains/tool-pin.js";
+import {
+  sameToolPin,
+  specificationPin,
+  toolPin,
+  toolSpecification,
+  type ToolPin,
+} from "../core/toolchains/tool-pin.js";
 import { commandAdmission, integrationRecovery } from "./commands.js";
 import { approveProjectRegistration, registrationInstruction } from "./project-admission.js";
 
@@ -51,18 +60,52 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
   if (own) process.env.WORKBENCH_EXECUTING_SPEC = toolSpecification(own);
   const root = toolProjectRoot();
   const command = launcherCommand(args);
+  if (command === "install" && args.includes("--pin")) {
+    const options = args.slice(args.indexOf(command) + 1).filter((value) => value !== "--pin");
+    const usage =
+      "Use 'workbench install --pin [--revision COMMIT] --archive FILE' or 'workbench install --pin [--revision COMMIT] --build'.";
+    if (options.includes("--help") || options.includes("-h")) {
+      console.log(usage);
+      return;
+    }
+    const revisionOption = options.indexOf("--revision");
+    const revision = revisionOption >= 0 ? options.splice(revisionOption, 2)[1] : undefined;
+    if (revisionOption >= 0 && !revision) throw new Error(usage);
+    const build = options.length === 1 && options[0] === "--build";
+    const archive = options.length === 2 && options[0] === "--archive" ? options[1] : undefined;
+    if (!archive && !build) throw new Error(usage);
+    const selection = (root ? readToolPin(root) : undefined) ?? defaultPin ?? own;
+    if (!selection) throw new Error("Select a project with a Workbench pin before installing it");
+    const selected = revision === undefined ? selection : toolPin({ ...selection, revision });
+    const cancellation = processCancellation();
+    try {
+      const installed = await installManagedWorkbench(
+        selected,
+        (scratch) =>
+          archive
+            ? Promise.resolve({ archive, signature: archive + ".sig" })
+            : buildWorkbenchPin(selected, scratch, cancellation.signal),
+        cancellation.signal,
+        build,
+      );
+      console.log(`Installed ${toolSpecification(selected)} at ${installed.directory}`);
+    } finally {
+      cancellation.close();
+    }
+    return;
+  }
   const child = command ? launcherCommand(args.slice(args.indexOf(command) + 1)) : undefined;
   const recovery = integrationRecovery(command ?? "", {
     abort: args.includes("--abort"),
     status: args.includes("--status"),
   });
   const admission = commandAdmission([command, child].filter(Boolean).join(" "));
-  const projectCommand = !["install", "uninstall", "project", "update", "logs"].includes(command ?? "");
+  const projectCommand = !["install", "uninstall", "project", "update", "logs", "serve"].includes(command ?? "");
   // An installed push guard uses the same executable that installed it even when checking another revision.
   const pinnedDispatch = command !== "push-publication-check" || !distribution;
   const projectPin = root && projectCommand && !recovery && pinnedDispatch ? readToolPin(root) : undefined;
   const archive = process.env[archiveInstallationEnvironment];
-  const pin = (archive ? undefined : projectPin) ?? defaultPin;
+  const pin = projectPin ?? defaultPin;
   if (
     command === "executable" &&
     args.includes("--selection") &&
@@ -71,7 +114,7 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     if (args.slice(args.indexOf(command) + 1).some((argument) => !["--selection", "--json"].includes(argument)))
       throw new Error("Use workbench executable --selection [--json]");
     const installed = distribution && (!pin || (own && sameToolPin(own, pin)));
-    const cached = !installed && pin ? await findCachedWorkbench(toolSpecification(pin)) : undefined;
+    const cached = !installed && pin ? managedWorkbench(pin) : undefined;
     const selection = {
       launcher: process.env.WORKBENCH_ARCHIVE_LAUNCHER ?? process.argv[1] ?? null,
       project: root ?? null,
@@ -82,9 +125,9 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
           ? "archive"
           : "current installation"
         : cached
-          ? "npm cache"
+          ? "managed installation"
           : "acquisition required",
-      entry: installed ? join(distribution, "bin/workbench.mjs") : (cached ?? null),
+      entry: installed ? join(distribution, "bin/workbench.mjs") : (cached?.entry ?? null),
     };
     if (args.includes("--json")) console.log(JSON.stringify(selection, null, 2));
     else {
@@ -98,8 +141,7 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     }
     return;
   }
-  const [major = 0, minor = 0, patch = 0] = minimumCliNode.split(".").map(Number);
-  if (distribution && !atLeast(major, minor, patch)) {
+  if (distribution && !supportsCliNode(process.versions.node)) {
     if (process.env[launchdSocketsActivated] === "1")
       throw new Error(
         `The installed Workbench LaunchDaemon requires administrator-owned Node.js ${minimumCliNode} or newer`,
@@ -116,7 +158,14 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     const spec = toolSpecification(pin);
     const executing = specificationPin(process.env.WORKBENCH_EXECUTING_SPEC);
     if (!distribution || !executing || !sameToolPin(executing, pin)) {
-      await npmWorkbench(spec, args);
+      await dispatchWorkbench(
+        spec,
+        args,
+        undefined,
+        process.env,
+        undefined,
+        !!defaultPin && sameToolPin(defaultPin, pin),
+      );
       return;
     }
   }

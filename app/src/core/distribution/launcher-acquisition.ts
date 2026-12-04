@@ -1,119 +1,65 @@
 import { writeDiagnosticText } from "../diagnostics/diagnostics.mjs";
-import { captureOwnedChild } from "../runtime/owned-child.mjs";
-import { cachedNpmWorkbench } from "../toolchains/npm-cache.js";
+import { captureOwnedChild, processCancellation } from "../runtime/owned-child.mjs";
 import { npmCommand, npmRuntimeEnvironment } from "../toolchains/npm-command.js";
-import { sameToolPin, specificationPin, toolSpecification } from "../toolchains/tool-pin.js";
+import { sameToolPin, specificationPin } from "../toolchains/tool-pin.js";
 import { launchProcess } from "./launcher-runtime.js";
-import { readDistributionSource } from "./distribution-identity.js";
+import { archiveInstallationEnvironment, readDistributionSource } from "./distribution-identity.js";
 import { executingToolPin } from "./launcher-identity.js";
 import { isAbsolute, join } from "node:path";
+import { withToolCacheUseAsync } from "../toolchains/tool-cache-lock.js";
+import { installManagedWorkbench, managedWorkbench, workbenchInstallation } from "./managed-workbench.js";
+import { findWorkbenchArchive } from "./workbench-pin-acquisition.js";
+import { keptCacheAssets, keepCacheAsset } from "../projects/project-registry.js";
 
-/** Standard npm caching owns acquisition; argument arrays and exact pins avoid shell evaluation and silent upgrades. */
-export async function npmWorkbench(
+/** Only exact, verified installations can satisfy new launcher handoffs. */
+export async function dispatchWorkbench(
   specification: string,
   args: string[],
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
   distribution?: string,
+  keepDefault = false,
 ): Promise<void> {
-  const requested = specificationPin(specification);
-  if (!requested) throw new Error("Invalid pinned Workbench specification");
-  const previous = environment.WORKBENCH_LAUNCH_CHAIN;
-  let chain: unknown = [];
-  try {
-    if (previous !== undefined) chain = previous.length <= 16384 ? JSON.parse(previous) : undefined;
-  } catch {
-    chain = undefined;
-  }
-  if (!Array.isArray(chain) || chain.length > 8)
-    throw new Error("Invalid Workbench launcher handoff history; retry from a fresh shell");
-  const history: unknown[] = chain;
-  const pins = history.map((entry) => specificationPin(entry));
-  if (pins.some((entry) => !entry))
-    throw new Error("Invalid Workbench launcher handoff history; retry from a fresh shell");
-  const executing = specificationPin(environment.WORKBENCH_EXECUTING_SPEC);
-  if (chain.length === 8 || pins.some((entry) => entry && sameToolPin(entry, requested)))
-    throw new Error(
-      `Pinned Workbench handoff did not converge: requested ${specification}; executing ${executing ? toolSpecification(executing) : "an unidentified launcher"}. Inspect the project tool pin and npm installation metadata.`,
-    );
-  const env = {
-    ...npmRuntimeEnvironment(environment),
+  const pin = specificationPin(specification);
+  if (!pin) throw new Error("Invalid pinned Workbench specification");
+  const cancellation = processCancellation();
+  const { directory } = workbenchInstallation(pin);
+  const env: NodeJS.ProcessEnv = {
+    ...environment,
     WORKBENCH_EXECUTING_SPEC: specification,
-    WORKBENCH_LAUNCH_CHAIN: JSON.stringify([...history, specification]),
+    WORKBENCH_DISTRIBUTION_ROOT: undefined,
+    [archiveInstallationEnvironment]: undefined,
   };
-  for (const key of [
-    "GIT_DIR",
-    "GIT_COMMON_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-  ])
-    Reflect.deleteProperty(env, key);
-  // A packaged identity, checked against npm metadata, identifies reusable code;
-  // inherited dispatch context alone does not establish what is installed here.
-  if (distribution && readDistributionSource(distribution)) {
-    const installed = executingToolPin(distribution);
-    if (installed && sameToolPin(installed, requested)) {
+  try {
+    const own = distribution && readDistributionSource(distribution) ? executingToolPin(distribution) : undefined;
+    if (distribution && own && sameToolPin(own, pin)) {
       await launchProcess(process.execPath, [join(distribution, "bin/workbench.mjs"), ...args], {
-        env,
-        ...(cwd === undefined ? {} : { cwd }),
+        env: { ...env, WORKBENCH_DISTRIBUTION_ROOT: distribution },
+        ...(cwd ? { cwd } : {}),
       });
       return;
     }
-  }
-  const { command, prefix } = npmCommand({ environment });
-  const controller = new AbortController();
-  let cancelled: number | undefined;
-  const interrupt = () => {
-      cancelled = 130;
-      controller.abort();
-    },
-    terminate = () => {
-      cancelled = 143;
-      controller.abort();
-    };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", terminate);
-  let cached: string | undefined;
-  try {
-    cached = await findCachedWorkbench(specification, cwd, env, controller.signal);
-    controller.signal.throwIfAborted();
-  } catch (error) {
-    if (!controller.signal.aborted) throw error;
+    if (environment.WORKBENCH_LAUNCH_CHAIN === specification)
+      throw new Error(
+        `Workbench launcher handoff did not converge for revision ${pin.revision} from ${pin.repository}`,
+      );
+    env.WORKBENCH_LAUNCH_CHAIN = specification;
+    await withToolCacheUseAsync(async () => {
+      let installed = managedWorkbench(pin);
+      if (!installed) {
+        writeDiagnosticText(`workbench: acquiring signed Workbench revision ${pin.revision}`);
+        installed = await installManagedWorkbench(
+          pin,
+          (scratch) => findWorkbenchArchive(pin, scratch, cancellation.signal),
+          cancellation.signal,
+        );
+      }
+      if (keepDefault && !keptCacheAssets().has(directory)) keepCacheAsset(directory, true);
+      await launchProcess(process.execPath, [installed.entry, ...args], { env, ...(cwd ? { cwd } : {}) });
+    }, [{ tool: "workbench", version: pin.revision, directory }]);
   } finally {
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", terminate);
+    cancellation.close();
   }
-  if (cancelled !== undefined) {
-    process.exitCode = cancelled;
-    return;
-  }
-  if (cached) {
-    await launchProcess(process.execPath, [cached, ...args], { env, ...(cwd === undefined ? {} : { cwd }) });
-    return;
-  }
-  writeDiagnosticText(`workbench: acquiring Workbench revision ${requested.revision} with npm`);
-  await launchProcess(command, [...prefix, "exec", "--yes", `--package=${specification}`, "--", "workbench", ...args], {
-    env,
-    ...(cwd === undefined ? {} : { cwd }),
-  });
-  if (process.exitCode !== undefined && ![0, 130, 143].includes(Number(process.exitCode)))
-    writeDiagnosticText(
-      `workbench: pinned Workbench ${specification.replace("#", " at revision ")} failed with exit ${String(process.exitCode)}`,
-    );
-}
-
-/** Inspect npm's local cache without acquiring the requested revision. */
-export async function findCachedWorkbench(
-  specification: string,
-  cwd?: string,
-  environment: NodeJS.ProcessEnv = process.env,
-  signal = new AbortController().signal,
-): Promise<string | undefined> {
-  const cache = await localNpmCache(cwd, environment, signal);
-  return cache ? cachedNpmWorkbench(cache, specification, signal) : undefined;
 }
 
 export async function localNpmCache(
