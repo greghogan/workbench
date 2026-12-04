@@ -15,11 +15,14 @@ export interface PinRelease {
 }
 
 export type PinUpstream =
-  { status: "current" | "stale"; release: PinRelease } | { status: "unsupported" | "unavailable" };
+  | { status: "current" | "stale"; release: PinRelease }
+  | { status: "unsupported" }
+  | { status: "unavailable"; rateLimited?: true };
 
 interface Lookup {
   attempted: number;
   release?: PinRelease | undefined;
+  rateLimited?: true | undefined;
 }
 interface MetadataReader {
   (url: string): Promise<unknown>;
@@ -207,7 +210,11 @@ function decode(value: unknown): Record<string, Lookup> {
           release: { version: release.version, url: release.url, checkedAt: release.checkedAt },
         },
       ]);
-    } else entries.push([tool, { attempted: entry.attempted }]);
+    } else
+      entries.push([
+        tool,
+        { attempted: entry.attempted, ...(entry.rateLimited === true ? { rateLimited: true } : {}) },
+      ]);
   }
   return Object.fromEntries(entries);
 }
@@ -216,6 +223,7 @@ const cacheFile = () => join(userDirectory("cache"), "tool-upstream.json");
 const saved = new BoundedState(cacheFile, 64 * 1024, decode, () => ({}));
 const interval = 24 * 60 * 60_000;
 const retry = 15 * 60_000;
+const upstreamQuota = new Error("Upstream request limit reached");
 const pending = new Map<string, Promise<Lookup>>();
 function readCache(): Record<string, Lookup> {
   try {
@@ -239,7 +247,9 @@ export function cachedPinUpstream(tools: readonly string[]): Record<string, PinU
         tool,
         release
           ? { status: current(release, now) ? "current" : "stale", release }
-          : { status: sources.has(tool) ? "unavailable" : "unsupported" },
+          : sources.has(tool)
+            ? { status: "unavailable", ...(inspected[tool]?.rateLimited ? { rateLimited: true } : {}) }
+            : { status: "unsupported" },
       ];
     }),
   );
@@ -266,6 +276,10 @@ export async function refreshPinUpstream(
       signal: requestSignal,
       redirect: "error",
     });
+    if ((response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") || response.status === 429) {
+      await response.body?.cancel();
+      throw upstreamQuota;
+    }
     const text = (await metadataBytes(response, 2 * 1024 * 1024, "Tool release metadata", requestSignal)).toString(
       "utf8",
     );
@@ -293,9 +307,10 @@ export async function refreshPinUpstream(
               if (!version) throw new Error("No stable upstream release");
               return { attempted: Date.now(), release: { version, url, checkedAt: new Date().toISOString() } };
             })
-            .catch(() => ({
+            .catch((error: unknown) => ({
               attempted: Date.now(),
               release: previous?.release,
+              rateLimited: error === upstreamQuota ? (true as const) : undefined,
             }))
             .finally(() => {
               pending.delete(key);

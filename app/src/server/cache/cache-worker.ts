@@ -10,6 +10,7 @@ import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js"
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
 import { keepCacheAsset, withProjectRegistryWrite } from "../../core/projects/project-registry.js";
+import { pinInventory, type ToolPinVersion, type ToolPins } from "../../core/toolchains/pin-inventory.js";
 import { inspectToolCache, prunableTools, pruneToolCache } from "../../core/toolchains/tool-cache.js";
 import { collectCacheInventory, type CacheInventory, type CacheProgress } from "./cache-inventory.js";
 import {
@@ -26,6 +27,7 @@ import type { CacheOperation } from "../../core/storage/cache-operation-contract
 export type CacheTask =
   | { kind: "inventory"; force?: boolean; priority?: string }
   | { kind: "overview" }
+  | { kind: "pins"; distribution: string; expand?: string }
   | { kind: "measure"; directory: string }
   | { kind: "register"; path: string }
   | { kind: "project"; path: string; root?: string }
@@ -52,7 +54,12 @@ export function assetPlan() {
     .digest("hex");
   return { entries, digest, bytes: totalBytes(entries.map((entry) => entry.bytes)), issues: report.issues };
 }
+export interface PinOverview {
+  tools: (Omit<ToolPins, "versions"> & { count: number; versions?: ToolPinVersion[] })[];
+  issues: string[];
+}
 export interface CacheResults {
+  pins: PinOverview;
   inventory: CacheInventory;
   overview: ProjectCacheOverview;
   measure: { size: CacheSize };
@@ -85,6 +92,18 @@ export async function cacheTask(
       return collectCacheInventory(progress, task.force, task.priority, signal);
     case "overview":
       return collectProjectCacheOverview(progress, signal);
+    case "pins": {
+      const inventory = await pinInventory(task.distribution, {
+        ...(signal ? { signal } : {}),
+      });
+      const expand = task.expand?.toLowerCase();
+      const tools = inventory.tools.map(({ versions, ...tool }) => ({
+        ...tool,
+        count: versions.length,
+        ...(tool.tool === expand ? { versions } : {}),
+      }));
+      return { tools, issues: inventory.issues };
+    }
     case "measure":
       return { size: await measureCacheSize(savedSize(task.directory), false, signal) };
     case "register":
@@ -177,6 +196,7 @@ export class CacheTasks {
     const readOnly =
       measuring ||
       task.kind === "project" ||
+      task.kind === "pins" ||
       (task.kind === "recover" && task.digest === undefined) ||
       (task.kind === "assets" && task.digest === undefined);
     // A scan and a remeasurement may overlap. Leave a slot for an explicit user action in that case.
