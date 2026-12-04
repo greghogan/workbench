@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-3
   - workbench-app:TSK-C
@@ -64,7 +64,7 @@ executable pin uses the service release.
 - [x] Report latest stable releases and lookup status through the shared inventory.
 - [x] Add the Toolchains view under Caches.
 - [x] Install and reuse verified Workbench pins from managed storage and include them in inventory and pruning.
-- [ ] Run pinned project workers behind the existing browser listener.
+- [x] Run pinned project workers behind the existing browser listener.
 
 ## Implementing-agent detail
 
@@ -123,18 +123,22 @@ access each other's projects.
 
 ## Implementation account
 
-The CLI compares declared native pins across registered checkouts using verified local installation evidence. Workbench
-packages carry the source commit timestamp in the runtime manifest alongside the package version. The comparison
-resolves the existing repository and commit identity and can read dates from a local source checkout.
+The CLI and browser compare declared native pins across registered checkouts using verified local installation evidence.
+Tool-specific inventory measures only matching installations. Workbench packages carry the source commit date in the
+runtime manifest alongside the package version. The comparison identifies Workbench by repository and revision and can
+also obtain the date from a local source checkout. Both interfaces share cached upstream observations and look up
+Workbench releases in the repository supplied by each pin. If upstream metadata is unavailable, the installed version
+and its source remain visible.
 
-The CLI and browser share cached release observations. Workbench release lookup uses each pin's repository. Unavailable
-release metadata leaves the installed pin and its source visible. Tool-specific inventory measures only matching
-installs.
-
-The Toolchains view opens from Caches and supports per-tool expansion. It renders local pins and installation estimates
-before refreshing upstream observations. Sorting by tool groups by language family, and sorting by pin count, project
-count, or installed size compares all tools together. Expanded pins link to their registered checkouts.
+The Toolchains view opens from Caches and shows local pins and installation estimates before checking upstream. Sorting
+by tool groups by language family. Sorting by pin count, project count, or installed size compares all tools together.
+Expanded entries link to the registered checkouts using that pin.
 
 The launcher shares verified releases by repository, revision, and host platform. It accepts signed archives from a
 trusted publisher and supports explicit builds of exact source pins. Registered checkouts and active commands protect
 the installations they use from pruning.
+
+The browser keeps its existing listener and routes requests to workers for the selected release. Projects under one
+account share a worker when their pins match. Workers get a bounded shutdown period. Each page loads assets from the
+release that rendered it, and stale forms request a reload after a pin change. Native service checks exercise two
+accounts on the same pin and verify worker ownership, scoped asset URLs, and separate project access.
