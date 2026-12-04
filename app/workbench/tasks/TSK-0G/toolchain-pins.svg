@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="526" viewBox="0 0 960 526" role="img" aria-labelledby="title desc">
+  <title id="title">Toolchain pins in Workbench</title>
+  <desc id="desc">The report is sorted by project count with the Workbench row expanded. The expanded Workbench row shows each pinned application version, Git commit, and commit date with its projects and local size. Node.js is collapsed. The upstream link opens the official release listing.</desc>
+  <rect width="960" height="526" fill="#eef2f6"/>
+  <rect x="24" y="24" width="912" height="478" rx="12" fill="#fff" stroke="#ccd6e1"/>
+  <g font-family="system-ui, sans-serif">
+    <path d="M24 80H936 M24 129H936" stroke="#d6dfe8"/>
+    <text x="49" y="59" font-size="17" font-weight="700" fill="#172b42">Workbench</text>
+    <rect x="167" y="38" width="82" height="30" rx="5" fill="#fff" stroke="#d6dfe8"/>
+    <text x="180" y="59" font-size="15" fill="#45576d">Projects</text>
+    <rect x="260" y="38" width="77" height="30" rx="5" fill="#e5effa"/>
+    <text x="274" y="59" font-size="15" font-weight="650" fill="#173f6d">Caches</text>
+    <text x="50" y="111" font-size="15" fill="#45576d">Storage</text>
+    <text x="129" y="111" font-size="15" font-weight="700" fill="#173f6d">Toolchains</text>
+    <path d="M129 126H237" stroke="#2563a2" stroke-width="3"/>
+    <text x="49" y="170" font-size="25" font-weight="700" fill="#172b42">Toolchains</text>
+    <text x="49" y="193" font-size="13" fill="#45576d">Native toolchains and Workbench executable pins across registered checkouts.</text>
+    <g font-size="13" font-weight="650" fill="#45576d">
+      <text x="65" y="219">Tool</text>
+      <text x="280" y="219">Pins</text>
+      <text x="383" y="219">Projects ↓</text>
+      <text x="511" y="219">Installed size</text>
+      <text x="740" y="219">Latest stable</text>
+    </g>
+
+    <rect x="49" y="226" width="859" height="32" rx="4" fill="#f2f5f8"/>
+    <path d="m65 236 5 5-5 5" stroke="#245d94" fill="none" stroke-width="2"/>
+    <text x="82" y="247" font-size="14" font-weight="650" fill="#172b42">Node.js</text>
+    <text x="280" y="247" font-size="14" fill="#45576d">2</text>
+    <text x="383" y="247" font-size="14" fill="#45576d">2</text>
+    <text x="511" y="247" font-size="14" fill="#45576d">2.3 GiB</text>
+    <text x="740" y="247" font-size="14" fill="#19568e">24.12.0</text>
+
+    <rect x="49" y="264" width="859" height="38" rx="4" fill="#eaf1f8"/>
+    <path d="m63 280 5 5 5-5" stroke="#245d94" fill="none" stroke-width="2"/>
+    <text x="82" y="289" font-size="16" font-weight="700" fill="#172b42">Workbench</text>
+    <text x="280" y="289" font-size="14" fill="#31445a">2</text>
+    <text x="383" y="289" font-size="14" fill="#31445a">2</text>
+    <text x="511" y="289" font-size="14" fill="#31445a">172 MiB</text>
+    <text x="740" y="289" font-size="14" fill="#19568e">0.1.0</text>
+
+    <g font-size="13" font-weight="650" fill="#45576d">
+      <text x="70" y="325">Version</text>
+      <text x="165" y="325">Commit</text>
+      <text x="308" y="325">Commit date</text>
+      <text x="468" y="325">Projects and sub-projects</text>
+      <text x="790" y="325">Installed size</text>
+    </g>
+    <text x="70" y="354" font-size="14" fill="#45576d">github.com/example/workbench</text>
+    <path d="M50 335H908 M50 363H908 M50 405H908 M50 447H908" stroke="#d6dfe8"/>
+    <g font-size="14">
+      <text x="70" y="390" fill="#172b42">0.1.0</text>
+      <text x="165" y="390" font-family="monospace" fill="#172b42">e36a2bf0193d</text>
+      <text x="308" y="390" fill="#31445a">Nov 30, 2026</text>
+      <text x="468" y="390" fill="#19568e">Harbor</text>
+      <text x="790" y="390" fill="#31445a">172 MiB</text>
+      <text x="70" y="432" fill="#172b42">0.1.0</text>
+      <text x="165" y="432" font-family="monospace" fill="#172b42">b427f10ad8c2</text>
+      <text x="308" y="432" fill="#31445a">Nov 28, 2026</text>
+      <text x="468" y="432" fill="#19568e">Ledger</text>
+      <text x="790" y="432" fill="#31445a">Not found locally</text>
+    </g>
+  </g>
+</svg>
