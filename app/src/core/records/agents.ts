@@ -1,3 +1,4 @@
+import { workbenchCommand } from "../distribution/launcher-identity.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync } from "node:fs";
@@ -50,7 +51,8 @@ export function renderScopeContext(
   }
   // Keep discovery portable: installed policies and machine-specific paths stay out of shared context.
   if (!local) {
-    output += `\n## Local collections\n\n${wrap("Before acting, run `workbench collection context` to load local instructions, then `workbench collection compatibility check`. Without Workbench, read the agent's configured local collection entry points and `workbench/.local-collections/AGENTS.md` when present.", width)}\n`;
+    const command = workbenchCommand(root);
+    output += `\n## Local collections\n\n${wrap("Before acting, run `" + command + " collection context` from the project root to load local instructions, then `" + command + " collection compatibility check`. Without Workbench, read the agent's configured local collection entry points and `workbench/.local-collections/AGENTS.md` when present.", width)}\n`;
   }
   if (local && !scopes.length) output += "\nNo local collections are installed for this checkout.\n";
   return `${output.trim()}\n`;
@@ -85,7 +87,8 @@ export function syncAgents(root: string, checkOnly = false): string[] {
         : actual.slice(0, first) + managed + actual.slice(last + end.length);
   } else expected = `${managed}\n`;
   if (actual === expected) return [];
-  if (checkOnly) throw new Error(`${path}: generated context is missing or stale; run 'workbench sync'`);
+  if (checkOnly)
+    throw new Error(`${path}: generated context is missing or stale; run '${workbenchCommand(root)} sync'`);
   writeAtomic(path, expected);
   return [path];
 }

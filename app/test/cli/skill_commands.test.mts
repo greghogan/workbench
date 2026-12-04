@@ -150,13 +150,17 @@ test("workflow skills start disabled and the selected definitions are linked for
 
 test("help depends on the owning project, while explicit help remains available outside projects", async () => {
   const { root, outside, run } = await fixture();
-  expect(run(outside, "--help").stdout).not.toMatch(/^ {2}record /m);
-  expect(run(outside, "--help").stdout).toMatch(/^ {2}skills /m);
+  const help = run(outside, "--help");
+  expect(help.status, help.stderr).toBe(0);
+  expect(help.stdout).not.toMatch(/^ {2}record /m);
+  expect(help.stdout).toMatch(/^ {2}skills /m);
   expect(run(outside, "language", "--help").stdout).not.toMatch(/^ {2}(init|roots) /m);
   expect(run(root, "language", "--help").stdout).toMatch(/^ {2}init /m);
-  expect(run(outside, "help", "--all").stdout).toContain("COMMAND: workbench language init");
+  const fullHelp = run(outside, "help", "--all");
+  expect(fullHelp.status, fullHelp.stderr).toBe(0);
+  expect(fullHelp.stdout).toContain("COMMAND: workbench language init");
   expect(run(outside, "help", "record", "add").stdout).toContain("Usage: workbench record add");
-  expect(run(outside, "help", "--all").stdout).toContain("COMMAND: workbench record add");
+  expect(fullHelp.stdout).toContain("COMMAND: workbench record add");
   expect(run(outside, "record", "add", "task", "Needs project").stderr).toContain("configured Workbench project");
   mkdirSync(join(root, "nested"));
   expect(run(join(root, "nested"), "--help").stdout).toMatch(/^ {2}record /m);
