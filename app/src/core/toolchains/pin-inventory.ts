@@ -1,11 +1,13 @@
 import { resolve } from "node:path";
 import { describeError } from "../diagnostics/diagnostic-errors.mjs";
-import { checkoutWorkbenchPin, readWorkbenchPinMetadata } from "../distribution/workbench-pin-metadata.js";
+import { checkoutWorkbenchPin, workbenchPinMetadata } from "../distribution/workbench-pin-metadata.js";
 import { registeredProjectName } from "../projects/project-registration.js";
 import { projectPathComparison, projectRegistrySnapshot } from "../projects/project-registry.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { declaredNativePins } from "../projects/project-requirements.js";
 import { discoverCacheSizes, discoverCacheSizesAsync } from "../storage/cache-size.js";
+import { formatBytes } from "../runtime/byte-size.js";
+import { compareVersions, stableVersion } from "./release-versions.mts";
 import { inspectToolCache } from "./tool-cache.js";
 import { matchesToolRequirement } from "./tool-requirements.js";
 import { toolPinIdentity, type ToolPin } from "./tool-pin.js";
@@ -74,7 +76,9 @@ function pinOrder(left: Pin, right: Pin) {
       compare(right.committedAt ?? "", left.committedAt ?? "") ||
       compare(left.pin, right.pin)
     );
-  return compare(right.pin, left.pin);
+  const a = stableVersion(left.pin),
+    b = stableVersion(right.pin);
+  return (a && b ? compareVersions(b, a) : 0) || compare(right.pin, left.pin);
 }
 
 /** Compare current declarations using read-only local installation evidence. */
@@ -84,18 +88,13 @@ export async function pinInventory(
 ): Promise<PinInventory> {
   const registry = projectRegistrySnapshot();
   const projects = options.checkout
-    ? [
-        registry.atPath(options.checkout) ?? {
-          path: resolve(options.checkout),
-          name: options.checkout,
-        },
-      ]
-    : registry.projects.filter((project) => project.state === "registered");
+    ? [registry.atPath(options.checkout) ?? { path: resolve(options.checkout), name: options.checkout }]
+    : registry.projects;
   const reports = new Map<string, Map<string, Pin>>();
   const issues: string[] = [];
   const workbench = new Map<string, { source: ToolPin; pin: Pin }>();
   const native = new Map<string, { pin: Pin; requirement: ReturnType<typeof declaredNativePins>[number] }[]>();
-  const selected = options.tool?.toLowerCase();
+  const selected = options.tool?.trim().toLowerCase();
   const insert = (tool: string, key: string, version: string, use: PinConsumer, repository?: string) => {
     const versions = reports.get(tool) ?? new Map<string, Pin>();
     reports.set(tool, versions);
@@ -121,12 +120,7 @@ export async function pinInventory(
         for (const requirement of declaredNativePins(project.path)) {
           if (selected && requirement.tool !== selected) continue;
           const { tool, version, root, profile, source } = requirement;
-          const pin = insert(tool, version, version, {
-            ...checkout,
-            root,
-            profile,
-            source,
-          });
+          const pin = insert(tool, version, version, { ...checkout, root, profile, source });
           const key = JSON.stringify([tool, version]);
           const entries = native.get(key) ?? [];
           entries.push({ pin, requirement });
@@ -154,7 +148,7 @@ export async function pinInventory(
                   ? "Git checkout"
                   : projectPaths.config,
             },
-            source.repository,
+            key.slice(0, key.lastIndexOf("#")),
           );
           workbench.set(key, { source, pin });
         }
@@ -184,9 +178,11 @@ export async function pinInventory(
   const timeout = AbortSignal.timeout(4_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   await discoverCacheSizesAsync(async () => {
-    for (const { source, pin } of workbench.values()) {
+    const pins = [...workbench.values()].map(({ source }) => source);
+    for (const [key, metadata] of await workbenchPinMetadata(distribution, pins, signal)) {
       options.signal?.throwIfAborted();
-      const metadata = await readWorkbenchPinMetadata(distribution, source, signal);
+      const pin = workbench.get(key)?.pin;
+      if (!pin) continue;
       pin.packageVersion = metadata.packageVersion;
       pin.committedAt = metadata.committedAt;
       if (metadata.installation) addInstallation(pin, metadata.installation);
@@ -211,13 +207,12 @@ export async function pinInventory(
           );
           return { ...pin, installations: local.size, ...size(local) };
         });
-        return {
-          tool,
-          projects: projects.size,
-          ...size(installations),
-          versions: rows,
-        };
+        return { tool, projects: projects.size, ...size(installations), versions: rows };
       }),
     issues: [...new Set(issues)],
   };
+}
+
+export function pinSize(bytes: number, complete: boolean): string {
+  return complete ? formatBytes(bytes) : bytes ? `At least ${formatBytes(bytes)}` : "Unknown";
 }
