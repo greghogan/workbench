@@ -7,7 +7,7 @@ import {
   DiagnosticOutcome,
 } from "../../core/diagnostics/diagnostics.mjs";
 import type { RegisteredProject } from "../../core/projects/project-registry.js";
-import { projectBase } from "./project-mounts.js";
+import { pinnedProjectBase, projectBase } from "./project-mounts.js";
 import { WebError } from "../http/errors.js";
 import { startWebServer } from "../http/server.js";
 import type { RuntimeBundles } from "../workspace/worker-generation.js";
@@ -81,6 +81,7 @@ export class ProjectViews {
     private readonly bundles?: RuntimeBundles,
     private readonly observe: (project: RegisteredProject, index?: WorkspaceIndex) => void = () => undefined,
     private readonly idleMilliseconds = 30 * 60 * 1000,
+    private readonly release?: string,
   ) {}
   private async transition<T>(id: string, action: () => T | Promise<T>): Promise<T> {
     const previous = this.transitions.get(id) ?? Promise.resolve();
@@ -173,7 +174,7 @@ export class ProjectViews {
             return startWebServer(project.path, {
               listen: false,
               ...(this.bundles ? { bundles: this.bundles } : {}),
-              basePath: projectBase(project.id),
+              basePath: this.release ? pinnedProjectBase(project.id, this.release) : projectBase(project.id),
               projectName: project.name,
             });
           }),
