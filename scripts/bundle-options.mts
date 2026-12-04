@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { BuildOptions } from "esbuild";
 import { authoredTooling } from "./authored-tooling.mts";
 import { minimumBootstrapNode, minimumCliNode } from "../app/src/core/distribution/node-runtimes.mjs";
@@ -11,8 +11,10 @@ export const bundleRuntime = (name: string): string =>
 
 export function bundleOptions(root: string, name: string, coverage = false): BuildOptions & { metafile: true } {
   root = realpathSync.native(root);
+  const tsconfig = join(root, "tsconfig.json");
   return {
     absWorkingDir: root,
+    ...(existsSync(tsconfig) ? { tsconfig } : {}),
     entryPoints: [join(root, bundleSource(name))],
     bundle: true,
     plugins: [
