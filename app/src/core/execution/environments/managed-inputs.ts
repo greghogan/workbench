@@ -1,4 +1,4 @@
-import { hashFile } from "../../runtime/file-reads.ts";
+import { hashFile, readBoundedFile } from "../../runtime/file-reads.ts";
 import { createHash } from "node:crypto";
 import { dependencyInputHash } from "../../toolchains/dependency-identity.mjs";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -79,9 +79,14 @@ function managedSource(repository: ManagedInputRepository, url: string, integrit
   return { file: realpathSync(file), algorithm, digest, destination: entry.destination } as const;
 }
 
-export function readManagedInput(repository: ManagedInputRepository, url: string, integrity?: string) {
+export function readManagedInput(
+  repository: ManagedInputRepository,
+  url: string,
+  integrity?: string,
+  maximum = managedArtifactLimit,
+) {
   const { file, algorithm, digest, destination } = managedSource(repository, url, integrity);
-  const bytes = readFileSync(file);
+  const bytes = readBoundedFile(file, maximum, "managed input");
   if (createHash(algorithm).update(bytes).digest("base64") !== digest)
     throw new Error(`Managed input integrity verification failed: ${destination}`);
   return { file, bytes };

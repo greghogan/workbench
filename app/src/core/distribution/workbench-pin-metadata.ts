@@ -9,6 +9,7 @@ import { localNpmCache } from "./launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "./launcher-identity.js";
 import { readDistributionSource } from "./distribution-identity.js";
 import { initialToolPin } from "./project-tool-pin.js";
+import { managedWorkbench } from "./managed-workbench.js";
 
 export interface WorkbenchPinMetadata {
   packageVersion?: string | undefined;
@@ -47,7 +48,18 @@ export async function workbenchPinMetadata(distribution: string, pins: ToolPin[]
   } catch {
     // Source and package information can be unavailable independently of the cached installations.
   }
-  const unresolved = pins.filter((pin) => !executing || !sameToolPin(executing, pin));
+  const managed = new Map<string, NonNullable<ReturnType<typeof managedWorkbench>>>();
+  for (const pin of pins) {
+    try {
+      const installed = managedWorkbench(pin);
+      if (installed) managed.set(toolPinIdentity(pin), installed);
+    } catch {
+      // Incomplete local installations can be inspected through the cache inventory.
+    }
+  }
+  const unresolved = pins.filter(
+    (pin) => !managed.has(toolPinIdentity(pin)) && (!executing || !sameToolPin(executing, pin)),
+  );
   let cached: Map<string, string> | undefined;
   if (unresolved.length) {
     try {
@@ -59,8 +71,10 @@ export async function workbenchPinMetadata(distribution: string, pins: ToolPin[]
   }
   for (const pin of pins) {
     const key = toolPinIdentity(pin);
+    const installation = managed.get(key);
     const launcher =
-      executing && sameToolPin(executing, pin) ? join(distribution, "bin/workbench.mjs") : cached?.get(key);
+      installation?.entry ??
+      (executing && sameToolPin(executing, pin) ? join(distribution, "bin/workbench.mjs") : cached?.get(key));
     const local: WorkbenchPinMetadata = {};
     if (source && sameToolPin({ ...source, revision: pin.revision }, pin)) {
       try {
@@ -80,7 +94,7 @@ export async function workbenchPinMetadata(distribution: string, pins: ToolPin[]
         const pkg = packageMetadata(readBoundedFile(join(path, "package.json"), 1024 * 1024));
         local.packageVersion = pkg.packageVersion ?? local.packageVersion;
         local.committedAt = pkg.committedAt ?? local.committedAt;
-        local.installation = { path, bytes: cacheAmount(path).bytes };
+        local.installation = { path, bytes: installation?.bytes ?? cacheAmount(path).bytes };
       } catch {
         // An npm installation may disappear while a report is running.
       }

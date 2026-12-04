@@ -3,16 +3,26 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { distributionRoot } from "../projects/project-context.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { releaseAfterFailure, withCacheLockSync } from "../storage/cache-lock.js";
+import { bundleBuildReceipt } from "./bundle-layout.mts";
 import { distributionFiles, distributionPathIncluded, runtimeFiles } from "./distribution-layout.js";
 import { readDistributionSource } from "./distribution-identity.js";
 import { distributionManifestFile, readDistributionManifest } from "./distribution-source-manifest.js";
+import { preparedRuntimeOutputs } from "./tooling-artifacts.mjs";
 import { gitBytes } from "../git/git-snapshot.js";
 
-function copyBundle(source: string, destination: string): void {
+/** A Git checkout omits both the launcher bundle and the check helpers prepared alongside it. */
+export function copyPreparedRuntime(source: string, destination: string): void {
+  if (!existsSync(join(source, "bundle"))) return;
+  for (const output of preparedRuntimeOutputs) {
+    const path = join(source, output);
+    if (existsSync(path)) cpSync(path, join(destination, output), { mode: constants.COPYFILE_FICLONE });
+  }
+  // A source snapshot keeps .git, so its offline launcher must validate the copied bundles.
+  const receipt = join(source, bundleBuildReceipt);
   cpSync(join(source, "bundle"), join(destination, "bundle"), {
     recursive: true,
     mode: constants.COPYFILE_FICLONE,
-    filter: (path) => distributionPathIncluded(relative(source, path)),
+    filter: (path) => path === receipt || distributionPathIncluded(relative(source, path)),
   });
 }
 
@@ -44,12 +54,12 @@ export function materializeDistribution(project: string, destination: string, fa
   const inside = relative(realpathSync.native(project), source);
   if (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${sep}`)) {
     const runtime = join(destination, inside);
-    if (existsSync(join(source, "bundle"))) copyBundle(source, runtime);
+    copyPreparedRuntime(source, runtime);
     return runtime;
   }
   if (matchesPackagedCheckout(project, source)) {
     // Native image builds exclude .git and enter through the checkout's launcher.
-    copyBundle(source, destination);
+    copyPreparedRuntime(source, destination);
     return destination;
   }
   const output = join(destination, ".git/workbench/runtime");

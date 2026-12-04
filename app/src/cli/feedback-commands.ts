@@ -8,7 +8,7 @@ import {
   resolveFeedback,
   showFeedback,
 } from "./feedback.js";
-import { readToolPin, executingToolPin } from "../core/distribution/launcher-identity.js";
+import { declaredToolPin, executingToolPin } from "../core/distribution/launcher-identity.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { feedbackLimit } from "../core/feedback/feedback.js";
 import { currentProject } from "../core/projects/project-configuration.js";
@@ -51,7 +51,7 @@ export function registerFeedbackCommands(program: Command, root: string): void {
       const source = currentProject(root);
       const revision =
         options.target === "workbench"
-          ? (executingToolPin(distributionRoot(root)) ?? readToolPin(root))?.revision
+          ? (executingToolPin(distributionRoot(root)) ?? declaredToolPin(root))?.revision
           : undefined;
       const body = options.from
         ? readBoundedFile(options.from, feedbackLimit, "feedback evidence").toString("utf8")

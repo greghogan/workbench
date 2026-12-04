@@ -18,7 +18,7 @@ test("source snapshots retain root environment dependencies without copying gene
     "check-inputs.scm",
     "managed-check-inputs.json",
     "managed-bootstrap.json",
-    "managed-registry.json.br",
+    "managed-registry.sha256",
   ];
   try {
     for (const file of files) writeFileSync(join(root, file), `dependency metadata: ${file}`);
