@@ -303,6 +303,28 @@ function Account-Worker($Account) {
     return Get-Process -Id $matching[0].ProcessId
 }
 
+function Assert-PinnedProjects($SignIns) {
+    $inputs = for ($index = 0; $index -lt $accounts.Count; $index++) {
+        @{ authorization = $SignIns[$index].ToString(); executable = $accounts[$index].pinned }
+    }
+    $json = ConvertTo-Json -InputObject @($inputs) -Compress
+    Invoke-Checked 'Verify pinned browser requests' { $json | & $nodeExe $pinnedFixture verify $origin }
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'")
+    $workers = foreach ($account in $accounts) {
+        $matching = @($processes | Where-Object {
+            $_.CommandLine -match ('(?<!\S)"?' + [regex]::Escape($account.pinned) + '"?\s+web-pinned\s')
+        })
+        if ($matching.Count -ne 1 -or
+            (Invoke-CimMethod -InputObject $matching[0] -MethodName GetOwnerSid).Sid -ne $account.sid) {
+            throw 'Each pinned Workbench process must run under the account that owns its installation.'
+        }
+        $matching[0].ProcessId
+    }
+    if (@($workers | Select-Object -Unique).Count -ne 2) {
+        throw 'The two accounts did not receive separate pinned Workbench processes.'
+    }
+}
+
 function Assert-WorkerRestart($SignIns) {
     $helper = Join-Path (Split-Path -Parent $launcher) '.workbench-installation/workbench-scm.exe'
     $ordinaryCaller = @'
@@ -1016,6 +1038,11 @@ try {
         Assert-DesktopTaskReleaseLifecycle
         return
     }
+    $pinnedFixture = Join-Path $root service-pinned-fixture.mts
+    if ($ResumeWorker) {
+        $pinnedGit = (Get-Command git.exe).Source
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot service-pinned-fixture.mts) -Destination $pinnedFixture
+    }
     Invoke-Checked 'Protect fixture ownership' { icacls.exe $root /setowner '*S-1-5-32-544' /T /Q } | Out-Null
     Invoke-Checked 'Protect fixture permissions' {
         icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q
@@ -1079,6 +1106,16 @@ try {
         Assert-WorkerSharing $WorkerNinja
         return
     }
+    if ($ResumeWorker) {
+        # Keep the admission test on the installed launcher before exercising project pins.
+        foreach ($account in $accounts) {
+            $profile = Get-CimInstance Win32_UserProfile -Filter "SID = '$($account.sid)'"
+            if (-not $profile.LocalPath) { throw 'The fixture account did not obtain a Windows profile.' }
+            $cache = Join-Path $profile.LocalPath 'AppData/Local/workbench/cache'
+            $account.pinned = (Invoke-AccountNode $account @($pinnedFixture, 'prepare',
+                (Join-Path $root workbench), $cache, $account.project, $Digest, $pinnedGit)).Trim()
+        }
+    }
     $signIns = @((Sign-In $accounts[0]), (Sign-In $accounts[1]))
     for ($index = 0; $index -lt 2; $index++) {
         $project = Browse $signIns[$index] '/projects'
@@ -1087,7 +1124,10 @@ try {
             throw 'A Windows browser session did not stay in its authenticated account.'
         }
     }
-    if ($ResumeWorker) { Assert-WorkerRestart $signIns }
+    if ($ResumeWorker) {
+        Assert-PinnedProjects $signIns
+        Assert-WorkerRestart $signIns
+    }
     if ($IdleWorkers) { Assert-IdleWorkers $signIns }
     if ((Browse $signIns[1] '/sign-out' 'POST').status -ne 200 -or
         (Browse $signIns[1] '/projects').status -ne 401 -or (Browse $signIns[0] '/projects').status -ne 200) {

@@ -8,6 +8,7 @@ import { userDirectory } from "../storage/storage.js";
 import { validateCollectionDirectories } from "../collections/collection-schema.js";
 import { PreparationStore } from "../execution/environments/managed/managed-contract.mjs";
 import { withCacheLockSync } from "../storage/cache-lock.js";
+import { readDistributionSource } from "../distribution/distribution-identity.js";
 
 export const userOptions = {
   "daemon.private_port": {
@@ -290,8 +291,16 @@ export function readUserConfig(): Values {
   const document = readToml(path) as Record<string, unknown>;
   const values: Values = {};
   for (const [section, fields] of Object.entries(document)) {
-    if (!userSections.includes(section) || !fields || typeof fields !== "object" || Array.isArray(fields))
-      throw new Error(`${path}: unknown global section: ${section}`);
+    if (!userSections.includes(section)) {
+      const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+      const revision = distribution ? readDistributionSource(distribution)?.revision : undefined;
+      const executable = distribution ? join(distribution, "bin", "workbench.mjs") : process.argv[1];
+      throw new Error(
+        `${path}: unknown global section: ${section}\nRunning Workbench: ${executable ?? "unknown"}${revision ? ` (${revision.slice(0, 12)})` : ""}. Run 'workbench executable --selection' to inspect executable selection.`,
+      );
+    }
+    if (!fields || typeof fields !== "object" || Array.isArray(fields))
+      throw new Error(`${path}: global section '${section}' must be a table`);
     for (const [field, value] of Object.entries(fields)) {
       const key = `${section}.${field}`;
       validateUserOption(key, value);

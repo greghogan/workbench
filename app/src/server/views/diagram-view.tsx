@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from "preact";
 import { assetURL } from "../browser/asset-manifest.js";
+import { projectAssetPath } from "../routes/project-paths.js";
 
 export type DiagramSide = "unified" | "previous" | "current";
 interface Version {
@@ -14,7 +15,7 @@ function presentation(versions: Version[], source: ComponentChildren, id = "", s
         {versions.map((version) => (
           <figure
             class={"diagram" + (version.change === "same" ? "" : " diagram-" + version.change)}
-            data-diagram-frame={assetURL("diagrams")}
+            data-diagram-frame={projectAssetPath(assetURL("diagrams"))}
             aria-label={
               version.change === "same" ? "Diagram" : version.change === "removed" ? "Removed diagram" : "Added diagram"
             }
