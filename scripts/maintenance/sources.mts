@@ -23,25 +23,8 @@ export function configureMetadataProxy(): () => void {
 }
 export type MetadataRequest = (url: string, accept?: string) => Promise<string>;
 
-export function stableVersion(value: string): string | undefined {
-  const version = value.replace(/^v/, "").replaceAll("_", ".");
-  return /^\d+(?:\.\d+)+(?:\+\d+)?(?:-jre|-android)?$/.test(version) ? version : undefined;
-}
-export function compareVersions(left: string, right: string): number {
-  const a = left
-    .replace(/-(?:jre|android)$/, "")
-    .split(/[.+-]/)
-    .map((part) => (/^\d+$/.test(part) ? Number(part) : 0));
-  const b = right
-    .replace(/-(?:jre|android)$/, "")
-    .split(/[.+-]/)
-    .map((part) => (/^\d+$/.test(part) ? Number(part) : 0));
-  for (let index = 0; index < Math.max(a.length, b.length); index++) {
-    const difference = (a[index] ?? 0) - (b[index] ?? 0);
-    if (difference) return difference;
-  }
-  return 0;
-}
+import { stableVersion, compareVersions } from "../../app/src/core/toolchains/release-versions.mts";
+export { stableVersion, compareVersions } from "../../app/src/core/toolchains/release-versions.mts";
 
 /** Credentials stay in request headers and are never persisted in plans or metadata. */
 export function metadataRequests(
