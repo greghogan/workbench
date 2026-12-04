@@ -1,4 +1,5 @@
 import { assetURL } from "../browser/asset-manifest.js";
+import { projectAssetPath } from "../routes/project-paths.js";
 import type { ComponentChildren } from "preact";
 import { renderToString } from "preact-render-to-string";
 
@@ -18,8 +19,8 @@ export function pageDocument({ title, project, contents, attributes = {}, intera
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width,initial-scale=1" />
           <title>{project ? `${project} · ${title}` : `${title} · Workbench`}</title>
-          <link rel="stylesheet" href={assetURL("style")} />
-          {interactive && <script src={assetURL("client")} defer />}
+          <link rel="stylesheet" href={projectAssetPath(assetURL("style"))} />
+          {interactive && <script src={projectAssetPath(assetURL("client"))} defer />}
         </head>
         <body {...attributes}>
           <a class="skip" href="#main">
