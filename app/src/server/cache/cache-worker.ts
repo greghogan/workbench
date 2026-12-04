@@ -10,6 +10,7 @@ import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js"
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
 import { keepCacheAsset, withProjectRegistryWrite } from "../../core/projects/project-registry.js";
+import { pinInventory, type PinOverview } from "../../core/toolchains/pin-inventory.js";
 import { inspectToolCache, prunableTools, pruneToolCache } from "../../core/toolchains/tool-cache.js";
 import { collectCacheInventory, type CacheInventory, type CacheProgress } from "./cache-inventory.js";
 import {
@@ -23,9 +24,11 @@ import { savedSize, measureCacheSize, type CacheSize } from "../../core/storage/
 import { inspectKnownCacheOperations, recoverKnownCacheOperation } from "../../core/storage/cache-operation-service.js";
 import type { CacheOperation } from "../../core/storage/cache-operation-contract.js";
 
+export type { PinOverview } from "../../core/toolchains/pin-inventory.js";
 export type CacheTask =
   | { kind: "inventory"; force?: boolean; priority?: string }
   | { kind: "overview" }
+  | { kind: "pins"; distribution: string; expand?: string }
   | { kind: "measure"; directory: string }
   | { kind: "register"; path: string }
   | { kind: "project"; path: string; root?: string }
@@ -33,8 +36,7 @@ export type CacheTask =
   | { kind: "assets"; digest?: string }
   | { kind: "keep"; identity: string; keep: boolean }
   | { kind: "recover"; directory: string; digest?: string };
-export function assetPlan() {
-  const report = inspectToolCache();
+export function assetPlan(report = inspectToolCache()) {
   const entries = prunableTools(report);
   const digest = createHash("sha256")
     .update(
@@ -53,6 +55,7 @@ export function assetPlan() {
   return { entries, digest, bytes: totalBytes(entries.map((entry) => entry.bytes)), issues: report.issues };
 }
 export interface CacheResults {
+  pins: PinOverview;
   inventory: CacheInventory;
   overview: ProjectCacheOverview;
   measure: { size: CacheSize };
@@ -76,15 +79,22 @@ export async function cacheTask(
 ): Promise<CacheResults[keyof CacheResults]> {
   switch (task.kind) {
     case "recover": {
+      if (task.digest !== undefined)
+        return { entry: await recoverKnownCacheOperation(task.directory, task.digest), applied: true };
       const entry = inspectKnownCacheOperations().entries.find((entry) => entry.directory === task.directory);
       if (!entry) throw new WebError(404, "Cache operation is no longer in the inventory");
-      if (task.digest !== undefined) await recoverKnownCacheOperation(task.directory, task.digest);
-      return { entry, applied: task.digest !== undefined };
+      return { entry, applied: false };
     }
     case "inventory":
       return collectCacheInventory(progress, task.force, task.priority, signal);
     case "overview":
       return collectProjectCacheOverview(progress, signal);
+    case "pins":
+      return pinInventory(task.distribution, {
+        summary: true,
+        ...(task.expand ? { expand: task.expand } : {}),
+        ...(signal ? { signal } : {}),
+      });
     case "measure":
       return { size: await measureCacheSize(savedSize(task.directory), false, signal) };
     case "register":
@@ -97,19 +107,12 @@ export async function cacheTask(
       await applyProjectCachePlan(task.plan, task.remove);
       return { applied: true };
     case "assets": {
-      const plan = assetPlan();
+      const report = inspectToolCache();
+      const plan = assetPlan(report);
       if (task.digest !== undefined) {
         if (task.digest !== plan.digest || plan.issues.length)
           throw new StateConflict("Unused assets changed or need inspection; prepare a fresh plan");
-        const report = inspectToolCache();
-        await pruneToolCache(
-          {
-            ...report,
-            entries: report.entries.filter((entry) => plan.entries.some((selected) => selected.id === entry.id)),
-          },
-          undefined,
-          true,
-        );
+        await pruneToolCache({ ...report, entries: plan.entries }, undefined, true);
       }
       return plan;
     }
@@ -172,11 +175,13 @@ export class CacheTasks {
     task: T,
     progress?: (event: CacheWorkerProgress) => void,
     signal?: AbortSignal,
+    admitted?: () => void,
   ): Promise<CacheResults[T["kind"]]> {
     const measuring = task.kind === "inventory" || task.kind === "overview" || task.kind === "measure";
     const readOnly =
       measuring ||
       task.kind === "project" ||
+      task.kind === "pins" ||
       (task.kind === "recover" && task.digest === undefined) ||
       (task.kind === "assets" && task.digest === undefined);
     // A scan and a remeasurement may overlap. Leave a slot for an explicit user action in that case.
@@ -185,6 +190,7 @@ export class CacheTasks {
       return Promise.reject(new WebError(503, "Cache maintenance is busy; retry when the current operation completes"));
     const operation = new Promise<CacheResults[T["kind"]]>((resolve, reject) => {
       const worker = this.createWorker(task);
+      admitted?.();
       if (readOnly) this.inspections.add(worker);
       else this.mutations.add(worker);
       if (this.stopping && !readOnly) worker.postMessage({ cancel: true });
@@ -226,11 +232,7 @@ export class CacheTasks {
           aborted.name = "AbortError";
           reject(aborted);
         } else if (failure) reject(failure);
-        else if (this.stopping && readOnly && !message) {
-          const cancelled = new WebError(503, "Cache inspection cancelled while the service is stopping");
-          cancelled.name = "AbortError";
-          reject(cancelled);
-        } else if (code !== 0 || !message) reject(new Error(`Cache worker stopped without a result (${String(code)})`));
+        else if (code !== 0 || !message) reject(new Error(`Cache worker stopped without a result (${String(code)})`));
         else resolve(message);
       });
       signal?.addEventListener("abort", cancel, { once: true });
