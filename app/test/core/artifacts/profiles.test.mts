@@ -23,7 +23,7 @@ import {
   withDevelopmentSelection,
 } from "../../../src/core/execution/environments/environments.ts";
 import { inspectDevelopment, selectDevelopment } from "../../../src/core/artifacts/development.ts";
-import { setConfiguration } from "../../../src/core/configuration/config-command.ts";
+import { inspectConfiguration, setConfiguration } from "../../../src/core/configuration/config-command.ts";
 import { releasePlan, prepareReleases } from "../../../src/core/artifacts/release-profiles.ts";
 import { detectedCompletionShell, installCompletion } from "../../../src/cli/completion.ts";
 import { buildPaths, distributionDirectory, prepareBuild, withBuildLock } from "../../../src/core/artifacts/builds.ts";
@@ -85,6 +85,7 @@ function fixture() {
   vi.stubEnv("WORKBENCH_SHELL_ENVIRONMENT", undefined);
   vi.stubEnv("WORKBENCH_SHELL_ROOT", undefined);
   vi.stubEnv("WORKBENCH_CACHE_HOME", join(root, "cache"));
+  vi.stubEnv("WORKBENCH_CONFIG_HOME", join(root, "user-config"));
   vi.stubEnv("WORKBENCH_STORAGE_EXTERNAL", "false");
   const bins = join(root, "clients");
   mkdirSync(bins);
@@ -144,6 +145,41 @@ test("development selection is local, validated, explicit, and independent of re
   config.development.default = "missing";
   save();
   expect(() => readConfig(root)).toThrow(/development.default/);
+});
+
+test("personal development preferences select supported profiles below checkout and command choices", () => {
+  const { root, config, save } = fixture();
+  setConfiguration(root, "development.builder", "guix", "global");
+  setConfiguration(root, "development.workspace", "devcontainer", "global");
+  expect(inspectConfiguration(root, undefined, "development.workspace")).toEqual({
+    kind: "value",
+    value: "devcontainer",
+  });
+  expect(selectedDevelopmentProfile(root)).toMatchObject({ name: "guix", workspace: "devcontainer" });
+  expect(executionPreference(root)).toBe("devcontainer");
+  withDevelopmentSelection(root, undefined, "nix", () => {
+    expect(executionPreference(root)).toBe("nix");
+  });
+  expect(executionPreference(root, "native")).toBe("native");
+
+  const guix = required(
+    config.development.profiles.find(({ name }) => name === "guix"),
+    "Guix fixture profile",
+  );
+  delete guix.container_config;
+  save();
+  expect(selectedDevelopmentProfile(root)).toMatchObject({ name: "native", workspace: "host" });
+
+  setConfiguration(root, "development.workspace", "host", "global");
+  expect(executionPreference(root)).toBe("guix");
+  selectDevelopment(root, "nix", "devcontainer");
+  expect(executionPreference(root)).toBe("devcontainer");
+  expect(inspectConfiguration(root, undefined, "development.workspace")).toEqual({
+    kind: "value",
+    value: "devcontainer",
+  });
+  setConfiguration(root, "checks.environment", "native", "local");
+  expect(executionPreference(root)).toBe("native");
 });
 
 test("profile configuration rejects unknown fields, duplicate names, invalid workspace and format combinations", () => {
