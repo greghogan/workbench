@@ -18,8 +18,7 @@ import { processCancellation } from "../core/runtime/owned-child.mjs";
 import { registerCommand } from "./commands.js";
 import { resolve } from "node:path";
 import { distributionRoot } from "../core/projects/project-context.js";
-import { npmWorkbench } from "../core/distribution/launcher-acquisition.js";
-import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
+import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
 
@@ -41,11 +40,11 @@ export function registerProjectCommands(program: Command): void {
       try {
         await registerConsumingProject(path, cancellation.signal);
         const directory = resolve(path),
-          selected = process.env[archiveInstallationEnvironment] ? undefined : readToolPin(directory),
+          selected = readToolPin(directory),
           distribution = distributionRoot(directory),
           executing = executingToolPin(distribution);
         if (selected && (!executing || !sameToolPin(selected, executing))) {
-          await npmWorkbench(
+          await dispatchWorkbench(
             toolSpecification(selected),
             ["registration-check"],
             directory,

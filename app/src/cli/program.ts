@@ -470,13 +470,10 @@ export function createCLI(root: string = projectRoot()) {
       throw new Error(
         "this command requires a configured Workbench project; enter a project directory or run workbench init",
       );
-    const inspection =
-      (isGateCommand(action) && action.getOptionValue("list") === true) ||
-      (action.name() === "ci" && (action.getOptionValue("plan") === true || action.getOptionValue("json") === true)) ||
-      (action.name() === "compatibility-exec" && action.getOptionValue("plan") === true);
-    if (commandAdmission(path).project && !inspection)
+    const admission = commandAdmission(path, (flag) => action.getOptionValue(flag) === true);
+    if (admission.project && !admission.inspection)
       await requireProjectRegistration(explicitTree ? resolve(explicitTree) : root);
-    if (!inspection && commandAdmission(path).policy) {
+    if (admission.policy) {
       const requested = isGateCommand(action) || action.name() === "devcontainer-exec" ? action.args[0] : undefined;
       checkPolicyCompatibility(requested ? resolve(requested) : root);
     }

@@ -5,7 +5,7 @@ import { parse } from "smol-toml";
 import { projectField, projectOptionDefaults, projectOptionKeys, validateConfig } from "./config-schema.js";
 import { readConfig } from "../projects/project-configuration.js";
 import { readText } from "../runtime/files.js";
-import { writeAtomic } from "../runtime/file-publication.mjs";
+import { ProjectEdits } from "../projects/project-edits.js";
 import {
   developmentEnvironment,
   ensureLocalIgnore,
@@ -139,7 +139,13 @@ export function inspectConfiguration(root: string, scope?: ConfigScope, key?: st
   return { kind: "table", values, sources };
 }
 
-export function setConfiguration(root: string, key: string, text?: string, requested?: ConfigScope): void {
+export function setConfiguration(
+  root: string,
+  key: string,
+  text?: string,
+  requested?: ConfigScope,
+  expectedSource?: string,
+): void {
   const scope = scopeFor(key, requested);
   if (scope === "global") {
     setUserOption(key, text);
@@ -150,8 +156,13 @@ export function setConfiguration(root: string, key: string, text?: string, reque
     readConfig(root);
     localConfiguration(root);
   }
-  const path = ownedPath(root, `workbench/${scope === "project" ? "config" : "local"}.toml`);
-  const source = existsSync(path) ? readText(path) : "";
+  const relativePath = `workbench/${scope === "project" ? "config" : "local"}.toml`;
+  const path = ownedPath(root, relativePath);
+  const edits = new ProjectEdits(root);
+  const previous = edits.read(relativePath);
+  if (expectedSource !== undefined && expectedSource !== previous)
+    throw new Error("The Workbench pin changed. Inspect the current configuration before retrying.");
+  const source = previous ?? "";
   const document = parse(source) as Record<string, unknown>;
   const [section = "", field = ""] = key.split(".");
   const fields = (document[section] ?? {}) as Record<string, unknown>;
@@ -207,5 +218,7 @@ export function setConfiguration(root: string, key: string, text?: string, reque
   if (scope === "project") validateConfig(updated, path);
   const contents = editToml(source, updated);
   if (scope === "local") ensureLocalIgnore(root);
-  writeAtomic(path, contents);
+  if (previous === undefined) edits.create(relativePath, contents);
+  else edits.replace(relativePath, Buffer.from(previous), contents);
+  edits.apply();
 }

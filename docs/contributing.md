@@ -236,9 +236,10 @@ preparation by default. Configured Node test profiles may also prepare source wh
 meet the CLI runtime floor. Prebuilt releases retain their independent startup requirement.
 
 Bundles and their input/output receipt are ignored by Git. The CLI executes the generated bundle for fast startup;
-rebuild it after source edits with `pnpm run bundle:build`. Git hooks reuse intact bundles when the staged source and
-build inputs match, or rebuild from that captured source using matching prepared dependencies. These operations leave
-the proposed tracked tree unchanged. Packages include runnable bundles and compiled consumer helpers, with the private
+rebuild it after source edits with `pnpm run bundle:build`. Starting a development server or recording an agent
+review checks the build receipt against the editable sources first. Git hooks reuse intact bundles when the staged
+source and build inputs match, or rebuild from that captured source using matching prepared dependencies. These
+operations leave the proposed tracked tree unchanged. Packages include runnable bundles and compiled consumer helpers, with the private
 build receipt excluded.
 
 Tracked bootstrap helpers retain their third-party notices in `scripts/licenses/BOOTSTRAP_NOTICES.txt`. Runtime bundle

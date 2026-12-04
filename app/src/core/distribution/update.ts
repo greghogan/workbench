@@ -8,13 +8,24 @@ import { distributionRoot } from "../projects/project-context.js";
 import { parseSkillIdentities, skillCatalog, skillChanges } from "../skills/skill-catalog.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { sameToolPin, toolSpecification } from "../toolchains/tool-pin.js";
-import { npmWorkbench } from "./launcher-acquisition.js";
-import { executingToolPin, readToolPin } from "./launcher-identity.js";
+import { managedWorkbench } from "./managed-workbench.js";
+import { dispatchWorkbench } from "./launcher-acquisition.js";
+import { executingToolPin, readToolPin, launcherConfiguration } from "./launcher-identity.js";
 import { clean, cloneTree, git, prepareManagedPatch } from "./update-git.js";
 
 /** Executable updates are independent of collection reconciliation and never stage or commit changes. */
-export async function updateWorkbench(root: string, revision?: string): Promise<void> {
-  const previous = readToolPin(root);
+export async function updateWorkbench(
+  root: string,
+  revision?: string,
+  {
+    plan = false,
+    diff = false,
+    pinOnly = false,
+  }: { plan?: boolean | undefined; diff?: boolean | undefined; pinOnly?: boolean | undefined } = {},
+): Promise<void> {
+  if (diff && !plan) throw new Error("Use --diff with --plan to inspect the proposed patch");
+  const snapshot = launcherConfiguration(root);
+  const previous = snapshot && readToolPin(root, snapshot);
   if (!previous || !revision)
     throw new Error(
       "configure tool.repository and tool.revision, then supply a full commit to workbench update COMMIT",
@@ -24,11 +35,34 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
   const lock = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "workbench/update"]).trim();
   mkdirSync(join(lock, ".."), { recursive: true });
   await withCacheLock(lock, async () => {
+    // A pin-only switch may happen while a developer is reviewing uncommitted
+    // work. It must use an existing installation and never prepare or sync files.
+    if (pinOnly) {
+      if (plan || diff) throw new Error("Choose --pin-only or a managed update preview");
+      if (!managedWorkbench(next))
+        throw new Error(
+          "Install the target with workbench install --pin --revision " +
+            revision +
+            " --archive FILE before switching the executable pin",
+        );
+      setConfiguration(root, "tool.revision", revision, "project", snapshot.source);
+      console.log(
+        `Selected Workbench ${revision}. Only the project executable pin was updated. Review the unstaged configuration change.`,
+      );
+      return;
+    }
     clean(root);
     const distribution = distributionRoot(root);
     const executing = executingToolPin(distribution);
-    const previousDistribution = executing && sameToolPin(executing, previous) ? distribution : undefined;
-    const beforeSkills = skillCatalog(distribution);
+    const previousDistribution =
+      executing && sameToolPin(executing, previous) ? distribution : managedWorkbench(previous)?.directory;
+    const beforeSkills = previousDistribution ? skillCatalog(previousDistribution) : undefined;
+    if (!previousDistribution)
+      console.log(
+        "Previous Workbench installation unavailable. Existing hooks are preserved and skill changes cannot be compared.",
+      );
+    if (plan && !managedWorkbench(next) && !(executing && sameToolPin(executing, next)))
+      throw new Error("Install the target revision before previewing an update. No checkout files changed.");
     const original = git(root, ["rev-parse", "HEAD"]).trim();
     const temporary = mkdtempSync(join(cacheScratchRoot(), "workbench-update-"));
     try {
@@ -44,7 +78,13 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
         WORKBENCH_UPDATE_PREVIOUS_DISTRIBUTION: previousDistribution,
         WORKBENCH_PROJECT_ROOT: prepared,
       };
-      await npmWorkbench(toolSpecification(next), ["update-prepare"], prepared, environment, distributionRoot(root));
+      await dispatchWorkbench(
+        toolSpecification(next),
+        ["update-prepare"],
+        prepared,
+        environment,
+        distributionRoot(root),
+      );
       if (process.exitCode) throw new Error("target executable preparation failed; checkout unchanged");
       const afterSkills = parseSkillIdentities(
         JSON.parse(readFileSync(join(prepared, "workbench/.skill-catalog.json"), "utf8")),
@@ -55,24 +95,60 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
           .map((name) => `.githooks/${name}`)
           .filter((path) => previousDistribution && matchesReleasedHook(root, previousDistribution, path)),
       );
-      const { patch } = prepareManagedPatch(root, prepared, original, temporary, updatableHooks);
+      const managed = prepareManagedPatch(root, prepared, original, temporary, updatableHooks);
       clean(root);
       if (git(root, ["rev-parse", "HEAD"]).trim() !== original) throw new Error("checkout changed during preparation");
+      const preview: UpdatePreview = {
+        previous: previous.revision,
+        revision,
+        ...managed,
+        skills: beforeSkills ? skillChanges(beforeSkills, afterSkills) : undefined,
+      };
+      if (preview.skills)
+        for (const [kind, names] of Object.entries(preview.skills))
+          if (names.length) console.log(`Skills ${kind}: ${names.join(", ")}.`);
+      if (plan) {
+        printUpdatePreview(preview, diff);
+        return;
+      }
+      const { patch } = preview;
       if (patch) {
         git(root, ["apply", "--check", "--whitespace=nowarn", "-"], patch);
         git(root, ["apply", "--whitespace=nowarn", "-"], patch);
       }
+      // A failed sync leaves an unstaged patch. Never replay it over subsequent edits.
+      try {
+        await dispatchWorkbench(toolSpecification(next), ["sync"], root, process.env, distributionRoot(root));
+        if (process.exitCode) throw new Error("sync exited with status " + String(process.exitCode));
+      } catch (cause) {
+        throw new Error(
+          (patch ? "Executable update applied; " : "Checkout unchanged; ") +
+            "local synchronization failed. Preserve edits and retry with workbench sync.",
+          { cause },
+        );
+      }
       console.log(
-        `Prepared executable update ${previous.revision} -> ${revision}. Validated project records, configuration and local review state. Application checks were not run. Use workbench check to verify the project. Collections were not updated. Review before committing; nothing was staged.`,
+        `Synchronized executable update ${previous.revision} -> ${revision}. Validated project records, configuration and local review state. Application checks were not run. Use workbench check to verify the project. Collections were not updated. Review before committing; nothing was staged.`,
       );
-      for (const [kind, names] of Object.entries(skillChanges(beforeSkills, afterSkills)))
-        if (names.length) console.log(`Skills ${kind}: ${names.join(", ")}.`);
-      // The target executable resolves its own installation path before rebuilding local discovery.
-      await npmWorkbench(toolSpecification(next), ["sync"], root, process.env, distributionRoot(root));
-      if (process.exitCode)
-        throw new Error("executable update applied; local synchronization failed; run workbench sync");
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
   });
+}
+
+type UpdatePreview = ReturnType<typeof prepareManagedPatch> & {
+  previous: string;
+  revision: string;
+  skills: ReturnType<typeof skillChanges> | undefined;
+};
+
+function printUpdatePreview({ previous, revision, changes, patch, privateContext }: UpdatePreview, diff: boolean) {
+  console.log(`Proposed executable update ${previous} -> ${revision}`);
+  console.log("Target validation passed. " + String(changes.length / 2) + " managed paths would change.");
+  for (let index = 0; index < changes.length; index += 2) console.log(changes[index], changes[index + 1]);
+  if (diff && patch) {
+    if (privateContext) console.log("Preview includes private guidance. Keep this patch local.");
+    process.stdout.write(patch);
+  }
+  console.log("Collections and checkout unchanged.");
 }
