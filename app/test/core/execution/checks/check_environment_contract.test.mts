@@ -98,6 +98,28 @@ test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
   },
 );
 
+test.runIf(process.platform === "linux")(
+  "Nix Docker carries self-hosted identity only for the Workbench checkout",
+  () => {
+    const { root } = fixture();
+    for (const file of ["flake.nix", "flake.lock"]) writeFileSync(join(root, file), "");
+    const image = `nixos/nix@sha256:${"0".repeat(64)}`;
+    const invocation = () => checkInvocation(root, "nix-docker", ["node", "--version"], root, image);
+    expect(invocation()).not.toContain("WORKBENCH_SELF_HOSTED_SOURCE=/work");
+
+    mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, "bin/workbench.mjs"), "");
+    mkdirSync(join(root, "languages"));
+    writeFileSync(join(root, "languages/index.toml"), "");
+    vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+    const command = invocation();
+    expect(command).toEqual(
+      expect.arrayContaining(["WORKBENCH_EPHEMERAL_CHECKOUT=1", "WORKBENCH_SELF_HOSTED_SOURCE=/work"]),
+    );
+    expect(command.join(" ")).toContain("--keep WORKBENCH_EPHEMERAL_CHECKOUT --keep WORKBENCH_SELF_HOSTED_SOURCE");
+  },
+);
+
 test.runIf(process.platform === "win32")("native signing tools precede the MSYS GnuPG on PATH", () => {
   const { base, root } = fixture();
   const msys = join(base, "msys"),

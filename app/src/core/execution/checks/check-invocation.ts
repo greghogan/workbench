@@ -8,6 +8,7 @@ import { quote } from "../../toolchains/toolchains.js";
 import { devcontainerCommand } from "../../artifacts/devcontainers.js";
 import { type CheckEnvironment } from "../environments/environments.js";
 import { type BuildPaths } from "../../artifacts/builds.js";
+import { selfHostedCheckout } from "../../distribution/launcher-identity.js";
 
 export function checkInvocation(
   directory: string,
@@ -156,6 +157,9 @@ export function checkInvocation(
     if (lstatSync(reports).isSymbolicLink()) throw new Error(`${reports}: report output must be a real directory`);
     const owner = `${String(required(process.getuid, "expected process.getuid")())}:${String(required(process.getgid, "expected process.getgid")())}`;
     const digest = required(dockerImage.split("@sha256:")[1], 'expected dockerImage.split("@sha256:")[1]');
+    const selfHosted = selfHostedCheckout(source, sharedDistribution);
+    const keptEnvironment = ["HOME", "WORKBENCH_PROJECT_ROOT", "WORKBENCH_DISTRIBUTION_MATERIALIZED"];
+    if (selfHosted) keptEnvironment.push("WORKBENCH_EPHEMERAL_CHECKOUT", "WORKBENCH_SELF_HOSTED_SOURCE");
     return [
       process.env.WORKBENCH_CI_DOCKER ?? "docker",
       "run",
@@ -187,6 +191,7 @@ export function checkInvocation(
       `type=volume,src=workbench-nix-${digest.slice(0, 16)},dst=/nix`,
       "--env",
       "WORKBENCH_PROJECT_ROOT=/work",
+      ...(selfHosted ? ["--env", "WORKBENCH_EPHEMERAL_CHECKOUT=1", "--env", "WORKBENCH_SELF_HOSTED_SOURCE=/work"] : []),
       dockerImage,
       "sh",
       "-ceu",
@@ -196,7 +201,7 @@ export function checkInvocation(
         "tar -C /work -xf /tmp/workbench-source.tar; rm /tmp/workbench-source.tar",
         'cd "$1"; shift',
         "status=0",
-        `nix ${builderArguments("nix").map(quote).join(" ")} --extra-experimental-features "nix-command flakes" develop --no-update-lock-file --ignore-environment --keep HOME --keep WORKBENCH_PROJECT_ROOT --keep WORKBENCH_DISTRIBUTION_MATERIALIZED --command "$@" || status=$?`,
+        `nix ${builderArguments("nix").map(quote).join(" ")} --extra-experimental-features "nix-command flakes" develop --no-update-lock-file --ignore-environment ${keptEnvironment.map((name) => `--keep ${name}`).join(" ")} --command "$@" || status=$?`,
         // Only report artifacts leave the disposable copy, including on a failed check.
         `if [ -d coverage ]; then cp -R coverage/. /reports/; chown -R ${quote(owner)} /reports; fi`,
         ...(builds ? [`chown -R ${quote(owner)} ${quote(builds.directory)} ${quote(builds.dependencies)}`] : []),

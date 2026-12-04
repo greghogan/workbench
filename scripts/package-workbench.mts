@@ -12,8 +12,8 @@ import { join } from "node:path";
 
 const [option, archive, ...extra] = process.argv.slice(2);
 const prepared = option === "--prepared-bundles" && !archive && !extra.length;
-if (!prepared && option !== undefined && (option !== "--archive" || !archive || extra.length))
-  throw new Error("Use package-workbench.mjs [--prepared-bundles | --archive OUTPUT]");
+if (!prepared && option !== undefined && (!["--archive", "--launcher"].includes(option) || !archive || extra.length))
+  throw new Error("Use package-workbench.mjs [--prepared-bundles | --archive OUTPUT | --launcher OUTPUT]");
 
 async function deliverArchive(source: string, output: string, expected?: string): Promise<void> {
   if (!output.endsWith(".tar.gz") && !output.endsWith(".tgz")) {
@@ -43,6 +43,14 @@ async function packageWorkbench(archive?: string): Promise<void> {
   const runtime = createRequire(import.meta.url)(
     "../bundle/package.cjs",
   ) as typeof import("../app/src/core/artifacts/package.js");
+  if (option === "--launcher" && archive) {
+    const launcher = required(
+      verified.files.find(({ path }) => path === "bundle/launcher.cjs"),
+      "Launcher bundle is missing",
+    );
+    await runtime.prepareWorkbenchLauncherArchive(root, archive, launcher.bytes);
+    return;
+  }
   const generated: { path: string; contents: Uint8Array; executable?: true }[] = [
     ...verified.files.map(({ path, bytes }) => ({ path, contents: bytes })),
     { path: bundleCacheFile, contents: Buffer.from(JSON.stringify(verified.value) + "\n") },
