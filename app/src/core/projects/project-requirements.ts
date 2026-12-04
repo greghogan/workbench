@@ -2,7 +2,7 @@ import { projectPaths } from "./project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
-import { nativeInstallationPlan } from "../toolchains/native/native-tools.js";
+import { nativePinDeclarations } from "../toolchains/native/native-tools.js";
 import { matchesToolRequirement, toolRequirement } from "../toolchains/tool-requirements.js";
 import { readConfig, readLanguageRoots } from "./project-configuration.js";
 import {
@@ -20,10 +20,18 @@ export interface SuccessfulGateEvidence {
 }
 
 export function projectRequirements(root: string): ProjectRequirement[] {
-  return withConfigurationSnapshot(() => configuredRequirements(root));
+  return declaredNativePins(root).map(({ root, profile, tool, version, directory }) => ({
+    ...toolRequirement({ name: tool, version }, directory),
+    root,
+    profile,
+  }));
 }
 
-function configuredRequirements(root: string): ProjectRequirement[] {
+export function declaredNativePins(root: string): (ProjectRequirement & { source: string })[] {
+  return withConfigurationSnapshot(() => configuredPins(root));
+}
+
+function configuredPins(root: string): (ProjectRequirement & { source: string })[] {
   if (!existsSync(join(root, projectPaths.projects))) throw new Error(`Registered project is unavailable: ${root}`);
   if (!readLanguageRoots(root).length) return [];
   const platform = `${process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
@@ -31,10 +39,10 @@ function configuredRequirements(root: string): ProjectRequirement[] {
     (profile) => !profile.platforms || profile.platforms.includes(platform),
   );
   return [
-    ...nativeInstallationPlan(root, undefined, { toolchain: false }).map((entry) => ({ ...entry, profile: "" })),
+    ...nativePinDeclarations(root, undefined, { toolchain: false }).map((entry) => ({ ...entry, profile: "" })),
     ...profiles.flatMap((profile) =>
       profile.paths.flatMap((path) =>
-        nativeInstallationPlan(root, path, { toolchain: profile.name }).map((entry) => ({
+        nativePinDeclarations(root, path, { toolchain: profile.name }).map((entry) => ({
           ...entry,
           profile: profile.name,
         })),
@@ -47,6 +55,7 @@ function configuredRequirements(root: string): ProjectRequirement[] {
     ),
     root: entry.root,
     profile: entry.profile,
+    source: entry.source,
   }));
 }
 export function refreshProjectRequirements(

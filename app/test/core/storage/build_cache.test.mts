@@ -5,6 +5,7 @@ import { required } from "../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import { opendir, rm } from "node:fs/promises";
 import { setImmediate } from "node:timers";
+import { cacheOwners } from "../../../src/core/storage/cache-owners.ts";
 import { Command } from "commander";
 import * as fs from "node:fs";
 import {
@@ -1232,4 +1233,38 @@ test("cancellation drains the active deletion, preserves remaining items, and re
     await Promise.allSettled([pending, outcome]);
     output.mockRestore();
   }
+});
+
+test("checkout previews keep old paths separate when a checkout moves or becomes unavailable", () => {
+  const { cache, projects, populate } = fixture();
+  populate();
+  const [first, second] = projects;
+  if (!first || !second) throw new Error("two checkouts required");
+  fs.renameSync(first.root, first.root + "-moved");
+  rmSync(second.root, { recursive: true });
+  const report = inspectBuildCache(undefined, true, undefined, cache);
+  const owners = cacheOwners(report.entries);
+  expect(owners.map((owner) => owner.checkout).sort()).toEqual([first.root, second.root].sort());
+  expect(owners.every((owner) => !owner.registeredProject && owner.reason.includes("explicitly"))).toBe(true);
+  expect(owners.every((owner) => owner.lastUsed === undefined)).toBe(true);
+  const [entry] = report.entries;
+  if (!entry) throw new Error("expected a cache");
+  expect(cacheOwners([{ ...entry, blockedBy: "explicitly retained" }])[0]).toMatchObject({
+    protectedEntries: 1,
+    selectableBytes: 0,
+  });
+});
+
+test("an independently selected checkout completes when another acquired a lock after inspection", async () => {
+  const { projects, populate } = fixture();
+  populate();
+  const report = inspectBuildCache();
+  const [first, second] = projects;
+  if (!first || !second) throw new Error("expected two checkouts");
+  await withBuildLock(first.paths, async () => {
+    await expect(pruneCache({ report, apply: true, dependencies: true })).rejects.toThrow(/Removed 2 entries.*active/);
+  });
+  expect(existsSync(first.paths.directory)).toBe(true);
+  expect(existsSync(second.paths.directory)).toBe(false);
+  expect(existsSync(second.paths.dependencies)).toBe(false);
 });
