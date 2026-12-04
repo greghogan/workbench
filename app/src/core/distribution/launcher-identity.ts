@@ -30,11 +30,8 @@ export function toolProjectRoot(): string | undefined {
 export function readToolPin(root: string): ToolPin | undefined {
   const path = join(root, projectPaths.config);
   if (!existsSync(path)) return undefined;
-  const pin = parse(readFileSync(path, "utf8")).tool as unknown as ToolPin | undefined;
-  if (pin !== undefined) {
-    toolPin(pin);
-    return pin;
-  }
+  const pin = declaredToolPin(root);
+  if (pin) return pin;
   // Workbench develops and verifies the executable from the checkout itself.
   if (
     selfHostedCheckout(root) ||
@@ -44,6 +41,15 @@ export function readToolPin(root: string): ToolPin | undefined {
   throw new Error(
     `${path}: consuming projects require [tool] with repository and revision. Set them to the Workbench repository and full Git commit.`,
   );
+}
+
+export function declaredToolPin(root: string): ToolPin | undefined {
+  const path = join(root, projectPaths.config);
+  if (!existsSync(path)) return undefined;
+  const pin: unknown = parse(readFileSync(path, "utf8")).tool;
+  if (pin === undefined) return;
+  toolPin(pin);
+  return pin as ToolPin;
 }
 
 /** Package identity and npm installation metadata take precedence over inherited dispatch context. */

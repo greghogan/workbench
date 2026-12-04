@@ -8,7 +8,7 @@ import { distributionRoot } from "../projects/project-context.js";
 import { parseSkillIdentities, skillCatalog, skillChanges } from "../skills/skill-catalog.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { sameToolPin, toolSpecification } from "../toolchains/tool-pin.js";
-import { npmWorkbench } from "./launcher-acquisition.js";
+import { dispatchWorkbench } from "./launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "./launcher-identity.js";
 import { clean, cloneTree, git, prepareManagedPatch } from "./update-git.js";
 
@@ -44,7 +44,13 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
         WORKBENCH_UPDATE_PREVIOUS_DISTRIBUTION: previousDistribution,
         WORKBENCH_PROJECT_ROOT: prepared,
       };
-      await npmWorkbench(toolSpecification(next), ["update-prepare"], prepared, environment, distributionRoot(root));
+      await dispatchWorkbench(
+        toolSpecification(next),
+        ["update-prepare"],
+        prepared,
+        environment,
+        distributionRoot(root),
+      );
       if (process.exitCode) throw new Error("target executable preparation failed; checkout unchanged");
       const afterSkills = parseSkillIdentities(
         JSON.parse(readFileSync(join(prepared, "workbench/.skill-catalog.json"), "utf8")),
@@ -68,7 +74,7 @@ export async function updateWorkbench(root: string, revision?: string): Promise<
       for (const [kind, names] of Object.entries(skillChanges(beforeSkills, afterSkills)))
         if (names.length) console.log(`Skills ${kind}: ${names.join(", ")}.`);
       // The target executable resolves its own installation path before rebuilding local discovery.
-      await npmWorkbench(toolSpecification(next), ["sync"], root, process.env, distributionRoot(root));
+      await dispatchWorkbench(toolSpecification(next), ["sync"], root, process.env, distributionRoot(root));
       if (process.exitCode)
         throw new Error("executable update applied; local synchronization failed; run workbench sync");
     } finally {
