@@ -7,7 +7,12 @@ import { readConfig } from "../../projects/project-configuration.js";
 import { readToml, readText } from "../../runtime/files.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { isRecord } from "../../runtime/values.mjs";
-import { localUserFields, localUserOptionKeys, validateUserOption } from "../../configuration/user-config.js";
+import {
+  localUserFields,
+  localUserOptionKeys,
+  readUserConfig,
+  validateUserOption,
+} from "../../configuration/user-config.js";
 import type { DevelopmentProfile, Workspace } from "../../artifacts/profile-schema.js";
 import type { LogCompressionPreference } from "../../diagnostics/diagnostic-contract.mjs";
 
@@ -118,22 +123,43 @@ export function activeEnvironment(): { environment: DevelopmentEnvironment; dire
   return { environment: developmentEnvironment(selected, "WORKBENCH_SHELL_ENVIRONMENT"), directory };
 }
 
+function personalDevelopmentProfile(
+  profiles: DevelopmentProfile[],
+  projectDefault?: string,
+  workspace?: string,
+): DevelopmentProfile | undefined {
+  const personal = readUserConfig();
+  const builder = personal["development.builder"];
+  const personalWorkspace = personal["development.workspace"];
+  if (builder === undefined && personalWorkspace === undefined) return undefined;
+  const requestedWorkspace = workspace ?? personalWorkspace;
+  const preferredBuilder = builder ?? profiles.find((entry) => entry.name === projectDefault)?.builder ?? "native";
+  const candidates = profiles.filter(
+    (entry) => entry.builder === preferredBuilder && (requestedWorkspace !== "devcontainer" || entry.container_config),
+  );
+  const match =
+    candidates.find((entry) => entry.name === projectDefault) ??
+    candidates.find((entry) => entry.name === preferredBuilder) ??
+    (candidates.length === 1 ? candidates[0] : undefined);
+  return match && { ...match, workspace: developmentWorkspace(requestedWorkspace ?? match.workspace) };
+}
+
 export function selectedDevelopmentProfile(root: string, explicit?: string): DevelopmentProfile | undefined {
-  const config = readConfig(root);
+  const { development } = readConfig(root);
   const local = localConfiguration(root);
-  const context = currentExecutionEnvironment().WORKBENCH_PROFILE_CONTEXT;
-  const name =
-    explicit ??
-    (context !== undefined
-      ? context || undefined
-      : (currentExecutionEnvironment().WORKBENCH_DEVELOPMENT_PROFILE ??
-        local.profile ??
-        (local.environment ? undefined : config.development?.default)));
+  const env = currentExecutionEnvironment();
+  const profiles = development?.profiles ?? [];
+  const selectedName = explicit ?? env.WORKBENCH_PROFILE_CONTEXT ?? env.WORKBENCH_DEVELOPMENT_PROFILE ?? local.profile;
+  const name = selectedName ?? (local.environment ? undefined : development?.default);
+  const workspace = env.WORKBENCH_WORKSPACE_CONTEXT ?? local.workspace;
+  if (selectedName === undefined && !local.environment && !env.WORKBENCH_SHELL_ENVIRONMENT && profiles.length) {
+    const personal = personalDevelopmentProfile(profiles, name, workspace);
+    if (personal) return personal;
+  }
   if (!name) return undefined;
-  const profile = config.development?.profiles?.find((entry) => entry.name === name);
+  const profile = profiles.find((entry) => entry.name === name);
   if (!profile) throw new Error(`unknown development profile '${name}'`);
-  const workspace = currentExecutionEnvironment().WORKBENCH_WORKSPACE_CONTEXT ?? local.workspace ?? profile.workspace;
-  const selected = { ...profile, workspace: developmentWorkspace(workspace) };
+  const selected = { ...profile, workspace: developmentWorkspace(workspace ?? profile.workspace) };
   if (selected.workspace === "devcontainer" && !selected.container_config)
     throw new InvalidInput(`development profile '${name}' has no container_config`);
   return selected;

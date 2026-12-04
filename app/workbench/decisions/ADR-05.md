@@ -12,10 +12,14 @@ listener uses a protected endpoint and routes each authenticated account's reque
 Workers own project access and execution. Retain revocable browser credentials across shared listener restarts only
 while the browser origin remains protected.
 
-Render HTML on the server using statically typed components. Escape ordinary text and confine raw HTML to safe
-document rendering. Core navigation and forms remain usable without JavaScript; browser scripts enhance interaction.
-Ship application assets locally. Accessibility follows workbench:ADR-18, and resource navigation follows
-workbench:ADR-19.
+The account hub serves project selection and cache management. Project views, their actions, and their assets use the
+project's pinned Workbench revision. Start project workers as the authenticated OS account and check compatibility with
+the hub before routing requests. Keep page actions bound to the revision that rendered the page so a pin change requires
+a reload before a write can proceed. Report pins that are missing or incompatible from the existing listener.
+
+Render HTML on the server using statically typed components. Escape ordinary text and confine raw HTML to safe document
+rendering. Core navigation and forms remain usable without JavaScript; browser scripts enhance interaction. Ship
+application assets locally. Accessibility follows workbench:ADR-18, and resource navigation follows workbench:ADR-19.
 
 Keep open documents stable until the developer chooses to refresh. Report a newer version without replacing the
 displayed contents or dropping input. Navigation counts, lists, and cache measurements can update independently. Record
