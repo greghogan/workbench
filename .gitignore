@@ -164,6 +164,7 @@ __pycache__/
 /app/src/core/toolchains/acquisition/image-acquisition.mjs
 /app/src/core/toolchains/acquisition/network-retry.mjs
 /app/src/core/toolchains/acquisition/network-command.mjs
+/app/src/core/distribution/bundle-inputs.mjs
 /app/src/core/distribution/bundle-layout.mjs
 /app/src/core/distribution/bundle-receipt.mjs
 /app/src/core/artifacts/github-release.mjs

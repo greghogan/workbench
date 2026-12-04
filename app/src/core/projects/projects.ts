@@ -98,11 +98,19 @@ function regularHook(root: string, path: string): string | undefined {
   return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : undefined;
 }
 
+// Keep the development map for coverage without committing it to every consumer.
+export function suppliedHook(path: string, source: string): Buffer {
+  const bytes = readFileSync(source);
+  if (path !== pushDestinationHelper) return bytes;
+  const marker = bytes.lastIndexOf("\n//# sourceMappingURL=data:application/json");
+  return marker < 0 ? bytes : bytes.subarray(0, marker + 1);
+}
+
 /** Only byte-identical, previously supplied files can be changed by a release update. */
 export function matchesReleasedHook(root: string, distribution: string, path: string): boolean {
   const local = regularHook(root, path);
   const supplied = regularHook(distribution, path);
-  return local !== undefined && supplied !== undefined && readFileSync(local).equals(readFileSync(supplied));
+  return local !== undefined && supplied !== undefined && readFileSync(local).equals(suppliedHook(path, supplied));
 }
 
 /** Install the companion after a released pre-push hook has been refreshed. */
@@ -113,7 +121,7 @@ export function syncPushDestinationHelper(root: string, distribution: string): s
   const supplied = regularHook(distribution, pushDestinationHelper);
   if (!supplied) return [];
   try {
-    writeNew(output, readFileSync(supplied), 0o644);
+    writeNew(output, suppliedHook(pushDestinationHelper, supplied), 0o644);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return [];
     throw error;
@@ -122,6 +130,10 @@ export function syncPushDestinationHelper(root: string, distribution: string): s
 }
 
 function hookDifference(local: string, replacement: string): string {
+  const left = lstatSync(local).size,
+    right = lstatSync(replacement).size;
+  if (replacement.endsWith(".mjs") || left + right > 64 * 1024)
+    return `Local: ${local} (${String(left)} bytes)\nSupplied: ${replacement} (${String(right)} bytes)\nCompare these files with git diff --no-index.`;
   const result = spawnSync(
     "git",
     ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", local, replacement],
@@ -130,7 +142,9 @@ function hookDifference(local: string, replacement: string): string {
     },
   );
   if (result.status !== 0 && result.status !== 1) throw result.error ?? new Error(result.stderr.trim());
-  return result.stdout.trimEnd();
+  return result.stdout.length > 8192
+    ? result.stdout.slice(0, 8192) + "\n… See git diff --no-index for the full comparison."
+    : result.stdout.trimEnd();
 }
 
 export function refreshReleasedHooks(root: string, previous: string | undefined, next: string): void {
@@ -140,7 +154,7 @@ export function refreshReleasedHooks(root: string, previous: string | undefined,
     if (local === undefined || matchesReleasedHook(root, next, path)) continue;
     const replacement = ownedPath(next, path);
     if (previous && matchesReleasedHook(root, previous, path))
-      writeAtomic(local, readFileSync(replacement), lstatSync(local).mode & 0o777);
+      writeAtomic(local, suppliedHook(path, replacement), lstatSync(local).mode & 0o777);
     else if (!previous || !matchesReleasedHook(previous, next, path))
       writeDiagnosticText(
         `Preserved project hook ${path}. Proposed release changes:\n${hookDifference(local, replacement)}`,
@@ -193,7 +207,7 @@ export function planGitHooks(edits: ProjectEdits, distribution: string, hasGit: 
     const path = ".githooks/" + name;
     const supplied = regularHook(distribution, path);
     if (!supplied) throw new Error("missing Workbench " + name + " hook");
-    const contents = readText(supplied);
+    const contents = root === distribution ? readText(supplied) : suppliedHook(path, supplied).toString();
     const local = edits.read(path);
     const executable = !name.endsWith(".mjs");
     if (local === undefined) edits.create(path, contents, executable ? 0o755 : 0o644);
