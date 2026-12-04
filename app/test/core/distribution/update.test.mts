@@ -14,6 +14,7 @@ import { synchronize } from "../../../src/core/records/sync.ts";
 import { reconcileCollection } from "../../../src/core/collections/collection-reconcile.ts";
 import { readConfig } from "../../../src/core/projects/project-configuration.ts";
 import { distribution, consumer, provider, git } from "../../fixtures/adoption.mjs";
+import { writeManagedWorkbench } from "../../fixtures/managed-workbench.mjs";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -33,14 +34,13 @@ async function fixture() {
   // Consumers may deliberately ignore harness links; executable updates must preserve that choice.
   const exclude = join(root, ".git/info/exclude");
   writeFileSync(exclude, readFileSync(exclude, "utf8") + "\n.claude/\n");
-  const npm = join(root, "npm-cli.mjs");
-  writeFileSync(
-    npm,
+  writeManagedWorkbench(
+    { repository: "https://forge.example/team/workbench.git", revision: "b".repeat(40) },
     `import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 if(process.env.FAIL_TARGET==='1') process.exit(7);
-const args=process.argv.slice(2); const command=args.slice(args.indexOf('--')+2);
+const command=process.argv.slice(2);
 const env={...process.env};
 if(env.TEST_TARGET_DISTRIBUTION) env.WORKBENCH_DISTRIBUTION_ROOT=env.TEST_TARGET_DISTRIBUTION;
 const executable=env.TEST_TARGET_DISTRIBUTION ? ${JSON.stringify(join(distribution, "bundle/main.cjs"))} : ${JSON.stringify(join(distribution, "bin/workbench.mjs"))};
@@ -52,7 +52,6 @@ if(child.status===0 && command[0]==='update-prepare') {
 }
 process.exit(child.status??1);`,
   );
-  vi.stubEnv("npm_execpath", npm);
   git(root, "add", ".");
   git(root, "commit", "--quiet", "-m", "Fixture");
   return root;

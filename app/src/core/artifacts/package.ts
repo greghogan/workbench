@@ -36,6 +36,7 @@ export type { JavaSourceArtifacts } from "../toolchains/java-release.js";
 export { readMavenWorkspace, mavenWorkspaceIdentity } from "../toolchains/maven/maven-workspace.js";
 import { distributionSourceFile, launchdNativeHelper } from "../distribution/distribution-identity.js";
 import { distributionManifestFile } from "../distribution/distribution-source-manifest.js";
+import { minimumBootstrapNode } from "../distribution/node-runtimes.mjs";
 
 interface PackageMetadata {
   files: string[];
@@ -241,6 +242,59 @@ async function archive(
   const bytes = Buffer.concat(chunks);
   bytes[9] = 255; // Identical gzip headers across build hosts.
   return bytes;
+}
+
+/** The npm bootstrap package includes only a launcher and its exact default revision. */
+export async function prepareWorkbenchLauncherArchive(
+  root: string,
+  output: string,
+  launcher: Uint8Array,
+): Promise<void> {
+  const manifest = JSON.parse(readBoundedFile(join(root, "package.json"), 1024 * 1024).toString()) as PackageMetadata;
+  const source = committedSource(root, manifest);
+  if (!source) throw new Error("The npm launcher requires a clean Workbench revision");
+  const files = [
+    [
+      "package.json",
+      Buffer.from(
+        JSON.stringify({
+          name: manifest.name,
+          version: manifest.version,
+          description: "Launcher for verified Workbench releases",
+          license: manifest.license,
+          repository: manifest.repository,
+          bin: { workbench: "launcher.cjs" },
+          engines: { node: `>=${minimumBootstrapNode}` },
+          workbenchDefault: { repository: source.repository, revision: source.revision },
+        }) + "\n",
+      ),
+    ],
+    [
+      "launcher.cjs",
+      Buffer.concat([
+        Buffer.from("#!/usr/bin/env node\n"),
+        launcher,
+        Buffer.from(
+          "\nmodule.exports.launch(process.argv.slice(2), require('./package.json').workbenchDefault).catch(error => { console.error(module.exports.formatFailure(error)); process.exitCode = 1; });\n",
+        ),
+      ]),
+    ],
+    ["LICENSE", readBoundedFile(join(root, "LICENSE"), 1024 * 1024)],
+  ] as const;
+  const entries = files.map(([name, bytes]): PackageEntry => ({
+    name,
+    bytes,
+    header: {
+      name: `package/${name}`,
+      mode: 0o644,
+      type: "file",
+      size: bytes.length,
+      uid: 0,
+      gid: 0,
+      mtime: new Date(0),
+    },
+  }));
+  writeFileSync(output, await archive(entries, undefined, new Set(["launcher.cjs"])), { flag: "wx" });
 }
 
 /** Build the native Node package and a deterministic archive without publishing it. */
