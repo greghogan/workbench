@@ -1,3 +1,4 @@
+import { groupByOwner } from "./cache-groups.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import { cacheGenerationIdentity } from "./cache-plan-identity.js";
 import { addBytes, totalBytes } from "../runtime/byte-size.js";
@@ -76,6 +77,7 @@ export interface CacheEntry {
 }
 
 export interface CacheReport {
+  owners?: ReturnType<typeof import("./cache-owners.js").cacheOwners>;
   storageRoot: string;
   checkout: string | null;
   entries: CacheEntry[];
@@ -279,6 +281,7 @@ export interface BuildPruneRequest {
   dependencies?: boolean | undefined;
   apply?: boolean;
   admissionHeld?: boolean;
+  independentOwners?: boolean;
   progress?: CachePruneObserver | undefined;
   validate?: ((entries: readonly CacheEntry[]) => void) | undefined;
 }
@@ -289,88 +292,122 @@ export function pruneBuildCache({
   dependencies = false,
   apply = false,
   admissionHeld = false,
+  independentOwners = false,
   progress,
   validate,
 }: BuildPruneRequest): CacheEntry[] | Promise<CacheEntry[]> {
   const selected = report.entries.filter((entry) => dependencies || entry.kind !== "dependencies");
   if (!apply) return selected;
-  const owners = [...new Map(selected.map((entry) => [buildOwnerKey(entry.identity), entry.identity])).entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([, identity]) => identity);
-  async function locked(index: number): Promise<void> {
-    const identity = owners[index];
-    if (identity) {
-      await withBuildLock({ identity }, () => locked(index + 1), admissionHeld);
-      return;
+  async function removeGroup(group: CacheEntry[]) {
+    const owners = [...new Map(group.map((entry) => [buildOwnerKey(entry.identity), entry.identity])).entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([, identity]) => identity);
+    async function locked(index: number): Promise<void> {
+      const identity = owners[index];
+      if (identity) {
+        await withBuildLock({ identity }, () => locked(index + 1), admissionHeld);
+        return;
+      }
+      await withCacheLocksSync(
+        [
+          ...new Set(
+            group.flatMap((entry) => [
+              ...(entry.kind !== "builds" ? [entry.directory] : []),
+              ...(entry.kind === "checks" ? [ownedPath(dirname(entry.directory), latestCheckResult)] : []),
+              ...managedDependencyDirectories(report.storageRoot, entry.identity),
+            ]),
+          ),
+        ].sort(),
+        () =>
+          withCacheMeasurementLocks(
+            group.map((entry) => entry.directory),
+            remove,
+          ),
+        { mutable: false },
+      );
     }
-    await withCacheLocksSync(
-      [
-        ...new Set(
-          selected.flatMap((entry) => [
-            ...(entry.kind !== "builds" ? [entry.directory] : []),
-            ...(entry.kind === "checks" ? [ownedPath(dirname(entry.directory), latestCheckResult)] : []),
-            ...managedDependencyDirectories(report.storageRoot, entry.identity),
-          ]),
-        ),
-      ].sort(),
-      () =>
-        withCacheMeasurementLocks(
-          selected.map((entry) => entry.directory),
-          remove,
-        ),
-      { mutable: false },
-    );
-  }
-  async function remove(): Promise<void> {
-    for (const identity of owners) assertBuildUnused(identity);
-    validate?.(selected);
-    const kept = keptCacheAssets();
-    for (const entry of selected) {
-      if (kept.has(entry.directory))
-        throw new Error(`${entry.directory}: explicitly retained; inspect a fresh cleanup selection`);
-      readBuildGeneration(report.storageRoot, entry.directory, entry.kind, entry.identity);
-      if (entry.generation !== undefined && cacheGenerationIdentity(entry.directory) !== entry.generation)
-        throw new Error(`${entry.directory}: cache generation changed; inspect a fresh cleanup selection`);
-      if (entry.kind === "dependencies") guixProfileRegistrations(entry.directory);
-    }
-    let removed = 0;
-    for (const entry of selected) {
-      try {
-        await pruneItem(
-          `${basename(entry.identity.checkout)} / ${entry.identity.root} / ${entry.kind}`,
-          async () => {
-            if (entry.kind === "dependencies") releaseGuixProfiles(entry.directory);
-            if (entry.kind === "checks") {
-              const latest = ownedPath(dirname(entry.directory), latestCheckResult);
-              if (
-                existsSync(latest) &&
-                readBoundedFile(latest, 64, "latest check result").toString("utf8") === basename(entry.directory)
-              )
-                await rm(latest);
-            }
-            if (entry.kind === "logs") await rm(entry.directory, { recursive: true });
-            else await removeOwnedCache(entry.directory);
-          },
-          progress,
-        );
-        removed++;
-      } catch (error) {
-        if (error instanceof ChecksCancelled) throw error;
-        throw new Error(
-          `${entry.directory}: cleanup failed after removing ${String(removed)} cache directories; inspect usage again`,
-          { cause: error },
-        );
+    async function remove(): Promise<void> {
+      for (const identity of owners) assertBuildUnused(identity);
+      validate?.(group);
+      const kept = keptCacheAssets();
+      for (const entry of group) {
+        if (kept.has(entry.directory))
+          throw new Error(`${entry.directory}: explicitly retained; inspect a fresh cleanup selection`);
+        readBuildGeneration(report.storageRoot, entry.directory, entry.kind, entry.identity);
+        if (entry.generation !== undefined && cacheGenerationIdentity(entry.directory) !== entry.generation)
+          throw new Error(`${entry.directory}: cache generation changed; inspect a fresh cleanup selection`);
+        if (entry.kind === "dependencies") guixProfileRegistrations(entry.directory);
+      }
+      let removed = 0;
+      for (const entry of group) {
+        try {
+          await pruneItem(
+            `${basename(entry.identity.checkout)} / ${entry.identity.root} / ${entry.kind}`,
+            async () => {
+              if (entry.kind === "dependencies") releaseGuixProfiles(entry.directory);
+              if (entry.kind === "checks") {
+                const latest = ownedPath(dirname(entry.directory), latestCheckResult);
+                if (
+                  existsSync(latest) &&
+                  readBoundedFile(latest, 64, "latest check result").toString("utf8") === basename(entry.directory)
+                )
+                  await rm(latest);
+              }
+              if (entry.kind === "logs") await rm(entry.directory, { recursive: true });
+              else await removeOwnedCache(entry.directory);
+            },
+            progress,
+          );
+          removed++;
+        } catch (error) {
+          if (error instanceof ChecksCancelled) throw error;
+          throw new Error(
+            `${entry.directory}: cleanup failed after removing ${String(removed)} cache directories; inspect usage again`,
+            { cause: error },
+          );
+        }
       }
     }
+    await locked(0);
   }
-  return (selected.length ? locked(0) : Promise.resolve()).then(() => {
+  async function applySelection() {
+    // A dependency/tool transaction or a plan-wide validator needs the whole
+    // selection locked at once. Independent owners can finish even if a peer
+    // acquired a lease since inspection.
+    const errors: Error[] = [];
+    let completed = 0;
+    if (independentOwners && !validate && !admissionHeld) {
+      const groups = groupByOwner(selected, (e) => buildOwnerKey(e.identity));
+      for (const group of groups.values()) {
+        const first = group[0];
+        if (!first) continue;
+        try {
+          await removeGroup(group);
+          completed += group.length;
+        } catch (error) {
+          if (error instanceof ChecksCancelled) throw error;
+          errors.push(
+            new Error(
+              `${first.identity.checkout} / ${first.identity.root}: ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            ),
+          );
+        }
+      }
+    } else if (selected.length) await removeGroup(selected);
     try {
       pruneEmptyBuildGroups(report.storageRoot, report.checkout ?? undefined);
     } catch (error) {
-      throw new Error("Generation pruning finished, but removing empty cache groups failed", { cause: error });
+      errors.push(new Error("Removing empty cache groups failed", { cause: error }));
     }
+    if (errors.length)
+      throw new AggregateError(
+        errors,
+        `Removed ${String(completed)} entries in completed groups. ${errors.map((e) => e.message).join("\n")}`,
+      );
     return selected;
-  });
+  }
+  return applySelection();
 }
 
 interface CacheUsage {
@@ -575,6 +612,7 @@ export async function pruneCache({
         dependencies: dependencies,
         apply: true,
         admissionHeld: false,
+        independentOwners: report.checkout === null,
         progress: progress,
       });
     if (report.images?.location !== "registry") refreshToolReferences();

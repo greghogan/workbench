@@ -1,3 +1,4 @@
+import { cacheOwners } from "../core/storage/cache-owners.js";
 import type { Command } from "commander";
 import { statfsSync } from "node:fs";
 import { imageDisplayTag, imageHolders } from "../core/artifacts/image-contract.js";
@@ -150,6 +151,21 @@ export function printCacheReport(report: CacheReport): void {
       ),
     );
   } else if (report.checkout === "builders") console.log("No owned Docker builder stores found.");
+  if (report.owners?.length) {
+    console.log(
+      terminalTable(
+        ["CHECKOUT", "REGISTRATION", "LAST USE", "SELECTABLE", "PROTECTED"],
+        report.owners.map((owner) => [
+          owner.checkout,
+          owner.name ?? owner.reason,
+          owner.lastUsed ?? "unknown",
+          formatBytes(owner.selectableBytes),
+          String(owner.protectedEntries),
+        ]),
+        { quantities: [3, 4] },
+      ),
+    );
+  }
   printCacheSizeNotices(report);
   printCacheNotices(report);
   const operations = cacheOperations(report);
@@ -286,6 +302,7 @@ export function registerCacheCommands(program: Command, root: string): void {
     .option("--path <path>", "Select one build root; shared workspace roots are cleared together")
     .action(async (options: CacheSelectionOptions) => {
       const report = await inspect(options);
+      if (report.entries.length) report.owners = cacheOwners(report.entries);
       if (options.json) console.log(JSON.stringify({ schema_version: 2, ...report }, null, 2));
       else printCacheReport(report);
     });
@@ -407,6 +424,13 @@ export function registerCacheCommands(program: Command, root: string): void {
         let report = await inspect({ ...options, fresh: true });
         if (report.images?.location === "registry" && report.images.issues.length && !report.images.entries.length)
           throw new Error(`Cannot inspect registry images: ${report.images.issues.join("; ")}`);
+        if (report.checkout === null && report.entries.length) {
+          report.owners = cacheOwners(report.entries);
+          if (options.apply && !options.all && report.owners.some((owner) => !owner.registeredProject))
+            throw new Error(
+              "Select a checkout with --checkout or explicitly select all with --all before removing unregistered caches.",
+            );
+        }
         const interactive = !options.apply && !options.json && terminalAvailable();
         if (interactive) {
           if (report.images?.location === "local" && (report.images.entries.length || report.builders?.entries.length))

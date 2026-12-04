@@ -50,6 +50,7 @@ export function cachePruneSummary(report: CacheReport): { description: string; d
 
 /** The menu and confirmation describe exactly the same deletion set. */
 export function cachePruneSelection(report: CacheReport, candidates: CacheReport, projects: CacheProject[]) {
+  const unregistered = new Set(report.owners?.filter((o) => !o.registeredProject).map((o) => o.checkout));
   const imageKeys = new Map<string, string>();
   if (report.images?.location === "local") {
     for (const entry of report.images.entries)
@@ -191,6 +192,7 @@ export function cachePruneSelection(report: CacheReport, candidates: CacheReport
       ...projects
         .filter(
           (project) =>
+            !unregistered.has(project.checkout) &&
             (project.checkout !== "Tools" || report.checkout === "tools") &&
             project.checkout !== "Builders" &&
             project.checkout !== "Images",
