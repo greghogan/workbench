@@ -736,6 +736,13 @@ the profiles sharing a store. The package manager determines which paths removin
 Removing a tag releases its checkout claims while retaining verification and store-pin evidence. If another checkout
 later prepares the same image, its new claim identifies the current owner.
 
+For each checkout, `workbench cache --all` shows the recorded path, registration, last recorded use, estimated
+selectable bytes and count of protected entries. The estimate includes installed dependencies when selectable.
+An unregistered path may belong to a moved project or an offline disk. Check the location before selecting it.
+Interactive pruning leaves those paths unselected. Use `--checkout PATH` to target one or `--all` to select every
+checkout explicitly when applying a noninteractive cleanup. Shared tools, Docker images, manager stores and
+external Cargo targets are accounted for separately.
+
 The table treats shared installations as a virtual **Tools** project, with language groups as subprojects. C/C++ tools
 share a group; Node covers JavaScript and TypeScript, and common helpers appear under `build-tools`. Totals use the same
 layout as checkout caches. JSON includes individual versions, installation identities, paths, and protection reasons.
@@ -753,7 +760,11 @@ retention defers busy caches until a later maintenance run.
 
 `workbench cache prune` always uses a fresh filesystem analysis before preview or confirmation. Measurement has no fixed
 elapsed timeout and can be cancelled; active build caches are retained. Measurement does not authorize deletion, and
-cleanup always rechecks current ownership and references.
+cleanup always rechecks current ownership and references. Multi-checkout cleanup processes independent owners
+separately and reports any groups it could not finish. A joint deletion that would release tool references
+checks the entire selection before removing any of those results. Disposable checks record their newly created
+generations in build storage. After an interruption, automatic maintenance can reclaim them once their owner
+has exited and no active or uncertain user remains.
 
 Owned cache deletion first records an operation outside the payload and retires that payload on the same filesystem.
 Interrupted removal retains its receipt until cleanup finishes. A replacement at the original path is preserved. Before
