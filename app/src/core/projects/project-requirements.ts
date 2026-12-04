@@ -1,6 +1,8 @@
 import { projectPaths } from "./project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { declaredToolPin } from "../distribution/launcher-identity.js";
+import { workbenchInstallation } from "../distribution/managed-workbench.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import { nativePinDeclarations } from "../toolchains/native/native-tools.js";
 import { matchesToolRequirement, toolRequirement } from "../toolchains/tool-requirements.js";
@@ -20,11 +22,19 @@ export interface SuccessfulGateEvidence {
 }
 
 export function projectRequirements(root: string): ProjectRequirement[] {
-  return declaredNativePins(root).map(({ root, profile, tool, version, directory }) => ({
+  const requirements = declaredNativePins(root).map(({ root, profile, tool, version, directory }) => ({
     ...toolRequirement({ name: tool, version }, directory),
     root,
     profile,
   }));
+  const pin = declaredToolPin(root);
+  if (pin)
+    requirements.push({
+      ...toolRequirement({ name: "workbench", version: pin.revision }, workbenchInstallation(pin).directory),
+      root: ".",
+      profile: "",
+    });
+  return requirements;
 }
 
 type ProjectPin = ProjectRequirement & { source: string; languages: string[] };

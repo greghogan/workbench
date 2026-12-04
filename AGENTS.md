@@ -214,7 +214,7 @@ Example TypeScript application.
 
 ## Local collections
 
-Before acting, run `workbench collection context` to load local instructions, then `workbench collection compatibility
-check`. Without Workbench, read the agent's configured local collection entry points and
-`workbench/.local-collections/AGENTS.md` when present.
+Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then
+`./bin/workbench collection compatibility check`. Without Workbench, read the agent's configured local collection entry
+points and `workbench/.local-collections/AGENTS.md` when present.
 <!-- workbench:context:end -->
