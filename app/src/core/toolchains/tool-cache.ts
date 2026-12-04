@@ -367,9 +367,9 @@ export function pruneToolCache(
             async () => {
               const held = entries.filter((entry) => entry.provider === "workbench").map((entry) => entry.directory);
               const current = inspectToolCache(root, held);
-              const eligible = prunableTools(current, results?.directories);
+              const eligible = new Map(prunableTools(current, results?.directories).map((entry) => [entry.id, entry]));
               for (const entry of entries) {
-                const now = eligible.find((candidate) => candidate.id === entry.id);
+                const now = eligible.get(entry.id);
                 if (
                   now?.directory !== entry.directory ||
                   now.identity !== entry.identity ||
@@ -382,9 +382,9 @@ export function pruneToolCache(
               }
               await results?.remove();
               if (results) {
-                const remaining = inspectToolCache(root, held);
+                const remaining = new Set(prunableTools(inspectToolCache(root, held)).map((entry) => entry.id));
                 for (const entry of entries)
-                  if (!prunableTools(remaining).some((candidate) => candidate.id === entry.id))
+                  if (!remaining.has(entry.id))
                     throw new Error(`${entry.id}: a retained result still pins this installation`);
               }
               const env = {

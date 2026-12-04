@@ -218,7 +218,11 @@ test("review shows current contents independently of the staged commit", async (
   expect(breadcrumbs.map((link) => link.textContent)).toEqual(["demo", "Reviews"]);
   expect(new URL(breadcrumbs.at(-1)?.getAttribute("href") ?? "", web.url).searchParams.has("path")).toBe(false);
   expect(html).not.toContain("Staged sentence.");
-  expect((await readWebPage(web, `/review?path=${path}&review_source=staged`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&review_source=staged`);
+  expect(legacy.response.redirected).toBe(true);
+  const legacyDiff = parseDOM(legacy.html).window.document.querySelector(".document-diff")?.textContent;
+  expect(legacyDiff).toContain("Working sentence.");
+  expect(legacyDiff).not.toContain("Staged sentence.");
   const values = {
     csrf: hiddenValue(html, "csrf"),
     path,
@@ -328,7 +332,15 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   expect(workingChange(root).approved).toBe(false);
   for (const view of ["previous", "current", "raw", "invalid"])
     expect((await readWebPage(web, `/review?path=${path}&view=${view}`)).response.status).toBe(400);
-  expect((await readWebPage(web, `/review?path=${path}&baseline=head`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&baseline=head&layout=split`);
+  expect(legacy.response.redirected).toBe(true);
+  const cleanedReview = parseDOM(legacy.html).window.document;
+  expect(cleanedReview.querySelector('[data-diff-side="before"] .document')?.textContent).toContain(
+    "A reviewed version.",
+  );
+  expect(cleanedReview.querySelector('[data-diff-side="after"] .document')?.textContent).toContain(
+    "A revised version.",
+  );
 });
 
 test.each([false, true])(
