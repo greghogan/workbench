@@ -5,6 +5,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { syncLocalContextIndex } from "../core/collections/local-context.js";
 import { userConfigValues } from "../core/configuration/user-config.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
+import { workbenchInstallation } from "../core/distribution/managed-workbench.js";
 import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
 import {
   installArchiveRelease,
@@ -40,6 +41,7 @@ import {
   removeWindowsUserService,
 } from "../core/distribution/windows-user-service.js";
 import { distributionRoot } from "../core/projects/project-context.js";
+import { keepCacheAsset } from "../core/projects/project-registry.js";
 import { ownedPath } from "../core/runtime/paths.js";
 import { toolSpecification, type ToolPin } from "../core/toolchains/tool-pin.js";
 import { registerCommand } from "./commands.js";
@@ -106,6 +108,7 @@ export function installLauncher(
   );
   if (process.platform !== "win32") chmodSync(file, 0o755);
   if (shim) writeFileSync(shim, shimContents);
+  keepCacheAsset(workbenchInstallation(pin).directory, true);
   finishInstallation(file, toolSpecification(pin));
   return file;
 }
@@ -137,6 +140,10 @@ export function registerInstallationCommands(program: Command, root: string): vo
         .conflicts(["user", "directory", "repository", "revision", "archive", "sha256"]),
     )
     .option("--port <port>", "Set the installed service's loopback port", Number)
+    .addHelpText(
+      "after",
+      "\nInstall the exact project pin with --pin --archive FILE or --pin --build. Use --revision COMMIT to select another revision from the same repository.\n",
+    )
     .action(
       async (options: {
         directory?: string;
