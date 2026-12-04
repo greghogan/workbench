@@ -1,6 +1,16 @@
 import { cacheSpaceLines } from "../../core/storage/cache-prune-space.js";
 import { routeURL } from "../routes/locations.js";
-import { projectMount, demonstrationBase } from "./project-mounts.js";
+import {
+  pinnedProjectBase,
+  pinnedProjectMount,
+  projectBase,
+  projectMount,
+  demonstrationBase,
+} from "./project-mounts.js";
+import { PinnedWorkers } from "./pinned-workers.js";
+import { sameToolPin, type ToolPin } from "../../core/toolchains/tool-pin.js";
+import { workbenchInstallation } from "../../core/distribution/managed-workbench.js";
+import { declaredToolPin } from "../../core/distribution/launcher-identity.js";
 import {
   localEndpoint,
   createLocalServer,
@@ -102,6 +112,7 @@ export async function startProjectHub(
     host?: "127.0.0.1" | "::1";
     port?: number;
     demo?: boolean;
+    pinned?: ToolPin;
     worker?: { socket: string; token: string; transport?: (server: HttpServer) => NetServer };
   } = {},
 ) {
@@ -115,6 +126,9 @@ export async function startProjectHub(
   const csrf = randomBytes(32).toString("hex");
   const metrics = new WebMetrics();
   const generation = new WorkerGeneration(distribution);
+  const pinnedRevision = options.pinned && workbenchInstallation(options.pinned).identity;
+  const idleMilliseconds = Number(preferences["server.project_idle_seconds"]) * 1000;
+  const pinnedWorkers = options.pinned ? undefined : new PinnedWorkers(distribution, idleMilliseconds);
   const tasks = new CacheTasks(distribution, undefined, generation.workerPath);
   const views = new ProjectViews(
       16,
@@ -122,7 +136,8 @@ export async function startProjectHub(
       (project, index) => {
         reviews.observe(project, index);
       },
-      Number(preferences["server.project_idle_seconds"]) * 1000,
+      idleMilliseconds,
+      pinnedRevision,
     ),
     lifecycle = new HubLifecycle();
   const demoCancellation = new AbortController();
@@ -386,9 +401,35 @@ export async function startProjectHub(
           send(response, 404, "text/plain", "Registered project is unavailable");
           return;
         }
+        const mount = pinnedProjectMount(selected.path);
+        if (options.pinned) {
+          const current = declaredToolPin(project.path);
+          if (mount.revision !== pinnedRevision || !current || !sameToolPin(current, options.pinned))
+            throw new WebError(409, "The project's Workbench pin changed. Reload the project before continuing.");
+        } else {
+          const requested = pinnedWorkers?.selection(project);
+          if (requested?.release !== mount.revision) {
+            if (
+              (request.method !== "GET" && request.method !== "HEAD") ||
+              (mount.revision && mount.path.startsWith("/assets/"))
+            )
+              throw new WebError(409, "The project's Workbench pin changed. Reload the project before continuing.");
+            const base = requested ? pinnedProjectBase(project.id, requested.release) : projectBase(project.id);
+            redirect(response, base + mount.path + url.search);
+            return;
+          }
+          if (requested && pinnedWorkers) {
+            try {
+              await pinnedWorkers.forward(requested.pin, requested.release, request, response);
+            } finally {
+              if (request.method === "POST") reviews.invalidate(project.id);
+            }
+            return;
+          }
+        }
         const application = await views.use(project, response);
         const original = request.url;
-        request.url = selected.path + url.search;
+        request.url = mount.path + url.search;
         try {
           await application.handle(request, response);
         } finally {
@@ -573,7 +614,10 @@ export async function startProjectHub(
           let releaseView: (() => void) | undefined;
           if (proposal.task.kind === "apply" && proposal.task.remove) {
             const selectedProject = projectRegistrySnapshot().atPath(proposal.task.plan.project);
-            if (selectedProject) releaseView = await views.remove(selectedProject.id);
+            if (selectedProject) {
+              pinnedWorkers?.forget(selectedProject.id);
+              releaseView = await views.remove(selectedProject.id);
+            }
           }
           try {
             await tasks.run(proposal.task);
@@ -834,6 +878,7 @@ export async function startProjectHub(
         ["review summaries", () => reviews.close()],
         ["project directory", () => directory.close()],
         ["project views", () => views.close()],
+        ["pinned project workers", () => pinnedWorkers?.close()],
         ["demonstration", () => demo?.close()],
         [
           "event streams",

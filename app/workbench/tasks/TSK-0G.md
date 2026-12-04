@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-3
   - workbench-app:TSK-C
@@ -64,7 +64,7 @@ executable pin uses the service release.
 - [x] Report latest stable releases and lookup status through the shared inventory.
 - [x] Add the Toolchains view under Caches.
 - [x] Install and reuse verified Workbench pins from managed storage and include them in inventory and pruning.
-- [ ] Run pinned project workers behind the existing browser listener.
+- [x] Run pinned project workers behind the existing browser listener.
 
 ## Implementing-agent detail
 
@@ -138,3 +138,10 @@ count, or installed size compares all tools together. Expanded pins link to thei
 The launcher shares verified releases by repository, revision, and host platform. It accepts signed archives from a
 trusted publisher and supports explicit builds of exact source pins. Registered checkouts and active commands protect
 the installations they use from pruning.
+
+The browser routes each project through its selected release behind the existing listener. Projects within an account
+share a worker when they use the same pin. Pages use assets from their rendering release and stale forms request a
+reload after a pin change.
+
+The native service checks exercise two accounts using the same pin. They check worker ownership, the scoped asset URL,
+and denial of access to the other account's project.

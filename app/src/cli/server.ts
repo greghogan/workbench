@@ -68,6 +68,12 @@ export function registerServerCommands(program: Command, root: string, logDirect
       const { serveAccountWorker } = await import("../server/runtime.js");
       await serveAccountWorker(distributionRoot(root), socket);
     });
+  registerCommand(program, "web-pinned", { hidden: true })
+    .argument("<socket>")
+    .action(async (socket: string) => {
+      const { servePinnedWorker } = await import("../server/runtime.js");
+      await servePinnedWorker(distributionRoot(root), socket);
+    });
   registerCommand(program, "web-windows-system", { hidden: true }).action(async () => {
     const { serveWindowsSystem } = await import("../server/runtime.js");
     await serveWindowsSystem(distributionRoot(root), process.stdin, process.stdout);
