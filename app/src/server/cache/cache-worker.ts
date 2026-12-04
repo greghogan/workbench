@@ -10,6 +10,7 @@ import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js"
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
 import { keepCacheAsset, withProjectRegistryWrite } from "../../core/projects/project-registry.js";
+import { pinInventory, type ToolPinVersion, type ToolPins } from "../../core/toolchains/pin-inventory.js";
 import { inspectToolCache, prunableTools, pruneToolCache } from "../../core/toolchains/tool-cache.js";
 import { collectCacheInventory, type CacheInventory, type CacheProgress } from "./cache-inventory.js";
 import {
@@ -26,6 +27,7 @@ import type { CacheOperation } from "../../core/storage/cache-operation-contract
 export type CacheTask =
   | { kind: "inventory"; force?: boolean; priority?: string }
   | { kind: "overview" }
+  | { kind: "pins"; distribution: string; expand?: string }
   | { kind: "measure"; directory: string }
   | { kind: "register"; path: string }
   | { kind: "project"; path: string; root?: string }
@@ -52,7 +54,12 @@ export function assetPlan() {
     .digest("hex");
   return { entries, digest, bytes: totalBytes(entries.map((entry) => entry.bytes)), issues: report.issues };
 }
+export interface PinOverview {
+  tools: (Omit<ToolPins, "versions"> & { count: number; repositories?: string[]; versions?: ToolPinVersion[] })[];
+  issues: string[];
+}
 export interface CacheResults {
+  pins: PinOverview;
   inventory: CacheInventory;
   overview: ProjectCacheOverview;
   measure: { size: CacheSize };
@@ -85,6 +92,21 @@ export async function cacheTask(
       return collectCacheInventory(progress, task.force, task.priority, signal);
     case "overview":
       return collectProjectCacheOverview(progress, signal);
+    case "pins": {
+      const inventory = await pinInventory(task.distribution, {
+        ...(signal ? { signal } : {}),
+      });
+      const expand = task.expand?.toLowerCase();
+      const tools = inventory.tools.map(({ versions, ...tool }) => ({
+        ...tool,
+        count: versions.length,
+        ...(tool.tool === "workbench"
+          ? { repositories: [...new Set(versions.flatMap(({ repository }) => (repository ? [repository] : [])))] }
+          : {}),
+        ...(tool.tool === expand ? { versions } : {}),
+      }));
+      return { tools, issues: inventory.issues };
+    }
     case "measure":
       return { size: await measureCacheSize(savedSize(task.directory), false, signal) };
     case "register":
@@ -172,11 +194,13 @@ export class CacheTasks {
     task: T,
     progress?: (event: CacheWorkerProgress) => void,
     signal?: AbortSignal,
+    admitted?: () => void,
   ): Promise<CacheResults[T["kind"]]> {
     const measuring = task.kind === "inventory" || task.kind === "overview" || task.kind === "measure";
     const readOnly =
       measuring ||
       task.kind === "project" ||
+      task.kind === "pins" ||
       (task.kind === "recover" && task.digest === undefined) ||
       (task.kind === "assets" && task.digest === undefined);
     // A scan and a remeasurement may overlap. Leave a slot for an explicit user action in that case.
@@ -185,6 +209,7 @@ export class CacheTasks {
       return Promise.reject(new WebError(503, "Cache maintenance is busy; retry when the current operation completes"));
     const operation = new Promise<CacheResults[T["kind"]]>((resolve, reject) => {
       const worker = this.createWorker(task);
+      admitted?.();
       if (readOnly) this.inspections.add(worker);
       else this.mutations.add(worker);
       if (this.stopping && !readOnly) worker.postMessage({ cancel: true });
@@ -226,11 +251,7 @@ export class CacheTasks {
           aborted.name = "AbortError";
           reject(aborted);
         } else if (failure) reject(failure);
-        else if (this.stopping && readOnly && !message) {
-          const cancelled = new WebError(503, "Cache inspection cancelled while the service is stopping");
-          cancelled.name = "AbortError";
-          reject(cancelled);
-        } else if (code !== 0 || !message) reject(new Error(`Cache worker stopped without a result (${String(code)})`));
+        else if (code !== 0 || !message) reject(new Error(`Cache worker stopped without a result (${String(code)})`));
         else resolve(message);
       });
       signal?.addEventListener("abort", cancel, { once: true });

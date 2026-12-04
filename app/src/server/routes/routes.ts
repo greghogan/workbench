@@ -9,9 +9,12 @@ import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { ActionEffect, WebAction } from "../../core/diagnostics/diagnostics.mjs";
 import type { ReviewTarget } from "../review/review-request.js";
 import type { PageKey } from "../workspace/view-context.js";
+export const toolchainSortFields = ["tool", "pins", "projects", "size"] as const;
 export const Route = {
   Projects: "/projects",
   Caches: "/caches",
+  ToolchainPins: "/caches/toolchains",
+  ToolchainUpstream: "/caches/toolchains/upstream",
   Inventory: "/inventory",
   ProjectAdd: "/projects/add",
   ProjectRemove: "/projects/remove",
@@ -230,6 +233,12 @@ export interface RouteQueries {
   [Route.File]: SourceQuery & { workflow?: "1"; id: string; path: string; download?: "1" | "0"; image?: string };
   [Route.ReviewFile]: { path: string; digest: string; side?: "before" | "after" };
   [Route.DocumentImage]: { path: string };
+  [Route.ToolchainPins]: {
+    expand?: string;
+    sort?: (typeof toolchainSortFields)[number];
+    order?: "asc" | "desc";
+  };
+  [Route.ToolchainUpstream]: { tools?: string };
   [Route.Caches]: CacheWindowQuery & { project?: string; owner?: string; refresh?: "1"; "refresh-sizes"?: "1" };
 }
 interface CacheWindowQuery {
@@ -291,6 +300,8 @@ export interface MutationFields {
   [Route.CleanupApply]: { token: string };
   [Route.Demonstration]: EmptyFields;
 }
+
+export const toolchainUpstreamQueryLimit = 2048;
 
 type QueryDecoder = (value: string) => string;
 const bounded =
@@ -497,6 +508,20 @@ export const routeContracts: RouteContracts = {
       "refresh-sizes": oneOf(["1"]),
     },
   },
+  [Route.ToolchainPins]: {
+    scope: "global",
+    methods: ["GET"],
+    query: {
+      expand: bounded(100),
+      sort: oneOf(toolchainSortFields),
+      order: oneOf(["asc", "desc"]),
+    },
+  },
+  [Route.ToolchainUpstream]: {
+    scope: "global",
+    methods: ["GET"],
+    query: { tools: bounded(toolchainUpstreamQueryLimit) },
+  },
   [Route.Inventory]: {
     scope: "global",
     methods: ["GET"],
@@ -692,6 +717,20 @@ export function knownRoute(path: string): Route | "unknown" {
   const resource = recordMatch(path);
   if (resource) return resource.route;
   return Object.values(Route).find((route) => route === path && !route.includes(":id")) ?? "unknown";
+}
+
+/** Drop extra query keys on reads while applying the route's normal validation to retained values. */
+export function cleanBrowserLocation(url: URL, method: string | undefined): string | undefined {
+  if ((method !== "GET" && method !== "HEAD") || !url.search) return;
+  const route = knownRoute(url.pathname);
+  if (route === "unknown" || !routeContracts[route].methods.includes(method)) return;
+  const fields = routeContracts[route].query;
+  let query: URLSearchParams | undefined;
+  for (const name of url.searchParams.keys())
+    if (!Object.hasOwn(fields, name)) (query ??= new URLSearchParams(url.searchParams)).delete(name);
+  if (!query) return;
+  decodeRequest(url.pathname, query);
+  return url.pathname + (query.size ? "?" + query.toString() : "") + url.hash;
 }
 
 export function routeScope(path: string): "global" | "project" {
