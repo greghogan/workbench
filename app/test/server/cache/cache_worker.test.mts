@@ -384,6 +384,22 @@ test("protocol discriminators and error status reject coercible non-string and n
   );
 });
 
+test("cache inventory carries pending replacements through the worker protocol", () => {
+  const value = emptyInventory();
+  value.inventory.operations = [
+    {
+      directory: resolve("replacement"),
+      target: resolve("cache"),
+      location: "operation",
+      action: "replace",
+      state: "pending",
+      digest: "a".repeat(64),
+    },
+  ];
+  const message = { kind: "metadata", value };
+  expect(decodeCacheProgress(message)).toEqual(message);
+});
+
 test("shutdown admission rejects every read-only task including unused asset inspection", async () => {
   const tasks = new CacheTasks(distribution);
   tasks.cancelPending();
