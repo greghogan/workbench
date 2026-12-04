@@ -39,6 +39,7 @@ export interface ToolPinVersion {
 
 export interface ToolPins {
   tool: string;
+  languages: string[];
   projects: number;
   installedBytes: number;
   sizeComplete: boolean;
@@ -92,6 +93,7 @@ export async function pinInventory(
     : registry.projects;
   const reports = new Map<string, Map<string, Pin>>();
   const issues: string[] = [];
+  const languagesByTool = new Map<string, Set<string>>();
   const workbench = new Map<string, { source: ToolPin; pin: Pin }>();
   const native = new Map<string, { pin: Pin; requirement: ReturnType<typeof declaredNativePins>[number] }[]>();
   const selected = options.tool?.trim().toLowerCase();
@@ -119,7 +121,10 @@ export async function pinInventory(
       try {
         for (const requirement of declaredNativePins(project.path)) {
           if (selected && requirement.tool !== selected) continue;
-          const { tool, version, root, profile, source } = requirement;
+          const { tool, version, root, profile, source, languages } = requirement;
+          const usedBy = languagesByTool.get(tool) ?? new Set<string>();
+          for (const language of languages) usedBy.add(language);
+          languagesByTool.set(tool, usedBy);
           const pin = insert(tool, version, version, { ...checkout, root, profile, source });
           const key = JSON.stringify([tool, version]);
           const entries = native.get(key) ?? [];
@@ -207,7 +212,13 @@ export async function pinInventory(
           );
           return { ...pin, installations: local.size, ...size(local) };
         });
-        return { tool, projects: projects.size, ...size(installations), versions: rows };
+        return {
+          tool,
+          languages: [...(languagesByTool.get(tool) ?? [])].sort(compare),
+          projects: projects.size,
+          ...size(installations),
+          versions: rows,
+        };
       }),
     issues: [...new Set(issues)],
   };

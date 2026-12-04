@@ -52,3 +52,17 @@ test("automatically observes stable versions and keeps last success offline or a
   if (!node) throw new Error("Missing cached observation");
   expect(pinUpstreamLabel(node)).toContain("Latest stable 26.13.0 · Stale");
 });
+
+test("preserves an exhausted upstream quota across reads without assigning it to unsupported tools", async () => {
+  cache = mkdtempSync(join(tmpdir(), "pin-upstream-"));
+  vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
+  vi.stubEnv("WORKBENCH_OFFLINE", "");
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(new Response("Limit exceeded", { status: 403, headers: { "x-ratelimit-remaining": "0" } }));
+  const tools = ["ninja", "llvm-runtime"];
+  const expected = { ninja: { status: "unavailable", rateLimited: true }, "llvm-runtime": { status: "unsupported" } };
+  expect(await refreshPinUpstream(tools, { fetcher })).toEqual(expected);
+  expect(cachedPinUpstream(tools)).toEqual(expected);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

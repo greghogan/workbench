@@ -32,6 +32,7 @@ test("pin inventory sorts declared versions across checkouts and keeps former in
   expect(inventory.tools).toHaveLength(1);
   expect(inventory.tools[0]).toMatchObject({
     tool: "node",
+    languages: ["typescript"],
     projects: 2,
     versions: [
       { pin: "26.13.1", consumers: [{ project: "beta", source: ".node-version" }], installations: 0 },
