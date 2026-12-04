@@ -3,9 +3,11 @@ import { dirname, join } from "node:path";
 import { gitBytes } from "../git/git-snapshot.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { cacheAmount } from "../storage/cache-size.js";
-import { sameToolPin, toolSpecification, type ToolPin } from "../toolchains/tool-pin.js";
-import { findCachedWorkbench } from "./launcher-acquisition.js";
+import { sameToolPin, toolPinIdentity, type ToolPin } from "../toolchains/tool-pin.js";
+import { cachedNpmWorkbenches } from "../toolchains/npm-cache.js";
+import { localNpmCache } from "./launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "./launcher-identity.js";
+import { readDistributionSource } from "./distribution-identity.js";
 import { initialToolPin } from "./project-tool-pin.js";
 
 export interface WorkbenchPinMetadata {
@@ -34,43 +36,56 @@ function packageMetadata(bytes: Buffer) {
 
 const offlineGit = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 
-/** Read local metadata for the exact pin without installing any Workbench release. */
-export async function readWorkbenchPinMetadata(
-  distribution: string,
-  pin: ToolPin,
-  signal: AbortSignal,
-): Promise<WorkbenchPinMetadata> {
-  let local: WorkbenchPinMetadata = {};
-  if (existsSync(join(distribution, ".git"))) {
+/** Resolve local package candidates once for the whole report. */
+export async function workbenchPinMetadata(distribution: string, pins: ToolPin[], signal: AbortSignal) {
+  const result = new Map<string, WorkbenchPinMetadata>();
+  if (pins.length === 0) return result;
+  let source: ToolPin | undefined, executing: ToolPin | undefined;
+  try {
+    if (readDistributionSource(distribution)) executing = executingToolPin(distribution);
+    if (existsSync(join(distribution, ".git"))) source = initialToolPin(distribution);
+  } catch {
+    // Source and package information can be unavailable independently of the cached installations.
+  }
+  const unresolved = pins.filter((pin) => !executing || !sameToolPin(executing, pin));
+  let cached: Map<string, string> | undefined;
+  if (unresolved.length) {
     try {
-      const source = initialToolPin(distribution);
-      if (sameToolPin({ ...source, revision: pin.revision }, pin)) {
-        const manifest = gitBytes(distribution, ["show", `${pin.revision}:package.json`], undefined, offlineGit);
-        const date = gitBytes(distribution, ["show", "-s", "--format=%cI", pin.revision], undefined, offlineGit);
-        local = {
-          packageVersion: packageMetadata(manifest).packageVersion,
-          committedAt: optionalDate(date.toString().trim()),
-        };
-      }
+      const cache = await localNpmCache(undefined, process.env, signal);
+      if (cache) cached = await cachedNpmWorkbenches(cache, unresolved, signal);
     } catch {
-      // This checkout may lack the pinned commit or its package manifest.
+      // Local npm metadata is optional.
     }
   }
-  try {
-    const executing = executingToolPin(distribution);
+  for (const pin of pins) {
+    const key = toolPinIdentity(pin);
     const launcher =
-      executing && sameToolPin(executing, pin)
-        ? join(distribution, "bin/workbench.mjs")
-        : await findCachedWorkbench(toolSpecification(pin), undefined, process.env, signal);
-    if (!launcher) return local;
-    const path = realpathSync(join(dirname(launcher), ".."));
-    const { packageVersion, committedAt } = packageMetadata(readBoundedFile(join(path, "package.json"), 1024 * 1024));
-    return {
-      packageVersion: packageVersion ?? local.packageVersion,
-      committedAt: committedAt ?? local.committedAt,
-      installation: { path, bytes: cacheAmount(path).bytes },
-    };
-  } catch {
-    return local;
+      executing && sameToolPin(executing, pin) ? join(distribution, "bin/workbench.mjs") : cached?.get(key);
+    const local: WorkbenchPinMetadata = {};
+    if (source && sameToolPin({ ...source, revision: pin.revision }, pin)) {
+      try {
+        const date = gitBytes(distribution, ["show", "-s", "--format=%cI", pin.revision], undefined, offlineGit);
+        local.committedAt = optionalDate(date.toString().trim());
+        if (!launcher) {
+          const manifest = gitBytes(distribution, ["show", `${pin.revision}:package.json`], undefined, offlineGit);
+          local.packageVersion = packageMetadata(manifest).packageVersion;
+        }
+      } catch {
+        // This checkout may lack the pinned commit or its package manifest.
+      }
+    }
+    if (launcher) {
+      try {
+        const path = realpathSync(join(dirname(launcher), ".."));
+        const pkg = packageMetadata(readBoundedFile(join(path, "package.json"), 1024 * 1024));
+        local.packageVersion = pkg.packageVersion ?? local.packageVersion;
+        local.committedAt = pkg.committedAt ?? local.committedAt;
+        local.installation = { path, bytes: cacheAmount(path).bytes };
+      } catch {
+        // An npm installation may disappear while a report is running.
+      }
+    }
+    result.set(key, local);
   }
+  return result;
 }
