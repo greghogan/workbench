@@ -79,23 +79,6 @@ const updated = (body: string) =>
     `<!doctype html><body data-revision="two"><nav aria-label="Main navigation"></nav><main>${body}</main></body>`,
   );
 
-test("attachment rows reveal a single preview in place and collapse on repeat", () => {
-  const { document } = fixture(
-    `<table><tbody>${["a", "b"].map((id) => `<tr data-attachment-row><td><button aria-expanded="false">${id}</button></td><td>Added</td></tr><tr id="${id}" hidden><td colspan="2">contents</td></tr>`).join("")}</tbody></table>`,
-  );
-  const [a, b] = document.querySelectorAll<HTMLButtonElement>("[data-attachment-row] button");
-  if (!a || !b) throw new Error("Missing attachment controls");
-  a.click();
-  expect(document.getElementById("a")?.hidden).toBe(false);
-  expect(a.getAttribute("aria-expanded")).toBe("true");
-  b.closest("tr")?.querySelector<HTMLTableCellElement>("td:last-child")?.click();
-  expect(document.getElementById("a")?.hidden).toBe(true);
-  expect(a.getAttribute("aria-expanded")).toBe("false");
-  expect(document.getElementById("b")?.hidden).toBe(false);
-  b.click();
-  expect(document.getElementById("b")?.hidden).toBe(true);
-});
-
 test("card background navigation preserves selection, interactive controls, native links, and cleanup", () => {
   const web = fixture(
     '<article data-card><h2><a data-card-link href="/records/demo:ADR-0">Decision</a></h2><p>Selectable summary text.</p><button>Other action</button></article>',

@@ -293,7 +293,7 @@ Plans orders the backlog by Added date, oldest first. Run `workbench task reques
 for this checkout, including subsequent edits. Use `workbench task defer` with the same reference to return it to Plans.
 These actions work with either planning storage mode and never authorize implementation. Approval appends work to the
 local queue. A task awaiting revised approval moves to Reviews and retains its queue position and completed work.
-`workbench queue --ready` lists eligible started tasks and running experiments before unstarted work. Starting requires approval and satisfied
+`workbench queue --ready` lists eligible started tasks before unstarted work. Starting requires approval and satisfied
 prerequisites. `queue start plan/service` assigns a numeric task ID and copies the plan, its supporting files, and
 approval into implementation. Starting a child also preserves its ancestor context without approving that context or
 starting siblings. The numeric task becomes authoritative. The start command returns it as `startedReference` in JSON.
@@ -338,15 +338,14 @@ Restore previously removed approved work with `workbench queue add <references..
 `queue move <reference> --before <other>` or `--after <other>`. The queue records ordering, readiness, and progress; it
 does not schedule agents or select serial or parallel execution. The developer initiates work in agent chat and may
 authorize a particular batch to run in parallel; that permission applies only to the requested batch.
-Approved experiments join the queue automatically. Use `experiment start` and `experiment finish` to track execution.
-`queue --ready --json` shows approved experiments and tasks with satisfied prerequisites. There is no separate `next` command or command
+`queue --ready --json` shows approved tasks with satisfied prerequisites. There is no separate `next` command or command
 abbreviation.
 
-The browser separates Plans, Work, and Reviews. Plans holds drafts. Work shows approved tasks and experiments, including
-running experiments. Reviews brings together plan and protocol approvals, completed results, document acknowledgments
-and task acceptance. Record browsing remains separate.
+The browser separates Plans, Work, and Reviews. Plans await human approval; Work shows approved tasks and local
+execution progress; Reviews combines document acknowledgments with completed-task acceptance. Record browsing remains
+separate.
 
-Use `queue start <reference>` to claim a task; `queue implemented <reference> --evidence "Checks and outcome"` records a
+Use `queue start <reference>` to claim work; `queue implemented <reference> --evidence "Checks and outcome"` records a
 verified result pending acceptance. `queue block <reference> "Reason"` suspends work; `queue release <reference>`
 returns it to queued and discards its local evidence. `queue remove <reference>` removes inactive work from the
 selection. Agents maintain this execution progress through the CLI. The browser shows progress and blockers and provides

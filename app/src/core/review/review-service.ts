@@ -49,10 +49,6 @@ export interface ReviewChange {
   charter: boolean;
   merge?: { tree: string; parents: readonly { tree: string; file: string }[] };
 }
-export function experimentOwner(path: string) {
-  const owner = recordOwnerPath(path, [], []);
-  return owner && /\/experiments\/EXP-[0-9A-Z]+\.md$/.test(owner) ? owner : undefined;
-}
 const changesDigest = (changes: unknown[]): string =>
   createHash("sha256").update(JSON.stringify(changes)).digest("hex");
 export function reviewGit(root: string, args: string[], input?: string): string {
@@ -74,7 +70,7 @@ export function reviewHead(root: string): string {
   return result.stdout.trim();
 }
 /** Hash raw bytes in bounded memory; reading a workspace must never run Git clean filters. */
-function workingBlob(file: string, algorithm: string, observe?: (chunk: Buffer) => void): string {
+function workingBlob(file: string, algorithm: string): string {
   const descriptor = openSync(file, "r");
   try {
     const before = fstatSync(descriptor);
@@ -84,9 +80,7 @@ function workingBlob(file: string, algorithm: string, observe?: (chunk: Buffer) 
     while (offset < before.size) {
       const count = readSync(descriptor, buffer, 0, Math.min(buffer.length, before.size - offset), offset);
       if (!count) throw new StateConflict("working file changed while reading; refresh the review");
-      const chunk = buffer.subarray(0, count);
-      hash.update(chunk);
-      observe?.(chunk);
+      hash.update(buffer.subarray(0, count));
       offset += count;
     }
     const after = fstatSync(descriptor);
@@ -257,11 +251,9 @@ export function reviewReceipt(root: string): string {
 }
 
 export { reviewChangeDigest } from "./review-snapshot.js";
-export const experimentDigest = (changes: readonly ReviewChange[], head: string) =>
-  changesDigest([head, ...changes.map(reviewChangeDigest).sort()]);
-export const presentedReviewDigest = (change: ReviewChange, head: string, experiment?: string): string =>
+export const presentedReviewDigest = (change: ReviewChange, head: string): string =>
   createHash("sha256")
-    .update(JSON.stringify([reviewChangeDigest(change), head, ...(experiment ? [experiment] : [])]))
+    .update(JSON.stringify([reviewChangeDigest(change), head]))
     .digest("hex");
 interface Approval {
   approved_at: string;
@@ -469,7 +461,6 @@ export function approveReviewFiles(
   selected: { path: string; digest: string }[],
   humanWrittenCharters: boolean,
   source: ReviewSource = ReviewSource.Staged,
-  experiment?: string,
 ): void {
   withRepositoryReads(() => {
     if (!selected.length || new Set(selected.map((file) => file.path)).size !== selected.length)
@@ -489,14 +480,6 @@ export function approveReviewFiles(
             throw new InvalidInput("charter changes require confirmation of human authorship");
           return change;
         });
-        if (experiment) {
-          const owner = experimentOwner(selectedChanges[0]?.path ?? "");
-          if (!owner || source !== ReviewSource.Working) throw new InvalidInput("Invalid experiment owner");
-          const files = pending.changes.filter((change) => experimentOwner(change.path) === owner);
-          if (files.some((file) => file.charter) || experimentDigest(files, head) !== experiment)
-            throw new StateConflict("Experiment or attachments changed. Refresh the review before confirming.");
-          selectedChanges.splice(0, selectedChanges.length, ...files);
-        }
         const staged = source === ReviewSource.Staged;
         if (staged)
           snapshot.prefetch(
@@ -625,7 +608,6 @@ export function attestWorkingCharter(root: string, path: string, contents: strin
 }
 
 export interface PresentedReview {
-  experiment?: string;
   head: string;
   change: ReviewChange;
   contents: string | null;
@@ -644,18 +626,8 @@ export function approvePresentedReview(
   const started = performance.now();
   const version = decodePresentedReview(value),
     change = version.change;
-  if (presentedReviewDigest(change, version.head, version.experiment) !== digest)
+  if (presentedReviewDigest(change, version.head) !== digest)
     throw new StateConflict("presented review digest is invalid; reload the review");
-  if (version.experiment) {
-    approveReviewFiles(
-      root,
-      [{ path: change.path, digest: reviewChangeDigest(change) }],
-      false,
-      ReviewSource.Working,
-      version.experiment,
-    );
-    return { receipt: performance.now() - started };
-  }
   const selected = acknowledgment(
     change,
     change.path.endsWith(".md") ? (version.contents ?? "") : undefined,

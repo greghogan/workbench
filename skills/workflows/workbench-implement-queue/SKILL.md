@@ -5,10 +5,9 @@ description: Implement an approved Workbench task or work through the local queu
 
 # Implement queued work
 
-1. Use `workbench queue --ready` to find work eligible in the selected checkout. Follow the developer's direction
-   or take the first eligible item. For an experiment (`EXP`), follow `run-experiment` and use `workbench experiment start REF`
-   unless already running. The remaining steps apply to tasks. Claim a task with `workbench queue start REF`. Use the
-   numbered reference returned when starting a named plan. Read the approved task and applicable decisions before editing.
+1. Use `workbench queue --ready` to find work eligible in the selected checkout. Claim the directed task, or the first
+   eligible task when asked to work through the queue, with `workbench queue start REF`. Use the numbered reference
+   returned when starting a named plan. Read the approved task and applicable decisions before editing.
 2. If the approved scope needs to change materially, use `workbench task replan REF` and wait for the revised
    approval. Use `workbench queue block REF "Reason"` for an independent blocker. The queue retains the task's position.
 3. Keep the owning record current across its delivery commits. Use `review-changes` to review the pending changes and

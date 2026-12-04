@@ -15,6 +15,7 @@ export function toolPin(value: unknown): ToolPin {
     typeof pin.repository !== "string" ||
     typeof pin.revision !== "string" ||
     /[\s\\?#\p{Cc}]/u.test(pin.repository) ||
+    !/^(?:https|ssh):\/\/[^/]/i.test(pin.repository.replace(/^git\+/, "")) ||
     !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(pin.revision)
   )
     throw new Error("tool pin requires an HTTPS or SSH Git repository URL and a full immutable Git commit");
@@ -28,6 +29,7 @@ export function toolPin(value: unknown): ToolPin {
     !["https:", "ssh:"].includes(repository.protocol) ||
     !repository.hostname ||
     repository.password ||
+    /^(?:git\+)?(?:https|ssh):\/\/[^/]*:@/iu.test(pin.repository) ||
     (repository.protocol === "https:" && repository.username)
   )
     throw new Error("tool repository must be an HTTPS or SSH Git URL without embedded credentials");
@@ -39,7 +41,7 @@ export function toolSpecification(value: unknown): string {
 }
 
 /** Public forge transports name the same repository; other SSH users, ports and aliases remain distinct. */
-function toolIdentity(pin: ToolPin): string {
+export function toolPinIdentity(pin: ToolPin): string {
   const repository = new URL(pin.repository.replace(/^git\+/, "")),
     host = repository.hostname.toLowerCase();
   if (
@@ -54,8 +56,22 @@ function toolIdentity(pin: ToolPin): string {
   return toolSpecification(pin);
 }
 
+/** A known public forge can advertise releases for a canonical repository identity. */
+export function workbenchReleaseRepository(url: string) {
+  const match = /^https:\/\/(github\.com|gitlab\.com)\/([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)+)$/.exec(url);
+  if (!match) return undefined;
+  const [, host, path] = match;
+  if (!path) return undefined;
+  const parts = path.split("/");
+  if (parts.some((part) => part === "." || part === "..") || (host === "github.com" && parts.length !== 2))
+    return undefined;
+  return host === "github.com"
+    ? ({ kind: "github", path, api: `https://api.github.com/repos/${path}` } as const)
+    : ({ kind: "gitlab", path, api: `https://gitlab.com/api/v4/projects/${encodeURIComponent(path)}` } as const);
+}
+
 export function sameToolPin(left: ToolPin, right: ToolPin): boolean {
-  return toolIdentity(toolPin(left)) === toolIdentity(toolPin(right));
+  return toolPinIdentity(toolPin(left)) === toolPinIdentity(toolPin(right));
 }
 
 export function specificationPin(value: unknown): ToolPin | undefined {

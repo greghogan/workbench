@@ -22,15 +22,11 @@ function readDraftMode(value: unknown): DraftMode | undefined {
 type ReadingResponse =
   | { kind: "draft"; comments: string; version: string; mode?: DraftMode | null }
   | { kind: "submitted"; redirect: string; instruction?: string }
-  | { kind: "inspect"; editor: string }
   | { kind: "closed" };
 
 function readingResponse(value: unknown): ReadingResponse {
   if (isRecord(value)) {
     switch (value.kind) {
-      case "inspect":
-        if (typeof value.editor === "string") return { kind: "inspect", editor: value.editor };
-        break;
       case "closed":
         return { kind: "closed" };
       case "submitted":
@@ -235,40 +231,6 @@ export function startReadingReviews(
     },
     { signal },
   );
-  const showEditor = (form: HTMLFormElement, visible: boolean) => {
-    form.hidden = !visible;
-    const toggle = form.parentElement?.querySelector<HTMLButtonElement>('button[value="inspect"]');
-    toggle?.setAttribute("aria-expanded", String(visible));
-    if (toggle) toggle.disabled = visible;
-    const close = form.parentElement?.querySelector<HTMLButtonElement>(
-      'form:not([data-submitted-review]) button[type="submit"]',
-    );
-    if (close) close.disabled = visible;
-    if (visible) form.querySelector("textarea")?.focus({ preventScroll: true });
-    else {
-      form.removeAttribute("data-unsaved-form");
-      toggle?.focus({ preventScroll: true });
-    }
-  };
-  document.addEventListener(
-    "reset",
-    (event) => {
-      const form = event.target;
-      if (form instanceof browser.HTMLFormElement && form.hasAttribute("data-submitted-review")) {
-        showEditor(form, false);
-        status("", form);
-      }
-    },
-    { signal },
-  );
-  document.addEventListener(
-    "input",
-    (event) => {
-      const form = event.target instanceof browser.HTMLTextAreaElement && event.target.form;
-      if (form && form.hasAttribute("data-submitted-review")) form.dataset.unsavedForm = "";
-    },
-    { signal },
-  );
   document.addEventListener(
     "submit",
     (event) => {
@@ -289,8 +251,6 @@ export function startReadingReviews(
       const body = new URLSearchParams();
       for (const [name, value] of new browser.FormData(form, event.submitter))
         if (typeof value === "string") body.append(name, value);
-      const fields = form.querySelector<HTMLFieldSetElement>("[data-submitted-editor] fieldset");
-      if (fields) fields.disabled = true;
       form.setAttribute("aria-busy", "true");
       session.pendingActions.add(form);
       const deadline = new browser.AbortController();
@@ -318,7 +278,7 @@ export function startReadingReviews(
       // Start within the user gesture. If permission is denied before the server
       // answers, the browser may never consume the ClipboardItem's promise.
       let clipboard: Promise<boolean> | undefined;
-      if ((operation === "submit" || operation === "revise") && typeof browser.ClipboardItem === "function") {
+      if (operation === "submit" && typeof browser.ClipboardItem === "function") {
         const text = request.then((result) => {
           if (result.kind !== "submitted" || !result.instruction) throw new Error("No agent instruction was returned");
           return new Blob([result.instruction], { type: "text/plain" });
@@ -337,13 +297,6 @@ export function startReadingReviews(
         try {
           const result = await request;
           if (!active()) return;
-          if (result.kind === "inspect") {
-            const editor = form.querySelector("[data-submitted-editor]");
-            if (!editor) throw new Error("Refresh to view the submitted review.");
-            editor.innerHTML = result.editor;
-            showEditor(form, true);
-            return;
-          }
           if (result.kind === "draft") {
             const switching = operation === "start" || operation === "clear" || operation === "update";
             const mode = result.mode === null ? { id: "", version: "" } : result.mode;
@@ -374,8 +327,7 @@ export function startReadingReviews(
           const { instruction } = result;
           const destination = new URL(result.redirect, browser.location.href);
           if (destination.origin !== browser.location.origin) throw new Error("Invalid review destination");
-          if (operation === "revise") form.removeAttribute("data-unsaved-form");
-          else draft.forget(form);
+          draft.forget(form);
           const feedbackKey = "workbench-review-status:" + destination.pathname + destination.search;
           if (instruction) {
             const copied = await copyOutcome(clipboard ?? copyText(instruction));
@@ -401,7 +353,6 @@ export function startReadingReviews(
             session.notify(message, Notice.Action, error.recovery);
           else status(message, form);
         } finally {
-          if (fields) fields.disabled = false;
           release();
           form.removeAttribute("aria-busy");
           session.finishAction(form);

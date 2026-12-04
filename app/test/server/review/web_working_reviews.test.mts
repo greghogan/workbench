@@ -373,11 +373,14 @@ test.each([false, true])(
 
 test("supporting file reviews offer only applicable views and keep binary inspection explicit", async () => {
   const root = fixture.project();
-  mkdirSync(join(root, "workbench/decisions/ADR-00"), { recursive: true });
+  mkdirSync(join(root, "workbench/experiments/EXP-00"), { recursive: true });
   const files = [
-    ["workbench/decisions/ADR-00.md", Buffer.from("# ADR-0: Evidence\n\nInspect this evidence.\n")],
-    ["workbench/decisions/ADR-00/evidence.txt", Buffer.from("Plain evidence.\n")],
-    ["workbench/decisions/ADR-00/evidence.bin", Buffer.from([0xc3, 0x28])],
+    [
+      "workbench/experiments/EXP-00.md",
+      Buffer.from("---\nstatus: Planned\n---\n\n# Experiment\n\nInspect this evidence.\n"),
+    ],
+    ["workbench/experiments/EXP-00/evidence.txt", Buffer.from("Plain evidence.\n")],
+    ["workbench/experiments/EXP-00/evidence.bin", Buffer.from([0xc3, 0x28])],
   ] as const;
   for (const [file, bytes] of files) writeFileSync(join(root, file), bytes);
   const web = await fixture.start(root);
@@ -392,7 +395,7 @@ test("supporting file reviews offer only applicable views and keep binary inspec
     expect(section).not.toBeNull();
     expect(section?.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
     if (file.endsWith(".md")) {
-      expect(section?.textContent).toContain("Inspect this evidence.");
+      expect(section?.querySelector(".document")?.textContent).toContain("Inspect this evidence.");
       expect(document.querySelector('[aria-label="Supporting file reviews"]')?.textContent).toContain("evidence.bin");
       expect(document.querySelector('[aria-label="Supporting file reviews"]')?.textContent).toContain("evidence.txt");
     }
@@ -413,7 +416,7 @@ test("supporting file reviews offer only applicable views and keep binary inspec
   }
 });
 
-test("an attachment-only edit keeps the experiment visible and confirms all evidence together", async () => {
+test("a supporting-only change opens its unchanged record and retains exact per-file review", async () => {
   const root = fixture.project(),
     owner = "workbench/experiments/EXP-00.md",
     supporting = "workbench/experiments/EXP-00/notes.txt";
@@ -428,57 +431,10 @@ test("an attachment-only edit keeps the experiment visible and confirms all evid
   const href = queue.querySelector("article.record-row a[data-card-link]")?.getAttribute("href") ?? "";
   const document = parseDOM((await readWebPage(web, href)).html, { url: web.url }).window.document;
   expect(document.querySelector(".document")?.textContent).toContain("The unchanged protocol.");
-  expect(document.querySelectorAll("form[data-review]")).toHaveLength(1);
-  expect(document.querySelector(".experiment-files pre")?.textContent).toContain("Revised notes.");
-  expect(document.querySelector(".experiment-files [hidden]")).toBeTruthy();
-  const file = parseDOM((await readWebPage(web, "/review?path=" + supporting)).html).window.document;
-  expect(file.querySelector('.experiment-files [aria-expanded="true"]')?.textContent).toContain("notes.txt");
-});
-
-test("large experiment samples have bounded previews and a stale attachment set cannot be confirmed", async () => {
-  const root = fixture.project(),
-    owner = "workbench/experiments/EXP-00.md",
-    dir = join(root, "workbench/experiments/EXP-00");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(root, owner), "# EXP-0: Evidence\n\nCollected results.\n");
-  writeFileSync(join(dir, "samples.jsonl"), "first\n" + "a".repeat(3 * 1024 * 1024) + "\nlast");
-  writeFileSync(join(dir, "data.csv"), "a,b\r\n1,2\r\n");
-  writeFileSync(join(dir, "output.bin"), Buffer.from([0, 255]));
-  const web = await fixture.start(root);
-  const load = async () => {
-    const { html } = await readWebPage(web, "/review?path=" + owner);
-    expect(html.length).toBeLessThan(200000);
-    const doc = parseDOM(html).window.document;
-    const rows = Array.from(doc.querySelectorAll("[data-attachment-row]"));
-    expect(rows.map((row) => row.children[2]?.textContent)).toEqual(["2", "—", "3"]);
-    expect(doc.querySelector(".experiment-files")?.textContent).toContain("omitted");
-    expect(doc.querySelector(".experiment-files")?.textContent).toContain("last");
-    const forms = doc.querySelectorAll("form[data-review]");
-    expect(forms.length).toBe(1);
-    const form = forms[0];
-    if (!form) throw new Error("Missing experiment confirmation");
-    return () =>
-      postWebForm(
-        web,
-        form.getAttribute("action") ?? "",
-        Object.fromEntries(Array.from(form.querySelectorAll<HTMLInputElement>("input"), (i) => [i.name, i.value])),
-      );
-  };
-  const confirm = await load();
-  const direct = await readWebPage(web, "/review?path=" + owner.slice(0, -3) + "/samples.jsonl");
-  expect(direct.response.status).toBe(200);
-  const doc = parseDOM(direct.html, { url: web.url }).window.document;
-  const open = doc.querySelector(".experiment-files button[aria-expanded=true]")?.getAttribute("aria-controls") ?? "";
-  const download = doc.getElementById(open)?.querySelector("a")?.getAttribute("href");
-  const response = await fetch(new URL(download ?? "", web.url));
-  expect(response.status).toBe(200);
-  expect(response.headers.get("content-disposition")).toContain("attachment");
-  expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(join(dir, "samples.jsonl")))).toBe(true);
-  writeFileSync(join(dir, "late.txt"), "unseen");
-  expect((await confirm()).status).toBe(409);
-  expect(reviewStatus(root, ReviewSource.Working).changes.filter((c) => c.approved)).toEqual([]);
-  rmSync(join(dir, "late.txt"));
-  const fresh = await load();
-  expect((await fresh()).status).toBe(200);
-  expect(reviewStatus(root, ReviewSource.Working).changes.filter((c) => c.approved)).toHaveLength(4);
+  expect(document.querySelectorAll("form[data-review]")).toHaveLength(0);
+  const link = document.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
+  expect(document.querySelector('a[aria-label="Next review"]')?.getAttribute("href")).toBe(link);
+  const file = parseDOM((await readWebPage(web, link)).html).window.document;
+  expect(file.querySelector(`[data-review-file="${supporting}"] pre`)?.textContent).toBe("Revised notes.\n");
+  expect(file.querySelector('input[name="path"]')?.getAttribute("value")).toBe(supporting);
 });

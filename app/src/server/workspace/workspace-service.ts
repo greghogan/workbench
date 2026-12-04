@@ -213,7 +213,7 @@ export class WorkspaceIndex {
     this.reviewScopeOrder = new Map(this.hierarchy.ordered().map((project, position) => [project.id, position]));
     this.taskGraph = workGraph(snapshot.tasks.records, snapshot.tasks.plans);
     this.taskReadiness = new TaskReadiness(this.taskGraph, snapshot.tasks.queue);
-    this.taskQueue = inspectQueue(this.taskReadiness, snapshot.experiments);
+    this.taskQueue = inspectQueue(this.taskReadiness);
     this.taskStates = new Map(
       this.taskGraph.tasks.map((task) => [task.reference, this.taskReadiness.state(task).lifecycle]),
     );
@@ -568,9 +568,9 @@ export class WorkspaceView {
     return outcomes.sort((a, b) => (order.get(a.scope) ?? 0) - (order.get(b.scope) ?? 0));
   }
   get workflowWork() {
-    return this.taskQueue.entries.filter(({ reference }) => {
+    return this.taskQueue.entries.flatMap(({ reference }) => {
       const task = this.index.taskGraph.byReference.get(reference);
-      return task ? !task.archived && phaseForLifecycle(this.taskState(reference)) === TaskPhase.Work : reference.includes(":EXP-");
+      return task && !task.archived && phaseForLifecycle(this.taskState(reference)) === TaskPhase.Work ? [task] : [];
     });
   }
   get workCount(): number {
@@ -1522,7 +1522,7 @@ export class WorkspaceCollector {
         .filter(
           (record) =>
             record.type === "EXP" &&
-            (record.status === "Planned" || record.status === "Running") &&
+            record.status === "Planned" &&
             !record.local &&
             !record.collection &&
             !record.archive &&
