@@ -10,6 +10,8 @@ import { nativeEnvironment } from "../../../src/core/toolchains/native/native-to
 import { withToolCacheUseAsync } from "../../../src/core/toolchains/tool-cache-lock.js";
 import { decodeMavenAuthentication } from "../../../src/core/toolchains/maven/maven-policy.js";
 import { javaManifest, javaRuntime } from "../../../src/core/toolchains/java-release.js";
+import { executingToolPin } from "../../../src/core/distribution/launcher-identity.js";
+import { toolSpecification } from "../../../src/core/toolchains/tool-pin.js";
 
 function copyJavaStarter(distribution: string, target: string): void {
   cpSync(join(distribution, "examples/languages/java"), target, {
@@ -238,7 +240,13 @@ final class ${name}Test {
       writeFileSync(stale, "Stale source artifact must never be loaded");
       writeFileSync(join(repository, `${localPrefix}.pom`), libraryPom);
       const output = join(run.directory, "dist");
-      if (options.acquire) {
+      const pin = options.acquire
+        ? (executingToolPin(distribution) ?? {
+            repository: "https://workbench-java-fixture.invalid/workbench.git",
+            revision: "1".repeat(40),
+          })
+        : undefined;
+      if (pin) {
         writeFileSync(
           join(root, "workbench/config.toml"),
           `schema_version=1
@@ -249,6 +257,9 @@ wrap_width=120
 [compatibility]
 required=false
 data="delete"
+[tool]
+repository=${JSON.stringify(pin.repository)}
+revision=${JSON.stringify(pin.revision)}
 `,
         );
         writeFileSync(
@@ -264,6 +275,7 @@ path="application"
       }
       const env = {
         ...(options.acquire ? nativeEnvironment(application, distribution) : process.env),
+        ...(pin ? { WORKBENCH_EXECUTING_SPEC: toolSpecification(pin) } : {}),
         WORKBENCH_DISTRIBUTION_ROOT: distribution,
         WORKBENCH_DATA_HOME: join(run.directory, "data"),
         WORKBENCH_STATE_HOME: join(run.directory, "state"),

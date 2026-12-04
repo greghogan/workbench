@@ -64,7 +64,7 @@ executable pin uses the service release.
 - [x] Record the source commit date in packaged Workbench metadata and add cross-checkout pin summaries to the CLI.
 - [x] Report latest stable releases and lookup status through the shared inventory.
 - [x] Add the Toolchains view under Caches.
-- [ ] Install and reuse verified Workbench pins from managed storage and include them in inventory and pruning.
+- [x] Install and reuse verified Workbench pins from managed storage and include them in inventory and pruning.
 - [ ] Run pinned project workers behind the existing browser listener.
 
 ## Implementing-agent detail
@@ -135,3 +135,7 @@ installs.
 The Toolchains view opens from Caches and supports per-tool expansion. It renders local pins and installation estimates
 before refreshing upstream observations. Sorting by tool groups by language family, and sorting by pin count, project
 count, or installed size compares all tools together. Expanded pins link to their registered checkouts.
+
+The launcher shares verified releases by repository, revision, and host platform. It accepts signed archives from a
+trusted publisher and supports explicit builds of exact source pins. Registered checkouts and active commands protect
+the installations they use from pruning.
