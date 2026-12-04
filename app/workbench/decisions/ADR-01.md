@@ -22,9 +22,11 @@ interruption, retry, and recovery through the project's public entry points.
 Keep resource and concurrency preferences personal, with Git-ignored checkout overrides. Optional shell integration
 preserves existing customizations.
 
-For local execution, environment selection follows this order: explicit command, active Workbench shell, ignored local
-preference, then shared check default. Preferences cannot redefine commands, CI coverage, or generated shared context.
-Staged checks retain local selection while reading commands and definitions from the proposed tree.
+Local execution uses an explicit command selection, the active Workbench shell, or the ignored checkout selection in
+that order. A per-user builder and workspace preference can select a matching project profile. Projects provide shared
+defaults, with native host execution as the built-in fallback. Preferences cannot redefine commands, CI coverage, or
+generated shared context. Staged checks retain local selection while reading commands and definitions from the proposed
+tree.
 
 Provide scoped configuration editing and show effective values with their sources. Each option declares what happens
 when omitted. Show literal defaults, inheritance, automatic selection, and requirements in configuration inspection.

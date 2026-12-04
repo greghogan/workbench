@@ -108,7 +108,10 @@ export function inspectConfiguration(root: string, scope?: ConfigScope, key?: st
       layer["diagnostics.server_file_level"] ??= layer["diagnostics.file_level"];
     }
     if (key !== undefined) {
-      return { kind: "value", value: scope === undefined ? (localValues(root)[key] ?? layer[key]) : layer[key] };
+      const value = scope === undefined ? (localValues(root)[key] ?? layer[key]) : layer[key];
+      if (value === undefined && scope === undefined && current === "local" && Object.hasOwn(userOptions, key))
+        return { kind: "value", value: userConfigValues()[key as keyof typeof userOptions] };
+      return { kind: "value", value };
     }
     const path =
       current === "global"

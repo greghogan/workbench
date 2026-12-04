@@ -3,7 +3,12 @@ import { type Command, type Option } from "commander";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { projectField, projectOptionKeys } from "../core/configuration/config-schema.js";
-import { localUserOptionKeys, userOptions } from "../core/configuration/user-config.js";
+import {
+  localUserOptionKeys,
+  userDevelopmentBuilders,
+  userDevelopmentWorkspaces,
+  userOptions,
+} from "../core/configuration/user-config.js";
 import { PreparationStore } from "../core/execution/environments/managed/managed-contract.mjs";
 import { writeAtomic } from "../core/runtime/file-publication.mjs";
 import { ownedPath } from "../core/runtime/paths.js";
@@ -84,9 +89,11 @@ export function completionCandidates(program: Command, words: string[]): string[
           ? Object.values(LogCompressionPreference)
           : option?.type === "preparation-store"
             ? Object.values(PreparationStore)
-            : key === "development.workspace"
-              ? ["host", "devcontainer"]
-              : (projectField(key)?.choices ?? []);
+            : key === "development.builder"
+              ? [...userDevelopmentBuilders]
+              : key === "development.workspace"
+                ? [...userDevelopmentWorkspaces]
+                : (projectField(key)?.choices ?? []);
     }
     if (scope === "local" && arguments_[0] === "checks.environment")
       values = values.filter((value) => value !== "nix-docker");

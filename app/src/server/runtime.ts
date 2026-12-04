@@ -2,6 +2,7 @@ export { applyCollectionForReview, previewCollection } from "./projects/collecti
 export { serveDemonstration } from "./projects/demo-service.js";
 export { projectHubEnvironment } from "./projects/hub-environment.js";
 export { startProjectHub } from "./projects/project-hub.js";
+export { servePinnedWorker } from "./projects/pinned-worker-entry.js";
 export { decodeCollectionWorkerRequest } from "./projects/protocol.js";
 export {
   assertReleaseServicesIdle,
