@@ -30,6 +30,7 @@ import {
 } from "../../../src/core/distribution/distribution-identity.ts";
 import {
   installArchiveRelease,
+  pruneInstalledReleases,
   recoverArchiveRelease,
   updateArchiveRelease,
   type ReleaseActivation,
@@ -243,6 +244,7 @@ console.log(JSON.stringify({
     }),
   ).rejects.toThrow("Interrupted service handoff");
   expect(() => selected()).toThrow("A Workbench update is pending");
+  await expect(pruneInstalledReleases(updated.directory)).rejects.toThrow("before removing inactive releases");
 
   const originalHeader = healthyLauncher.toString().split("\n", 2).join("\n");
   const damaged = Buffer.from(originalHeader + "\nprocess.exit(77);\n");
@@ -282,6 +284,23 @@ console.log(JSON.stringify({
   unlinkSync(entry);
   await installArchiveRelease(bin, first.archive, firstDigest, true);
   expect(selected().revision).toBe(firstRevision);
+  const inactive = join(installation, "releases", secondDigest, "docs/readme.md");
+  const inactiveContents = readFileSync(inactive);
+  writeFileSync(original, "Damaged active release\n");
+  await expect(pruneInstalledReleases(initial.directory)).rejects.toThrow("differ from their verified receipt");
+  expect(existsSync(inactive)).toBe(true);
+  writeFileSync(original, clean);
+  writeFileSync(inactive, "Changed after installation\n");
+  await expect(pruneInstalledReleases(initial.directory)).rejects.toThrow("differ from their verified receipt");
+  expect(existsSync(inactive)).toBe(true);
+  writeFileSync(inactive, inactiveContents);
+  await expect(pruneInstalledReleases(initial.directory)).resolves.toBe(1);
+  expect(existsSync(inactive)).toBe(false);
+  expect(selected().revision).toBe(firstRevision);
+  await expect(pruneInstalledReleases(initial.directory)).resolves.toBe(0);
+  await expect(updateArchiveRelease(initial.directory, "rollback", activate)).rejects.toThrow(
+    "No previous Workbench release",
+  );
 });
 
 test("a clean source package excludes ignored development JavaScript and retains runnable consumer helpers", async () => {
@@ -335,6 +354,9 @@ test("a committed package preserves references and modes with a reproducible arc
   expect(metadata.devDependencies).toBeUndefined();
   expect(metadata.scripts).toBeUndefined();
   expect(metadata.license).toBe("Apache-2.0");
+  expect(metadata.workbenchSourceCommittedAt).toBe(
+    new Date(git(root, "show", "-s", "--format=%cI", revision)).toISOString(),
+  );
   const bytes = readFileSync(first.archive);
   expect(bytes[9]).toBe(255);
   expect(readFileSync(join(base, "output/workbench-artifacts/SHA256SUMS"), "utf8")).toBe(

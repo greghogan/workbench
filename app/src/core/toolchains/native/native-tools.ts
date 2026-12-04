@@ -211,6 +211,12 @@ function resolveNativeInstallation(
     });
 }
 
+export function nativeInstallationPlan(root: string, selected?: string, selection: NativeToolSelection = {}) {
+  return resolveNativeInstallation(root, selected, selection).flatMap(({ path, tools }) =>
+    tools.map((installation) => installationPlan(path, installation)),
+  );
+}
+
 export function nativeArtifactDownloads(
   root: string,
   paths: readonly string[],
@@ -242,9 +248,12 @@ export function nativeArtifactDownloads(
   );
 }
 
-export function nativeInstallationPlan(root: string, selected?: string, selection: NativeToolSelection = {}) {
+export function nativePinDeclarations(root: string, selected?: string, selection: NativeToolSelection = {}) {
   return resolveNativeInstallation(root, selected, selection).flatMap(({ path, tools }) =>
-    tools.map((installation) => installationPlan(path, installation)),
+    tools.map((installation) => ({
+      ...installationPlan(path, installation),
+      source: installation.tool.source,
+    })),
   );
 }
 
