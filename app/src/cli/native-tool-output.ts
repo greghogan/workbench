@@ -5,8 +5,9 @@ export function listNativeTools(
   selected?: string,
   json = false,
   selection: NativeToolSelection = {},
+  tool?: string,
 ): void {
-  const entries = nativeToolInspection(root, selected, selection);
+  const entries = nativeToolInspection(root, selected, selection).filter((entry) => !tool || entry.tool === tool);
   if (json) {
     console.log(JSON.stringify(entries, null, 2));
     return;
