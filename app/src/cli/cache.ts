@@ -2,6 +2,7 @@ import { collectionCache } from "../core/collections/collection-cache.js";
 import { inspectBuildkitCache } from "../core/artifacts/buildkit.js";
 import { userDirectory } from "../core/storage/storage.js";
 import { inspectManagedStorePins } from "../core/storage/managed-store-pins.js";
+import { cacheOwners } from "../core/storage/cache-owners.js";
 import type { Command } from "commander";
 import { statfsSync } from "node:fs";
 import { imageDisplayTag, imageHolders } from "../core/artifacts/image-contract.js";
@@ -183,6 +184,21 @@ export function printCacheReport(report: CacheReport): void {
       ),
     );
   } else if (report.checkout === "builders") console.log("No owned Docker builder stores found.");
+  if (report.owners?.length) {
+    console.log(
+      terminalTable(
+        ["CHECKOUT", "REGISTRATION", "LAST USE", "SELECTABLE", "PROTECTED"],
+        report.owners.map((owner) => [
+          owner.checkout,
+          owner.name ?? owner.reason,
+          owner.lastUsed ?? "unknown",
+          formatBytes(owner.selectableBytes),
+          String(owner.protectedEntries),
+        ]),
+        { quantities: [3, 4] },
+      ),
+    );
+  }
   printCacheSizeNotices(report);
   printCacheNotices(report);
   const operations = cacheOperations(report);
@@ -326,6 +342,7 @@ export function registerCacheCommands(program: Command, root: string): void {
       }
       if (options.verify) throw new Error("--verify requires --collections");
       const report = await inspect(options);
+      if (report.entries.length) report.owners = cacheOwners(report.entries);
       if (options.json) console.log(JSON.stringify({ schema_version: 2, ...report }, null, 2));
       else printCacheReport(report);
     });
@@ -354,11 +371,11 @@ export function registerCacheCommands(program: Command, root: string): void {
   cache
     .command("prune")
     .description("Select and confirm cache cleanup in a terminal; otherwise preview until --apply")
+    .option("--collections", "Select shared original collection snapshots only")
     .option("--all", "Select all checkouts, Tools, and Builders")
     .option("--checkout <path|tools|builders|images>", "Select a checkout or the Tools, Builders, or Images group")
     .option("--registry", "Explicitly select registry image deletion instead of any local cleanup")
     .option("--dependencies", "Also remove installed project dependencies")
-    .option("--collections", "Select shared original collection snapshots only")
     .option("--browser", "Prune completed browser evidence according to log age/size retention")
     .option("--rust", "Selectively prune owned Rust artifacts and incremental sessions using retention settings")
     .option("--buildkit-cache", "Prune unused data in running Workbench-owned BuildKit builders")
@@ -381,6 +398,10 @@ export function registerCacheCommands(program: Command, root: string): void {
           abandonedPreparations?: boolean;
         },
       ) => {
+        if (options.collections) {
+          reportSnapshots(project(), options, true);
+          return;
+        }
         if (
           (options.buildkitCache || options.abandonedPreparations) &&
           (options.registry ||
@@ -393,10 +414,6 @@ export function registerCacheCommands(program: Command, root: string): void {
             (options.checkout !== undefined && options.checkout !== "builders"))
         )
           throw new Error("Select one builder cleanup mode");
-        if (options.collections) {
-          reportSnapshots(project(), options, true);
-          return;
-        }
         if (options.browser) {
           if (options.registry || options.dependencies || options.rust || options.checkout || options.path)
             throw new Error("--browser selects browser evidence; use --all to include every project");
@@ -497,6 +514,13 @@ export function registerCacheCommands(program: Command, root: string): void {
             .map((entry) => ({ ...entry, allowPartial: true }));
         if (report.images?.location === "registry" && report.images.issues.length && !report.images.entries.length)
           throw new Error(`Cannot inspect registry images: ${report.images.issues.join("; ")}`);
+        if (report.checkout === null && report.entries.length) {
+          report.owners = cacheOwners(report.entries);
+          if (options.apply && !options.all && report.owners.some((owner) => !owner.registeredProject))
+            throw new Error(
+              "Select a checkout with --checkout or explicitly select all with --all before removing unregistered caches.",
+            );
+        }
         const interactive = !options.apply && !options.json && terminalAvailable();
         if (interactive) {
           if (
