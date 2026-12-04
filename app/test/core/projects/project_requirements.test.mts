@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { registerProject, registeredProjects } from "../../../src/core/projects/project-registry.ts";
 import { refreshProjectRequirements } from "../../../src/core/projects/project-requirements.ts";
 vi.mock("../../../src/core/toolchains/native/native-tools.ts", () => ({
-  nativeInstallationPlan: (root: string) => [
+  nativePinDeclarations: (root: string) => [
     {
       root: ".",
       tool: "node",
       version: readFileSync(join(root, ".node-version"), "utf8").trim(),
       provider: "unavailable",
+      source: ".node-version",
     },
   ],
 }));
