@@ -57,7 +57,7 @@ export function inspectKnownCacheOperations(): { entries: CacheOperation[]; issu
   }).value;
 }
 /** Only destinations discovered through configured cache roots can be selected by a client. */
-export async function recoverKnownCacheOperation(directory: string, digest: string): Promise<void> {
+export async function recoverKnownCacheOperation(directory: string, digest: string): Promise<CacheOperation> {
   const entry = inspectKnownCacheOperations().entries.find((entry) => entry.directory === directory);
   if (entry?.digest !== digest) throw new StateConflict("Cache cleanup selection changed; inspect again");
   if (entry.state === "uncertain") {
@@ -71,4 +71,5 @@ export async function recoverKnownCacheOperation(directory: string, digest: stri
     // Retired payloads are inaccessible to new builds; their own operation lock is sufficient.
     await recoverCacheOperation(entry);
   }
+  return entry;
 }

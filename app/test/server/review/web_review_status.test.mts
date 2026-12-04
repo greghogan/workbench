@@ -111,7 +111,9 @@ test("staged-only changes are absent from the UI and cannot bypass commit review
   const queue = await readWebPage(web, "/reviews");
   expect(parseDOM(queue.html).window.document.querySelector("[data-review-source]")).toBeNull();
   expect((await readWebPage(web, `/review?path=${adr}`)).response.status).toBe(404);
-  expect((await readWebPage(web, `/review?path=${adr}&review_source=staged`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${adr}&review_source=staged`);
+  expect(legacy.response.redirected).toBe(true);
+  expect(legacy.response.status).toBe(404);
   const listing = await readWebPage(web, "/records?type=ADR");
   const document = parseDOM(listing.html).window.document;
   expect(document.querySelector("a.badge.pending")).toBeNull();
