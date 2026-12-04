@@ -65,6 +65,7 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   list(data.experiments, (value) => {
     const experiment = object(value);
     strings(experiment, ["reference", "scope", "title", "digest"]);
+    check(experiment.running === undefined || experiment.running === true);
     check(bool(experiment.draft) && bool(experiment.ready) && bool(experiment.approved));
   });
   const compatibility = object(data.compatibility);

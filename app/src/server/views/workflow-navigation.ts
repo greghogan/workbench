@@ -46,8 +46,12 @@ export function taskTree(context: ViewContext, records: readonly BrowserRecord[]
 export function taskWorkflowNavigation(context: ViewContext, id: string) {
   const task = context.index.taskGraph.byReference.get(id);
   const entry = context.index.taskReadiness.entries.get(id);
-  const phase = task && !task.archived && phaseForLifecycle(context.taskState(id));
-  if (!phase || (phase === TaskPhase.Work && !entry))
+  const phase = task
+    ? !task.archived && phaseForLifecycle(context.taskState(id))
+    : context.workflowWork.some((entry) => entry.reference === id)
+      ? TaskPhase.Work
+      : undefined;
+  if (!phase || (task && phase === TaskPhase.Work && !entry))
     return { phase: undefined, active: undefined, parents: [], previous: undefined, next: undefined };
   const route = phase === TaskPhase.Plans ? Route.Plans : phase === TaskPhase.Work ? Route.Work : Route.Reviews;
   const parents = [workflowParent(context, route)];
@@ -89,6 +93,7 @@ export function tasksParent(context: ViewContext): Breadcrumb {
 }
 
 export function recordWorkflowNavigation(context: ViewContext, record: Pick<BrowserRecord, "id" | "type">) {
-  if (context.workflow && record.type === "TSK") return taskWorkflowNavigation(context, record.id);
+  if (context.workflow && (record.type === "TSK" || record.type === "EXP"))
+    return taskWorkflowNavigation(context, record.id);
   return undefined;
 }

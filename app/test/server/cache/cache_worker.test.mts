@@ -374,6 +374,10 @@ test("forced remeasurement replaces an older scan rather than reusing already-pu
   value.kept.push("/fresh");
   replacement?.emit("message", { progress: { kind: "metadata", value } });
   expect(await fresh).toMatchObject({ kept: ["/fresh"], refreshing: true });
+  const stale = emptyInventory();
+  stale.kept.push("/obsolete");
+  worker.emit("message", { value: stale });
+  expect(inventories.view().kept).toEqual(["/fresh"]);
   replacement?.emit("message", { value });
   replacement?.emit("exit", 0);
   inventories.close();
@@ -384,6 +388,22 @@ test("protocol discriminators and error status reject coercible non-string and n
   expect(() => decodeCacheProgress({ kind: "size", size: { directory: "/fixture", state: ["pending"] } })).toThrow(
     "Invalid cache worker data",
   );
+});
+
+test("cache inventory carries pending replacements through the worker protocol", () => {
+  const value = emptyInventory();
+  value.inventory.operations = [
+    {
+      directory: resolve("replacement"),
+      target: resolve("cache"),
+      location: "operation",
+      action: "replace",
+      state: "pending",
+      digest: "a".repeat(64),
+    },
+  ];
+  const message = { kind: "metadata", value };
+  expect(decodeCacheProgress(message)).toEqual(message);
 });
 
 test("shutdown admission rejects every read-only task including unused asset inspection", async () => {

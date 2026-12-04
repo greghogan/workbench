@@ -39,6 +39,7 @@ export const hubLayout = (
     systemSignOut?: boolean;
     builds?: string[];
     buildOwner?: string;
+    cacheSection?: "pins";
   } = {},
 ): string =>
   pageDocument({
@@ -46,34 +47,48 @@ export const hubLayout = (
     interactive: options.interactive ?? true,
     attributes: {
       "data-project-hub": "",
-      "data-events-url": routeURL(
-        Route.Events,
-        options.active
-          ? { scope: options.buildOwner ? imageHash(options.buildOwner) : "all", view: options.active }
-          : {},
-      ),
+      ...(options.cacheSection === "pins"
+        ? { "data-toolchain-pins": "" }
+        : {
+            "data-events-url": routeURL(
+              Route.Events,
+              options.active
+                ? { scope: options.buildOwner ? imageHash(options.buildOwner) : "all", view: options.active }
+                : {},
+            ),
+          }),
     },
     contents: (
-      <>
+      <div class="hub-shell">
         <header class="hub-header">
           {workbenchBrand()}
           <nav aria-label="Workbench">
-            <a href="/projects" aria-current={options.active === "projects" ? "page" : undefined}>
+            <a href={Route.Projects} aria-current={options.active === "projects" ? "page" : undefined}>
               Projects
             </a>
-            <a href="/caches" aria-current={options.active === "caches" ? "page" : undefined}>
+            <a href={Route.Caches} aria-current={options.active === "caches" ? "page" : undefined}>
               Caches
             </a>
-            {options.systemSignOut && (
-              <form action={systemSignOutPath} method="post">
-                <button type="submit">Sign out</button>
-              </form>
-            )}
           </nav>
+          {options.systemSignOut && (
+            <form class="hub-sign-out" action={systemSignOutPath} method="post">
+              <button type="submit">Sign out</button>
+            </form>
+          )}
         </header>
-        <main id="main" class={options.active === "projects" ? "projects-main" : undefined} tabIndex={-1}>
+        {options.active === "caches" && (
+          <nav class="cache-navigation" aria-label="Caches">
+            <a href={Route.Caches} aria-current={options.cacheSection === undefined ? "page" : undefined}>
+              Storage
+            </a>
+            <a href={Route.ToolchainPins} aria-current={options.cacheSection === "pins" ? "page" : undefined}>
+              Toolchains
+            </a>
+          </nav>
+        )}
+        <main id="main" tabIndex={-1}>
           <h1>{title}</h1>
-          {options.active && (
+          {options.active && options.cacheSection === undefined && (
             <section data-image-builds="" hidden={!options.builds?.length}>
               <h2>Active image builds</h2>
               <ul>
@@ -88,7 +103,7 @@ export const hubLayout = (
           </output>
           {body}
         </main>
-      </>
+      </div>
     ),
   });
 const lines = (values: string[]): ComponentChildren =>

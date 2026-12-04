@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { recordURL, routeURL, withView } from "../../../src/server/routes/locations.js";
 import { withProjectPaths } from "../../../src/server/routes/project-paths.js";
-import { Route } from "../../../src/server/routes/routes.js";
+import { cleanBrowserLocation, Route } from "../../../src/server/routes/routes.js";
 
 test("view transitions preserve decoded record identity, source, comparison, fragment, and project prefix", () => {
   const url = withProjectPaths("/projects/fixture", () => {
@@ -97,4 +97,19 @@ test.each([
     id: "scope:ADR-7",
     ...fields,
   });
+});
+
+test("browser read redirects remove extra fields while preserving validated selectors and fragments", () => {
+  const clean = (path: string, method = "GET") => cleanBrowserLocation(new URL(path, "http://localhost"), method);
+  expect(clean("/records/demo:ADR-0?old=1#purpose")).toBe("/records/demo:ADR-0#purpose");
+  expect(clean("/caches/toolchains?group=language&tool=rust&sort=size")).toBe("/caches/toolchains?sort=size");
+  expect(clean("/projects?old=1&old=2")).toBe("/projects");
+  expect(clean("/projects?refresh=1")).toBeUndefined();
+  expect(clean("/unrecognized?old=1")).toBeUndefined();
+  expect(clean("/actions/workspace-retry?old=1", "POST")).toBeUndefined();
+  expect(() => clean("/records/demo:ADR-0?old=1&baseline=bad")).toThrow("Unknown route parameter value");
+  expect(() => clean("/records/demo:ADR-0?old=1&baseline=reviewed&baseline=upstream")).toThrow(
+    "Repeated route parameter",
+  );
+  expect(() => clean("/records/demo:ADR-0?old=1&id=demo:ADR-1")).toThrow("Repeated record identity");
 });

@@ -218,7 +218,11 @@ test("review shows current contents independently of the staged commit", async (
   expect(breadcrumbs.map((link) => link.textContent)).toEqual(["demo", "Reviews"]);
   expect(new URL(breadcrumbs.at(-1)?.getAttribute("href") ?? "", web.url).searchParams.has("path")).toBe(false);
   expect(html).not.toContain("Staged sentence.");
-  expect((await readWebPage(web, `/review?path=${path}&review_source=staged`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&review_source=staged`);
+  expect(legacy.response.redirected).toBe(true);
+  const legacyDiff = parseDOM(legacy.html).window.document.querySelector(".document-diff")?.textContent;
+  expect(legacyDiff).toContain("Working sentence.");
+  expect(legacyDiff).not.toContain("Staged sentence.");
   const values = {
     csrf: hiddenValue(html, "csrf"),
     path,
@@ -300,12 +304,8 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   writeFileSync(join(root, path), text("A revised version."));
   const web = await fixture.start(root);
   const first = parseDOM((await readWebPage(web, `/review?path=${path}`)).html, { url: web.url }).window.document;
-  const control = first.querySelector('nav[aria-label="Difference layout"]');
-  expect([...(control?.querySelectorAll("a") ?? [])].map((tab) => tab.textContent)).toEqual([
-    "Unified",
-    "Side-by-side",
-  ]);
-  expect(control?.querySelector('[aria-current="page"]')?.textContent).toBe("Unified");
+  const control = first.querySelector('[aria-label="Difference layout"]');
+  expect(control?.querySelector('[aria-pressed="true"]')?.textContent).toBe("Auto");
   expect(first.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
   expect(first.querySelector("details.source-comparison")).toBeNull();
   expect(first.querySelector('main a[href*="/review-file"]')).toBeNull();
@@ -315,11 +315,8 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   for (const added of paragraph.querySelectorAll("ins,.diff-separator")) added.remove();
   expect(paragraph.textContent.trim()).toBe("A reviewed version.");
   expect(first.querySelector(".document-diff")?.textContent).toContain("revised");
-  const link = [...(control?.querySelectorAll("a") ?? [])].find((a) => a.textContent === "Side-by-side");
-  expect(link).toHaveProperty("pathname", "/records/demo:ADR-0/review");
-  const second = parseDOM((await readWebPage(web, link?.getAttribute("href") ?? "")).html, { url: web.url }).window
-    .document;
-  expect(second.querySelector('nav[aria-label="Difference layout"] [aria-current="page"]')?.textContent).toBe(
+  const second = parseDOM((await readWebPage(web, "/records/demo:ADR-0/review", "split")).html).window.document;
+  expect(second.querySelector('[aria-label="Difference layout"] [aria-pressed="true"]')?.textContent).toBe(
     "Side-by-side",
   );
   expect(second.querySelector('[data-diff-side="before"] .document')?.textContent).toContain("A reviewed version.");
@@ -328,7 +325,15 @@ test("ADR review compares the last acknowledgment in two complete, navigable lay
   expect(workingChange(root).approved).toBe(false);
   for (const view of ["previous", "current", "raw", "invalid"])
     expect((await readWebPage(web, `/review?path=${path}&view=${view}`)).response.status).toBe(400);
-  expect((await readWebPage(web, `/review?path=${path}&baseline=head`)).response.status).toBe(400);
+  const legacy = await readWebPage(web, `/review?path=${path}&baseline=head`, "split");
+  expect(legacy.response.redirected).toBe(true);
+  const cleanedReview = parseDOM(legacy.html).window.document;
+  expect(cleanedReview.querySelector('[data-diff-side="before"] .document')?.textContent).toContain(
+    "A reviewed version.",
+  );
+  expect(cleanedReview.querySelector('[data-diff-side="after"] .document')?.textContent).toContain(
+    "A revised version.",
+  );
 });
 
 test.each([false, true])(
@@ -343,7 +348,7 @@ test.each([false, true])(
     writeFileSync(join(root, last), "---\nstatus: Planned\n---\n\n# EXP-0: Evidence\n\nReview evidence.\n");
     if (skipMiddle) approveReviewFiles(root, [workingChange(root, middle)], false, ReviewSource.Working);
     const web = await fixture.start(root);
-    let location = "/records/demo:ADR-0/review?layout=split";
+    let location = "/records/demo:ADR-0/review";
     for (const expected of skipMiddle ? [path, last] : [path, middle, last]) {
       const document = parseDOM((await readWebPage(web, location)).html, { url: web.url }).window.document;
       expect(document.querySelector('input[name="path"]')?.getAttribute("value")).toBe(expected);
@@ -364,7 +369,7 @@ test.each([false, true])(
       const result = (await response.json()) as { redirect: string };
       location = result.redirect;
       expect(workingChange(root, expected).approved).toBe(true);
-      if (expected !== last) expect(new URL(location, web.url).searchParams.get("layout")).toBe("split");
+      expect(new URL(location, web.url).searchParams.has("layout")).toBe(false);
     }
     expect(new URL(location, web.url).pathname).toBe("/reviews");
     expect(new URL(location, web.url).searchParams.has("path")).toBe(false);
@@ -373,14 +378,11 @@ test.each([false, true])(
 
 test("supporting file reviews offer only applicable views and keep binary inspection explicit", async () => {
   const root = fixture.project();
-  mkdirSync(join(root, "workbench/experiments/EXP-00"), { recursive: true });
+  mkdirSync(join(root, "workbench/decisions/ADR-00"), { recursive: true });
   const files = [
-    [
-      "workbench/experiments/EXP-00.md",
-      Buffer.from("---\nstatus: Planned\n---\n\n# Experiment\n\nInspect this evidence.\n"),
-    ],
-    ["workbench/experiments/EXP-00/evidence.txt", Buffer.from("Plain evidence.\n")],
-    ["workbench/experiments/EXP-00/evidence.bin", Buffer.from([0xc3, 0x28])],
+    ["workbench/decisions/ADR-00.md", Buffer.from("# ADR-0: Evidence\n\nInspect this evidence.\n")],
+    ["workbench/decisions/ADR-00/evidence.txt", Buffer.from("Plain evidence.\n")],
+    ["workbench/decisions/ADR-00/evidence.bin", Buffer.from([0xc3, 0x28])],
   ] as const;
   for (const [file, bytes] of files) writeFileSync(join(root, file), bytes);
   const web = await fixture.start(root);
@@ -395,7 +397,7 @@ test("supporting file reviews offer only applicable views and keep binary inspec
     expect(section).not.toBeNull();
     expect(section?.querySelector('nav[aria-label="Reviewed file views"]')).toBeNull();
     if (file.endsWith(".md")) {
-      expect(section?.querySelector(".document")?.textContent).toContain("Inspect this evidence.");
+      expect(section?.textContent).toContain("Inspect this evidence.");
       expect(document.querySelector('[aria-label="Supporting file reviews"]')?.textContent).toContain("evidence.bin");
       expect(document.querySelector('[aria-label="Supporting file reviews"]')?.textContent).toContain("evidence.txt");
     }
@@ -416,7 +418,7 @@ test("supporting file reviews offer only applicable views and keep binary inspec
   }
 });
 
-test("a supporting-only change opens its unchanged record and retains exact per-file review", async () => {
+test("an attachment-only edit keeps the experiment visible and confirms all evidence together", async () => {
   const root = fixture.project(),
     owner = "workbench/experiments/EXP-00.md",
     supporting = "workbench/experiments/EXP-00/notes.txt";
@@ -431,10 +433,78 @@ test("a supporting-only change opens its unchanged record and retains exact per-
   const href = queue.querySelector("article.record-row a[data-card-link]")?.getAttribute("href") ?? "";
   const document = parseDOM((await readWebPage(web, href)).html, { url: web.url }).window.document;
   expect(document.querySelector(".document")?.textContent).toContain("The unchanged protocol.");
-  expect(document.querySelectorAll("form[data-review]")).toHaveLength(0);
-  const link = document.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
-  expect(document.querySelector('a[aria-label="Next review"]')?.getAttribute("href")).toBe(link);
-  const file = parseDOM((await readWebPage(web, link)).html).window.document;
-  expect(file.querySelector(`[data-review-file="${supporting}"] pre`)?.textContent).toBe("Revised notes.\n");
-  expect(file.querySelector('input[name="path"]')?.getAttribute("value")).toBe(supporting);
+  expect(document.querySelectorAll("form[data-review]")).toHaveLength(1);
+  expect(document.querySelector(".experiment-files pre")?.textContent).toContain("Revised notes.");
+  expect(document.querySelector(".experiment-files [hidden]")).toBeTruthy();
+  const file = parseDOM((await readWebPage(web, "/review?path=" + supporting)).html).window.document;
+  expect(file.querySelector('.experiment-files [aria-expanded="true"]')?.textContent).toContain("notes.txt");
+});
+
+test("large experiment samples have bounded previews and a stale attachment set cannot be confirmed", async () => {
+  const root = fixture.project(),
+    owner = "workbench/experiments/EXP-00.md",
+    dir = join(root, "workbench/experiments/EXP-00");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(root, owner), "# EXP-0: Evidence\n\nCollected results.\n");
+  writeFileSync(join(dir, "samples.jsonl"), "first\n" + "a".repeat(3 * 1024 * 1024) + "\nlast");
+  writeFileSync(join(dir, "data.csv"), "a,b\r\n1,2\r\n");
+  writeFileSync(join(dir, "output.bin"), Buffer.from([0, 255]));
+  const web = await fixture.start(root);
+  const load = async () => {
+    const { html } = await readWebPage(web, "/review?path=" + owner);
+    expect(html.length).toBeLessThan(200000);
+    const doc = parseDOM(html).window.document;
+    const rows = Array.from(doc.querySelectorAll("[data-attachment-row]"));
+    expect(rows.map((row) => row.children[2]?.textContent)).toEqual(["2", "—", "3"]);
+    expect(doc.querySelector(".experiment-files")?.textContent).toContain("omitted");
+    expect(doc.querySelector(".experiment-files")?.textContent).toContain("last");
+    const forms = doc.querySelectorAll("form[data-review]");
+    expect(forms.length).toBe(1);
+    const form = forms[0];
+    if (!form) throw new Error("Missing experiment confirmation");
+    return () =>
+      postWebForm(
+        web,
+        form.getAttribute("action") ?? "",
+        Object.fromEntries(Array.from(form.querySelectorAll<HTMLInputElement>("input"), (i) => [i.name, i.value])),
+      );
+  };
+  const confirm = await load();
+  const direct = await readWebPage(web, "/review?path=" + owner.slice(0, -3) + "/samples.jsonl");
+  expect(direct.response.status).toBe(200);
+  const doc = parseDOM(direct.html, { url: web.url }).window.document;
+  const open = doc.querySelector(".experiment-files button[aria-expanded=true]")?.getAttribute("aria-controls") ?? "";
+  const download = doc.getElementById(open)?.querySelector("a")?.getAttribute("href");
+  const response = await fetch(new URL(download ?? "", web.url));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-disposition")).toContain("attachment");
+  expect(Buffer.from(await response.arrayBuffer()).equals(readFileSync(join(dir, "samples.jsonl")))).toBe(true);
+  writeFileSync(join(dir, "late.txt"), "unseen");
+  expect((await confirm()).status).toBe(409);
+  expect(reviewStatus(root, ReviewSource.Working).changes.filter((c) => c.approved)).toEqual([]);
+  rmSync(join(dir, "late.txt"));
+  const fresh = await load();
+  expect((await fresh()).status).toBe(200);
+  expect(reviewStatus(root, ReviewSource.Working).changes.filter((c) => c.approved)).toHaveLength(4);
+});
+
+test("comparison choice is a session setting and never changes the review destination", async () => {
+  const root = fixture.project();
+  writeFileSync(join(root, path), text("Revised rationale."));
+  const web = await fixture.start(root);
+  const destination = "/records/demo:ADR-0/review?scope=demo";
+  const { html } = await readWebPage(web, destination);
+  const csrf = hiddenValue(html, "csrf");
+  const action = "/actions/comparison-choice";
+  for (const mode of ["split", "unified", "auto"]) {
+    const result = await postWebForm(web, action, { csrf, mode, destination });
+    expect(result.status).toBe(303);
+    expect(result.headers.get("location")).toBe(destination);
+    expect(result.headers.get("set-cookie")).toBe("workbench-layout=" + mode + "; Path=/; HttpOnly; SameSite=Strict");
+  }
+  for (const bad of [
+    { mode: "other", destination },
+    { mode: "split", destination: "//example.org/" },
+  ])
+    expect((await postWebForm(web, action, { csrf, ...bad })).status).toBe(400);
 });
