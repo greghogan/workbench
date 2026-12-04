@@ -1,3 +1,4 @@
+import { toolchainPinsPage } from "../../../src/server/views/toolchain-pins.js";
 import { assetURL } from "../../../src/server/browser/asset-manifest.ts";
 import {
   inventoryPresentation,
@@ -269,8 +270,54 @@ test("static error pages retain responsive navigation and escaped diagnostics wi
   expect(document.querySelector("main a")?.textContent).toBe("Return to the workspace");
 });
 
-test.each(["projects", "caches"] as const)("hub navigation identifies its current %s view", (active) => {
-  const page = parseDOM(hubLayout("Page", "Contents", { active }));
-  expect(page.window.document.querySelector('nav a[aria-current="page"]')?.getAttribute("href")).toBe("/" + active);
-  expect(page.window.document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
+test.each([
+  { active: "projects", primary: Route.Projects, cache: undefined },
+  { active: "caches", primary: Route.Caches, cache: Route.Caches },
+  { active: "caches", primary: Route.Caches, cache: Route.ToolchainPins },
+] as const)("hub navigation identifies the active sections: $primary $cache", ({ active, primary, cache }) => {
+  const page = parseDOM(
+    hubLayout("Page", "Contents", {
+      active,
+      ...(cache === Route.ToolchainPins ? { cacheSection: "pins" } : {}),
+    }),
+  );
+  const document = page.window.document;
+  const current = (label: string) =>
+    [...document.querySelectorAll(`nav[aria-label="${label}"] a[aria-current="page"]`)].map((link) =>
+      link.getAttribute("href"),
+    );
+  expect(current("Workbench")).toEqual([primary]);
+  expect(current("Caches")).toEqual(cache ? [cache] : []);
+});
+
+test("the tool sort groups related language roots and keeps each tool in a single row", () => {
+  const tools = [
+    { tool: "cmake", languages: ["c"], count: 2 },
+    { tool: "gcc", languages: ["c", "cpp"], count: 1 },
+    { tool: "node", languages: ["javascript", "typescript", "python"], count: 3 },
+    { tool: "actionlint", languages: ["typescript"], count: 1 },
+    { tool: "example", languages: ["c", "typescript"], count: 1 },
+  ].map((tool) => ({ ...tool, projects: 1, installedBytes: 0, sizeComplete: true }));
+  const view = { tools, issues: [] };
+  const byTool = parseDOM(toolchainPinsPage(view, {})).window.document;
+  const rows = (document: Document) =>
+    [...document.querySelectorAll(".toolchain-table > tbody")].map((group) => ({
+      label: group.querySelector("th[scope=rowgroup]")?.textContent,
+      tools: [...group.querySelectorAll(".tool-pin-summary")].map((row) => row.id),
+    }));
+  expect(rows(byTool)).toEqual([
+    { label: "C and C++", tools: ["cmake", "gcc"] },
+    { label: "C and C++ · JavaScript and TypeScript", tools: ["example"] },
+    { label: "JavaScript and TypeScript", tools: ["node"] },
+    { label: "General tools", tools: ["actionlint"] },
+  ]);
+  const descending = parseDOM(toolchainPinsPage(view, { sort: "tool", order: "desc" })).window.document;
+  expect(rows(descending)).toEqual([
+    { label: "JavaScript and TypeScript", tools: ["node"] },
+    { label: "C and C++ · JavaScript and TypeScript", tools: ["example"] },
+    { label: "C and C++", tools: ["gcc", "cmake"] },
+    { label: "General tools", tools: ["actionlint"] },
+  ]);
+  const byPins = parseDOM(toolchainPinsPage(view, { sort: "pins" })).window.document;
+  expect(rows(byPins)).toEqual([{ label: undefined, tools: ["node", "cmake", "actionlint", "example", "gcc"] }]);
 });
