@@ -52,16 +52,21 @@ test("a managed environment below the CLI minimum fails before loading commands 
   ).toBe(true);
   expect(result.stdout).toBe("");
 });
-test("the shipped entry point reports invalid project configuration as a failed invocation", () => {
+test("help remains accessible with invalid project configuration but execution still rejects it", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-launcher-invalid-"));
   try {
     mkdirSync(join(root, "workbench"));
     writeFileSync(join(root, "workbench/config.toml"), "[tool\n");
-    const result = spawnSync(process.execPath, [fileURLToPath(cli), "--help"], {
-      cwd: root,
-      encoding: "utf8",
-      env: { ...process.env, WORKBENCH_PROJECT_ROOT: root },
-    });
+    const invoke = (...args: string[]) =>
+      spawnSync(process.execPath, [fileURLToPath(cli), ...args], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, WORKBENCH_PROJECT_ROOT: root },
+      });
+    const help = invoke("--help");
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain("Usage:");
+    const result = invoke("validate");
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("workbench:");
     expect(result.stderr).toMatch(/TOML|table/i);

@@ -12,6 +12,11 @@ Workbench is distributed as JavaScript for Node.js. Releases include discoverabl
 immutable source identity available after installation. Copied starters remain independently usable. Launching an
 already acquired revision with its required runtime available needs no connectivity or redundant acquisition.
 
+Project commands run the immutable repository revision selected by that project. A launcher can acquire an exact release
+from a trusted publisher, import it from local media, or build an exact source revision on explicit request. Verify the
+release and its source identity before activation. Share verified installations in user-owned storage. When the exact
+revision is unavailable, report how to install it. Service lifecycle operations use their selected service release.
+
 Startup support and command-runtime requirements are declared independently. Bootstrap preserves system runtimes, shell
 defaults, and consuming-project toolchains, reusing compatible installed runtimes. Additional acquisition requirements
 are explicit. Managed environments retain authority over the command runtime.

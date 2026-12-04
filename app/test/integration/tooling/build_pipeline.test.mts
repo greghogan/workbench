@@ -1,3 +1,4 @@
+import { requireCurrentDevelopmentBundle } from "../../../src/core/distribution/bundle-inputs.mts";
 import { npmCommand } from "../../../src/core/toolchains/npm-command.ts";
 import { bundleSource, lazyBundles } from "../../../src/core/distribution/bundle-artifacts.mts";
 import {
@@ -133,6 +134,23 @@ test("bundle candidates are read-only, ordered for publication, executable, and 
   expect(() => {
     verifyBundles(root, candidates);
   }).toThrow(/bundle\/main.cjs is stale/);
+});
+
+test("only a development launcher needs a build matching its editable sources", async () => {
+  const root = fixture();
+  requireCurrentDevelopmentBundle(root);
+  mkdirSync(join(root, "app/src/cli"), { recursive: true });
+  writeFileSync(join(root, "app/src/cli/launcher.ts"), "export const value=42;\n");
+  writeFileSync(join(root, "scripts/setup-development.mts"), "");
+  expect(() => {
+    requireCurrentDevelopmentBundle(root);
+  }).toThrow(/setup-development/);
+  publishBundles(root, await compileBundles(root));
+  requireCurrentDevelopmentBundle(root);
+  writeFileSync(join(root, "scripts/setup-development.mts"), "export const changed=true;\n");
+  expect(() => {
+    requireCurrentDevelopmentBundle(root);
+  }).toThrow(/stale/);
 });
 
 test("source snapshots reuse intact bundles only for matching canonical build inputs", async () => {
