@@ -50,6 +50,20 @@ export function processCancellation() {
   };
 }
 
+/** Escalate a graceful shutdown that leaves the child alive. */
+export function escalateChildTermination(stop: (signal: NodeJS.Signals) => void): () => void {
+  const terminate = setTimeout(() => {
+    stop("SIGTERM");
+  }, 5_000);
+  const force = setTimeout(() => {
+    stop("SIGKILL");
+  }, 10_000);
+  return () => {
+    clearTimeout(terminate);
+    clearTimeout(force);
+  };
+}
+
 function connectInput(
   child: OwnedChild,
   input: OwnedChildOptions["input"],
@@ -266,16 +280,10 @@ export async function runOwnedChild(
         }, 2000),
       );
     });
+  let cancelEscalation: (() => void) | undefined;
   const abort = () => {
     stop("SIGINT");
-    timers.push(
-      setTimeout(() => {
-        stop("SIGTERM");
-      }, 5000),
-      setTimeout(() => {
-        stop("SIGKILL");
-      }, 10000),
-    );
+    cancelEscalation ??= escalateChildTermination(stop);
   };
   child.on("error", (error) => {
     failure ??= error;
@@ -358,6 +366,7 @@ export async function runOwnedChild(
   } finally {
     await releaseInput?.();
     options.signal.removeEventListener("abort", abort);
+    cancelEscalation?.();
     for (const timer of timers) clearTimeout(timer);
   }
 }

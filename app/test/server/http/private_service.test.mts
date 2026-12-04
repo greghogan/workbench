@@ -1,15 +1,6 @@
 import { createServer, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,7 +30,7 @@ interface PrivateServiceFixture {
   state: string;
   stopBackground: () => Promise<void>;
   disconnectOwner: () => void;
-  startup?: { entered: string; proceed: string };
+  startup?: { entered: Promise<void>; proceed: string };
 }
 
 async function withPrivateServiceFixture(
@@ -65,12 +56,24 @@ async function withPrivateServiceFixture(
     DOCKER_HOST: `unix://${join(root, "docker.sock")}`,
   };
   const paths = privateServicePaths(state);
-  const startup = delayStartup ? { entered: join(root, "entered"), proceed: join(root, "proceed") } : undefined;
+  let entered: (() => void) | undefined;
+  const startup = delayStartup
+    ? {
+        entered: new Promise<void>((resolve) => {
+          entered = resolve;
+        }),
+        proceed: join(root, "proceed"),
+      }
+    : undefined;
   const sockets = new Set<Socket>();
   const owner = createServer((socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
+    if (startup)
+      socket.once("data", (message) => {
+        if (message.toString() === "listening") entered?.();
+      });
   });
   await new Promise<void>((resolve, reject) => {
     owner.once("error", reject);
@@ -86,8 +89,9 @@ async function withPrivateServiceFixture(
   writeFileSync(
     preload,
     `
+let owner;
 if (require("node:worker_threads").isMainThread && process.argv.includes("serve")) {
-  const owner = require("node:net").connect(${String(address.port)}, "127.0.0.1");
+  owner = require("node:net").connect(${String(address.port)}, "127.0.0.1");
   owner.unref();
   owner.once("error", () => process.exit(1));
   owner.once("close", () => process.exit(1));
@@ -101,7 +105,7 @@ if (process.argv.includes("--service")) {
   const listen = server.listen;
   server.listen = function (...args) {
     server.listen = listen;
-    fs.writeFileSync(${JSON.stringify(startup.entered)}, "");
+    owner.write("listening");
     const waiting = setInterval(() => {
       if (!fs.existsSync(${JSON.stringify(startup.proceed)})) return;
       clearInterval(waiting);
@@ -372,7 +376,12 @@ test.skipIf(process.platform === "win32")(
     withPrivateServiceFixture(async ({ start, state, startup }) => {
       if (!startup) throw new Error("Missing startup barrier");
       const launch = start("--daemon");
-      await expect.poll(() => existsSync(startup.entered), { timeout: 5000 }).toBe(true);
+      await Promise.race([
+        startup.entered,
+        launch.closed.then(({ code, signal }) => {
+          throw new Error(`Service launcher closed before the readiness barrier (${String(code ?? signal)})`);
+        }),
+      ]);
       const { lease } = privateServicePaths(state);
       expect(inspectCacheMetadataLock(lease).state).toBe(CacheLockState.Active);
       launch.child.kill("SIGTERM");
