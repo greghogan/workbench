@@ -335,6 +335,9 @@ test("a committed package preserves references and modes with a reproducible arc
   expect(metadata.devDependencies).toBeUndefined();
   expect(metadata.scripts).toBeUndefined();
   expect(metadata.license).toBe("Apache-2.0");
+  expect(metadata.workbenchSourceCommittedAt).toBe(
+    new Date(git(root, "show", "-s", "--format=%cI", revision)).toISOString(),
+  );
   const bytes = readFileSync(first.archive);
   expect(bytes[9]).toBe(255);
   expect(readFileSync(join(base, "output/workbench-artifacts/SHA256SUMS"), "utf8")).toBe(
