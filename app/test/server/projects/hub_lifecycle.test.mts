@@ -39,8 +39,10 @@ const apps = vi.hoisted(
       close: ReturnType<typeof vi.fn<() => Promise<void>>>;
     }[],
 );
+const opening = vi.hoisted(() => vi.fn<() => void>());
 vi.mock("../../../src/server/http/server.ts", () => ({
   startWebServer: (root: string) => {
+    opening();
     const app = {
       root,
       close: vi.fn(() => Promise.resolve()),
@@ -141,6 +143,9 @@ test("view cleanup attempts every close after a failure and a removal blocks new
   await expect(views.close()).rejects.toThrow();
   expect(apps.at(-1)?.close).toHaveBeenCalledOnce();
   expect(views.size).toBe(0);
+  await views.close();
+  expect(apps.find((app) => app.root.endsWith("/b"))?.close).toHaveBeenCalledTimes(2);
+  expect(apps.at(-1)?.close).toHaveBeenCalledOnce();
 });
 
 test("relocation and removal serialize one project while other projects remain responsive and disconnected waiters release capacity", async () => {
@@ -223,4 +228,27 @@ test("cancelled navigation cannot accumulate unbounded pending retirements", asy
   expect(views.size).toBe(1);
   expect(apps.at(-1)?.root).toBe("/fixture/c");
   await views.close();
+});
+
+test("a failed project open releases its slot and concurrent retries share a single application", async () => {
+  const views = new ProjectViews(1);
+  try {
+    opening.mockImplementationOnce(() => {
+      throw new Error("unavailable checkout");
+    });
+    await expect(views.use(project("a"), response())).rejects.toThrow("unavailable checkout");
+    expect(views.size).toBe(0);
+    const a = response(),
+      b = response();
+    await Promise.all([views.use(project("a"), a), views.use(project("a"), b)]);
+    expect(apps).toHaveLength(1);
+    a.emit("finish");
+    await expect(views.use(project("b"), response())).rejects.toThrow("active");
+    b.emit("close");
+    await views.use(project("b"), response());
+    expect(apps[0]?.close).toHaveBeenCalledOnce();
+  } finally {
+    await views.close();
+  }
+  expect(views.size).toBe(0);
 });
