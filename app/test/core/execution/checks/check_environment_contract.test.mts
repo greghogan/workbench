@@ -1,3 +1,4 @@
+import { onLinux, onMacOS, onWindows } from "../../../fixtures/prerequisite.mts";
 import { fixtureExecutablePin } from "../../../fixtures/project-pin.mts";
 import { platformHostDirectories } from "../../../../src/core/execution/environments/host-environment.ts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
@@ -78,8 +79,9 @@ function fixture(languages: string[] = [], pass: string[] = []) {
   return { base, root };
 }
 
-test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
+test.each(["nix", "guix"] as const)(
   "offline %s checks use an existing prepared profile and explain how to prepare a missing one",
+  onLinux,
   (manager) => {
     const { root } = fixture();
     for (const file of ["flake.nix", "flake.lock", "channels.scm", "manifest.scm"]) writeFileSync(join(root, file), "");
@@ -99,7 +101,45 @@ test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
   },
 );
 
-test.runIf(process.platform === "win32")("native signing tools precede the MSYS GnuPG on PATH", () => {
+test("Nix Docker carries self-hosted identity only for the Workbench checkout", onLinux, () => {
+  const { root } = fixture();
+  for (const file of ["flake.nix", "flake.lock"]) writeFileSync(join(root, file), "");
+  const image = `nixos/nix@sha256:${"0".repeat(64)}`;
+  const invocation = () => checkInvocation(root, "nix-docker", ["node", "--version"], root, image);
+  expect(invocation()).not.toContain("WORKBENCH_SELF_HOSTED_SOURCE=/work");
+
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(root, "bin/workbench.mjs"), "");
+  mkdirSync(join(root, "languages"));
+  writeFileSync(join(root, "languages/index.toml"), "");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const command = invocation();
+  expect(command).toEqual(
+    expect.arrayContaining(["WORKBENCH_EPHEMERAL_CHECKOUT=1", "WORKBENCH_SELF_HOSTED_SOURCE=/work"]),
+  );
+  expect(command.join(" ")).toContain("--keep WORKBENCH_EPHEMERAL_CHECKOUT --keep WORKBENCH_SELF_HOSTED_SOURCE");
+});
+
+test.each(["guix", "nix", "nix-docker"] as const)(
+  "%s preserves the launcher identity only for the matching self-hosted snapshot",
+  onLinux,
+  (manager) => {
+    const { root } = fixture();
+    for (const file of ["channels.scm", "manifest.scm", "flake.nix", "flake.lock"]) writeFileSync(join(root, file), "");
+    vi.stubEnv("WORKBENCH_OFFLINE", undefined);
+    vi.stubEnv("WORKBENCH_PREPARED", undefined);
+    vi.stubEnv("WORKBENCH_ENVIRONMENTS", undefined);
+    vi.stubEnv("WORKBENCH_EPHEMERAL_CHECKOUT", "1");
+    const invocation = () =>
+      checkInvocation(root, manager, ["node", "--version"], root, `nixos/nix@sha256:${"0".repeat(64)}`).join(" ");
+    vi.stubEnv("WORKBENCH_SELF_HOSTED_SOURCE", distribution);
+    expect(invocation()).not.toContain("WORKBENCH_SELF_HOSTED_SOURCE");
+    vi.stubEnv("WORKBENCH_SELF_HOSTED_SOURCE", root);
+    expect(invocation()).toContain("WORKBENCH_SELF_HOSTED_SOURCE");
+  },
+);
+
+test("native signing tools precede the MSYS GnuPG on PATH", onWindows, () => {
   const { base, root } = fixture();
   const msys = join(base, "msys"),
     native = join(base, "native");
@@ -420,7 +460,7 @@ test("resolved host utilities preserve caller precedence rather than whichever u
   expect(paths.indexOf(preferred)).toBeLessThan(paths.indexOf(fallback));
 });
 
-test.skipIf(process.platform !== "win32")("Windows checks retain SDK tools through the restricted host PATH", () => {
+test("Windows checks retain SDK tools through the restricted host PATH", onWindows, () => {
   const { base } = fixture(["cpp"]);
   const sdk = join(base, "sdk"),
     linker = join(base, "linker");
@@ -433,7 +473,7 @@ test.skipIf(process.platform !== "win32")("Windows checks retain SDK tools throu
   expect(paths).toContain(linker);
 });
 
-test.skipIf(process.platform !== "win32")("consumer PATH retains the Go race detector's host C compiler", () => {
+test("consumer PATH retains the Go race detector's host C compiler", onWindows, () => {
   const { base } = fixture(["go"]),
     compiler = join(base, "compiler");
   mkdirSync(compiler);
@@ -443,7 +483,7 @@ test.skipIf(process.platform !== "win32")("consumer PATH retains the Go race det
   expect(checkHostPath(source, ["typescript"]).split(delimiter)).not.toContain(compiler);
 });
 
-test.skipIf(process.platform !== "win32")("outer checks retain the declared Go host SDK for nested consumers", () => {
+test("outer checks retain the declared Go host SDK for nested consumers", onWindows, () => {
   const { base, root } = fixture(["typescript"], ["PATH"]),
     compiler = join(base, "compiler");
   mkdirSync(compiler);
@@ -463,60 +503,54 @@ test.skipIf(process.platform !== "win32")("outer checks retain the declared Go h
   expect(checkHostPath(env, ["go"]).split(delimiter)).toContain(compiler);
 });
 
-test.skipIf(process.platform !== "darwin")(
-  "nested SDK installation retains the project's declared Homebrew manager",
-  () => {
-    const { base, root } = fixture(["typescript"], ["PATH"]),
-      manager = join(base, "manager");
-    mkdirSync(join(root, "php"));
-    writeFileSync(
-      join(root, "workbench/projects.toml"),
-      stringify({
-        project: [{ id: "fixture", path: "." }],
-        language_root: [
-          { language: "typescript", path: "." },
-          { language: "php", path: "php" },
-        ],
-      }),
-    );
-    mkdirSync(manager);
-    writeFileSync(join(manager, "brew"), "#!/bin/sh\nprintf 'fixture Homebrew\\n'\n", { mode: 0o755 });
-    const env = consumerEnvironment(
-      {
-        temporary: base,
-        directory: distribution,
-        launcher: "unused",
-        prefix: join(base, "npm"),
-        languages: ["php"],
-        environment: checkBaseEnvironment(root, root, { ...process.env, PATH: manager }),
-      },
-      { tools: join(base, "cache"), builds: join(base, "build") },
-    );
-    const result = spawnSync("brew", ["--version"], { env, encoding: "utf8" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe("fixture Homebrew\n");
-  },
-);
+test("nested SDK installation retains the project's declared Homebrew manager", onMacOS, () => {
+  const { base, root } = fixture(["typescript"], ["PATH"]),
+    manager = join(base, "manager");
+  mkdirSync(join(root, "php"));
+  writeFileSync(
+    join(root, "workbench/projects.toml"),
+    stringify({
+      project: [{ id: "fixture", path: "." }],
+      language_root: [
+        { language: "typescript", path: "." },
+        { language: "php", path: "php" },
+      ],
+    }),
+  );
+  mkdirSync(manager);
+  writeFileSync(join(manager, "brew"), "#!/bin/sh\nprintf 'fixture Homebrew\\n'\n", { mode: 0o755 });
+  const env = consumerEnvironment(
+    {
+      temporary: base,
+      directory: distribution,
+      launcher: "unused",
+      prefix: join(base, "npm"),
+      languages: ["php"],
+      environment: checkBaseEnvironment(root, root, { ...process.env, PATH: manager }),
+    },
+    { tools: join(base, "cache"), builds: join(base, "build") },
+  );
+  const result = spawnSync("brew", ["--version"], { env, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe("fixture Homebrew\n");
+});
 
-test.skipIf(process.platform !== "win32")(
-  "Git hooks and callers select the same Windows Git and temporary paths",
-  () => {
-    const { base, root } = fixture();
-    const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
-    expect(result.status).toBe(0);
-    const binary = resolve(result.stdout.trim(), "../../bin/git.exe");
-    const wrapper = resolve(binary, "../../../cmd/git.exe");
-    const initial = checkBaseEnvironment(root, root, { ...process.env, PATH: dirname(wrapper), TMPDIR: base });
-    const hook = checkBaseEnvironment(root, root, {
-      ...process.env,
-      PATH: dirname(binary),
-      TMPDIR: base.replaceAll("\\", "/"),
-    });
-    expect(initial).toEqual(hook);
-  },
-);
+test("Git hooks and callers select the same Windows Git and temporary paths", onWindows, () => {
+  const { base, root } = fixture();
+  const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
+  expect(result.status).toBe(0);
+  const binary = resolve(result.stdout.trim(), "../../bin/git.exe");
+  const wrapper = resolve(binary, "../../../cmd/git.exe");
+  const initial = checkBaseEnvironment(root, root, { ...process.env, PATH: dirname(wrapper), TMPDIR: base });
+  const hook = checkBaseEnvironment(root, root, {
+    ...process.env,
+    PATH: dirname(binary),
+    TMPDIR: base.replaceAll("\\", "/"),
+  });
+  expect(initial).toEqual(hook);
+});
 
-test.skipIf(process.platform !== "win32")("checks and hooks share Git tools despite an earlier separate MSYS", () => {
+test("checks and hooks share Git tools despite an earlier separate MSYS", onWindows, () => {
   const { base, root } = fixture();
   const result = spawnSync("git", ["--exec-path"], { encoding: "utf8" });
   expect(result.status).toBe(0);
@@ -671,7 +705,7 @@ test("additional configuration file inputs resolve only declared tool variables 
   expect(() => checkConfigurationFiles(root, root, env)).toThrow(/not in the tool environment/);
 });
 
-test.skipIf(process.platform !== "win32")("pristine Windows checks reject a caller-provided GCC directory", () => {
+test("pristine Windows checks reject a caller-provided GCC directory", onWindows, () => {
   const { root: go, base } = fixture(["go"]);
   const { root: typescript } = fixture(["typescript"]);
   const compiler = join(base, "host-gcc");

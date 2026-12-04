@@ -2,8 +2,10 @@
 
 Use `workbench review --explain PATH` to inspect the confirmation for a project-relative file on disk.
 Add `--commit REVISION` to inspect a retained commit. A confirmation applies to that exact change, including its
-prior version. Comments, task acceptance and agent verification are separate decisions. Use `workbench validate`
-to find local links that would lose their target in a detached record snapshot before updating a project's pin.
+prior version. Comments, task acceptance and agent verification are separate decisions. Run
+`workbench update COMMIT --plan` with the target Workbench commit to preview the update. The target executable
+checks the proposed configuration and record links and reads local review and task state before changing the pin.
+Use `workbench validate` to check the current checkout with the current executable.
 
 [Workbench overview](../README.md). Commands assume your project root; `workbench` denotes the executable in your pinned
 distribution.

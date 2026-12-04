@@ -134,6 +134,14 @@ From a clean project checkout, run `workbench update FULL_COMMIT` with a launche
 The update validates the new revision and leaves a diff to review and commit. An archive-managed service keeps its own
 release selection. See [updating the project pin](installations.md#update-a-project-pin).
 
+Before switching to an installed executable revision use `workbench update COMMIT --plan`. Add `--diff` to inspect the full proposed
+patch locally. It can contain private policy. If the patch is applied and local synchronization fails, preserve any later
+edits and run `workbench sync` to finish. Preview compares hooks and
+skills to the project's previous release when available. It reports changed review defaults and identifies explicit
+project review settings. If the previous executable or an option value is unavailable, the preview shows the target
+default with the previous value marked unavailable. The actual update prints the same review-policy information before
+changing the pin and preserves customized hooks.
+
 [Collection updates](collections.md) reconcile the upstream Git revision with project policy edits. Review changed
 ADRs before accepting them.
 

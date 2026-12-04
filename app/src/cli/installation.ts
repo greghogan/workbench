@@ -5,6 +5,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { syncLocalContextIndex } from "../core/collections/local-context.js";
 import { userConfigValues } from "../core/configuration/user-config.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
+import { workbenchInstallation } from "../core/distribution/managed-workbench.js";
 import { archiveInstallationEnvironment } from "../core/distribution/distribution-identity.js";
 import {
   installArchiveRelease,
@@ -41,6 +42,7 @@ import {
   removeWindowsUserService,
 } from "../core/distribution/windows-user-service.js";
 import { distributionRoot } from "../core/projects/project-context.js";
+import { keepCacheAsset } from "../core/projects/project-registry.js";
 import { ownedPath } from "../core/runtime/paths.js";
 import { toolSpecification, type ToolPin } from "../core/toolchains/tool-pin.js";
 import { registerCommand } from "./commands.js";
@@ -107,6 +109,7 @@ export function installLauncher(
   );
   if (process.platform !== "win32") chmodSync(file, 0o755);
   if (shim) writeFileSync(shim, shimContents);
+  keepCacheAsset(workbenchInstallation(pin).directory, true);
   finishInstallation(file, toolSpecification(pin));
   return file;
 }
@@ -139,6 +142,10 @@ export function registerInstallationCommands(program: Command, root: string): vo
     )
     .option("--port <port>", "Set the installed service's loopback port", Number)
     .option("--service-node <path>", "Select a protected Node.js executable for a Linux service")
+    .addHelpText(
+      "after",
+      "\nInstall the exact project pin with --pin --archive FILE or --pin --build. Use --revision COMMIT to select another revision from the same repository.\n",
+    )
     .action(
       async (options: {
         directory?: string;
@@ -209,19 +216,46 @@ export function registerInstallationCommands(program: Command, root: string): vo
       new Option("--sha256 <checksum>", "Expected SHA-256 of the release archive").conflicts(["rollback", "recover"]),
     )
     .addOption(new Option("--rollback", "Select the previous verified release").conflicts("recover"))
+    .addOption(
+      new Option("--plan", "Preview a project pin update using an installed revision").conflicts([
+        "archive",
+        "sha256",
+        "recover",
+        "rollback",
+      ]),
+    )
+    .addOption(
+      new Option("--pin-only", "Select an installed executable without synchronizing project files").conflicts([
+        "plan",
+        "diff",
+        "archive",
+        "sha256",
+        "rollback",
+        "recover",
+      ]),
+    )
+    .option("--diff", "Print the managed patch with --plan, including private context")
     .option("--recover", "Restore the verified release after an interrupted update")
     .action(
       async (
         revision: string | undefined,
-        options: { archive?: string; sha256?: string; rollback?: boolean; recover?: boolean },
+        options: {
+          archive?: string;
+          sha256?: string;
+          rollback?: boolean;
+          recover?: boolean;
+          plan?: boolean;
+          pinOnly?: boolean;
+          diff?: boolean;
+        },
       ) => {
-        if (!process.env[archiveInstallationEnvironment]) {
+        if (!process.env[archiveInstallationEnvironment] || options.pinOnly) {
           if (options.archive || options.sha256 || options.rollback || options.recover)
             throw new Error("Run the installed Workbench launcher to replace a release archive");
-          await updateWorkbench(root, revision);
+          await updateWorkbench(root, revision, options);
           return;
         }
-        if (revision)
+        if (revision || options.plan || options.diff)
           throw new Error(
             "To update the project pin from an archive-managed installation, use the extracted package: node /path/to/extracted/workbench/bin/workbench.mjs update FULL_COMMIT.",
           );
