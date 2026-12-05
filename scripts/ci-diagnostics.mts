@@ -9,8 +9,8 @@ import { installContainerTools } from "../app/src/core/toolchains/native/native-
 import { withCIJobOwner } from "../app/src/core/execution/ci/ci-workspace.ts";
 import { executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
 import { required } from "../app/src/core/runtime/values.mjs";
-import { diagnosticFiles } from "./ci-diagnostic-tests.mts";
-import { candidateRevision, hostTarget } from "./ci-candidate.mts";
+import { diagnosticFiles } from "./ci-diagnostic-groups.mts";
+import { candidateRevision, hostTarget } from "./ci-candidate-source.mts";
 import { runCIEntry } from "./ci-errors.mts";
 import { isMainScript } from "./script-entry.mts";
 
