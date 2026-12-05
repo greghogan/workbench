@@ -1,3 +1,4 @@
+import { executionDigest } from "../../../../src/core/execution/checks/check-protocol.ts";
 import { fixtureExecutablePin } from "../../../fixtures/project-pin.mts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { readChecks } from "../../../../src/core/execution/checks/check-configur
 import { runChecks } from "../../../../src/core/execution/checks/checks.ts";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
 import { planChecks } from "../../../../src/core/execution/checks/check-plan.ts";
-import { checkGroupDependencies } from "../../../../src/core/execution/checks/check-order.ts";
+import { checkGraph, checkGroupDependencies } from "../../../../src/core/execution/checks/check-order.ts";
 import { SessionTimeline, SessionQueue } from "../../../../src/core/execution/checks/check-scheduling.ts";
 import { checkExecution } from "../../../../src/core/execution/checks/check-resources.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
@@ -63,7 +64,7 @@ test("explicit setup ordering relaxes only its selected pair and keeps focused r
   ]);
   const checks = readChecks(root);
   const plan = planChecks(root, checks);
-  expect(checkGroupDependencies(root, plan.sessions, plan.ordering, plan.automatic)).toEqual([
+  expect(checkGroupDependencies(root, plan.sessions, plan.ordering, plan.automatic).dependencies).toEqual([
     [],
     [{ session: 0, phase: "setup" }],
     [
@@ -78,23 +79,27 @@ test("explicit setup ordering relaxes only its selected pair and keeps focused r
   const focused = planChecks(root, checks, { path: "a" });
   expect(focused.sessions).toHaveLength(1);
   expect(focused.sessions[0]?.checks.map((check) => check.role)).toEqual(["setup", "test"]);
-  expect(checkGroupDependencies(root, focused.sessions, focused.ordering, focused.automatic)).toEqual([[]]);
+  expect(checkGroupDependencies(root, focused.sessions, focused.ordering, focused.automatic).dependencies).toEqual([
+    [],
+  ]);
   const manual = planChecks(root, checks, { role: ["test"], stage: "commit" });
-  expect(checkGroupDependencies(root, manual.sessions, manual.ordering, manual.automatic)[1]).toEqual([
+  expect(checkGroupDependencies(root, manual.sessions, manual.ordering, manual.automatic).dependencies[1]).toEqual([
     { session: 0, phase: "complete" },
   ]);
   const changedEnvironment = plan.sessions.map((session, index) => ({
     ...session,
     environment: index === 1 ? "nix" : "native",
   }));
-  expect(checkGroupDependencies(root, changedEnvironment, plan.ordering, true)[1]).toEqual([
+  expect(checkGroupDependencies(root, changedEnvironment, plan.ordering, true).dependencies[1]).toEqual([
     { session: 0, phase: "complete" },
   ]);
   const noSetup = plan.sessions.map((session) => ({
     ...session,
     checks: session.checks.filter((check) => check.role !== "setup"),
   }));
-  expect(checkGroupDependencies(root, noSetup, plan.ordering, true)[1]).toEqual([{ session: 0, phase: "complete" }]);
+  expect(checkGroupDependencies(root, noSetup, plan.ordering, true).dependencies[1]).toEqual([
+    { session: 0, phase: "complete" },
+  ]);
 });
 
 test("a focused worker validates global ordering without planning an unselected root's setup", async () => {
@@ -179,7 +184,7 @@ test("refresh plans derive their own dependency graph without mutating the origi
   const session = required(selected[1], "selected example");
   const check = required(session.checks[0], "selected setup");
   const refreshed = [{ ...session, checks: [{ ...check, role: "secret" }] }];
-  expect(checkGroupDependencies(root, refreshed, plan.ordering, true)).toEqual([[]]);
+  expect(checkGroupDependencies(root, refreshed, plan.ordering, true).dependencies).toEqual([[]]);
   expect(checkExecution(root, { ...plan, sessions: refreshed }).dependencies).toEqual([[]]);
   expect(plan).toEqual(before);
 });
@@ -191,7 +196,7 @@ test("reference examples can start after setup without waiting for application c
   const sessions = plan.sessions;
   const parent = sessions.findIndex((session) => session.directory === root && session.environment === "native");
   expect(parent).toBeGreaterThanOrEqual(0);
-  const deps = checkGroupDependencies(root, sessions, plan.ordering, true);
+  const deps = checkGroupDependencies(root, sessions, plan.ordering, true).dependencies;
   const examples = sessions.flatMap((session, index) =>
     session.directory.startsWith(join(root, "examples")) && session.environment === "native" ? [index] : [],
   );
@@ -226,9 +231,25 @@ test("session diagnostics distinguish setup and readiness from the remaining par
   });
 });
 
+test("admission detects changes to command, dependencies, isolation and worker limits", () => {
+  const root = resolve(import.meta.dirname, "../../../../..");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const check = required(readChecks(root)[0], "Expected a configured check");
+  const digest = executionDigest([check]);
+  expect(executionDigest([{ ...check }])).toEqual(digest);
+  for (const edit of [
+    { command: ["another"] },
+    { requiresBuild: ["elsewhere"] },
+    { inputs: { groups: ["new"], paths: ["new"], outputs: ["other"] } },
+    { maxWorkers: 123 },
+  ]) {
+    expect(executionDigest([{ ...check, ...edit }])).not.toEqual(digest);
+  }
+});
+
 test("coordinator grants once, preserves space for setup and stops after cancellation", () => {
   const queue = new SessionQueue(
-    [[], [{ session: 0, phase: "setup" }], [{ session: 0, phase: "complete" }]],
+    checkGraph([[], [{ session: 0, phase: "setup" }], [{ session: 0, phase: "complete" }]]),
     [2, 2, 1],
     2,
     2,

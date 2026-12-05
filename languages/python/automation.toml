@@ -22,6 +22,7 @@ warn_seconds = 120
 command = [ "node", "{workbench}/scripts/python-checks.mjs", "test" ]
 
 [command.coverage]
+report = "report.json"
 command = [ "node", "{workbench}/scripts/python-checks.mjs", "coverage" ]
 stages = [ "commit", "ci" ]
 environments = [ "native" ]

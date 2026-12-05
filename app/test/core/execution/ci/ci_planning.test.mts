@@ -1,3 +1,5 @@
+import { readCITargets } from "../../../../src/core/execution/ci/support/ci-contract.mjs";
+import { assertOperationCoverage, operationPhases } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -191,4 +193,34 @@ test("hosted plans reject missing platform data, duplicate roots, and invalid en
     mutate(malformed);
     expect(() => readHostedPlan(malformed)).toThrow(/Invalid CI plan/);
   }
+});
+
+test("each platform transports the configured checks through worker input and phase selection", () => {
+  const targets = ciTargets(root);
+  const groups = ciJobGroups(root, targets);
+  const assigned = new Set<string>();
+  for (const group of groups) {
+    const jobs = group.jobs.map((job) => ({
+      ...job,
+      targets: readCITargets(JSON.parse(JSON.stringify(job.targets)) as unknown),
+    }));
+    assertOperationCoverage(group.targets, jobs);
+    for (const job of jobs) {
+      for (const target of job.targets) {
+        const original = required(
+          targets.find((item) => item.id === target.id),
+          "Missing configured CI target",
+        );
+        expect(target.checks).toEqual(original.checks);
+        for (const phase of operationPhases(target, job.operation)) {
+          const key = target.id + "-" + phase;
+          expect(assigned.has(key), key).toBe(false);
+          assigned.add(key);
+        }
+      }
+    }
+  }
+  expect([...assigned].sort()).toEqual(
+    targets.flatMap((target) => target.phases.map((phase) => target.id + "-" + phase)).sort(),
+  );
 });

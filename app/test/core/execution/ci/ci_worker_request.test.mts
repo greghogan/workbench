@@ -26,10 +26,11 @@ function request(
     reports: resolve(tmpdir(), "request-reports"),
     image: "fixture-image",
     cache: resolve(tmpdir(), "request-cache"),
+    storage: resolve(tmpdir(), "request-storage"),
     adapter: resolve(tmpdir(), "request-docker"),
     uid: 0,
     gid: 0,
-    shared: { WORKBENCH_CPU_BUDGET: "4" },
+    shared: { WORKBENCH_CPU_BUDGET: "4", WORKBENCH_STORAGE_ROOT: resolve(tmpdir(), "request-storage") },
   };
 }
 

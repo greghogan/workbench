@@ -23,6 +23,7 @@ export default defineConfig({
     testTimeout: 0,
     hookTimeout: 0,
     coverage: {
+      reportsDirectory: process.env.WORKBENCH_COVERAGE_DIR ?? "coverage",
       enabled: false,
       provider: "v8",
       clean: process.env.WORKBENCH_CHECK_SCOPED !== "1",

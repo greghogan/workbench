@@ -120,14 +120,16 @@ test("registry acquisition owns real CLI attempts, recovers privately, distingui
   writeFileSync(
     script,
     `
-import {readFileSync,writeFileSync} from 'node:fs';
+import {readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {basename} from 'node:path';
 const file=process.env.REGISTRY_FIXTURE_STATE, state=JSON.parse(readFileSync(file,'utf8'));
 const args=[basename(process.argv[1]),...process.argv.slice(2)], owner=JSON.parse(readFileSync(process.env.REGISTRY_FIXTURE_OWNER,'utf8'));
 // Windows records the supervisor that owns the command's job, while POSIX records the command itself.
 const trackedPid=process.platform==='win32'?process.ppid:process.pid;
 state.calls.push({args,trackedPid,owned:owner.launching||owner.children.some(child=>child.pid===trackedPid)});
-writeFileSync(file,JSON.stringify(state));
+// The test polls this file while the child starts. Publish only complete snapshots.
+writeFileSync(file+'.next',JSON.stringify(state));
+renameSync(file+'.next',file);
 if(state.mode==='cancel') {setInterval(()=>{},1000);await new Promise(()=>{});}
 else if(state.mode==='missing') {console.error('manifest unknown');process.exit(1);}
 else if(args[0]==='pull'&&state.calls.filter(call=>call.args[0]==='pull').length===1){console.error('HTTP 503 Service Unavailable');process.exit(1);}
@@ -162,7 +164,8 @@ else {console.log(args[0]==='manifest'?JSON.stringify({schemaVersion:2}):'fixtur
     const pending = withCIProcessOwner(owner, () => acquireRegistryImage(reference, { signal: cancellation.signal }));
     const outcome = pending.catch((error: unknown) => error);
     try {
-      await waitForCondition(() => read().calls.length === count + 1, pending, "the registry attempt to start");
+      await waitForCondition(() => read().calls.length > count, pending, "the registry attempt to start");
+      expect(read().calls).toHaveLength(count + 1);
       const running = read().calls.at(-1);
       const ownership = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")) as {
         launching: boolean;

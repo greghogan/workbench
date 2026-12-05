@@ -1,16 +1,35 @@
-import { record, records } from "../../../runtime/values.mjs";
+import type { CITarget } from "../ci-targets.js";
+import type { RunReport } from "./ci-results.mjs";
+import { writeAtomic } from "../../../runtime/file-publication.mjs";
+import { isStringArray, record, records } from "../../../runtime/values.mjs";
 import { cpSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-export function ciCoverageEnvironment(root: string, report: string): Record<string, string> {
-  return { WORKBENCH_CI_COVERAGE_ROOT: resolve(root), WORKBENCH_CI_COVERAGE_OUTPUT: join(report, "coverage") };
+export function ciEvidenceEnvironment(root: string, report: string, paths?: readonly string[]): Record<string, string> {
+  return {
+    WORKBENCH_CI_COVERAGE_ROOT: resolve(root),
+    WORKBENCH_CI_COVERAGE_OUTPUT: join(report, "coverage"),
+    WORKBENCH_CI_COVERAGE_PATHS: paths ? JSON.stringify(paths) : "",
+    ...(process.env.GITHUB_SHA ? { WORKBENCH_CI_COVERAGE_REVISION: process.env.GITHUB_SHA } : {}),
+    WORKBENCH_CI_CHECK_LOGS: join(report, "check-logs"),
+  };
 }
 
-/** Nested checks on other roots keep their own outputs. */
+/** Only roots selected by this CI operation publish into its report directory. */
 export function ciCoverageOutput(root: string): string | undefined {
-  const directory = process.env.WORKBENCH_CI_COVERAGE_OUTPUT;
-  const selected = process.env.WORKBENCH_CI_COVERAGE_ROOT;
-  return directory && isAbsolute(directory) && selected === resolve(root) ? directory : undefined;
+  const {
+    WORKBENCH_CI_COVERAGE_OUTPUT: directory,
+    WORKBENCH_CI_COVERAGE_ROOT: selected,
+    WORKBENCH_CI_COVERAGE_PATHS: paths,
+  } = process.env;
+  if (!directory || !isAbsolute(directory) || !selected || !isAbsolute(selected)) return;
+  const subproject = relative(selected, resolve(root));
+  if (!subproject) return directory;
+  if (!paths || isAbsolute(subproject) || subproject === ".." || subproject.startsWith(`..${sep}`)) return;
+  const roots: unknown = JSON.parse(paths);
+  return isStringArray(roots) && roots.includes(subproject.split(sep).join("/"))
+    ? join(directory, subproject)
+    : undefined;
 }
 
 /** Compare filesystem revisions, including identical content freshly written by a target. */
@@ -60,4 +79,38 @@ export function verifyDiagnosticCheck(report: unknown, name: string): void {
     )
   )
     throw new Error(`Focused CI has no passing execution for '${name}'`);
+}
+
+/** A configured target becomes qualification evidence only when this run actually finishes it. */
+export function writeCheckQualification(
+  directory: string,
+  revision: string,
+  operation: string,
+  targets: readonly CITarget[],
+  run: RunReport,
+): void {
+  const valid = run.errors.length === 0;
+  const results = new Map(run.targets.map((target) => [target.id, target]));
+  writeAtomic(
+    join(directory, "check-qualification.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        revision,
+        operation,
+        run: process.env.GITHUB_RUN_ID,
+        attempt: process.env.GITHUB_RUN_ATTEMPT,
+        targets: targets.map(({ id, path, os, architecture, environment, kind }) => {
+          const result = results.get(id);
+          // An emitted success followed by a worker or cleanup failure cannot qualify the candidate.
+          const status = result?.finished ? (result.success && valid ? "passed" : "failed") : "not-run";
+          return { id, path, os, architecture, environment, kind, status };
+        }),
+        ...(run.consumer ? { consumer: run.consumer } : {}),
+        errors: run.errors,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
 }

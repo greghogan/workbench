@@ -1,3 +1,7 @@
+import { runGate } from "../core/execution/checks/check-gates.js";
+import { workingReviewTree } from "../core/git/git-snapshot.js";
+import { CheckState } from "../core/diagnostics/diagnostics.mjs";
+import type { TaskCheckEvidence } from "../core/tasks/task-implementations.js";
 import { taskDisposition, applyTaskDisposition } from "../core/tasks/task-disposition.js";
 import { changeWorkQueue } from "../core/tasks/planning/plan-transfer.js";
 import { createPatch } from "diff";
@@ -316,11 +320,43 @@ export function registerTaskCommands(program: Command, root: string): void {
     .description("Record verified implementation pending human acceptance")
     .argument("<reference>")
     .requiredOption("--evidence <text>", "Verification performed and its outcome")
-    .action((value: string, options: { evidence: string }, command: Command) => {
-      return mutate(
-        { action: "implemented", reference: queueReference(value, command), detail: options.evidence },
-        command,
-      );
+    .option("--check", "Run the configured commit checks and attach their passed results")
+    .action(async (value: string, options: { evidence: string; check?: boolean }, command: Command) => {
+      const reference = queueReference(value, command);
+      const change: Extract<QueueChange, { action: "implemented" }> = {
+        action: "implemented",
+        reference,
+        detail: options.evidence,
+      };
+      if (options.check) {
+        const sourceTree = workingReviewTree(root);
+        const reports: TaskCheckEvidence["reports"] = [];
+        let inputs: string | undefined;
+        await runGate(
+          root,
+          "check",
+          { stage: "commit", environment: "native" },
+          {
+            report: (result) => {
+              if (result.status !== CheckState.Passed || !result.finished || !result.checks.length) return;
+              if (result.checks.some(({ status }) => status !== CheckState.Passed)) return;
+              reports.push({
+                id: result.id,
+                finished: result.finished,
+                ...(result.reused ? { reused: result.reused.verified } : {}),
+                checks: result.checks.map(({ name, role, root, environment }) => ({ name, role, root, environment })),
+              });
+            },
+            fingerprint: (key) => {
+              inputs = key;
+            },
+          },
+        );
+        if (!inputs || !reports.length)
+          throw new InvalidInput("The configured commit check selection produced no verified results");
+        change.checks = { sourceTree, inputs, platform: process.platform + "-" + process.arch, reports };
+      }
+      await mutate(change, command);
     });
   queue
     .command("block")

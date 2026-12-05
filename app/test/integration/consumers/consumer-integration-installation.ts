@@ -1,3 +1,4 @@
+import { offlineNodeOptions } from "./consumer-environment.js";
 import { consumerHelpers } from "../../../src/core/distribution/tooling-artifacts.mts";
 import { verificationCharterPath } from "../../../src/core/distribution/verification-resources.js";
 import assert from "node:assert/strict";
@@ -90,16 +91,12 @@ export async function exerciseConsumerInstallations(
   base: NodeJS.ProcessEnv,
   commands: ConsumerCommands,
   scenarios: ConsumerScenarios,
+  projectPinOnly = false,
 ): Promise<void> {
   const root = join(installed.temporary, "installation space 雪");
   mkdirSync(root, { recursive: true });
   const env = consumerInstallationEnvironment(root, base);
-  const guard = join(root, "deny-network.cjs");
-  writeFileSync(
-    guard,
-    "require('node:net').Socket.prototype.connect = function () { throw new Error('Installation fixture attempted external network access'); };\n",
-  );
-  env.NODE_OPTIONS = `--require ${JSON.stringify(guard)}`;
+  env.NODE_OPTIONS = offlineNodeOptions;
   const npm = npmCommand({ sdkOnly: true });
   const run = (name: string, args: string[], cwd: string, environment = env) =>
     commands.run(name, consumerPathCommand(args, environment), cwd, environment);
@@ -152,10 +149,11 @@ export async function exerciseConsumerInstallations(
     await task(name, path, environment);
     return path;
   };
-  await scenarios.run("installation-system-prefix", async () => {
-    const environment = { ...env, PATH: [prefixBin, env.PATH].join(delimiter) };
-    await project("system-prefix", environment);
-  });
+  if (!projectPinOnly)
+    await scenarios.run("installation-system-prefix", async () => {
+      const environment = { ...env, PATH: [prefixBin, env.PATH].join(delimiter) };
+      await project("system-prefix", environment);
+    });
 
   const source = join(root, "source"),
     releases = join(root, "releases"),

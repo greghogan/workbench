@@ -1,5 +1,6 @@
 import { record } from "../app/src/core/runtime/values.mjs";
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { readFileSync, mkdirSync } from "node:fs";
 import { rustDoctestSelection } from "./rust-doctests.mjs";
 
@@ -30,6 +31,7 @@ const result = spawnSync(
   [
     "llvm-cov",
     "nextest",
+    "--workspace",
     "--all-targets",
     "--locked",
     "--no-fail-fast",
@@ -42,11 +44,13 @@ const result = spawnSync(
 );
 if (result.error) throw new Error(`Rust coverage failed: ${result.error}`);
 
-mkdirSync("coverage", { recursive: true });
-const report = spawnSync("cargo", ["llvm-cov", "report", "--json", "--output-path", "coverage/report.json"], {
-  stdio: "inherit",
-  env,
-});
+const output = process.env.WORKBENCH_COVERAGE_DIR ?? "coverage";
+mkdirSync(output, { recursive: true });
+const report = spawnSync(
+  "cargo",
+  ["llvm-cov", "report", "--json", "--summary-only", "--output-path", join(output, "report.json")],
+  { stdio: "inherit", env },
+);
 if (report.error || report.status !== 0)
   throw new Error(`Rust coverage report failed: ${String(report.error ?? report.status)}`);
 if (result.status !== 0) throw new Error(`Rust coverage failed: ${String(result.status)}`);

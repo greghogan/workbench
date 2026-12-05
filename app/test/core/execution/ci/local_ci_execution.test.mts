@@ -1,11 +1,13 @@
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import * as targets from "../../../../src/core/execution/ci/ci-targets.ts";
 import { runLocalCI } from "../../../../src/core/execution/ci/local-ci.ts";
 import { targetPhases } from "../../../../src/core/execution/ci/support/ci-contract.mjs";
 import { CIWorkspace } from "../../../../src/core/execution/ci/ci-workspace.ts";
+import { readLogFile } from "../../../../src/core/storage/logs/log-storage.ts";
+import type { RunReport } from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { localCIFixture } from "../../../fixtures/local-ci-execution.mjs";
 
 const { fixture } = localCIFixture();
@@ -14,6 +16,11 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
   "real adapters exchange manifests and fresh reports while preserving the checkout and cleaning owned resources",
   async () => {
     const f = await fixture();
+    const cache = join(f.slot, "test-cache");
+    const buildStorage = join(f.slot, "test-storage");
+    vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
+    vi.stubEnv("WORKBENCH_STORAGE_ROOT", buildStorage);
+    vi.stubEnv("WORKBENCH_STORAGE_EXTERNAL", "true");
     const selected = targets.ciTargets(f.root);
     const gcc: import("../../../../src/core/execution/ci/ci-targets.ts").CITarget = {
       ...required(selected[0], "First target"),
@@ -30,7 +37,11 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
     try {
       await runLocalCI(f.root);
     } catch (error) {
-      console.error(readFileSync(join(f.reports(), "results.json"), "utf8"));
+      const report = JSON.parse(readFileSync(join(f.reports(), "results.json"), "utf8")) as RunReport;
+      for (const target of report.targets.filter(({ success }) => !success)) {
+        const log = join(dirname(target.report), "job.log.stderr.zst");
+        if (existsSync(log)) await readLogFile(log, process.stderr, true);
+      }
       throw error;
     }
     expect(readFileSync(join(f.root, ".git/index"))).toEqual(before);
@@ -48,38 +59,32 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         target: string;
         checkout: string;
         localCIImage: string;
+        cache: string;
+        buildStorage: string;
       };
       expect(observed.target).toBe(target.id);
       expect(observed.checkout).toBe(f.root);
       expect(observed.localCIImage).toContain("ubuntu:26.04@sha256:");
+      expect(observed.cache).toBe(cache);
+      expect(observed.buildStorage).toBe(buildStorage);
     }
     expect(f.events()).toContainEqual({ cleaned: "owned-container" });
+    const compilerSteps = f
+      .events()
+      .filter(
+        (event): event is { target: string; command: string } =>
+          typeof event === "object" &&
+          event !== null &&
+          "target" in event &&
+          event.target === "gcc" &&
+          "command" in event &&
+          typeof event.command === "string",
+      );
     expect(
-      f
-        .events()
-        .filter(
-          (event) =>
-            typeof event === "object" &&
-            event !== null &&
-            "target" in event &&
-            event.target === "gcc" &&
-            "command" in event &&
-            event.command === "tools",
-        ),
-    ).toHaveLength(1);
-    expect(
-      f
-        .events()
-        .filter(
-          (event) =>
-            typeof event === "object" &&
-            event !== null &&
-            "target" in event &&
-            event.target === "gcc" &&
-            "command" in event &&
-            event.command === "check",
-        ),
-    ).toHaveLength(3);
+      compilerSteps
+        .map(({ command }) => command)
+        .filter((command) => ["tools", "image-tool-probe", "check"].includes(command)),
+    ).toEqual(["tools", "image-tool-probe", "check", "check", "check"]);
     expect(existsSync(resolve(reports, "../image"))).toBe(false);
   },
 );

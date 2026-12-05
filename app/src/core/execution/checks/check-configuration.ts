@@ -46,6 +46,42 @@ export function readChecks(root: string): ConfiguredCheck[] {
   return withConfigurationSnapshot(() => configuredChecks(root));
 }
 
+/** Explain missing bundled coverage without changing which commands the project runs. */
+export function checkSuiteWarnings(root: string, checks: readonly ConfiguredCheck[] = readChecks(root)): string[] {
+  return withConfigurationSnapshot(() => {
+    const config = readConfig(root);
+    if (!config.check?.length) return [];
+    const suites = new Set((config.check_suite ?? []).map(({ language, path }) => `${language}@${path}`));
+    const candidates = readLanguageRoots(root).filter(
+      ({ language, path, checks: policy }) => policy !== "custom" && !suites.has(`${language}@${path}`),
+    );
+    if (!candidates.length) return [];
+    const languages = new Map(catalog(root).map((language) => [language.id, language]));
+    return candidates.flatMap(({ language, path }) => {
+      const definition = languages.get(language);
+      if (!definition) return [];
+      const directory = join(root, path);
+      const roles = new Set(
+        checks
+          .filter((check) => check.directory === directory)
+          .flatMap((check) => (check.coverage ? [check.role, "coverage"] : [check.role])),
+      );
+      const missing = new Set(
+        definition.command.flatMap((check) => {
+          const expected = check.coverage ? [check.role, "coverage"] : [check.role];
+          return expected.filter((role) => !roles.has(role));
+        }),
+      );
+      if (!missing.size) return [];
+      return [
+        `${language}@${path}: no [[check_suite]] selects the bundled checks. ` +
+          `Unconfigured roles: ${[...missing].sort().join(", ")}. ` +
+          `Add a suite in ${projectPaths.automation} or set checks = "custom" on this language root in ${projectPaths.projects}.`,
+      ];
+    });
+  });
+}
+
 function configuredChecks(root: string): ConfiguredCheck[] {
   const config = readConfig(root);
   const inputGroups = checkInputGroups(config.input_groups);
@@ -208,4 +244,30 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   }
   readCheckOrder(root, checks);
   return checks;
+}
+
+// Admission and reuse must agree on everything that can change the command
+// or its dependencies. Source locations are only for diagnostics.
+export function checkExecutionDescription(
+  check: ConfiguredCheck,
+  normalize: (text: string) => string = (text) => text,
+) {
+  return [
+    check.name,
+    check.role,
+    check.command.map(normalize),
+    check.environment,
+    check.dockerImage,
+    check.maxWorkers,
+    check.requiresSetup,
+    check.requiresBuild,
+    check.inputs,
+    check.online,
+    check.parallel,
+    check.warnSeconds,
+    check.ciTargets,
+    check.stages,
+    check.extended,
+    ...(check.role === "coverage" && check.coverage?.report ? [check.coverage.report] : []),
+  ];
 }

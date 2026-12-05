@@ -10,7 +10,7 @@ import {
   deleteManagedRegistryImage,
   type RegistryManagement,
 } from "./registry-management.js";
-import { processCancellation } from "../runtime/owned-child.mjs";
+import { withProcessCancellation } from "../runtime/owned-child.mjs";
 import { existsSync } from "node:fs";
 import { readConfig } from "../projects/project-configuration.js";
 import { imageReference } from "./container-references.js";
@@ -92,84 +92,80 @@ function managementFor(root: string, repository: string): RegistryManagement {
 
 /** Registry inventory is explicit and uses provider CLI authentication, separately from Docker transport. */
 export async function inspectRegistryImages(root: string, signal?: AbortSignal): Promise<RegistryImageReport> {
-  const owner = signal ? undefined : processCancellation();
-  const active = signal ?? owner?.signal;
-  if (!active) throw new Error("Registry inventory requires an operation owner");
-  try {
-    const report: RegistryImageReport = { location: "registry", entries: [], issues: [] };
-    const repositories = new Map<string, Set<string>>();
-    const config = readConfig(root);
-    const declared = [
-      ...(config.development?.profiles ?? []).flatMap((profile) =>
-        profile.offline?.registry ? [{ name: profile.name, repository: profile.offline.registry }] : [],
-      ),
-      ...(config.ci?.destinations ?? []).flatMap((destination) =>
-        Object.entries(destination.registries).flatMap(([builder, repository]) => {
-          const name = config.ci?.images?.[builder as ImageBuilder];
-          return name ? [{ name, repository }] : [];
-        }),
-      ),
-    ];
-    for (const { repository, name } of declared) {
-      if (!repository) continue;
-      const profiles = repositories.get(repository) ?? new Set<string>();
-      profiles.add(name);
-      repositories.set(repository, profiles);
-    }
-    for (const [repository, names] of repositories) {
-      active.throwIfAborted();
-      const profiles = [...names];
-      const [profile] = profiles;
-      if (!profile) continue;
-      try {
-        const management = managementFor(root, repository);
-        const images = await managedRegistryImages(repository, management, active);
-        for (const version of images) {
-          const tags = version.tags;
-          const prepared = tags.flatMap((tag) => {
-            const parsed = parsePreparedTag(tag);
-            return parsed ? [{ tag, ...parsed }] : [];
-          });
-          const first = prepared[0];
-          if (!first) continue;
-          report.entries.push({
-            key: hash(`${management.provider}/${management.host}/${version.endpoint}`),
-            checkout: root,
-            profile,
-            profiles,
-            reference: `${repository}:${first.tag}`,
-            image: version.image,
-            bytes: 0,
-            lock: imageProfileLock(root, profile, first.architecture),
-            identity: version.identity,
-            endpoint: version.endpoint,
-            management,
-            tags,
-            created: version.created,
-            ...imageProtection(
-              tags.length !== prepared.length
-                ? "unrelatedTags"
-                : profiles.some(
-                      (name) =>
-                        existsSync(`${imageProfileMaintenanceLock(root, name)}.lock`) ||
-                        prepared.some(({ architecture }) =>
-                          existsSync(`${imageProfileLock(root, name, architecture)}.lock`),
-                        ),
-                    )
-                  ? "locked"
-                  : undefined,
-            ),
-          });
-        }
-      } catch (error) {
-        active.throwIfAborted();
-        report.issues.push(`${repository}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    return report;
-  } finally {
-    owner?.close();
+  return signal ? inventory(root, signal) : withProcessCancellation((active) => inventory(root, active));
+}
+async function inventory(root: string, active: AbortSignal): Promise<RegistryImageReport> {
+  const report: RegistryImageReport = { location: "registry", entries: [], issues: [] };
+  const repositories = new Map<string, Set<string>>();
+  const config = readConfig(root);
+  const declared = [
+    ...(config.development?.profiles ?? []).flatMap((profile) =>
+      profile.offline?.registry ? [{ name: profile.name, repository: profile.offline.registry }] : [],
+    ),
+    ...(config.ci?.destinations ?? []).flatMap((destination) =>
+      Object.entries(destination.registries).flatMap(([builder, repository]) => {
+        const name = config.ci?.images?.[builder as ImageBuilder];
+        return name ? [{ name, repository }] : [];
+      }),
+    ),
+  ];
+  for (const { repository, name } of declared) {
+    if (!repository) continue;
+    const profiles = repositories.get(repository) ?? new Set<string>();
+    profiles.add(name);
+    repositories.set(repository, profiles);
   }
+  for (const [repository, names] of repositories) {
+    active.throwIfAborted();
+    const profiles = [...names];
+    const [profile] = profiles;
+    if (!profile) continue;
+    try {
+      const management = managementFor(root, repository);
+      const images = await managedRegistryImages(repository, management, active);
+      for (const version of images) {
+        const tags = version.tags;
+        const prepared = tags.flatMap((tag) => {
+          const parsed = parsePreparedTag(tag);
+          return parsed ? [{ tag, ...parsed }] : [];
+        });
+        const first = prepared[0];
+        if (!first) continue;
+        report.entries.push({
+          key: hash(`${management.provider}/${management.host}/${version.endpoint}`),
+          checkout: root,
+          profile,
+          profiles,
+          reference: `${repository}:${first.tag}`,
+          image: version.image,
+          bytes: 0,
+          lock: imageProfileLock(root, profile, first.architecture),
+          identity: version.identity,
+          endpoint: version.endpoint,
+          management,
+          tags,
+          created: version.created,
+          ...imageProtection(
+            tags.length !== prepared.length
+              ? "unrelatedTags"
+              : profiles.some(
+                    (name) =>
+                      existsSync(`${imageProfileMaintenanceLock(root, name)}.lock`) ||
+                      prepared.some(({ architecture }) =>
+                        existsSync(`${imageProfileLock(root, name, architecture)}.lock`),
+                      ),
+                  )
+                ? "locked"
+                : undefined,
+          ),
+        });
+      }
+    } catch (error) {
+      active.throwIfAborted();
+      report.issues.push(`${repository}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return report;
 }
 
 export async function revalidateRegistryImage(entry: RegistryImageEntry, signal?: AbortSignal): Promise<void> {

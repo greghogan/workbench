@@ -78,7 +78,12 @@ await runCheckEntry("Python " + String(role), () => {
       lint: ["ruff", "check", "."],
       type: ["mypy", "src", "tests"],
       test: ["pytest", "--durations=10", "--durations-min=2"],
-      coverage: ["pytest", "--cov", "--cov-report=term-missing", "--cov-report=json:coverage/report.json"],
+      coverage: [
+        "pytest",
+        "--cov",
+        "--cov-report=term-missing",
+        "--cov-report=json:" + join(process.env.WORKBENCH_COVERAGE_DIR ?? "coverage", "report.json"),
+      ],
     };
     const command = commands[role ?? ""];
     if (!command) throw new Error(`Unknown Python check role: ${String(role)}`);

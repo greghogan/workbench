@@ -99,7 +99,7 @@ test("combined checks run commit first and fresh online second, propagating onli
   expect(verifyCIImages).not.toHaveBeenCalled();
   expect(vi.mocked(runChecks).mock.lastCall?.slice(0, 2)).toEqual([
     "/project",
-    expect.objectContaining({ network: CheckNetwork.Online, stage: "ci", cache: false }),
+    expect.objectContaining({ network: CheckNetwork.Online, stage: "pre-push", cache: false }),
   ]);
 });
 

@@ -10,6 +10,8 @@ import {
   runReportedTarget,
   runSucceeded,
   runSummary,
+  runFailures,
+  targetDurations,
   writeRunReport,
 } from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { targetPhases, targetEnvironment } from "../../../../src/core/execution/ci/support/ci-contract.mjs";
@@ -35,6 +37,17 @@ function fixture() {
   return path;
 }
 
+test("hosted and local failures preserve the target evidence and independent cleanup error", () => {
+  const report = createRunReport(["rust"], fixture());
+  const target = required(report.targets[0], "Expected a target");
+  target.error = "cargo failed (exit 42)";
+  report.errors.push({ phase: "cleanup", message: "busy directory" });
+  expect(runFailures(report)).toEqual([
+    `rust: cargo failed (exit 42); reports: ${target.report}`,
+    "cleanup: busy directory",
+  ]);
+});
+
 test("worker reconciliation retains completed outcomes and reports an interrupted sibling", () => {
   const directory = fixture();
   const file = join(directory, "worker.json");
@@ -44,6 +57,13 @@ test("worker reconciliation retains completed outcomes and reports an interrupte
   first.success = true;
   delete first.error;
   first.started = first.finished = new Date().toISOString();
+  writeRunReport(file, report);
+  const success = createRunReport(["finished"], directory);
+  success.targets = [first];
+  writeRunReport(file, success);
+  const cleanup = readWorkerReport(file, ["finished"], directory, "cleanup", new Error("cleanup failed"));
+  expect(runSucceeded(cleanup)).toBe(false);
+  expect(cleanup.errors).toEqual([{ phase: "cleanup", message: "cleanup failed" }]);
   writeRunReport(file, report);
   const partial = readWorkerReport(file, ids, directory, "offline", new Error("worker died"));
   expect(partial.targets).toEqual(report.targets);
@@ -199,6 +219,8 @@ test("phase definitions and forwarded caches preserve runtime, compiler, release
   );
   expect(
     targetEnvironment({
+      os: "linux",
+      architecture: "x64",
       kind: "compatibility",
       release: false,
       environment: "native",
@@ -244,4 +266,24 @@ test("container CI forwarding keeps local credentials private and explicitly for
     "--remote-env",
     "GH_TOKEN=job-read-only",
   ]);
+});
+
+test("reports overlapping target durations in descending order and omits incomplete clocks", () => {
+  const base = { success: true, report: "report", started: "2026-01-01T00:00:00Z" };
+  const run = {
+    version: 1 as const,
+    errors: [],
+    targets: [
+      { ...base, id: "short", finished: "2026-01-01T00:00:01Z" },
+      { ...base, id: "long", finished: "2026-01-01T00:00:04Z" },
+      { ...base, id: "invalid", finished: "yesterday" },
+      { ...base, id: "queued" },
+      { ...base, id: "skew", finished: "2025-12-31T23:59:59Z" },
+    ],
+  };
+  expect(targetDurations(run)).toEqual([
+    { id: "long", milliseconds: 4000 },
+    { id: "short", milliseconds: 1000 },
+  ]);
+  expect(runSummary(run, "tmp")).toContain("Longest target: long (4.0 s)");
 });

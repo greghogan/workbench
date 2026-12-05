@@ -93,10 +93,12 @@ test.skipIf(process.platform === "win32")(
     git(project, "commit", "-qm", "Scoped acquisition");
     const tree = git(project, "rev-parse", "HEAD^{tree}");
     writeFileSync(config, stringify(policy));
-    materializeAcquisitionSource(project, tree, source, { environment: "native" });
+    const policySource = materializeAcquisitionSource(project, tree, source, { environment: "native" });
     expect(readFileSync(join(source, "input.txt"), "utf8")).toBe("declared");
-    expect(readFileSync(join(source, "workbench/CHARTER.md"), "utf8")).toContain("Exact policy");
-    expect(readFileSync(join(source, "workbench/decisions/ADR-00.md"), "utf8")).toContain("Acquisition policy");
+    expect(existsSync(join(source, "workbench/CHARTER.md"))).toBe(false);
+    expect(existsSync(join(source, "workbench/decisions/ADR-00.md"))).toBe(false);
+    expect(readFileSync(join(policySource, "workbench/CHARTER.md"), "utf8")).toContain("Exact policy");
+    expect(readFileSync(join(policySource, "workbench/decisions/ADR-00.md"), "utf8")).toContain("Acquisition policy");
     expect(existsSync(join(source, "omitted.txt"))).toBe(false);
     expect(() => readToolPin(source)).toThrow(/consuming projects require \[tool\]/);
     const launch = (runtime: string, ...args: string[]) =>

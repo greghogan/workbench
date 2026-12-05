@@ -153,6 +153,10 @@ test("IPC and process termination codecs reject malformed values and preserve va
   expect(
     readCheckMessage({ type: CheckMessage.Logs, directory: "/run", files: ["step-1.ABCDEF"], errors: [] }),
   ).toMatchObject({ files: ["step-1.ABCDEF"] });
+  const allocation = { type: CheckMessage.Capacity, step: 1, capacity: { budget: 4, limit: 2, mode: "fixed" } };
+  expect(readCheckMessage(allocation)).toEqual(allocation);
+  expect(readCheckMessage({ ...allocation, capacity: { ...allocation.capacity, limit: 5 } })).toBeUndefined();
+  expect(readCheckMessage({ ...allocation, step: 0 })).toBeUndefined();
   const expected = checkAdmissionDigest([]);
   expect(readCheckAdmission({ type: CheckMessage.Start, isolationGroups: [] }, expected)).toEqual([]);
   expect(() => readCheckAdmission({ type: CheckMessage.Start }, expected)).toThrow(/does not match/);

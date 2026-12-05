@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { test } from "vitest";
 import { readCoverageSummary, retainCoverageReports } from "../../../../scripts/check-coverage-summary.mjs";
 import { checkDetailPrefix } from "../../../src/core/execution/checks/check-detail-data.mjs";
+import { coverageChange } from "../../../src/core/execution/checks/coverage-summary.mjs";
 
 test("failed runs can retain fresh detailed coverage without borrowing earlier reports", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-coverage-evidence-"));
@@ -176,5 +177,29 @@ test("language coverage summaries translate native reports without inventing una
     assert.throws(() => readCoverageSummary(root), /unsupported coverage\/report.json/);
   } finally {
     rmSync(repository, { recursive: true, force: true });
+  }
+});
+
+test("LLVM coverage retains empty branch counts and reports no percentage or delta", () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-llvm-unmeasured-"));
+  try {
+    const summary = {
+      lines: { count: 4, covered: 3 },
+      functions: { count: 2, covered: 1 },
+      branches: { count: 0, covered: 0 },
+    };
+    mkdirSync(join(root, "coverage"));
+    writeFileSync(
+      join(root, "coverage/report.json"),
+      JSON.stringify({ data: [{ totals: summary, files: [{ filename: join(root, "src/main.rs"), summary }] }] }),
+    );
+    const measured = required(readCoverageSummary(root), "Expected LLVM coverage summary");
+    assert.deepEqual(measured["src/main.rs"]?.branches, { total: 0, covered: 0 });
+    const comparison = coverageChange(measured, measured, "HEAD");
+    assert.match(comparison, /total \| lines \| 75% \(3\/4\) \| 75% \(3\/4\) \| 0.00 pp/);
+    assert.match(comparison, /total \| functions \| 50% \(1\/2\) \| 50% \(1\/2\) \| 0.00 pp/);
+    assert.match(comparison, /total \| branches \| unavailable \(0\/0\) \| unavailable \(0\/0\) \| unavailable/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

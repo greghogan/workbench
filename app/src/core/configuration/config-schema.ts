@@ -317,6 +317,7 @@ const commandFields = {
   }),
   coverage: table({
     command: array(text),
+    report: text,
     stages: array(text),
     operating_systems: array(text),
     environments: array(text),
@@ -401,6 +402,7 @@ export const validateRegistry = table({
       ci_environments: array(text),
       ci_versions: array(text),
       ci_platforms: selection(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"], true),
+      checks: choice("custom"),
       ci_compatibility: boolean,
       standard: text,
       compiler: choice(...compilerFamilies),

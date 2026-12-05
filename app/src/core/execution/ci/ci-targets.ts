@@ -1,5 +1,11 @@
 import { compilerCatalog, isCompilerFamily } from "../../toolchains/compiler-catalog.mjs";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { readToml } from "../../runtime/files.js";
+import { readLanguageRoots } from "../../projects/project-configuration.js";
+import { projectPaths } from "../../projects/project-paths.js";
+import { record, strings } from "../../runtime/values.mjs";
+import { plannedCIJobs } from "./support/ci-operations.mjs";
 import { ciMatrix } from "./ci.js";
 import { targetPhases, type TargetSelection, type CIPhase } from "./support/ci-contract.mjs";
 import { readChecks } from "../checks/check-configuration.js";
@@ -29,6 +35,25 @@ export function preparedTargetInputs(target: CITarget): { path: string; toolchai
     path: target.path,
     ...(target.kind === "native" && target.toolchain ? { toolchain: target.toolchain } : {}),
   };
+}
+
+export function ciOperationJobs(root: string, selected: CITarget[]) {
+  const scopes = new Map<string, Set<string>>();
+  if (existsSync(join(root, projectPaths.projects)))
+    for (const { path, language } of readLanguageRoots(root)) {
+      const names = scopes.get(path) ?? new Set<string>();
+      names.add(language);
+      scopes.set(path, names);
+    }
+  // One check job owns a shared root. The shared consumer operation keeps
+  // the remaining standalone journeys, regardless of registration order.
+  const languages = new Map([...scopes].map(([path, names]) => [path, [...names].sort().join("+")]));
+  const index = join(root, "languages/index.toml");
+  const starters =
+    existsSync(join(root, "scripts/check-consumers.mts")) && existsSync(index)
+      ? strings(record(readToml(index), "Invalid starter registry").languages, "Invalid starter languages")
+      : [];
+  return plannedCIJobs(selected, languages, starters);
 }
 
 /** One configured target catalog serves hosted matrices and local selection. */

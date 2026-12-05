@@ -7,7 +7,7 @@ import {
   type PublishedCIImage,
 } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { record, records, required } from "../app/src/core/runtime/values.mjs";
-import { readHostedPlan } from "./ci-plan-contract.mts";
+import { platformQualification, readHostedPlan } from "./ci-plan-contract.mts";
 
 export function planCI(environment = process.env, root = process.cwd(), resolveImages = false) {
   const matrix = readHostedPlan(
@@ -35,6 +35,7 @@ export function planCI(environment = process.env, root = process.cwd(), resolveI
   }
   const platforms = matrix.native.include.map((platform) => ({
     ...platform,
+    qualification: platformQualification(platform),
     packages:
       matrix.packages?.include.filter((job) => job.os === platform.os && job.architecture === platform.architecture) ??
       [],

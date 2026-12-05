@@ -1,3 +1,4 @@
+import { recoverDisposableBuilds } from "./disposable-builds.js";
 import { browserEvidenceRetentionState, pruneBrowserEvidence } from "./browser-evidence.js";
 import { pruneRuntimeCompileCache, runtimeCompileRetentionState } from "./node-compile-cache.js";
 import { discoverCacheSizes } from "./cache-size.js";
@@ -286,9 +287,11 @@ export async function pruneAfterGate(
   signal?.throwIfAborted();
   if (userConfigValues()["cache.auto_prune"] === false) return "skipped";
   pruneReviewReceipts(root);
+  recoverDisposableBuilds(buildStorageSettings(root).root, maintenanceFailure);
   // Prepared image and store protection also depends on external managers' live state.
   if (refreshArtifacts) await autoPrunePreparedImages(root, undefined, signal);
   await maintenanceCheckpoint(signal);
+  const observeStart = performance.now();
   const now = Date.now();
   let observation: ReturnType<typeof retentionObservation>;
   let path: string | undefined;
@@ -303,7 +306,15 @@ export async function pruneAfterGate(
     observation = undefined;
   }
   await maintenanceCheckpoint(signal);
+  const scanStart = performance.now();
   const { outcome, nextScan, retired } = await scanCaches(root, now, signal);
+  diagnostic(LogLevel.Debug, DiagnosticOperation.Command, DiagnosticOutcome.Completed, {
+    command: "cache retention",
+    outcome,
+    retired: retired.size,
+    observationMs: Math.round(scanStart - observeStart),
+    scanMs: Math.round(performance.now() - scanStart),
+  });
   if (outcome === "finished" && observation && path) {
     try {
       const expected = observation(retired);
@@ -329,19 +340,18 @@ function retentionProtection(root: string, references: ReturnType<typeof inspect
       ...readLanguageRoots(root).map((entry) => entry.path),
       ...readChecks(root).map((entry) => relative(root, entry.directory).replaceAll("\\", "/") || "."),
     ]);
+    const profilesByPath = readConfig(root).toolchains?.profiles ?? [];
+    const dependencies = references.results.filter(
+      (ref) => ref.identity.checkout === root && ref.kind === "dependencies",
+    );
     for (const path of paths) {
       const targets = dependencyTargets(join(root, path));
-      for (const reference of references.results)
-        if (
-          reference.identity.checkout === root &&
-          reference.kind === "dependencies" &&
-          targets.some((target) => target === reference.directory || target.startsWith(reference.directory + sep))
-        )
+      for (const reference of dependencies)
+        if (targets.some((target) => target === reference.directory || target.startsWith(reference.directory + sep)))
           current.add(reference.directory);
-      const profiles =
-        readConfig(root).toolchains?.profiles?.filter(
-          (profile) => profile.paths.includes(path) && (!profile.platforms || profile.platforms.includes(platform)),
-        ) ?? [];
+      const profiles = profilesByPath.filter(
+        (profile) => profile.paths.includes(path) && (!profile.platforms || profile.platforms.includes(platform)),
+      );
       for (const toolchain of [false, ...profiles.map((profile) => profile.name)] as const) {
         const paths = buildPaths(root, join(root, path), "native", { toolchain });
         if (paths.external) {
@@ -438,30 +448,47 @@ async function scanCaches(root: string, now: number, signal?: AbortSignal) {
           complete: () => undefined,
         }
       : undefined;
+    const inventoryStarted = performance.now();
     const registry = projectRegistrySnapshot();
     const references = inspectToolReferences();
-    const selection = retentionCandidates(root, now, config, registry, references);
+    // Reuse parsed manifests and native catalogs during the read-only planning
+    // phase. All deletion checks below still observe fresh inputs.
+    const selection = withConfigurationSnapshot(() => retentionCandidates(root, now, config, registry, references), {
+      fresh: true,
+    });
     if (!selection) return skipped;
     let nextScan = Math.min(compileDeadline, browserDeadline, selection.nextScan);
-    const { value: plan } = discoverCacheSizes(() => {
-      const tools = inspectToolCache(root, [], {
-        registry,
-        requirements: projectRequirementSnapshot(registry.projects),
-        references,
-      });
-      if (tools.issues.length) {
-        nextScan = now;
-        return { reports: [], tools: { ...tools, entries: [] } };
-      }
-      const reports = inspectReferencedBuilds(selection.candidates);
-      return {
-        reports,
-        tools: replacedInstallations(
-          tools,
-          registry.projects.flatMap((entry) => entry.working ?? []),
-          reports,
-        ),
-      };
+    const selectionFinished = performance.now();
+    const { value: plan } = withConfigurationSnapshot(
+      () =>
+        discoverCacheSizes(() => {
+          const tools = inspectToolCache(root, [], {
+            registry,
+            requirements: projectRequirementSnapshot(registry.projects),
+            references,
+          });
+          if (tools.issues.length) {
+            nextScan = now;
+            return { reports: [], tools: { ...tools, entries: [] } };
+          }
+          const reports = inspectReferencedBuilds(selection.candidates);
+          return {
+            reports,
+            tools: replacedInstallations(
+              tools,
+              registry.projects.flatMap((entry) => entry.working ?? []),
+              reports,
+            ),
+          };
+        }),
+      { fresh: true },
+    );
+    diagnostic(LogLevel.Debug, DiagnosticOperation.Command, DiagnosticOutcome.Completed, {
+      command: "cache retention scan",
+      references: references.results.length,
+      candidates: selection.candidates.length,
+      selectionMs: Math.round(selectionFinished - inventoryStarted),
+      inventoryMs: Math.round(performance.now() - selectionFinished),
     });
     await recoverPendingCacheOperations({ storageRoot: "", checkout: null, entries: [], tools: plan.tools });
     let generations = 0,

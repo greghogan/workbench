@@ -9,6 +9,8 @@ export type FileSummary = Partial<Record<MetricName, MetricCounts>>;
 export type CoverageDetailMetrics = Partial<Record<MetricName, Totals>>;
 export type Summary = Record<string, FileSummary>;
 export interface SummaryOptions {
+  /** Empty when the captured tree had no baseline. */
+  capturedBaseline?: string | undefined;
   revision?: string;
   repository?: string;
   writeSummary?: boolean;
@@ -18,15 +20,26 @@ export interface SummaryOptions {
   headlineGroup?: string;
 }
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { coverageReportLimit } from "./coverage-contract.mjs";
+import { appendFileSync, lstatSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isRecord } from "../../runtime/values.mjs";
 
 export const coverageMetrics = ["lines", "statements", "functions", "branches"] as const;
 export { coverageSummaryPath } from "./coverage-contract.mjs";
 
-export function coveragePercentage({ covered, total }: MetricCounts): number {
-  return total ? Math.floor((covered * 10000) / total) / 100 : 100;
+export function coveragePercentage({ covered, total }: MetricCounts): Totals["pct"] {
+  return total ? Math.floor((covered * 10000) / total) / 100 : "Unknown";
+}
+
+export function displayCoveragePercentage(percentage: Totals["pct"]): string {
+  return typeof percentage === "number" ? `${String(percentage)}%` : "unavailable";
+}
+
+export function coverageDelta(before: Totals["pct"] | undefined, after: Totals["pct"]): string | undefined {
+  if (typeof before !== "number" || typeof after !== "number") return undefined;
+  const delta = Math.round((after - before) * 100) / 100;
+  return `${delta > 0 ? "+" : ""}${delta.toFixed(2)} pp`;
 }
 
 function coverageCounts({ total, covered, skipped }: MetricCounts): MetricCounts {
@@ -136,10 +149,10 @@ function compareCoverage(current: Summary, baseline?: Summary, group?: SummaryOp
     if (added.length || removed.length) {
       const before = coverageTotals(baseline, common),
         after = coverageTotals(current, common);
-      const metric = coverageMetrics.find((name) => before[name] && after[name]);
+      const metric = coverageMetrics.find((name) => before[name]?.total && after[name]?.total);
       notice = `Coverage files: ${String(common.length)} common, ${String(added.length)} added, ${String(removed.length)} removed.`;
       if (metric && before[metric] && after[metric])
-        notice += ` Common files, ${metric}: ${String(coveragePercentage(before[metric]))}% → ${String(coveragePercentage(after[metric]))}%.`;
+        notice += ` Common files, ${metric}: ${displayCoveragePercentage(coveragePercentage(before[metric]))} → ${displayCoveragePercentage(coveragePercentage(after[metric]))}.`;
       if (common.length) groups.push({ label: "Common files", before, after });
       if (added.length) groups.push({ label: "Added files", before: undefined, after: coverageTotals(current, added) });
       if (removed.length) groups.push({ label: "Removed files", before: coverageTotals(baseline, removed), after: {} });
@@ -163,12 +176,13 @@ export function coverageChange(
     "| --- | --- | --- | --- | --- |",
   ];
   const display = (metric: MetricCounts | undefined) =>
-    metric ? `${String(coveragePercentage(metric))}% (${String(metric.covered)}/${String(metric.total)})` : "—";
+    metric
+      ? `${displayCoveragePercentage(coveragePercentage(metric))} (${String(metric.covered)}/${String(metric.total)})`
+      : "—";
   const changes = (before: MetricCounts | undefined, after: MetricCounts | undefined) => {
     if (!before) return "added";
     if (!after) return "removed";
-    const delta = Math.round((coveragePercentage(after) - coveragePercentage(before)) * 100) / 100;
-    return `${delta > 0 ? "+" : ""}${delta.toFixed(2)} pp`;
+    return coverageDelta(coveragePercentage(before), coveragePercentage(after)) ?? "unavailable";
   };
   const append = (file: string, prior: FileSummary | undefined, next: FileSummary | undefined, aggregate: boolean) => {
     for (const name of coverageMetrics) {
@@ -212,7 +226,16 @@ export function coverageRepository(repository: string) {
 
 /** Capture only revision metadata before a scoped coverage command loses access
  * to Git. Content digests in the report identify the bytes actually measured. */
-export function coverageCheckout(repository: string) {
+export function coverageCheckout(repository: string, includePending = true) {
+  if (!includePending) {
+    // Local coverage needs a case-results revision, but only published line
+    // evidence records worktree status. Avoid traversing the entire checkout.
+    const head = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      cwd: coverageRepository(repository),
+      encoding: "utf8",
+    });
+    return { checkout: head.status === 0 ? head.stdout.trim() : null, pending: null };
+  }
   const status = spawnSync(
     "git",
     ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal"],
@@ -225,35 +248,61 @@ export function coverageCheckout(repository: string) {
   };
 }
 
+// Standalone source exports have no baseline. Check on failure only, without
+// relying on the wording of a particular Git version or locale.
+function hasCheckout(root: string) {
+  if (process.env.GIT_DIR) return true;
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    if (lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return true;
+    if (dir === dirname(dir)) return false;
+  }
+}
+
+/** Batch framing distinguishes an absent baseline from a failed Git read. */
+function committedSummary(root: string, revision: string, path: string) {
+  const request = revision + ":" + path;
+  if (/[\r\n\0]/.test(request)) throw new Error("Invalid coverage summary path");
+  const git = spawnSync("git", ["-C", root, "cat-file", "--batch"], {
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+    input: request + "\n",
+    maxBuffer: coverageReportLimit + 4096,
+  });
+  if ((git.error || git.status !== 0) && !hasCheckout(root)) return;
+  if (git.error || git.status !== 0)
+    throw new Error("Cannot read committed coverage summary at " + request, {
+      cause: git.error ?? new Error(git.stderr.toString().trim()),
+    });
+  const end = git.stdout.indexOf(10);
+  const header = git.stdout.toString("utf8", 0, end);
+  if (header === request + " missing") return;
+  const size = Number(/^[a-f0-9]+ blob (\d+)$/.exec(header)?.[1]);
+  if (size > coverageReportLimit || size !== git.stdout.length - end - 2)
+    throw new Error("Invalid or oversized committed coverage summary");
+  return git.stdout.toString("utf8", end + 1, git.stdout.length - 1);
+}
+
 export function reportSummaryChange(current: Summary, root: string, output: string, options: SummaryOptions = {}) {
   const revision = options.revision ?? process.env.WORKBENCH_COVERAGE_BASE ?? "HEAD";
   if (!revision || revision.startsWith("-") || /[\r\n:]/.test(revision))
     throw new Error("invalid coverage baseline revision");
   const repository = options.repository ?? root;
   const path = relative(repository, output).split(sep).join("/");
-  const captured = process.env.WORKBENCH_CHECK_BASELINE;
-  let committed: string | undefined;
-  if (captured) committed = readFileSync(captured, "utf8");
-  else {
-    const git = spawnSync("git", ["-C", coverageRepository(repository), "cat-file", "blob", `${revision}:${path}`], {
-      encoding: "utf8",
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    if (!git.error && git.status === 0) committed = git.stdout;
-  }
-  const baseline = committed ? readCoverageSummary(JSON.parse(committed)) : undefined;
+  const committed =
+    options.capturedBaseline !== undefined
+      ? options.capturedBaseline || undefined
+      : committedSummary(coverageRepository(repository), revision, path);
+  const baseline = committed === undefined ? undefined : readCoverageSummary(JSON.parse(committed));
   const comparison = compareCoverage(current, baseline, options.group);
   const { before: total, after: actual } = comparison.total;
   if (total) {
     if (!Object.keys(total).length || coverageMetrics.some((metric) => actual[metric] && !total[metric]))
       throw new Error("invalid committed coverage summary");
   }
-  if (options.writeSummary !== false) writeAtomic(output, JSON.stringify(current, null, 2) + "\n");
   const headline = comparison.groups.find(({ label }) => label === options.headlineGroup);
   const lines = headline?.after.lines;
   const headlineNotice =
     lines?.total && headline
-      ? `${headline.label} line coverage ${String(coveragePercentage(lines))}% (${String(lines.covered)}/${String(lines.total)}).`
+      ? `${headline.label} line coverage ${displayCoveragePercentage(coveragePercentage(lines))} (${String(lines.covered)}/${String(lines.total)}).`
       : undefined;
   const notes = [options.notice, headlineNotice].filter(Boolean).join(" ");
   const presentation =
@@ -273,6 +322,7 @@ export function reportSummaryChange(current: Summary, root: string, output: stri
   console.log(presentation);
   const jobSummary = options.jobSummary ?? process.env.GITHUB_STEP_SUMMARY;
   if (jobSummary) appendFileSync(jobSummary, presentation + "\n");
+  if (options.writeSummary !== false) writeAtomic(output, JSON.stringify(current, null, 2) + "\n");
   return current;
 }
 

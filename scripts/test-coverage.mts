@@ -1,12 +1,14 @@
 import { bundleSource } from "../app/src/core/distribution/bundle-artifacts.mjs";
 import { isMainScript } from "./script-entry.mjs";
 import type { WorkAdmission } from "../app/src/core/execution/checks/work-admission.mjs";
-import { testFailureSummary } from "./test-failures.mjs";
+import { suiteProfile, testFailureSummary } from "./test-failures.mjs";
 import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { ciCoverageOutput } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import {
   applicationSource,
+  publishCaseOutcomes,
+  inventoryDigest,
   coverageArea,
   coverageTarget,
   lineEvidence,
@@ -16,7 +18,6 @@ import { fileURLToPath } from "node:url";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { linkDependencies } from "./link-dependencies.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -46,7 +47,8 @@ import {
   type CoverageSourceMap,
 } from "./node-coverage-reports.mjs";
 import {
-  coverageRepository,
+  coverageCheckout,
+  normalizedSummary,
   reportCoverageChange,
   type MetricName,
 } from "../app/src/core/execution/checks/coverage-summary.mjs";
@@ -81,8 +83,10 @@ type CoverageTiming = (phase: CoveragePhase, milliseconds: number, count?: numbe
 export interface CoverageTimings {
   version: 1;
   totalMs: number;
+  suites?: ReturnType<typeof suiteProfile>;
   phases: Partial<Record<CoveragePhase, { milliseconds: number; count?: number }>>;
   collection?: CoverageCollection;
+  conversions?: import("./coverage-workers.mjs").ConversionTiming[];
   execution: {
     node: string;
     platform: NodeJS.Platform;
@@ -371,16 +375,25 @@ export async function runCoverage(
       { directory: raw, root: workspace, candidates: scanCandidates(candidates) },
       {
         capacity: collectionConcurrency(),
+        ...(process.env.WORKBENCH_PROFILE_COVERAGE === "1" ? { conversions: (timings.conversions = []) } : {}),
         signal: cancellation.signal,
         ...(options.admission ? { admission: options.admission } : {}),
       },
     );
     drain = drainNodeCoverageReports(raw, readers.readers, { signal: cancellation.signal });
-    const source = spawnSync("git", ["rev-parse", "HEAD"], { cwd: coverageRepository(root), encoding: "utf8" });
+    const checkout = process.env.WORKBENCH_COVERAGE_CHECKOUT;
+    const source =
+      checkout && process.env.WORKBENCH_CHECK_BASELINE
+        ? {
+            checkout: checkout,
+            pending: published ? process.env.WORKBENCH_COVERAGE_PENDING === "true" : null,
+          }
+        : coverageCheckout(root, !!published);
     const revision =
       process.env.WORKBENCH_CI_COVERAGE_REVISION ??
       process.env.WORKBENCH_SOURCE_REVISION ??
-      (source.status === 0 ? source.stdout.trim() : undefined);
+      source.checkout ??
+      undefined;
     const unit = join(temporary, "unit");
     const resultsPath = join(output, "tests.json");
     let writeFailure: Error | undefined;
@@ -456,18 +469,13 @@ export async function runCoverage(
     }
     if (existsSync(resultsPath)) {
       const results = JSON.parse(readFileSync(resultsPath, "utf8")) as Record<string, unknown>;
-      const suites = results.testResults as { name: string; assertionResults: { status: string; title: string }[] }[];
-      const skipped = suites.flatMap((file) =>
-        file.assertionResults
-          .filter((test) => test.status === "skipped" || test.status === "pending")
-          .map((test) => ({ file: relative(workspace, file.name), test: test.title })),
-      );
-      writeAtomic(join(output, "skipped-tests.json"), JSON.stringify(skipped, null, 2) + "\n");
+      const skipped = publishCaseOutcomes(results, workspace, output, revision);
       if (skipped.length)
         console.error(
           String(skipped.length) +
             " skipped tests. See skipped-tests.json for cases and docs/checks.md for platform requirements.",
         );
+      if (process.env.WORKBENCH_PROFILE_COVERAGE === "1") timings.suites = suiteProfile(results, workspace);
       const summary = testFailureSummary(results);
       if (testFailure && summary) {
         console.error(summary);
@@ -506,23 +514,30 @@ export async function runCoverage(
       Object.fromEntries((["lines", "functions", "branches", "statements"] as const).map((key) => [key, policy[key]])),
       workspace,
       resolve(root),
-      (map: coverage.CoverageMap) =>
-        reportCoverageChange(map, resolve(root), join(output, "coverage-summary.json"), {
-          group: coverageArea,
-          headlineGroup: applicationSource,
-        }),
+      // The gate publishes one comparison after retaining fresh reports.
+      (map: coverage.CoverageMap) => {
+        if (process.env.WORKBENCH_COVERAGE_DIR)
+          writeAtomic(summaryPath, JSON.stringify(normalizedSummary(map, resolve(root))) + "\n");
+        else
+          reportCoverageChange(map, resolve(root), summaryPath, {
+            group: coverageArea,
+            headlineGroup: applicationSource,
+          });
+      },
     );
     // A scoped check can write to its local coverage path while the host publishes that mounted directory.
     if (revision && published) {
-      publishCoverageEvidence(
-        join(output, "application-line-coverage.json"),
-        lineEvidence(map, root, {
-          revision,
-          target: coverageTarget(),
-          workflow: "application-gate",
-          collector: `vitest-v8/node-v8:${process.versions.node}`,
-        }),
-      );
+      const evidence = lineEvidence(map, root, {
+        revision,
+        target: coverageTarget(),
+        workflow: "application-gate",
+        collector: `vitest-v8/node-v8:${process.versions.node}`,
+      });
+      evidence.source = {
+        ...source,
+        inventory: inventoryDigest(evidence.files),
+      };
+      publishCoverageEvidence(join(output, "application-line-coverage.json"), evidence);
     }
     if (output !== localOutput) {
       if (existsSync(localOutput) && lstatSync(localOutput).isSymbolicLink())

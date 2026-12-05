@@ -139,6 +139,13 @@ test("coverage presents the selected committed baseline in console output and th
       () => reportCoverageChange(map(0), root, summaryPath, { revision: "--help" }),
       /invalid coverage baseline/,
     );
+    const broken = join(root, "broken");
+    mkdirSync(broken);
+    writeFileSync(join(broken, ".git"), "gitdir: unavailable\n");
+    assert.throws(
+      () => reportCoverageChange(coverage.createCoverageMap({}), broken, join(broken, "coverage.json")),
+      /Cannot read committed coverage summary/,
+    );
     const snapshot = join(root, "snapshot");
     mkdirSync(join(snapshot, "coverage"), { recursive: true });
     vi.stubEnv("WORKBENCH_EPHEMERAL_CHECKOUT", "1");

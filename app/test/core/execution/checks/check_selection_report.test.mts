@@ -1,7 +1,8 @@
+import { onUnix, onWindows } from "../../../fixtures/prerequisite.mts";
 import { Writable } from "node:stream";
 import { readLog } from "../../../../src/core/storage/logs/log-reader.ts";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { stringify } from "smol-toml";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -11,6 +12,8 @@ import { inspectChecks } from "../../../../src/core/execution/checks/checks.ts";
 import { materializeScopedAcquisitionSource } from "../../../../src/core/execution/checks/check-acquisition.ts";
 import {
   CheckReport,
+  checkTranscript,
+  retainFailedCheckLogs,
   writeCheckReport,
   withCheckReport,
   type CheckRunResult,
@@ -22,6 +25,64 @@ import { stageFixtures } from "../../../fixtures/check-stages.mjs";
 
 const fixture = stageFixtures();
 const distribution = resolve(import.meta.dirname, "../../../../..");
+
+test("hosted evidence links oversized failed logs to an excerpt and omits passing logs", async () => {
+  const { root } = fixture();
+  const logs = join(root, "logs"),
+    destination = join(root, "evidence");
+  mkdirSync(logs);
+  const oversized = join(logs, "large.log"),
+    passing = join(logs, "passing.log");
+  const bytes = 33 * 1024 * 1024;
+  writeFileSync(oversized, "A failure with useful context\n");
+  truncateSync(oversized, bytes);
+  writeFileSync(passing, "passing check");
+  const run: CheckRunResult = {
+    version: 1,
+    kind: "workbench-check-run",
+    id: "failed-run",
+    started: "2026-12-19T00:00:00Z",
+    status: "failed",
+    checks: [
+      {
+        name: "failed",
+        root: ".",
+        role: "test",
+        environment: "native",
+        status: "failed",
+        details: [],
+        omittedDetails: 0,
+        log: oversized,
+      },
+      {
+        name: "passed",
+        root: ".",
+        role: "test",
+        environment: "native",
+        status: "passed",
+        details: [],
+        omittedDetails: 0,
+        log: passing,
+      },
+    ],
+    groups: [],
+    logIssues: [],
+  };
+  const result = required(
+    await retainFailedCheckLogs(destination, logs, run, [
+      { name: "large.log", bytes },
+      { name: "passing.log", bytes: 13 },
+    ]),
+    "Missing hosted evidence",
+  );
+  expect(result.report.checks.map(({ log }) => log)).toEqual(["large.log.excerpt.txt", undefined]);
+  const excerpt = readFileSync(join(result.directory, "large.log.excerpt.txt"), "utf8");
+  expect(excerpt).toContain("A failure with useful context");
+  expect(excerpt).toContain("exceeded the CI evidence budget");
+  expect(excerpt.length).toBeLessThan(8192);
+  expect(JSON.parse(readFileSync(join(result.directory, "omitted-logs.json"), "utf8"))).toEqual(["large.log"]);
+  expect(existsSync(join(result.directory, "passing.log"))).toBe(false);
+});
 
 test("suite defaults, check overrides, and setup produce one input scope", () => {
   const { root, config, save } = fixture();
@@ -58,7 +119,7 @@ test("suite defaults, check overrides, and setup produce one input scope", () =>
   }
 });
 
-test.runIf(process.platform === "win32")("Windows uses whole-project inputs even with declared groups", () => {
+test("Windows uses whole-project inputs even with declared groups", onWindows, () => {
   const { root, config, save } = fixture();
   config.check = [{ name: "Test", role: "test", input_groups: ["service"], command: [process.execPath, "step.cjs"] }];
   save();
@@ -161,7 +222,7 @@ test("prepare selects working or staged inputs and leaves both source versions u
   ] as const) {
     const result = spawnSync(
       process.execPath,
-      [join(distribution, "bin/workbench.mjs"), "prepare", "--path", ".", ...args],
+      [join(distribution, "bundle/main.cjs"), "prepare", "--path", ".", ...args],
       {
         cwd: root,
         env: { ...process.env, WORKBENCH_PROJECT_ROOT: root },
@@ -176,51 +237,48 @@ test("prepare selects working or staged inputs and leaves both source versions u
   }
 }, 30_000);
 
-test.skipIf(process.platform === "win32")(
-  "scoped acquisition identity follows inputs and ignores unrelated edits",
-  () => {
-    const { root, config, save } = fixture();
-    config.check = [
-      {
-        name: "Acquire fixture",
-        role: "acquire",
-        command: [process.execPath, "step.cjs"],
-        input_groups: ["dependency"],
-      },
-    ];
-    save();
-    writeFileSync(
-      join(root, "workbench/automation.toml"),
-      stringify({ input_groups: { dependency: { paths: ["package.lock", "step.cjs"] } } }),
-    );
-    const git = (...args: string[]) => {
-      const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-      expect(result.status, result.stderr).toBe(0);
-      return result.stdout.trim();
-    };
-    git("init", "-q");
-    const lock = join(root, "package.lock");
-    const source = join(root, "main.ts");
-    writeFileSync(lock, "initial dependencies");
-    writeFileSync(source, "initial application");
-    const capture = (name: string) => {
-      git("add", "--", "workbench", "package.lock", "main.ts", "step.cjs", "service", "web");
-      const destination = join(root, name);
-      mkdirSync(destination);
-      const result = materializeScopedAcquisitionSource(root, git("write-tree"), destination, {
-        environment: "native",
-      });
-      expect(result).toMatchObject({ fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) as unknown });
-      expect(existsSync(join(destination, "main.ts"))).toBe(false);
-      return result;
-    };
-    const initial = capture("initial");
-    writeFileSync(source, "changed application");
-    expect(capture("source-edit")).toEqual(initial);
-    writeFileSync(lock, "changed dependencies");
-    expect(capture("lock-edit")).not.toEqual(initial);
-  },
-);
+test("scoped acquisition identity follows inputs and ignores unrelated edits", onUnix, () => {
+  const { root, config, save } = fixture();
+  config.check = [
+    {
+      name: "Acquire fixture",
+      role: "acquire",
+      command: [process.execPath, "step.cjs"],
+      input_groups: ["dependency"],
+    },
+  ];
+  save();
+  writeFileSync(
+    join(root, "workbench/automation.toml"),
+    stringify({ input_groups: { dependency: { paths: ["package.lock", "step.cjs"] } } }),
+  );
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  const lock = join(root, "package.lock");
+  const source = join(root, "main.ts");
+  writeFileSync(lock, "initial dependencies");
+  writeFileSync(source, "initial application");
+  const capture = (name: string) => {
+    git("add", "--", "workbench", "package.lock", "main.ts", "step.cjs", "service", "web");
+    const destination = join(root, name);
+    mkdirSync(destination);
+    const result = materializeScopedAcquisitionSource(root, git("write-tree"), destination, {
+      environment: "native",
+    });
+    expect(result).toMatchObject({ fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) as unknown });
+    expect(existsSync(join(destination, "main.ts"))).toBe(false);
+    return result;
+  };
+  const initial = capture("initial");
+  writeFileSync(source, "changed application");
+  expect(capture("source-edit")).toEqual(initial);
+  writeFileSync(lock, "changed dependencies");
+  expect(capture("lock-edit")).not.toEqual(initial);
+});
 
 test("quiet integration checks show progress and retain detailed output", async () => {
   const { root, config, save } = fixture();
@@ -307,6 +365,8 @@ test("the real CLI accepts repeatable selection flags, writes execution reports,
   expect(data).toMatchObject({
     version: 1,
     kind: "workbench-check-report",
+    durationMs: expect.any(Number) as unknown,
+    checksElapsedMs: expect.any(Number) as unknown,
     success: true,
     runs: [
       {
@@ -329,15 +389,77 @@ test("the real CLI accepts repeatable selection flags, writes execution reports,
   expect(invoke("--role", "test", "--report", join(root, "unused.json"), "--json").status).not.toBe(0);
 });
 
+test("a failed hosted check exports its retained transcript independently of the local log directory", async () => {
+  const { root, config, save } = fixture();
+  config.check = [
+    {
+      name: "Host failure",
+      role: "test",
+      command: [process.execPath, "-e", "console.error('fixture check output'); process.exitCode=1"],
+    },
+  ];
+  save();
+  const exported = join(root, "reports", "check-logs");
+  const result = spawnSync(
+    process.execPath,
+    [join(distribution, "bundle/main.cjs"), "check", "--role", "test", "--no-cache"],
+    {
+      cwd: root,
+      env: { ...process.env, WORKBENCH_PROJECT_ROOT: root, WORKBENCH_CI_CHECK_LOGS: exported },
+      encoding: "utf8",
+    },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("CI evidence: check-logs/");
+  const [run] = readdirSync(exported);
+  const folder = join(exported, required(run, "Expected exported check evidence"));
+  const report = JSON.parse(readFileSync(join(folder, "results.json"), "utf8")) as CheckRunResult;
+  expect(report.logs).toBe(".");
+  const check = required(report.checks[0], "Expected failed check");
+  const localLog = required(checkTranscript(report, check), "Expected retained transcript");
+  const savedLog = join(folder, localLog);
+  let text = "";
+  await readLog(
+    savedLog,
+    new Writable({
+      write(chunk: Buffer, _encoding, next) {
+        text += chunk.toString();
+        next();
+      },
+    }),
+  );
+  expect(text).toContain("fixture check output");
+});
+
+test("streamed checks resolve the transcript of their own session", () => {
+  const report = {
+    groups: [
+      { root: ".", environment: "native", status: "failed", stderr: "first.log" },
+      { root: ".", environment: "native", status: "failed", stderr: "second.log" },
+    ],
+  } as CheckRunResult;
+  const check = { group: 1, root: ".", environment: "native" } as CheckRunResult["checks"][number];
+  expect(checkTranscript(report, check)).toBe("second.log");
+  expect(checkTranscript(report, { ...check, log: "step.log" })).toBe("step.log");
+});
+
 test("execution records retain partial failure, cancellation, bounded details and elapsed time", () => {
   const { root } = fixture();
   const plan = planChecks(root, readChecks(root), { path: ".", role: ["test", "build"] });
   let clock = 10;
   const report = new CheckReport("id", plan, () => clock);
   report.event(0, 1, "start");
+  clock = 13;
+  report.machineAdmission(0, { step: 1, elapsed: 2, reason: "slots" });
+  clock = 20;
+  report.machineAdmission(0, { step: 1, elapsed: 8, reason: "" });
   clock = 25;
   report.event(0, 1, "pass");
   report.event(0, 2, "start");
+  clock = 27;
+  report.machineAdmission(0, { step: 2, elapsed: 2, reason: "memory" });
+  clock = 29;
+  report.machineAdmission(0, { step: 2, elapsed: 4, reason: "slots" });
   const line =
     checkDetailPrefix +
     JSON.stringify({
@@ -359,8 +481,8 @@ test("execution records retain partial failure, cancellation, bounded details an
   report.finish(false, true);
   expect(report.result.status).toBe("cancelled");
   expect(report.result.checks).toMatchObject([
-    { status: "passed", durationMs: 15 },
-    { status: "cancelled", durationMs: 5, omittedDetails: 3 },
+    { status: "passed", durationMs: 15, machineWaitMs: 8, commandMs: 7 },
+    { status: "cancelled", durationMs: 5, machineWaitMs: 5, commandMs: 0, omittedDetails: 3 },
     { status: "cancelled" },
   ]);
   expect(report.result.checks[1]?.details).toHaveLength(32);
