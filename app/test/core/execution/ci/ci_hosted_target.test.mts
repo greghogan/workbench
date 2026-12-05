@@ -228,6 +228,52 @@ test.each([CIOperation.Checks, CIOperation.Release])(
   },
 );
 
+test("a language job passes prepared consumers to a disconnected container", async () => {
+  const directory = join(root, "reports"),
+    candidate = join(root, "candidate");
+  mkdirSync(candidate);
+  writeFileSync(join(candidate, "archive"), "candidate package");
+  executePreparedProfile.mockImplementation((command, options) => {
+    const reports = required(options?.reports, "Expected guest reports");
+    if (command.includes("--fixture-phase")) {
+      expect(readFileSync(join(reports, "candidate/archive"), "utf8")).toBe("candidate package");
+      const fixtures = join(reports, "fixtures");
+      if (options?.network === "host") {
+        expect(command).toContain("prepare");
+        mkdirSync(fixtures);
+        writeFileSync(join(fixtures, "prepared"), "fixture");
+      } else {
+        expect(options?.network).toBe("none");
+        expect(command).toContain("check");
+        expect(readFileSync(join(fixtures, "prepared"), "utf8")).toBe("fixture");
+      }
+    } else {
+      const run = createRunReport([target.id], reports);
+      const result = required(run.targets[0], "Expected the example result");
+      result.success = true;
+      result.started = result.finished = new Date().toISOString();
+      delete result.error;
+      writeRunReport(join(reports, "guest-results.json"), run);
+    }
+    return Promise.resolve();
+  });
+  const report = await executePreparedCISelection(root, [target], directory, {
+    profile: "native",
+    image: image.image,
+    operation: CIOperation.Checks,
+    candidate,
+    consumerLanguage: "go",
+  });
+  expect(report.errors).toEqual([]);
+  expect(executePreparedProfile.mock.calls.map(([, options]) => options?.network)).toEqual([
+    "none",
+    "host",
+    "host",
+    "none",
+  ]);
+  expect(existsSync(join(directory, "consumer/fixtures"))).toBe(false);
+});
+
 test.each(["offline", "online"])(
   "a failure in %s retains independent outcomes from both partitions",
   async (failed) => {

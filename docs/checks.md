@@ -608,12 +608,16 @@ sequentially. The direct Workbench CLI remains available without Make; the refer
 wrappers selecting their own root.
 
 Inspect the same resolved plans with `workbench check --list`. The tables show each check's root, role, environment,
-name, and definition source. `--all` adds excluded checks and their reasons; `--json` also includes commands. Both
-imply `--list` and never execute checks. Selection flags match execution, including `--stage ci` and `--role test`. A
-focused role includes its setup but skips structural validation. `make pre-commit` and `workbench pre-commit` run
+name, plan number, and definition source. `--all` adds excluded checks and their reasons. `--json` also includes commands.
+Both imply `--list` and never execute checks. Selection flags match execution, including `--stage ci` and `--role test`.
+A focused role includes its setup but skips structural validation. `make pre-commit` and `workbench pre-commit` run
 complete commit gates. `make check` and `workbench check` additionally attempt online checks.
 
 ## Check output
+
+Each running, passed, or failed check shows its number and the size of the run, such as `[4/27]`. Numbers follow plan
+order and stay with their checks when execution overlaps. After partial cache reuse, the fresh checks are numbered as
+their own run. The final line reports how many checks finished and whether the gate passed.
 
 Independent check roots run concurrently up to the user's `execution.max_jobs`, bounded by the available CPU count. CPU
 allowances do not reserve capacity for a group. Ancestor roots finish before descendants start unless an applicable

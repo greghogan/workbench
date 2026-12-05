@@ -1,5 +1,5 @@
 import { appendBrowserTimings } from "./support/ci-browser-timings.mjs";
-import { cpSync, mkdirSync, mkdtempSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ciTargets, preparedTargetInputs, type CITarget } from "./ci-targets.js";
 import { ciDestination } from "./ci-destinations.js";
@@ -25,6 +25,7 @@ import { CILifecycle, CIInterrupted } from "./support/ci-lifecycle.mjs";
 import { CIOperation } from "./support/ci-operations.mjs";
 import type { AcquiredCIImage } from "./support/ci-image-contract.mjs";
 import { installContainerTools } from "../../toolchains/native/native-tools.js";
+import { required } from "../../runtime/invariants.js";
 
 /** Every hosting adapter executes the same configured target phases and retains the same result contract. */
 export async function runHostedCITarget(root: string, id: string, remote: string, reports: string): Promise<void> {
@@ -42,12 +43,19 @@ export async function runHostedCITarget(root: string, id: string, remote: string
   });
 }
 
+interface FocusedCIExecution {
+  nativeCheck?: string;
+  setupOnly?: boolean;
+  browserFocus?: string;
+  consumerLanguage?: string;
+}
+
 /** Share dependency acquisition and partition execution across hosted jobs and local rehearsal. */
 export async function executePreparedCISelection(
   root: string,
   targets: CITarget[],
   directory: string,
-  options: { profile: string; image: string; operation?: CIOperation; candidate?: string },
+  options: FocusedCIExecution & { profile: string; image: string; operation?: CIOperation; candidate?: string },
 ): Promise<RunReport> {
   const lifecycle = new CILifecycle();
   try {
@@ -56,9 +64,13 @@ export async function executePreparedCISelection(
     run.timings = [];
     const timings = run.timings;
     const split =
-      options.operation === CIOperation.Checks && targets.every((target) => target.kind !== "compatibility");
+      !options.setupOnly &&
+      options.operation === CIOperation.Checks &&
+      targets.every((target) => target.kind !== "compatibility");
     const partitions = ["offline", "online"] as const;
-    const checks = targets.flatMap((target) => target.checks);
+    const selectedChecks = (target: CITarget) =>
+      target.checks.filter(({ name }) => !options.nativeCheck || name === options.nativeCheck);
+    const checks = targets.flatMap(selectedChecks);
     const populated = partitions.filter((network) => checks.some((check) => check.ciNetwork === network));
     const networks = split
       ? populated.length
@@ -78,6 +90,9 @@ export async function executePreparedCISelection(
     const env = {
       RUNNER_TEMP: "/reports",
       WORKBENCH_CI_TARGETS: "/reports/targets.json",
+      ...(options.nativeCheck ? { WORKBENCH_CI_NAMED_CHECK: options.nativeCheck } : {}),
+      ...(options.setupOnly ? { WORKBENCH_CI_SETUP_ONLY: "1" } : {}),
+      ...(options.browserFocus ? { WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } : {}),
       ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/reports/candidate" } : {}),
       ...(candidateRepository ? { WORKBENCH_CI_REPOSITORY: candidateRepository } : {}),
       ...Object.fromEntries(
@@ -130,7 +145,7 @@ export async function executePreparedCISelection(
             const previous = new Map(run.targets.map((target) => [target.id, target]));
             run.targets = result.targets.map(({ id, ...outcome }) => {
               const initial = previous.get(id);
-              const checks = targets.find((target) => target.id === id)?.checks ?? [];
+              const target = targets.find((entry) => entry.id === id);
               const previousFailure = initial?.partitions?.find(({ success }) => !success);
               return {
                 id,
@@ -147,7 +162,11 @@ export async function executePreparedCISelection(
                           ...outcome,
                           report: reportDirectory(partition, id),
                           network,
-                          checks: checks.filter((check) => check.ciNetwork === network).map((check) => check.name),
+                          checks: target
+                            ? selectedChecks(target)
+                                .filter((check) => check.ciNetwork === network)
+                                .map((check) => check.name)
+                            : [],
                         },
                       ],
                     }
@@ -156,6 +175,49 @@ export async function executePreparedCISelection(
             });
             run.errors.push(...result.errors);
             prerequisitesVerified = split && runSucceeded(result);
+          }
+          const consumerLanguage = options.consumerLanguage;
+          if (consumerLanguage) {
+            const consumer = join(directory, "consumer");
+            mkdirSync(consumer, { recursive: true });
+            cpSync(resolve(required(options.candidate, "Consumer package candidate")), join(consumer, "candidate"), {
+              recursive: true,
+            });
+            try {
+              for (const phase of ["prepare", "check"] as const)
+                await measureCIPhase(timings, `consumer ${phase}`, () =>
+                  execute(
+                    [
+                      "node",
+                      "{workbench}/scripts/check-consumers.mts",
+                      "--profiles-only",
+                      "--scenario-set",
+                      "language",
+                      "--language",
+                      consumerLanguage,
+                      "--artifacts",
+                      "/reports/candidate",
+                      "--fixture-directory",
+                      "/reports/fixtures",
+                      "--fixture-phase",
+                      phase,
+                      "--output",
+                      `/reports/${phase}`,
+                    ],
+                    {
+                      reports: consumer,
+                      network: phase === "prepare" ? "host" : "none",
+                      env: process.env.GITHUB_SHA ? { GITHUB_SHA: process.env.GITHUB_SHA } : {},
+                    },
+                  ),
+                );
+            } catch (error) {
+              if (error instanceof CIInterrupted) throw error;
+              run.errors.push({ phase: "consumer integration", message: errorMessage(error) });
+            } finally {
+              rmSync(join(consumer, "fixtures"), { recursive: true, force: true });
+              rmSync(join(consumer, "candidate"), { recursive: true, force: true });
+            }
           }
         },
       );
@@ -200,7 +262,12 @@ export async function executeHostedCISelection(
   root: string,
   targets: CITarget[],
   reports: string,
-  options: { operation?: CIOperation; profile?: string; image?: AcquiredCIImage; candidate?: string } = {},
+  options: FocusedCIExecution & {
+    operation?: CIOperation;
+    profile?: string;
+    image?: AcquiredCIImage;
+    candidate?: string;
+  } = {},
 ): Promise<void> {
   const output = resolve(root, reports);
   mkdirSync(output, { recursive: true });
@@ -231,6 +298,9 @@ export async function executeHostedCISelection(
     distribution: distributionRoot(root),
     reports: directory,
     resultFile: join(directory, "results.json"),
+    ...(options.nativeCheck ? { nativeCheck: options.nativeCheck } : {}),
+    ...(options.setupOnly ? { setupOnly: true } : {}),
+    ...(options.browserFocus ? { env: { ...process.env, WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } } : {}),
     ...(options.operation ? { operation: options.operation, installPrerequisites: true } : {}),
   });
   if (!runSucceeded(result)) throw new Error("CI target failed; inspect retained reports");

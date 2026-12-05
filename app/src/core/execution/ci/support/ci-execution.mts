@@ -5,7 +5,13 @@ import { targetEnvironment, targetPhases } from "./ci-contract.mjs";
 import { CIOperation, operationPhases } from "./ci-operations.mjs";
 import { ciCoverageEnvironment } from "./ci-reports.mjs";
 import { CILifecycle, executeCI } from "./ci-lifecycle.mjs";
-import { createRunReport, runReportedTargetAsync, writeRunReport } from "./ci-results.mjs";
+import {
+  createRunReport,
+  measureCIPhase,
+  runReportedTargetAsync,
+  writeRunReport,
+  type CIPhaseTiming,
+} from "./ci-results.mjs";
 
 export interface CIExecution {
   targets: CITarget[];
@@ -27,6 +33,8 @@ export async function executeCITargets(options: CIExecution) {
     options.reports,
   );
   const lifecycle = options.lifecycle ?? new CILifecycle();
+  const timings: CIPhaseTiming[] = [];
+  run.timings = timings;
   const save = () => {
     writeRunReport(options.resultFile, run);
   };
@@ -58,10 +66,12 @@ export async function executeCITargets(options: CIExecution) {
         if (!phases.length) throw new Error("Target has no phases in this operation");
         const execute = async (phase: string) => {
           await lifecycle.checkpoint();
-          await executeCI(process.execPath, [join(options.distribution, "scripts/ci-run.mjs"), phase], {
-            cwd: options.workspace,
-            env,
-          });
+          await measureCIPhase(timings, phase, () =>
+            executeCI(process.execPath, [join(options.distribution, "scripts/ci-run.mjs"), phase], {
+              cwd: options.workspace,
+              env,
+            }),
+          );
         };
         // Operation workspaces share verified caches, not complete installations or project setup.
         if (options.installPrerequisites && target.kind === "native" && !phases.includes("native-install"))

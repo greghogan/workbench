@@ -4,6 +4,7 @@ import type { VerifiedWorkbenchPackage } from "../../../src/core/artifacts/packa
 export interface ConsumerCache {
   tools: string;
   builds: string;
+  preparedToolchain?: boolean;
 }
 /** Use a clean consumer context while reusing only the explicitly selected, verified tool/download cache. */
 export function consumerEnvironment(installed: VerifiedWorkbenchPackage, cache: ConsumerCache): NodeJS.ProcessEnv {
@@ -24,9 +25,14 @@ export function consumerEnvironment(installed: VerifiedWorkbenchPackage, cache: 
     env[`WORKBENCH_${kind.toUpperCase()}_HOME`] = join(installed.temporary, kind);
   env.WORKBENCH_CACHE_HOME = cache.tools;
   Object.assign(env, budgets);
-  env.RUSTUP_HOME = join(cache.tools, "consumer-toolchains", "rustup");
-  env.CARGO_HOME = join(cache.tools, "consumer-toolchains", "cargo");
-  env.UV_PYTHON_INSTALL_DIR = join(cache.tools, "consumer-toolchains", "python");
+  const prepared = cache.preparedToolchain ? installed.environment : {};
+  env.RUSTUP_HOME = prepared.RUSTUP_HOME ?? join(cache.tools, "consumer-toolchains", "rustup");
+  env.CARGO_HOME = prepared.CARGO_HOME ?? join(cache.tools, "consumer-toolchains", "cargo");
+  env.UV_PYTHON_INSTALL_DIR = prepared.UV_PYTHON_INSTALL_DIR ?? join(cache.tools, "consumer-toolchains", "python");
+  for (const name of ["GOMODCACHE", "WORKBENCH_MAVEN_REPOSITORY", "WORKBENCH_COMPOSER_CACHE", "WORKBENCH_OFFLINE"]) {
+    const value = prepared[name];
+    if (value !== undefined) env[name] = value;
+  }
   env.WORKBENCH_STORAGE_EXTERNAL = "true";
   env.WORKBENCH_STORAGE_ROOT = cache.builds;
   const hostPath = checkHostPath(env, installed.languages);

@@ -1029,7 +1029,7 @@ try {
     New-Item -ItemType Directory -Path $root | Out-Null
     $created = $true
     Copy-Item -LiteralPath (Resolve-Path -LiteralPath $Node).ProviderPath -Destination $nodeExe
-    Invoke-Checked 'Extract candidate installer' { tar.exe -xzf $Archive -C $root } | Out-Null
+    Invoke-Checked 'Extract candidate installer' { & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $Archive -C $root } | Out-Null
     Invoke-Checked 'Verified archive installation' {
         & $nodeExe $external install --archive $Archive --sha256 $Digest --directory (Split-Path -Parent $launcher)
     } | Out-Null

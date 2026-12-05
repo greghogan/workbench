@@ -197,6 +197,9 @@ test.skipIf(process.platform !== "linux")(
       const job = executionJob(workflow, name);
       expect(job.steps.find((step) => step.uses === `./.github/actions/${actionName}`)?.if).toContain("container");
     }
+    expect(executionJob(workflow, "operations").steps.find((step) => step.id === "cache")?.with?.target).toBe(
+      "${{ toJSON(matrix.cache) }}",
+    );
     const native = parse(
       readFileSync(join(repository, ".github/actions/prepare-native-checks/action.yml"), "utf8"),
     ) as {

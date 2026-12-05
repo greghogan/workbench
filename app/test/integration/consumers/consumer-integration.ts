@@ -24,18 +24,26 @@ import { exerciseSourceCheckout } from "./consumer-source.js";
 
 export interface ConsumerIntegrationOptions {
   hostingOnly?: boolean;
+  installationsOnly?: boolean;
+  projectPinOnly?: boolean;
+  profilesOnly?: boolean;
   artifacts?: string;
   output?: string;
   languages?: string[];
   coldCache?: boolean;
   compilers?: CompilerFamily[];
+  scenarios?: "language" | "shared";
+  fixture?: { directory: string; phase: "prepare" | "check" };
 }
 /** One archive and package installation serve all profiles; independent profile failures do not suppress evidence. */
 export async function runConsumerIntegration(options: ConsumerIntegrationOptions = {}): Promise<void> {
   const languages = options.languages ?? Object.keys(consumerFaults);
   if (languages.some((language) => !Object.hasOwn(consumerFaults, language)))
     throw new Error("Unsupported integration language");
-  const profiles = options.hostingOnly ? [] : planConsumerProfiles(languages, options.compilers);
+  const profiles =
+    options.hostingOnly || options.installationsOnly || options.projectPinOnly
+      ? []
+      : planConsumerProfiles(languages, options.compilers);
   const source = process.cwd(),
     parent = join(source, "build/consumer-integration");
   if (!options.output) mkdirSync(parent, { recursive: true });
@@ -53,12 +61,15 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
     const scope = scratch;
     const cache = {
       tools: options.coldCache ? join(scope.directory, "cold-cache") : userDirectory("cache"),
-      builds: scope.directory,
+      builds: options.fixture ? join(options.fixture.directory, "storage") : scope.directory,
+      ...(options.fixture ? { preparedToolchain: true } : {}),
     };
     let artifacts = options.artifacts;
     const hostedRevision = artifacts ? process.env.GITHUB_SHA : undefined;
     const snapshot =
-      hostedRevision || !artifacts || !options.hostingOnly
+      !artifacts ||
+      (!(options.installationsOnly || options.projectPinOnly || options.profilesOnly) &&
+        (hostedRevision || !options.hostingOnly))
         ? await createSourceSnapshot({
             source,
             destination: join(scope.directory, "consumer-source"),
@@ -122,11 +133,22 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
             label: "installations",
           },
           async (commands, scenarios) => {
+            if (options.profilesOnly) {
+              await scenarios.run("Candidate installed and selected starters verified", () => Promise.resolve());
+              return;
+            }
             const temporary = join(installed.temporary, "installations");
             mkdirSync(temporary, { recursive: true });
             const fixture = { ...installed, temporary };
             if (!options.hostingOnly) {
-              await exerciseConsumerInstallations(fixture, consumerEnvironment(fixture, cache), commands, scenarios);
+              await exerciseConsumerInstallations(
+                fixture,
+                consumerEnvironment(fixture, cache),
+                commands,
+                scenarios,
+                options.projectPinOnly,
+              );
+              if (options.installationsOnly || options.projectPinOnly) return;
               if (!snapshot) throw new Error("Missing consumer source snapshot");
               await exerciseSourceCheckout({
                 source: snapshot.directory,
@@ -154,12 +176,16 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
             cancellation.checkpoint();
             const status = report.profiles[index];
             if (!status) throw new Error("Missing consumer profile");
-            const temporary = join(installed.temporary, "profiles", profile.id);
+            const temporary = join(options.fixture?.directory ?? installed.temporary, "profiles", profile.id);
             mkdirSync(temporary, { recursive: true });
             await exerciseConsumerProfile(
               { ...installed, temporary },
               installed.temporary,
-              profile,
+              {
+                ...profile,
+                ...(options.scenarios ? { scenarios: options.scenarios } : {}),
+                ...(options.fixture ? { phase: options.fixture.phase } : {}),
+              },
               cache,
               join(output, profile.id),
               cancellation,
@@ -180,6 +206,8 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
       {
         signal: cancellation.signal,
         scope,
+        qualification: options.projectPinOnly || options.profilesOnly ? "installation" : "full",
+        ...(options.profilesOnly && options.fixture?.phase !== "check" ? { starterLanguages: languages } : {}),
         onCleanupIssue: (error) => {
           report.cleanupErrors.push(describeError(error));
           recorder.save();

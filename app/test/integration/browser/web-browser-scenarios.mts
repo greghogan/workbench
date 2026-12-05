@@ -420,7 +420,10 @@ export function webBrowserScenarios(context: BrowserScenarioContext): { name: st
         await page.route("**/caches/toolchains/upstream?*", async (route) => {
           await route.fulfill({
             json: {
-              workbench: { label: "1.2.3", url: "https://github.com/greghogan/workbench/releases" },
+              "workbench@git+https://workbench.example/browser-fixture.git": {
+                label: "1.2.3",
+                url: "https://workbench.example/browser-fixture/releases",
+              },
             },
           });
         });

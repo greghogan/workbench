@@ -30,7 +30,12 @@ import { runConsumerSuite } from "./consumer-integration-scenarios.js";
 export async function exerciseConsumerProfile(
   installed: VerifiedWorkbenchPackage,
   templates: string,
-  options: { languages: string[]; compiler?: CompilerFamily },
+  options: {
+    languages: string[];
+    compiler?: CompilerFamily;
+    scenarios?: "language" | "shared";
+    phase?: "prepare" | "check";
+  },
   sharedCache: ConsumerCache,
   output: string,
   cancellation: CheckCancellation,
@@ -99,51 +104,54 @@ export async function exerciseConsumerProfile(
             `${name}: incomplete check gate`,
           );
       };
-      for (const language of languages) {
+      for (const language of options.scenarios === "shared" ? [] : languages) {
         const project = join(installed.temporary, `journey-${language} space 雪`),
           application = "application";
         await scenario(`${language}-new-project`, async () => {
-          const cold: NodeJS.ProcessEnv = {
-            ...env,
-            WORKBENCH_CACHE_HOME: join(installed.temporary, `${language}-empty-cache`),
-          };
           const guard = join(installed.temporary, "deny-network.cjs");
-          writeFileSync(
-            guard,
-            "require('node:net').Socket.prototype.connect = function () { throw new Error('Initialization attempted network access'); };\n",
-          );
-          cold.NODE_OPTIONS = `--require ${JSON.stringify(guard)}`;
-          await cli(
-            `${language}-plan`,
-            installed.temporary,
-            ["init", project, "--language", language, "--root", application, "--plan"],
-            false,
-            cold,
-          );
-          assert.equal(existsSync(project), false, "Preview must not create the destination");
-          await cli(
-            `${language}-init`,
-            installed.temporary,
-            ["init", project, "--language", language, "--root", application],
-            false,
-            cold,
-          );
-          assert.equal(
-            existsSync(join(installed.temporary, `${language}-empty-cache`, "toolchains")),
-            false,
-            "Initialization must not install toolchains",
-          );
-          await finishRecords(language, project);
-          commands.progress(language, "Installing toolchain");
-          await cli(`${language}-tools`, project, [
-            "tools",
-            "install",
-            "--path",
-            application,
-            ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
-          ]);
-          commands.progress(language, "Preparing inputs");
-          await cli(`${language}-prepare`, project, ["prepare", "--path", application]);
+          if (options.phase !== "check") {
+            const cold: NodeJS.ProcessEnv = {
+              ...env,
+              WORKBENCH_CACHE_HOME: join(installed.temporary, `${language}-empty-cache`),
+            };
+            writeFileSync(
+              guard,
+              "require('node:net').Socket.prototype.connect = function () { throw new Error('Initialization attempted network access'); };\n",
+            );
+            cold.NODE_OPTIONS = `--require ${JSON.stringify(guard)}`;
+            await cli(
+              `${language}-plan`,
+              installed.temporary,
+              ["init", project, "--language", language, "--root", application, "--plan"],
+              false,
+              cold,
+            );
+            assert.equal(existsSync(project), false, "Preview must not create the destination");
+            await cli(
+              `${language}-init`,
+              installed.temporary,
+              ["init", project, "--language", language, "--root", application],
+              false,
+              cold,
+            );
+            assert.equal(
+              existsSync(join(installed.temporary, `${language}-empty-cache`, "toolchains")),
+              false,
+              "Initialization must not install toolchains",
+            );
+            await finishRecords(language, project);
+            commands.progress(language, "Installing toolchain");
+            await cli(`${language}-tools`, project, [
+              "tools",
+              "install",
+              "--path",
+              application,
+              ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
+            ]);
+            commands.progress(language, "Preparing inputs");
+            await cli(`${language}-prepare`, project, ["prepare", "--path", application]);
+          }
+          if (options.phase === "prepare") return;
           if (language === "go") {
             await cli("go-native-build", project, [
               "shell",
@@ -253,7 +261,7 @@ export async function exerciseConsumerProfile(
             await check(`${language}-offline`, project, ["--role", "test"], false, offline);
           }
         });
-        if (language === "java") {
+        if (language === "java" && options.phase !== "check") {
           await scenarios.run(
             "java-runtime-distribution",
             async () => {
@@ -274,63 +282,66 @@ export async function exerciseConsumerProfile(
         }
         await scenario(`${language}-adoption`, async () => {
           const adopted = join(installed.temporary, `adopt-${language}`);
-          mkdirSync(adopted);
-          await git(`${language}-existing-git`, adopted, ["init", "--quiet"]);
-          const metadata = parse(
-            readFileSync(join(installed.directory, `languages/${language}/config.toml`), "utf8"),
-          ) as {
-            starter: string[];
-          };
-          for (const path of metadata.starter.filter((path) => !path.startsWith("workbench/"))) {
-            const target = join(adopted, path);
-            mkdirSync(dirname(target), { recursive: true });
-            cpSync(join(templates, `consumer-${language}`, path), target);
-          }
-          writeFileSync(
-            join(adopted, "AGENTS.md"),
-            "# Existing project guidance\n\nPreserve this exact human-authored fixture guidance.\n",
-          );
-          writeFileSync(
-            join(adopted, "existing-check.cjs"),
-            "require('node:fs').writeFileSync('existing-check-ran', 'passed');\n",
-          );
-          await git(`${language}-existing-hook`, adopted, ["config", "core.hooksPath", ".existing-hooks"]);
-          const assets = metadata.starter.filter((path) => !path.startsWith("workbench/"));
-          const before = consumerSnapshot(adopted, assets);
-          await cli(`${language}-adopt`, adopted, [
-            "init",
-            "--adopt",
-            "--language",
-            language,
-            "--check",
-            "node existing-check.cjs",
-          ]);
-          assert.deepEqual(
-            consumerSnapshot(adopted, assets),
-            before,
-            "Adoption must preserve application files and locks",
-          );
-          assert.ok(
-            readFileSync(join(adopted, "AGENTS.md"), "utf8").startsWith(
+          if (options.phase !== "check") {
+            mkdirSync(adopted);
+            await git(`${language}-existing-git`, adopted, ["init", "--quiet"]);
+            const metadata = parse(
+              readFileSync(join(installed.directory, `languages/${language}/config.toml`), "utf8"),
+            ) as {
+              starter: string[];
+            };
+            for (const path of metadata.starter.filter((path) => !path.startsWith("workbench/"))) {
+              const target = join(adopted, path);
+              mkdirSync(dirname(target), { recursive: true });
+              cpSync(join(templates, `consumer-${language}`, path), target);
+            }
+            writeFileSync(
+              join(adopted, "AGENTS.md"),
               "# Existing project guidance\n\nPreserve this exact human-authored fixture guidance.\n",
-            ),
-          );
-          assert.equal(
-            (await git(`${language}-preserved-hook`, adopted, ["config", "core.hooksPath"])).trim(),
-            ".existing-hooks",
-          );
-          await finishRecords(`${language}-adopt`, adopted);
-          enableAdoptedApplicationChecks(adopted, installed.directory, language);
-          commands.progress(`${language}-adopt`, "Installing toolchain");
-          await cli(`${language}-adopt-tools`, adopted, [
-            "tools",
-            "install",
-            "--path",
-            ".",
-            ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
-          ]);
-          commands.progress(`${language}-adopt`, "Preparing inputs");
-          await cli(`${language}-adopt-prepare`, adopted, ["prepare", "--path", "."]);
+            );
+            writeFileSync(
+              join(adopted, "existing-check.cjs"),
+              "require('node:fs').writeFileSync('existing-check-ran', 'passed');\n",
+            );
+            await git(`${language}-existing-hook`, adopted, ["config", "core.hooksPath", ".existing-hooks"]);
+            const assets = metadata.starter.filter((path) => !path.startsWith("workbench/"));
+            const before = consumerSnapshot(adopted, assets);
+            await cli(`${language}-adopt`, adopted, [
+              "init",
+              "--adopt",
+              "--language",
+              language,
+              "--check",
+              "node existing-check.cjs",
+            ]);
+            assert.deepEqual(
+              consumerSnapshot(adopted, assets),
+              before,
+              "Adoption must preserve application files and locks",
+            );
+            assert.ok(
+              readFileSync(join(adopted, "AGENTS.md"), "utf8").startsWith(
+                "# Existing project guidance\n\nPreserve this exact human-authored fixture guidance.\n",
+              ),
+            );
+            assert.equal(
+              (await git(`${language}-preserved-hook`, adopted, ["config", "core.hooksPath"])).trim(),
+              ".existing-hooks",
+            );
+            await finishRecords(`${language}-adopt`, adopted);
+            enableAdoptedApplicationChecks(adopted, installed.directory, language);
+            commands.progress(`${language}-adopt`, "Installing toolchain");
+            await cli(`${language}-adopt-tools`, adopted, [
+              "tools",
+              "install",
+              "--path",
+              ".",
+              ...(language === "rust" ? ["--exclude-tool", "miri"] : []),
+            ]);
+            commands.progress(`${language}-adopt`, "Preparing inputs");
+            await cli(`${language}-adopt-prepare`, adopted, ["prepare", "--path", "."]);
+          }
+          if (options.phase === "prepare") return;
           await check(`${language}-adopt-check`, adopted, ["--role", "test"]);
           const fault = consumerFault(language, adopted);
           writeFileSync(fault.path, fault.broken);
@@ -343,6 +354,7 @@ export async function exerciseConsumerProfile(
           assert.equal(readFileSync(join(adopted, "existing-check-ran"), "utf8"), "passed");
         });
       }
+      if (options.scenarios === "language") return;
       for (const pair of [
         ["typescript", "go"],
         ["javascript", "typescript"],

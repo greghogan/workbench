@@ -122,7 +122,16 @@ ${files}`);
     }
   });
 } else if (role === "test" || role === "coverage") {
-  mkdirSync("coverage", { recursive: true });
+  const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+  let reportDirectory = "coverage";
+  if (distribution) {
+    const { ciCoverageOutput } = await import(
+      pathToFileURL(join(distribution, "app/src/core/execution/ci/support/ci-reports.mjs")).href
+    );
+    reportDirectory = ciCoverageOutput(process.cwd()) ?? reportDirectory;
+  }
+  mkdirSync(reportDirectory, { recursive: true });
+  const profile = join(reportDirectory, "profile.out");
   const args = [
     "test",
     "-pgo=off",
@@ -130,7 +139,7 @@ ${files}`);
     "-count=1",
     "-timeout=0",
     "-race",
-    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", "-coverprofile=coverage/profile.out"] : []),
+    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", `-coverprofile=${profile}`] : []),
     "./...",
   ];
   const result = spawnSync("go", args, {
@@ -138,7 +147,7 @@ ${files}`);
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
-  writeFileSync("coverage/tests.jsonl", result.stdout ?? "");
+  writeFileSync(join(reportDirectory, "tests.jsonl"), result.stdout ?? "");
   for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
     const event = JSON.parse(line);
     if (event.Action === "output" || event.Action === "build-output") {
@@ -164,7 +173,7 @@ ${files}`);
       `Go tests failed: ${result.error?.message ?? (result.stderr?.trim() ? result.stderr : String(result.status))}`,
     );
   if (role === "coverage") {
-    const report = run("go", ["tool", "cover", "-func=coverage/profile.out"], true);
+    const report = run("go", ["tool", "cover", `-func=${profile}`], true);
     console.log(report);
     const match = /total:\s+\(statements\)\s+([\d.]+)%/.exec(report);
     if (!match || Number(match[1]) < policy.coverage.statements)

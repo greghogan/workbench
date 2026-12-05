@@ -19,6 +19,14 @@ export interface CIJob {
   label: string;
   operation: CIOperation;
   targets: CITarget[];
+  language?: string;
+}
+
+interface OperationGroup {
+  operation: CIOperation;
+  targets: CITarget[];
+  developmentGroup?: string;
+  language?: string;
 }
 
 /** Schedule complete configured profiles and operations without creating project scopes. */
@@ -32,48 +40,98 @@ export function operationPhases(target: CITarget, operation: CIOperation): CIPha
   );
 }
 
-export function nativeCIJobs(targets: CITarget[], os: string, architecture: string): CIJob[] {
+export function nativeCIJobs(
+  targets: CITarget[],
+  os: string,
+  architecture: string,
+  languages?: ReadonlyMap<string, string>,
+): CIJob[] {
   const selected = targets.filter(
     (target) => target.os === os && target.architecture === architecture && target.kind !== "environment",
   );
   if (!selected.length || new Set(selected.map((target) => target.id)).size !== selected.length)
     throw new Error("Native CI requires a nonempty catalog of unique targets");
-  return configuredCIJobs(selected);
+  return configuredCIJobs(selected, true, languages);
 }
 
-export function configuredCIJobs(selected: CITarget[]): CIJob[] {
+const languageLabels: Record<string, string> = {
+  c: "C",
+  cpp: "C++",
+  go: "Go",
+  java: "Java",
+  javascript: "JavaScript",
+  php: "PHP",
+  python: "Python",
+  ruby: "Ruby",
+  rust: "Rust",
+  typescript: "TypeScript",
+};
+
+export function configuredCIJobs(
+  selected: CITarget[],
+  splitDevelopmentChecks = false,
+  languages?: ReadonlyMap<string, string>,
+): CIJob[] {
   if (!selected.length || new Set(selected.map((target) => target.id)).size !== selected.length)
     throw new Error("CI operations require unique configured targets");
-  const groups = new Map<string, { operation: CIOperation; targets: CITarget[] }>();
+  const groups = new Map<string, OperationGroup>();
   for (const target of selected) {
     for (const operation of Object.values(CIOperation)) {
       if (!operationPhases(target, operation).length) continue;
+      const development =
+        splitDevelopmentChecks && operation === CIOperation.Checks && target.kind === "native" && !target.toolchain;
+      const language = development && target.path !== "." ? languages?.get(target.path) : undefined;
+      const developmentGroup = development
+        ? target.path === "."
+          ? "application"
+          : (language ?? "examples")
+        : undefined;
       const selection =
         operation !== CIOperation.Checks
           ? operation
           : target.kind === "environment"
             ? JSON.stringify([operation, target.environment])
             : target.kind === "native"
-              ? JSON.stringify([operation, target.toolchain ?? null])
+              ? JSON.stringify([operation, target.toolchain ?? null, ...(developmentGroup ? [developmentGroup] : [])])
               : JSON.stringify([operation, target.runtime, target.version, target.roles]);
-      const group = groups.get(selection) ?? { operation, targets: [] };
+      const group = groups.get(selection) ?? {
+        operation,
+        targets: [],
+        ...(developmentGroup ? { developmentGroup } : {}),
+        ...(language ? { language } : {}),
+      };
       group.targets.push(target);
       groups.set(selection, group);
     }
   }
-  return [...groups].map(([id, group]) => ({
+  return [...groups].map(([id, { operation, targets, developmentGroup, language }]) => ({
     id,
     label:
-      group.operation === CIOperation.Integration
+      operation === CIOperation.Integration
         ? "Consumer integration"
-        : group.operation === CIOperation.Release
+        : operation === CIOperation.Release
           ? "Release verification"
-          : group.targets[0]?.kind === "compatibility"
-            ? `Checks / ${group.targets[0].runtime} ${group.targets[0].version}`
-            : `Checks / ${group.targets[0]?.kind === "native" ? (group.targets[0].toolchain ?? "development pins") : "configured profile"}`,
-    artifact: `${group.operation}-${createHash("sha256").update(id).digest("hex").slice(0, 16)}`,
-    ...group,
+          : targets[0]?.kind === "compatibility"
+            ? `Checks / ${targets[0].runtime} ${targets[0].version}`
+            : `Checks / ${language ? (languageLabels[language] ?? language) : (developmentGroup ?? (targets[0]?.kind === "native" ? (targets[0].toolchain ?? "development pins") : "configured profile"))}`,
+    artifact: `${operation}-${createHash("sha256").update(id).digest("hex").slice(0, 16)}`,
+    operation,
+    targets,
+    ...(language ? { language } : {}),
   }));
+}
+
+export function ciJobCacheSelection({ targets }: Pick<CIJob, "targets">) {
+  const first = targets[0];
+  return {
+    paths: [...new Set(targets.map(({ path }) => path))],
+    selections: targets.map((target) =>
+      target.kind === "native" && target.toolchain
+        ? { path: target.path, toolchain: target.toolchain }
+        : { path: target.path },
+    ),
+    ...(first?.kind === "compatibility" ? { runtime: first.runtime, version: first.version } : {}),
+  };
 }
 
 /** Every configured phase has exactly one owner; missing and duplicate work both fail. */

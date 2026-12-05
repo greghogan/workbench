@@ -53,7 +53,7 @@ test("plain progress on a TTY emits complete stable messages and schedules no sp
   const checks = new CheckProgress(1, output);
   checks.message("\u001b[31mDiagnostic text\u001b[0m");
   checks.startGroup("one", "Long language label");
-  checks.event("one", "Long language label", 1, "Full check name", "pass");
+  checks.event("one", "Long language label", { step: 1, number: 1, label: "Full check name", event: "pass" });
   checks.finishGroup("one", "Long language label", false);
   checks.close(true);
   const deletion = new CachePruneProgress(output, () => 0);
@@ -65,7 +65,7 @@ test("plain progress on a TTY emits complete stable messages and schedules no sp
   expect(chunks.join("")).not.toContain("\r");
   expect(chunks.join("")).toContain("Diagnostic text\n");
   expect(chunks.join("")).not.toContain("[31m");
-  expect(chunks.join("")).toContain("Passed Long language label: Full check name");
+  expect(chunks.join("")).toContain("[1/1] Passed Long language label: Full check name");
   expect(chunks.join("")).toContain("Removed 1/1 cache items");
 });
 

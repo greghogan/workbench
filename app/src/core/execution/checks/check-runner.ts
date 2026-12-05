@@ -55,7 +55,7 @@ import type { CheckCancellation } from "./check-cancellation.js";
 import type { ProcessLock } from "../../storage/process-lock.js";
 import { CheckLines, CheckProgress, checkEventPrefix } from "./check-progress.js";
 import { safeOutput } from "../../diagnostics/terminal-output.js";
-import type { CheckSelection, CheckPlan } from "./check-plan.js";
+import { checkNumbers, type CheckSelection, type CheckPlan } from "./check-plan.js";
 
 /** Drain every admitted group before returning, so staged checkouts and shared outputs outlive active work. */
 export async function runCheckGroups(
@@ -70,8 +70,8 @@ export async function runCheckGroups(
   buildProducts?: Map<string, string>,
   observe?: CheckPhaseObserver,
 ): Promise<CheckRunResult> {
-  const total = plan.sessions.reduce((sum, session) => sum + session.checks.length, 0);
-  const progress = new CheckProgress(total);
+  const numbering = checkNumbers(plan);
+  const progress = new CheckProgress(numbering.total);
   const allocation = checkExecution(root, plan);
   const machineJobserver = plan.cleanup
     ? undefined
@@ -216,6 +216,7 @@ export async function runCheckGroups(
   async function execute(index: number, parallelJobs: number): Promise<void> {
     const session = plan.sessions[index];
     if (!session) throw new Error("missing check session");
+    const numbers = required(numbering.bySession[index], "missing check numbers for session");
     const batches = checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory));
     const checks = timings ? batches.flatMap((batch) => prioritizeMeasured(batch, timings.estimate)) : session.checks;
     report.orderChecks(
@@ -260,7 +261,11 @@ export async function runCheckGroups(
           const result = report.event(index, event.step, event.event);
           if (event.event === "start")
             recordCheckActivity(checkout, `${label}: ${check.name} (${check.role})`, logPath);
-          progress.event(id, label, event.step, `${check.name} (${check.role})`, event.event);
+          progress.event(id, label, {
+            ...event,
+            number: required(numbers.get(check), "missing planned check number"),
+            label: `${check.name} (${check.role})`,
+          });
           if (!verbose && event.event !== "start")
             for (const detail of result.details)
               for (const line of checkDetailLines(detail)) progress.message(`  ${line}`);

@@ -124,7 +124,16 @@ if (role === "format") {
     }
   });
 } else if (role === "test" || role === "coverage") {
-  mkdirSync("coverage", { recursive: true });
+  const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+  let reportDirectory = "coverage";
+  if (distribution) {
+    const { ciCoverageOutput } = (await import(
+      pathToFileURL(join(distribution, "app/src/core/execution/ci/support/ci-reports.mjs")).href
+    )) as typeof import("../../../../app/src/core/execution/ci/support/ci-reports.mjs");
+    reportDirectory = ciCoverageOutput(process.cwd()) ?? reportDirectory;
+  }
+  mkdirSync(reportDirectory, { recursive: true });
+  const profile = join(reportDirectory, "profile.out");
   const args = [
     "test",
     "-pgo=off",
@@ -132,7 +141,7 @@ if (role === "format") {
     "-count=1",
     "-timeout=0",
     "-race",
-    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", "-coverprofile=coverage/profile.out"] : []),
+    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", `-coverprofile=${profile}`] : []),
     "./...",
   ];
   const result: import("node:child_process").SpawnSyncReturns<string | null> = spawnSync("go", args, {
@@ -140,7 +149,7 @@ if (role === "format") {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
-  writeFileSync("coverage/tests.jsonl", result.stdout ?? "");
+  writeFileSync(join(reportDirectory, "tests.jsonl"), result.stdout ?? "");
   for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
     const event = JSON.parse(line) as {
       Action: string;
@@ -172,7 +181,7 @@ if (role === "format") {
       `Go tests failed: ${result.error?.message ?? (result.stderr?.trim() ? result.stderr : String(result.status))}`,
     );
   if (role === "coverage") {
-    const report = run("go", ["tool", "cover", "-func=coverage/profile.out"], true);
+    const report = run("go", ["tool", "cover", `-func=${profile}`], true);
     console.log(report);
     const match = /total:\s+\(statements\)\s+([\d.]+)%/.exec(report);
     if (!match || Number(match[1]) < policy.coverage.statements)

@@ -1,20 +1,22 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CILifecycle, executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
 import { readCITargets } from "../app/src/core/execution/ci/support/ci-contract.mjs";
 import {
   assertOperationCoverage,
+  ciJobCacheSelection,
   CIOperation,
   nativeCIJobs,
   operationPhases,
 } from "../app/src/core/execution/ci/support/ci-operations.mjs";
 import { readCandidate } from "./ci-candidate.mts";
-import { runSucceeded } from "../app/src/core/execution/ci/support/ci-results.mjs";
+import { runSucceeded, type CIPhaseTiming } from "../app/src/core/execution/ci/support/ci-results.mjs";
 import { executeCITargets } from "../app/src/core/execution/ci/support/ci-execution.mjs";
 import { record, required, records, string, stringRecord } from "../app/src/core/runtime/values.mjs";
 import { readPublishedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { runCIEntry } from "./ci-errors.mts";
+import { parseToml } from "../app/src/core/configuration/runtime-parsers.mjs";
 
 const lifecycle = new CILifecycle();
 const temporary = required(process.env.RUNNER_TEMP, "RUNNER_TEMP is required");
@@ -32,6 +34,15 @@ const output = (name: string, value: unknown) => {
   );
 };
 
+function summarizeTimings(title: string, timings: readonly CIPhaseTiming[]): void {
+  const totals = new Map<string, number>();
+  for (const { phase, milliseconds } of timings) totals.set(phase, (totals.get(phase) ?? 0) + milliseconds);
+  const summary = [...totals].map(([phase, milliseconds]) => `- ${phase} ${(milliseconds / 1000).toFixed(1)} s`);
+  console.log([title, ...summary].join("\n"));
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n### ${title}\n\n${summary.join("\n")}\n`);
+}
+
 await runCIEntry("Native platform operation", async () => {
   try {
     await run([cli, "project", "add", "."]);
@@ -44,7 +55,21 @@ await runCIEntry("Native platform operation", async () => {
     const targets = readCITargets(JSON.parse(inspect("check", "matrix", "--targets"))).filter(
       (target) => target.os === os && target.architecture === architecture && target.kind !== "environment",
     );
-    const jobs = nativeCIJobs(targets, os, architecture);
+    const registry = "workbench/projects.toml";
+    const languages = existsSync(registry)
+      ? new Map(
+          records(parseToml(readFileSync(registry, "utf8")).language_root, "Invalid language roots").map((entry) => [
+            string(entry.path, "Invalid language root path"),
+            string(entry.language, "Invalid language"),
+          ]),
+        )
+      : undefined;
+    const jobs = nativeCIJobs(targets, os, architecture, languages);
+    const sharedConsumers =
+      jobs.some(({ language }) => language) &&
+      jobs.some(
+        ({ operation, targets }) => operation === CIOperation.Integration && targets.some(({ path }) => path === "."),
+      );
     assertOperationCoverage(targets, jobs);
     const encoded = inspect("config", "get", "ci.images", "--scope", "project");
     const profile =
@@ -55,9 +80,19 @@ await runCIEntry("Native platform operation", async () => {
     if (operation === "plan") {
       output("container", Boolean(profile).toString());
       output("matrix", {
-        include: jobs.map((job) => ({ id: job.artifact, operation: job.operation, label: job.label })),
+        include: jobs.map((job) => ({
+          id: job.artifact,
+          operation: job.operation,
+          label: job.label,
+          cache: ciJobCacheSelection(
+            job.operation === CIOperation.Integration && sharedConsumers
+              ? { targets: targets.filter(({ kind }) => kind === "native") }
+              : job,
+          ),
+        })),
       });
     } else if (operation === "prepare") {
+      const started = performance.now();
       const directory = join(temporary, "platform-inputs");
       mkdirSync(directory, { recursive: true });
       if (profile) {
@@ -90,6 +125,9 @@ await runCIEntry("Native platform operation", async () => {
         }
         writeFileSync(join(directory, "host.json"), JSON.stringify({ version: 1, os, architecture }));
       }
+      summarizeTimings("Acquire verified inputs", [
+        { phase: "Preparation", milliseconds: performance.now() - started },
+      ]);
     } else if (operation === "run") {
       const candidate = required(process.env.WORKBENCH_CI_CANDIDATE, "Missing candidate directory");
       readCandidate(
@@ -104,8 +142,9 @@ await runCIEntry("Native platform operation", async () => {
       );
       const reports = join(temporary, "workbench-reports");
       mkdirSync(reports, { recursive: true });
-      // Consumer tests acquire on the host and isolate ordinary Linux checks in their own network namespace.
+      const consumerLanguage = sharedConsumers ? job.language : undefined;
       if (profile && job.operation !== CIOperation.Integration) {
+        const started = performance.now();
         const selection = join(reports, "targets.json");
         writeFileSync(selection, JSON.stringify(job.targets));
         await run([
@@ -122,7 +161,9 @@ await runCIEntry("Native platform operation", async () => {
           reports,
           "--candidate",
           candidate,
+          ...(consumerLanguage ? ["--consumer-language", consumerLanguage] : []),
         ]);
+        summarizeTimings(job.label, [{ phase: "Prepared image operation", milliseconds: performance.now() - started }]);
       } else {
         const result = await executeCITargets({
           targets: job.targets,
@@ -133,7 +174,24 @@ await runCIEntry("Native platform operation", async () => {
           operation: job.operation,
           lifecycle,
           installPrerequisites: true,
+          ...(job.operation === CIOperation.Integration && sharedConsumers
+            ? { env: { ...process.env, WORKBENCH_CI_CONSUMER_SCOPE: "shared" } }
+            : {}),
         });
+        summarizeTimings(job.label, result.timings ?? []);
+        if (consumerLanguage)
+          await run([
+            "scripts/check-consumers.mts",
+            "--profiles-only",
+            "--scenario-set",
+            "language",
+            "--language",
+            consumerLanguage,
+            "--artifacts",
+            candidate,
+            "--output",
+            join(reports, "consumer"),
+          ]);
         if (!runSucceeded(result))
           throw new Error(
             result.targets

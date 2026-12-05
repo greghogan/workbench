@@ -33,9 +33,66 @@ Each configured platform packages the shared JavaScript bundles and installs its
 packages need no service helper. macOS and Windows packages include the helper built on their respective runners.
 The release recipe checks the target, repository, source revision, and checksum before reusing the tested bytes.
 
+On each native platform, the application runs separately from the language jobs. Each language job runs its example
+checks and installed-consumer scenarios. Linux language jobs use one verified toolchain image per architecture. A
+connected phase prepares the consumer fixtures, and a disconnected phase exercises their builds, tests, and hooks.
+macOS and Windows language jobs run on the host. Shared installation and mixed-language scenarios run separately
+on each native platform. The platform result also requires applicable installed-service and signed ZIP-import checks.
+
 Run `workbench pre-push` for the separate online checks, including dependency advisories. It uses fresh results and does
 not repeat the offline test gate. CI includes these checks automatically; the complete Linux rehearsal remains
 `workbench ci`.
+
+## Focused hosted diagnostics
+
+Use the same loop as when fixing a local test failure. Run the failing test or smallest relevant group while working on
+the fix, then run the full suite. When the failure requires a hosted runner, use the same OS, architecture, and
+toolchain profile as the failed job.
+
+1. Put the candidate fix on an authorized temporary CI branch. On GitHub, include `[skip ci]` in the message of
+   each diagnostic branch tip you push. This suppresses automatic push and pull-request runs for that revision.
+2. In Actions, run the repository's focused workflow manually. Select the temporary branch, the failing native target,
+   toolchain profile, and the relevant test group. Use browser startup for launch and dashboard loading, or browser
+   integration for the full browser suite. Pinned consumer installation runs the launcher and project-pin scenarios.
+   Consumer installations also checks the system prefix. Confirm the run shows the pushed commit and expected
+   toolchain. Diagnostic artifacts retain the selected inputs, setup and check timings, and the digest of any prepared
+   image or native package used by the run. The source dependency cache can be reused after successful setup even when
+   the selected check fails.
+   Repeat on the same branch as the fix evolves.
+3. Apply the verified fix to the intended delivery history with a normal commit message. Run the complete configured
+   CI gate on that revision before merging or publishing it.
+
+The focused workflow file must be present on the default branch before GitHub accepts manual dispatch. Repositories
+that have yet to install a focused workflow can use the complete gate for hosted verification.
+[GitHub manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) and
+[skip instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs).
+
+From the Workbench checkout, the equivalent dispatch for a Windows browser failure on Node 24 is:
+
+```sh
+gh workflow run native-diagnostics.yml --ref ci/browser-fix \
+  -f target=windows-x64 -f profile=node-24 -f group=browser-startup
+```
+
+| Group | Selection | What runs |
+| --- | --- | --- |
+| `project-setup` | `project` selects a registered root. | The preparation phase used by the full gate. |
+| `macos-check-isolation` | Select `macos-arm64`. | Requires App Sandbox to read declared inputs, deny omitted inputs in a child process, and run a newly built executable. Ordinary check reports identify when the runner falls back to unscoped execution. |
+| `project-checks` | `project` is a registered language root. Set `check` to an exact configured name to run one check. | The selected root's CI checks and their prerequisites. Linux uses the configured offline and online partitions. |
+| `consumer-language` | `language` is one bundled starter ID, such as `ruby` or `cpp`. | The installed candidate's consumer scenarios for that language, including real checks and rejection of an introduced test failure. |
+| `installed-services` | Select the native target. | The service installation and lifecycle suite on a disposable hosted runner. |
+| `release-package` | `project` is a registered root with a native release package in the CI catalog. Set `package` to its exact CI package ID if more than one matches. | The catalog recipe and verifier for the selected package. |
+
+Omit `project` to select the repository root (`.`). For example, to run the C example's Linux ARM64 checks with GCC:
+
+```sh
+gh workflow run native-diagnostics.yml --ref ci/c-fix \
+  -f target=linux-arm64 -f profile=gcc -f group=project-checks -f project=examples/languages/c
+```
+
+The consumer and service diagnostics and the Workbench root release can reuse a native package from a Checks run.
+Set `candidate_run` to its run ID and `candidate_attempt` for a rerun. Workbench verifies the repository, revision,
+native target, and package checksum before using it. Leave the run field empty to build the package on that runner.
 
 ## Network acquisition and failures
 
@@ -67,7 +124,7 @@ tests and verify each static artifact in offline Ubuntu and Alpine containers. T
 `workbench artifact build rust-linux-ARCH-musl --kind release` command rehearses this check locally on its matching
 architecture.
 
-Every push, pull request, and manual run checks all configured roots. There are no changed-path filters. Coverage
+The full Checks workflow checks all configured roots on ordinary pushes, pull requests, and manual runs. Coverage
 replaces the ordinary suite only where configured, and reports its difference from the recorded summary. Native release
 artifacts are prepared and exercised outside their source checkout. Independent targets continue after a failure.
 
@@ -177,8 +234,8 @@ Each CI target has one overall result. Prepared Linux reports also retain the of
 checks selected for each phase.
 
 The local workspace can remain `host`. Omit `ci.images.native` to use verified tools and caches directly on Linux.
-Native consumer integration runs on the runner so its fixture projects can acquire dependencies and exercise the Linux
-network boundary. macOS and Windows always use native host execution. Nix and Guix CI pull prepared toolchain images
+The local rehearsal and shared hosted consumer scenarios run on the host. macOS and Windows always use native host
+execution. Nix and Guix CI pull prepared toolchain images
 from the configured registry. Their host shells remain available for local development. Build, verify, and publish
 required images before pushing a change that affects them, using local preparation or the native preparation workflow.
 The pre-push gate checks registry manifests for every prepared image required by
@@ -341,8 +398,7 @@ the current profile, platform, and image inputs. Otherwise it acquires the publi
 Use `--registry-images` to check what hosted CI will pull, even when a matching local build is available. The rehearsal
 uses the `origin` destination when configured, or the sole destination. Use `--remote` to select a different destination.
 Use `--build-images` to build and qualify current inputs locally, including for profiles without a registry. Qualification
-receipts created before local CI reuse require fresh qualification before they can be reused. Consumer integration runs
-on the host, as it does in hosted CI.
+receipts created before local CI reuse require fresh qualification before they can be reused. Local consumer integration runs on the host.
 
 Qualification records the verifier command and its runtime inputs. A verifier that receives the Workbench runtime
 directory also binds the shipped launcher, bundles, and tool definitions. List additional verifier dependencies under

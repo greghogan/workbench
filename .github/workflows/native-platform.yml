@@ -52,11 +52,9 @@ jobs:
         with:
           arch: x64
       - name: Package the shared bundles with this platform's service helper
-        env:
-          WORKBENCH_RELEASE_OUTPUT: ${{ runner.temp }}/platform-package
-        run: |
-          node scripts/package-workbench.mts --prepared-bundles
-          node scripts/ci-candidate.mts record "$RUNNER_TEMP/platform-package"
+        uses: ./.github/actions/package-native-candidate
+        with:
+          output: ${{ runner.temp }}/platform-package
       - name: Install the exact package offline
         working-directory: ${{ runner.temp }}
         run: |
@@ -103,91 +101,9 @@ jobs:
         with:
           node-version: ${{ fromJSON(inputs.platform).node }}
           architecture: ${{ fromJSON(inputs.platform).architecture }}
-      - id: runtime
-        uses: ./.github/actions/prepare-runtime
+      - uses: ./.github/actions/prepare-runtime
         with:
           artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Qualify installed Linux services
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ""
-        run: |
-          CHECK_ROOTS='["."]' node scripts/ci-native-prerequisites.mts
-          bash scripts/check-linux-service.sh user "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-          bash scripts/check-linux-service.sh system "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify the installed macOS user service
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: bash scripts/check-macos-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify the installed shared macOS service
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify scoped and unscoped macOS worker sharing
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: |
-          command -v gmake >/dev/null || brew install make
-          bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts" workers
-      - name: Qualify cross-account Windows worker sharing
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 6
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: |
-          $artifacts = Join-Path $env:RUNNER_TEMP runtime-candidate/workbench-artifacts
-          $archive = Join-Path $artifacts workbench.tar.gz
-          $checksum = (Get-Content -LiteralPath (Join-Path $artifacts SHA256SUMS) -Raw).Split(' ')[0]
-          $node = (Get-Command node.exe).Source
-          node bin/workbench.mjs project add .
-          if ($LASTEXITCODE -ne 0) { throw 'Could not register the source checkout for jobserver qualification.' }
-          node bin/workbench.mjs tools install --path examples/languages/c --tool ninja
-          if ($LASTEXITCODE -ne 0) { throw 'Could not acquire pinned Ninja for jobserver qualification.' }
-          $tools = node bin/workbench.mjs tools --path examples/languages/c --json | ConvertFrom-Json
-          $ninja = ($tools | Where-Object tool -eq ninja).executables | Where-Object name -eq ninja.exe
-          if (-not $ninja.path) { throw 'Could not locate the verified Ninja executable.' }
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -WorkerNinja $ninja.path
-      - name: Qualify the installed Windows services
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64' }}
-        timeout-minutes: 12
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: |
-          $artifacts = Join-Path $env:RUNNER_TEMP runtime-candidate/workbench-artifacts
-          $archive = Join-Path $artifacts workbench.tar.gz
-          $checksum = (Get-Content -LiteralPath (Join-Path $artifacts SHA256SUMS) -Raw).Split(' ')[0]
-          $node = (Get-Command node.exe).Source
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -ResumeWorker -IdleWorkers -Handoff
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -PrivateService
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -Recovery
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -DesktopTask
-      - name: Prepare native GnuPG for Windows archive signing
-        if: runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 5
-        shell: pwsh
-        run: ./scripts/ci-windows-gnupg.ps1
-      - name: Qualify signed native toolchain ZIP imports on Windows
-        if: runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 12
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: node scripts/check-native-archive.mts
-      - name: Qualify signed native toolchain ZIP imports on macOS
-        if: runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64'
-        timeout-minutes: 12
-        env:
-          GH_TOKEN: ""
-        run: node scripts/check-native-archive.mts
       - id: plan
         env:
           CI_MATRIX: ${{ inputs.platform }}
@@ -225,6 +141,68 @@ jobs:
       - name: Remove transient registry credentials
         if: always() && steps.plan.outputs.container == 'true'
         run: docker logout ghcr.io
+
+  qualification:
+    needs: candidate
+    name: Qualify services and signed imports
+    runs-on: ${{ fromJSON(inputs.platform).runner }}
+    timeout-minutes: 35
+    steps:
+      - name: Configure checkout text and symlinks
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ fromJSON(inputs.platform).node }}
+          architecture: ${{ fromJSON(inputs.platform).architecture }}
+      - id: runtime
+        uses: ./.github/actions/prepare-runtime
+        with:
+          artifact: ${{ needs.candidate.outputs.artifact }}
+      - name: Prepare native service prerequisites
+        if: runner.environment == 'github-hosted' && (runner.os != 'Windows' || fromJSON(inputs.platform).architecture == 'x64')
+        env:
+          GH_TOKEN: ""
+          CHECK_ROOTS: '["."]'
+        run: |
+          case "$RUNNER_OS" in
+            Linux) node scripts/ci-native-prerequisites.mts ;;
+            macOS) command -v gmake >/dev/null || brew install make ;;
+            Windows)
+              node bin/workbench.mjs project add .
+              node bin/workbench.mjs tools install --path examples/languages/c --tool ninja
+              ;;
+          esac
+      - name: Qualify installed services
+        if: runner.environment == 'github-hosted' && (runner.os != 'Windows' || fromJSON(inputs.platform).architecture == 'x64')
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ""
+          WORKBENCH_EXTENDED_DISPOSABLE_HOST: "1"
+          WORKBENCH_EXTENDED_ARTIFACTS: ${{ runner.temp }}/runtime-candidate/workbench-artifacts
+        run: node scripts/check-installed-services.mts
+      - id: signing
+        uses: ./.github/actions/prepare-native-checks
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64' }}
+        timeout-minutes: 5
+        with:
+          signing: 'true'
+      - name: Qualify signed native toolchain ZIP imports
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && ((runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64') || steps.signing.outcome == 'success') }}
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ""
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="$(cygpath -u "$WORKBENCH_CI_GNUPG_BIN"):$PATH"
+          fi
+          node scripts/check-native-archive.mts
 
   operations:
     name: ${{ matrix.label }}
@@ -265,24 +243,15 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
       - id: cache
-        uses: ./.github/actions/ci-cache
+        uses: ./.github/actions/prepare-native-checks
         if: needs.prepare.outputs.container != 'true' || matrix.operation == 'integration'
         with:
-          target: ${{ inputs.platform }}
-      - name: Restore native SDK host prerequisites
-        if: needs.prepare.outputs.container != 'true' || matrix.operation == 'integration'
-        env:
-          CHECK_ROOTS: ${{ toJSON(fromJSON(inputs.platform).paths) }}
-        run: node scripts/ci-native-prerequisites.mts
+          target: ${{ toJSON(matrix.cache) }}
+          signing: 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.prepare.outputs.artifact }}
           path: ${{ runner.temp }}/platform-inputs
-      - name: Prepare native GnuPG for Windows verification
-        if: runner.os == 'Windows'
-        timeout-minutes: 5
-        shell: pwsh
-        run: ./scripts/ci-windows-gnupg.ps1
       - name: Run the complete configured operation
         timeout-minutes: ${{ runner.os == 'Windows' && matrix.operation == 'checks' && 55 || 120 }}
         env:
@@ -415,7 +384,7 @@ jobs:
 
   status:
     name: Platform passed
-    needs: [prepare, operations, release-packages]
+    needs: [prepare, qualification, operations, release-packages]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -423,13 +392,14 @@ jobs:
       - name: Require every configured operation
         env:
           PREPARE_RESULT: ${{ needs.prepare.result }}
+          QUALIFICATION_RESULT: ${{ needs.qualification.result }}
           PACKAGES_RESULT: ${{ needs.release-packages.result }}
           EXPECTED_PACKAGES: ${{ fromJSON(inputs.platform).packages[0] != null && 'success' || 'skipped' }}
           OPERATIONS_RESULT: ${{ needs.operations.result }}
         run: |
-          if [[ "$PREPARE_RESULT" == success && "$OPERATIONS_RESULT" == success && "$PACKAGES_RESULT" == "$EXPECTED_PACKAGES" ]]; then
+          if [[ "$PREPARE_RESULT" == success && "$QUALIFICATION_RESULT" == success && "$OPERATIONS_RESULT" == success && "$PACKAGES_RESULT" == "$EXPECTED_PACKAGES" ]]; then
             echo "Every configured platform operation passed."
           else
-            echo "::error::Platform prerequisites did not pass: acquisition=$PREPARE_RESULT; operations=$OPERATIONS_RESULT; packages=$PACKAGES_RESULT. Inspect the failed execution jobs for the causal error."
+            echo "::error::Platform prerequisites did not pass: acquisition=$PREPARE_RESULT; qualification=$QUALIFICATION_RESULT; operations=$OPERATIONS_RESULT; packages=$PACKAGES_RESULT. Inspect the failed execution jobs for the causal error."
             exit 1
           fi

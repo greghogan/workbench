@@ -90,12 +90,19 @@ if(phase!=='native-install' && process.env.WORKBENCH_CI_TARGET==='.' && process.
       ]);
       const report = JSON.parse(readFileSync(join(temporary, "workbench-reports/results.json"), "utf8")) as {
         targets: { id: string; success: boolean; finished: string }[];
+        timings: { phase: string }[];
       };
       expect(report.targets.map(({ id, success }) => ({ id, success }))).toEqual([
         { id: ".", success: false },
         { id: "library", success: true },
       ]);
       expect(report.targets.every((result) => Number.isFinite(Date.parse(result.finished)))).toBe(true);
+      expect(report.timings.map(({ phase }) => phase)).toEqual([
+        "native-install",
+        operation,
+        "native-install",
+        operation,
+      ]);
       writeFileSync(join(root, "events"), "");
       const rejected = run({ CI_OPERATION: "unconfigured" });
       expect(rejected.status).not.toBe(0);
