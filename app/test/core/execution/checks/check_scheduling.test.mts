@@ -29,7 +29,12 @@ test("priority accounts for setup overlap and preserves measured paths through m
 
 test.runIf(availableParallelism() >= 2)(
   "workers start the long check in the first pair, preserve the barrier, and report each command's own details",
-  async () => {
+  async ({ onTestFinished }) => {
+    // Exercise ordering with two admitted slots even on runners that currently have little free memory.
+    const memory = vi.spyOn(process, "availableMemory").mockReturnValue(6 * 1024 ** 3);
+    onTestFinished(() => {
+      memory.mockRestore();
+    });
     const { root, config, save } = fixture();
     vi.stubEnv("WORKBENCH_CPUS", "2");
     vi.stubEnv("WORKBENCH_CPU_BUDGET", "2");
