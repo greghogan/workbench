@@ -14,7 +14,7 @@ import { userDirectory } from "../../storage/storage.js";
 import { createHash, randomUUID } from "node:crypto";
 import { coverageEvidenceStep } from "./check-protocol.js";
 import { type CheckDetail, checkDetailPrefix, readCheckDetail } from "./check-detail-data.mjs";
-import type { planChecks } from "./check-plan.js";
+import type { CheckPlan } from "./check-plan.js";
 import type { CheckInputScope } from "./check-input-scope.js";
 
 export interface CheckCacheReport {
@@ -71,6 +71,7 @@ export interface CheckResult {
   error?: DiagnosticError;
   blockedReason?: string;
   durationMs?: number;
+  isolation?: "linux" | "macos" | "unscoped";
   details: CheckDetail[];
   omittedDetails: number;
 }
@@ -107,10 +108,16 @@ export class CheckReport {
   private readonly active = new Map<number, CheckResult>();
   constructor(
     id: string,
-    plan: ReturnType<typeof planChecks>,
+    plan: CheckPlan,
     private readonly now = () => performance.now(),
     private readonly wallTime = () => new Date().toISOString(),
   ) {
+    const isolation = new Map<string, Map<string, "linux" | "macos">>();
+    for (const { directory, group } of plan.isolated ?? []) {
+      const checks = isolation.get(directory) ?? new Map<string, "linux" | "macos">();
+      for (const name of group.checks) checks.set(name, group.backend.kind);
+      isolation.set(directory, checks);
+    }
     this.groups = plan.sessions.map((session) =>
       session.checks.map((check): CheckResult => ({
         name: check.name,
@@ -118,6 +125,9 @@ export class CheckReport {
         root: session.directory,
         environment: session.environment,
         status: CheckState.Pending,
+        ...(session.environment === "native"
+          ? { isolation: isolation.get(session.directory)?.get(check.name) ?? "unscoped" }
+          : {}),
         details: [],
         omittedDetails: 0,
       })),

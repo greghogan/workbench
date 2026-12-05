@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
-import { processCancellation, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
+import { captureOwnedChild, processCancellation, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
-import { nativeToolInspection } from "../app/src/core/toolchains/native/native-tools.js";
+import { records, string } from "../app/src/core/runtime/values.mjs";
 import { serviceCandidate } from "./service-check-inputs.mts";
 
 const cancellation = processCancellation();
@@ -19,16 +19,28 @@ try {
     ["bash", "scripts/check-macos-system-service.sh", artifacts],
     ["bash", "scripts/check-macos-system-service.sh", artifacts, "workers"],
   ];
-  const ninja =
-    process.platform === "win32"
-      ? nativeToolInspection(process.cwd(), "examples/languages/c").find(({ tool }) => tool === "ninja")
-      : undefined;
-  const workerNinja =
-    ninja && "state" in ninja && ninja.state === "installed"
-      ? ninja.executables.find(({ name }) => name.toLowerCase() === "ninja.exe")?.path
-      : undefined;
-  if (process.platform === "win32" && !workerNinja)
-    throw new Error("Install pinned Ninja with workbench tools install --path examples/languages/c --tool ninja");
+  let workerNinja: string | undefined;
+  if (process.platform === "win32") {
+    const result = await captureOwnedChild(
+      process.execPath,
+      ["bin/workbench.mjs", "tools", "--path", "examples/languages/c", "--json"],
+      { cwd: process.cwd(), env: environment, signal: cancellation.signal },
+      1024 * 1024,
+    );
+    const failure = processFailure("Locate pinned Ninja", result, result);
+    if (failure) throw failure;
+    const ninja = records(JSON.parse(result.stdout), "Invalid native tool inventory").find(
+      ({ tool }) => tool === "ninja",
+    );
+    const executable =
+      ninja?.state === "installed"
+        ? records(ninja.executables, "Missing Ninja executables").find(({ name }) => name === "ninja.exe")
+        : undefined;
+    workerNinja = string(
+      executable?.path,
+      "Install pinned Ninja with workbench tools install --path examples/languages/c --tool ninja",
+    );
+  }
   const windows = [
     ...(workerNinja ? [["-WorkerNinja", workerNinja]] : []),
     ["-ResumeWorker", "-IdleWorkers", "-Handoff"],

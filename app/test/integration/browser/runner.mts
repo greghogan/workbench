@@ -1,21 +1,25 @@
-import { verificationCharterPath } from "../../../src/core/distribution/verification-resources.ts";
+import { prepareBrowserProjects, sharedBrowserFixture } from "./project-fixture.mts";
 import { BrowserEvidenceRun } from "../../../src/core/storage/browser-evidence.ts";
+import { ciCoverageOutput } from "../../../src/core/execution/ci/support/ci-reports.mjs";
+import { cpuBudget, cpuEnvironment } from "../../../src/core/execution/checks/cpu-budget.mjs";
+import { workQueue } from "../../../src/core/execution/checks/work-admission.mjs";
 
 import { createOwnedScratch } from "../../../src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild, processCancellation } from "../../../src/core/runtime/owned-child.mjs";
 import { processFailure } from "../../../src/core/runtime/process-outcome.mjs";
 import { describeError, settleCleanup, combineFailures } from "../../../src/core/diagnostics/diagnostic-errors.mjs";
-import { isolateFixtureGit } from "../../fixtures/git-environment.mjs";
 import { BrowserScenario, webBrowserScenarios } from "./web-browser-scenarios.mjs";
 import { captureBrowserService } from "./service-output.mts";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright-core";
 import { spawnSync } from "node:child_process";
-import { readdirSync, mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { readdirSync, mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, copyFileSync } from "node:fs";
 import { basename, delimiter, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { parseArgs } from "node:util";
 import assert from "node:assert/strict";
+
+const startupScenario = "Browser startup and project dashboard";
 
 /** Browser evidence uses disposable projects; it never approves or edits the developer's checkout. */
 export async function runBrowserIntegration(repo: string, script: string): Promise<void> {
@@ -25,6 +29,7 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
       browser: { type: "string" },
       output: { type: "string" },
       scenario: { type: "string" },
+      fixture: { type: "string" },
       "keep-fixtures": { type: "boolean" },
     },
   });
@@ -48,66 +53,97 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
   const directory = realpathSync.native(requestedDirectory);
   console.log(`Browser verification artifacts: ${directory}`);
   if (!values.scenario) {
+    const focus = process.env.WORKBENCH_CI_BROWSER_FOCUS;
+    if (focus && focus !== "startup") throw new Error("Unknown browser diagnostic focus");
+    const configuredScenarios = focus ? [startupScenario] : Object.values(BrowserScenario);
+    const ciEvidence = ciCoverageOutput(repo);
     const results: unknown[] = [];
-    const scenarios: { name: string; script: string; args: string[]; output: string }[] = Object.values(
-      BrowserScenario,
-    ).map((scenario, index) => ({
+    const scenarios = configuredScenarios.map((scenario, index) => ({
       name: scenario,
+      index,
       script,
       args: ["--scenario", scenario],
       output: join(directory, `session-${String(index)}`),
     }));
-    scenarios.push({
-      name: "Screen-reader browser rehearsal",
-      script: join(repo, "scripts/check-screen-reader.mjs"),
-      args: ["--browser-only"],
-      output: join(directory, `session-${String(scenarios.length)}`),
-    });
+    if (!focus)
+      scenarios.push({
+        name: "Screen-reader browser rehearsal",
+        index: scenarios.length,
+        script: join(repo, "scripts/check-screen-reader.mjs"),
+        args: ["--browser-only"],
+        output: join(directory, `session-${String(scenarios.length)}`),
+      });
     const cancellation = processCancellation();
+    const browserScenarios = scenarios.filter(({ name }) => name !== BrowserScenario.Performance);
+    const performanceScenario = scenarios.find(({ name }) => name === BrowserScenario.Performance);
+    const cpus = cpuBudget();
+    // Each scenario runs a browser and a Workbench service in an independent fixture.
+    const capacity = Math.max(
+      1,
+      Math.min(browserScenarios.length, Math.floor(cpus / 2), Math.floor(process.availableMemory() / (2 * 1024 ** 3))),
+    );
+    const env = { ...process.env, ...cpuEnvironment(Math.floor(cpus / capacity)) };
+    let template: ReturnType<typeof createOwnedScratch> | undefined;
     let drained = true;
     let failure: unknown;
-    try {
-      for (const { name, script, args, output } of scenarios) {
-        try {
-          const outcome = await runOwnedChild(
-            node,
-            [
-              script,
-              "--browser",
-              browserPath,
-              "--output",
-              output,
-              ...args,
-              ...(values["keep-fixtures"] ? ["--keep-fixtures"] : []),
-            ],
-            {
-              cwd: repo,
-              env: process.env,
-              ...(evidenceRun ? { owner: evidenceRun.owner } : {}),
-              signal: cancellation.signal,
-              inheritOutput: true,
-              stopDescendantsOnExit: true,
-            },
-          ).catch((error: unknown) => {
-            drained = false;
-            throw error;
-          });
-          drained &&= !outcome.descendantsActive;
-          const failure = processFailure(`Browser scenario ${name}; artifacts: ${output}`, outcome);
-          if (failure) throw failure;
-        } finally {
-          // CI collects coverage/, not OS temporary directories. Retain compact evidence, never fixture caches.
-          if (!values.output && (process.env.CI || process.env.WORKBENCH_CI_TARGET) && existsSync(output)) {
-            const retained = join(repo, "coverage", "browser", basename(directory), basename(output));
-            mkdirSync(retained, { recursive: true });
-            for (const file of readdirSync(output, { withFileTypes: true }))
-              if (file.isFile() && /\.(?:png|html|txt|json|log)$/.test(file.name))
-                copyFileSync(join(output, file.name), join(retained, file.name));
-          }
+    const runScenario = async (
+      { index, name, script, args, output }: (typeof scenarios)[number],
+      environment: NodeJS.ProcessEnv,
+    ) => {
+      try {
+        const outcome = await runOwnedChild(
+          node,
+          [
+            script,
+            "--browser",
+            browserPath,
+            "--output",
+            output,
+            ...args,
+            ...(template && args.includes("--scenario") && sharedBrowserFixture(name)
+              ? ["--fixture", template.directory]
+              : []),
+            ...(values["keep-fixtures"] ? ["--keep-fixtures"] : []),
+          ],
+          {
+            cwd: repo,
+            env: environment,
+            ...(evidenceRun ? { owner: evidenceRun.owner } : {}),
+            signal: cancellation.signal,
+            inheritOutput: true,
+            stopDescendantsOnExit: true,
+          },
+        ).catch((error: unknown) => {
+          drained = false;
+          throw error;
+        });
+        drained &&= !outcome.descendantsActive;
+        const failure = processFailure(`Browser scenario ${name}; artifacts: ${output}`, outcome);
+        if (failure) throw failure;
+      } finally {
+        // CI collects coverage/, not OS temporary directories. Retain compact evidence, never fixture caches.
+        if (!values.output && (ciEvidence || process.env.CI || process.env.WORKBENCH_CI_TARGET) && existsSync(output)) {
+          const retained = join(ciEvidence ?? join(repo, "coverage"), "browser", basename(directory), basename(output));
+          mkdirSync(retained, { recursive: true });
+          for (const file of readdirSync(output, { withFileTypes: true }))
+            if (file.isFile() && /\.(?:png|html|txt|json|log)$/.test(file.name))
+              copyFileSync(join(output, file.name), join(retained, file.name));
         }
-        const result: unknown = JSON.parse(readFileSync(join(output, "result.json"), "utf8"));
-        results.push(result);
       }
+      results[index] = JSON.parse(readFileSync(join(output, "result.json"), "utf8")) as unknown;
+    };
+    try {
+      if (configuredScenarios.filter(sharedBrowserFixture).length > 1) {
+        const started = performance.now();
+        template = createOwnedScratch(tmpdir(), "workbench-browser-template");
+        prepareBrowserProjects(repo, template.directory);
+        console.log(`Prepared shared browser fixtures in ${((performance.now() - started) / 1000).toFixed(2)}s.`);
+      }
+      await workQueue(browserScenarios, { capacity, signal: cancellation.signal }, (scenario) =>
+        runScenario(scenario, env),
+      );
+      // Measure document navigation with the other browser scenarios drained.
+      if (performanceScenario) await runScenario(performanceScenario, process.env);
     } catch (error) {
       failure = error;
     } finally {
@@ -115,6 +151,9 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
         [
           () => {
             cancellation.close();
+          },
+          () => {
+            if (drained) template?.release();
           },
         ],
         failure,
@@ -133,7 +172,7 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
             JSON.stringify(
               {
                 passed: finalErrors.length === 0,
-                results,
+                results: Object.values(results),
                 ...(finalErrors.length ? { error: finalErrors.map(describeError).join("\n") } : {}),
               },
               null,
@@ -147,7 +186,10 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
     console.log("Browser workflows passed. Artifacts: " + directory);
     return;
   }
-  if (!Object.values(BrowserScenario).some((scenario) => scenario === values.scenario))
+  if (
+    values.scenario !== startupScenario &&
+    !Object.values(BrowserScenario).some((scenario) => scenario === values.scenario)
+  )
     throw new Error("Unknown browser scenario");
 
   const scratch = createOwnedScratch(tmpdir(), "workbench-browser");
@@ -155,235 +197,13 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
   let primary: unknown;
   let serviceOutput: ReturnType<typeof captureBrowserService> | undefined;
   try {
-    const root = join(workspace, "project");
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      WORKBENCH_PROJECT_ROOT: root,
-      WORKBENCH_DISTRIBUTION_ROOT: repo,
-      WORKBENCH_STORAGE_ROOT: join(workspace, "cache"),
-      WORKBENCH_STORAGE_EXTERNAL: "true",
-      WORKBENCH_LOCAL_CONFIG_ROOT: root,
-      WORKBENCH_SYSTEM_RUNTIME_DIRECTORY: join(workspace, "system-runtime"),
-      WORKBENCH_EPHEMERAL_CHECKOUT: "0",
-      XDG_DATA_DIRS: join(workspace, "system"),
-      RUSTUP_HOME: join(workspace, "rustup"),
-      UV_PYTHON_INSTALL_DIR: join(workspace, "python"),
-      DOCKER_HOST:
-        process.platform === "win32"
-          ? "npipe:////./pipe/workbench-browser-fixture"
-          : `unix://${join(workspace, "docker.sock")}`,
-    };
-    isolateFixtureGit(env);
-    for (const key of [
-      "WORKBENCH_CONTAINER_CHECKOUT",
-      "WORKBENCH_BUILD_DIR",
-      "WORKBENCH_DEPENDENCIES_DIR",
-      "WORKBENCH_DIST_DIR",
-      "WORKBENCH_COLLECTIONS_MATERIALIZED",
-      "WORKBENCH_POLICY_REVIEW",
-      "WORKBENCH_STORAGE_PROJECT",
-      "WORKBENCH_PROFILE_CONTEXT",
-      "WORKBENCH_WORKSPACE_CONTEXT",
-    ])
-      Reflect.deleteProperty(env, key);
-    for (const kind of ["CONFIG", "DATA", "CACHE", "STATE"])
-      env[`WORKBENCH_${kind}_HOME`] = join(workspace, kind.toLowerCase());
-    function git(where: string, ...args: string[]): string {
-      const r = spawnSync(
-        "git",
-        [
-          "-c",
-          `core.hooksPath=${join(workspace, "disabled-hooks")}`,
-          "-c",
-          "commit.gpgSign=false",
-          "-c",
-          "user.name=Web fixture",
-          "-c",
-          "user.email=web@example.invalid",
-          "-C",
-          where,
-          ...args,
-        ],
-        { encoding: "utf8", env },
-      );
-      assert.equal(r.status, 0, r.stderr);
-      return r.stdout.trim();
-    }
-    const fixtureRepository = "git+https://workbench.example/browser-fixture.git";
-    const fixtureRevision = "a".repeat(40);
-    env.WORKBENCH_EXECUTING_SPEC = `${fixtureRepository}#${fixtureRevision}`;
-    function fixture(path: string, id: string): void {
-      mkdirSync(join(path, "workbench/decisions"), { recursive: true });
-      writeFileSync(
-        join(path, "workbench/config.toml"),
-        `schema_version=1\n[tool]\nrepository="${fixtureRepository}"\nrevision="${fixtureRevision}"\n` +
-          '[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[citations]\nlibrary_dir="library/citations"\n',
-      );
-      const toolchainsExample = values.scenario === BrowserScenario.Projects && id === "demo";
-      writeFileSync(
-        join(path, "workbench/projects.toml"),
-        `[[project]]\nid="${id}"\npath="."\n` +
-          (toolchainsExample ? '\n[[language_root]]\nlanguage="typescript"\npath="."\n' : ""),
-      );
-      if (toolchainsExample) {
-        copyFileSync(join(repo, ".node-version"), join(path, ".node-version"));
-        const chromium = readFileSync(join(repo, ".tool-versions"), "utf8")
-          .split("\n")
-          .find((pin) => pin.startsWith("chromium-headless-shell "));
-        assert(chromium, "The distribution declares the Chromium browser pin");
-        writeFileSync(join(path, ".tool-versions"), chromium + "\n");
-      }
-      writeFileSync(join(path, "workbench/CHARTER.md"), readFileSync(verificationCharterPath(repo)));
-      writeFileSync(
-        join(path, "workbench/decisions/ADR-00.md"),
-        "---\nsummary: Preserve authoritative files.\nagent_instruction: Preserve human-readable records.\n---\n\n# ADR-0: Authoritative files\n\nKeep project documents in plain files.\n\n## Rationale\n\nUsers and agents can work with their own tools.\n",
-      );
-      git(path, "init", "-q");
-      git(path, "add", ".");
-      git(path, "commit", "-qm", "Fixture baseline");
-      const registered = spawnSync(node, [join(repo, "bundle/main.cjs"), "project", "add", path], {
-        cwd: path,
-        env: { ...env, WORKBENCH_PROJECT_ROOT: path },
-        encoding: "utf8",
-      });
-      assert.equal(registered.status, 0, registered.stderr);
-    }
-
-    fixture(root, "demo");
-    const provider = join(workspace, "provider");
-    fixture(provider, "company");
-    const synced = spawnSync(node, [join(repo, "bundle/main.cjs"), "sync"], {
-      cwd: provider,
-      env: { ...env, WORKBENCH_PROJECT_ROOT: provider },
-      encoding: "utf8",
-    });
-    assert.equal(synced.status, 0, synced.stderr);
-    git(provider, "add", "workbench");
-    git(provider, "commit", "-qm", "Provider maps");
-    const commit = git(provider, "rev-parse", "HEAD");
-    for (const [type, name, body] of [
-      [
-        "tasks",
-        "TSK-00.md",
-        "---\nstatus: Planned\n---\n\n# TSK-0: Inspect the interface\n\nA distinctive search phrase. Read [the governing decision](../decisions/ADR-00.md). Apply ADR-0.\n",
-      ],
-      [
-        "experiments",
-        "EXP-00.md",
-        `---
-status: Inconclusive
-environment: null
----
-
-# EXP-0: Interface experiment
-
-Retained observation.
-
-## Hypothesis
-
-A complete record can preserve the context needed for review.
-
-## Candidate and baseline
-
-Compare the record page with the same file opened in an editor.
-
-## Independent variable
-
-The presentation used to inspect the file.
-
-## Controls and correctness
-
-Use identical record contents and retain every section.
-
-## Workload
-
-Inspect one short document and its supporting observation.
-
-## Evaluation rule
-
-Reject a presentation that loses record content.
-
-## Execution provenance
-
-This is an offline browser fixture, not a measured experiment.
-
-## Evidence
-
-[Retained observation](EXP-00/results.txt).
-
-## Decision
-
-Inconclusive; the fixture makes no experimental claim.
-`,
-      ],
-      [
-        "environments",
-        "ENV-00.md",
-        "---\n{}\n---\n\n# ENV-0: Local environment\n\n## Hardware configuration\n\nA fictional workstation for browser verification.\n\n## Limits\n\nThis fixture cannot establish measurement results.\n",
-      ],
-      [
-        "citations",
-        "CIT-00.json",
-        '[{"id":"demo-CIT-0","type":"article","title":"Source document","author":[{"given":"Ada","family":"Lovelace"}],"issued":{"date-parts":[[2026]]},"accessed":{"date-parts":[[2026,11,8]]},"container-title":"Engineering Journal","URL":"https://example.invalid/paper"}]\n',
-      ],
-      [
-        "releases",
-        "REL-00.yaml",
-        `id: demo-REL-0
-version: 0.1.0
-revision: "${git(root, "rev-parse", "HEAD")}"
-tag: v0.1.0
-released: 2026-01-01
-yanked: false
-notes:
-  summary: Browser fixture release; no artifact is published.
-  changes:
-    - Exercise release metadata.
-artifacts:
-  - target: example
-    file: example.txt
-    url: https://example.invalid/releases/example.txt
-    bytes: 1
-    sha256: "${createHash("sha256").update("x").digest("hex")}"
-`,
-      ],
-    ] as const) {
-      mkdirSync(join(root, "workbench", type), { recursive: true });
-      writeFileSync(join(root, "workbench", type, name), body);
-    }
-    mkdirSync(join(root, "workbench/experiments/EXP-00"), { recursive: true });
-    writeFileSync(join(root, "workbench/experiments/EXP-00/results.txt"), "Evidence retained for human review.\n");
-    mkdirSync(join(root, "workbench/citations/CIT-00"), { recursive: true });
-    writeFileSync(
-      join(root, "workbench/citations/CIT-00/acquisition.yaml"),
-      "sources:\n  - kind: published\n    status: pending\n    landing-url: https://example.invalid/paper\n",
+    const setupStarted = performance.now();
+    const { root, provider, commit, adr, staged, env, git, workbench, fixture } = prepareBrowserProjects(
+      repo,
+      workspace,
+      values.scenario,
+      values.fixture,
     );
-    if (values.scenario === BrowserScenario.Compatibility)
-      writeFileSync(
-        join(root, "workbench/decisions/ADR-00.md"),
-        "---\nsummary: Require direct build execution.\n---\n\n# ADR-0: Project execution\n\nRun build commands directly without a scheduler wrapper.\n",
-      );
-    if (values.scenario === BrowserScenario.Performance) {
-      for (let index = 1; index <= 20; index++) {
-        const number = index.toString(32).toUpperCase().padStart(2, "0");
-        writeFileSync(
-          join(root, `workbench/decisions/ADR-${number}.md`),
-          `---\nsummary: Retain document context.\n---\n\n# ADR-${index.toString(32).toUpperCase()}: Navigation fixture ${number}\n\nA complete small project keeps related decisions available during document navigation.\n`,
-        );
-      }
-    }
-    const workbench = (...args: string[]): string => {
-      const prepared = spawnSync(node, [join(repo, "bundle/main.cjs"), ...args], { cwd: root, env, encoding: "utf8" });
-      assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
-      return prepared.stdout;
-    };
-    // Browser workflows start with a valid consuming project, not partial presentation-only record stubs.
-    for (const args of [["format", "--all", "--write"], ["sync"], ["validate"]]) workbench(...args);
-    const adr = join(root, "workbench/decisions/ADR-00.md");
-    const staged = readFileSync(adr, "utf8") + "\nStaged exact phrase.\n";
-    writeFileSync(adr, staged);
-    git(root, "add", "workbench");
-    writeFileSync(adr, staged + "\nWorking-only phrase.\n");
     if (values.scenario === BrowserScenario.Sources) {
       const request = { source: provider, commit, collection: ".", visibility: "public" };
       const invoke = (operation: string, expected?: string) => {
@@ -468,6 +288,8 @@ artifacts:
     const cancellation = processCancellation();
     const service = new AbortController();
     const captured = (serviceOutput = captureBrowserService(service));
+    const setupMilliseconds = performance.now() - setupStarted;
+    const startupStarted = performance.now();
     const closed = runOwnedChild(node, [script, "--fixture-service"], {
       cwd: root,
       env,
@@ -507,6 +329,9 @@ artifacts:
       assert(destination, "The registered project has a dashboard link");
       const base = new URL(destination, origin).href.replace(/\/$/, "");
       writeFileSync(join(directory, "url"), base);
+      const startupMilliseconds = performance.now() - startupStarted;
+      const interactionStarted = performance.now();
+      if (values.scenario === startupScenario) await page.screenshot({ path: join(directory, "startup.png") });
       for (const scenario of webBrowserScenarios({
         distribution: repo,
         page,
@@ -535,6 +360,9 @@ artifacts:
         base,
         root,
         browser: opened.version(),
+        setupMilliseconds,
+        startupMilliseconds,
+        interactionMilliseconds: performance.now() - interactionStarted,
         node: process.versions.node,
         platform: process.platform,
         screenshots: readdirSync(directory).filter((name) => name.endsWith(".png")).length,

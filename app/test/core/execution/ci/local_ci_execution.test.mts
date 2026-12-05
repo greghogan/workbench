@@ -14,6 +14,11 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
   "real adapters exchange manifests and fresh reports while preserving the checkout and cleaning owned resources",
   async () => {
     const f = await fixture();
+    const cache = join(f.slot, "test-cache");
+    const buildStorage = join(f.slot, "test-storage");
+    vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
+    vi.stubEnv("WORKBENCH_STORAGE_ROOT", buildStorage);
+    vi.stubEnv("WORKBENCH_STORAGE_EXTERNAL", "true");
     const selected = targets.ciTargets(f.root);
     const gcc: import("../../../../src/core/execution/ci/ci-targets.ts").CITarget = {
       ...required(selected[0], "First target"),
@@ -48,10 +53,14 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
         target: string;
         checkout: string;
         localCIImage: string;
+        cache: string;
+        buildStorage: string;
       };
       expect(observed.target).toBe(target.id);
       expect(observed.checkout).toBe(f.root);
       expect(observed.localCIImage).toContain("ubuntu:26.04@sha256:");
+      expect(observed.cache).toBe(cache);
+      expect(observed.buildStorage).toBe(buildStorage);
     }
     expect(f.events()).toContainEqual({ cleaned: "owned-container" });
     expect(

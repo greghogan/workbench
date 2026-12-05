@@ -1,12 +1,16 @@
 ---
-summary: Configured CI coverage, shared local execution, prepared environments, and publication authorization.
+summary: Configured CI coverage, focused hosted diagnostics, prepared environments, and publication authorization.
 ---
 
 # ADR-Y: Continuous integration
 
-Run the complete configured gate for the CI stage on pushes and proposed merges, with manual execution available. Each
-project configures its platforms, environments, and compatibility profiles; changed-path filtering does not replace
-required gates. Copied workflows are project-owned; shared adapters follow the project's executable pin.
+Run the complete configured gate for the CI stage on ordinary pushes and proposed merges, with manual execution
+available. Each project configures its platforms, environments, and compatibility profiles. Copied workflows are
+project-owned; shared adapters follow the project's executable pin.
+
+When a CI environment cannot be reproduced locally, prefer manually running the smallest useful set of checks in the
+matching hosted environment. Authorized temporary diagnostic branches may suppress the automatic full run while testing
+candidate fixes. Require the complete gate on the proposed merge or publication revision.
 
 Projects may designate temporary branch prefixes per remote. Signing and finalization can rewrite local history while
 the temporary remote branches retain their commit IDs. An authorized push to a temporary branch may carry provisional or
@@ -29,5 +33,6 @@ requires matching verification.
 Provide local rehearsal sharing checks, profiles, images, and artifact verification with hosted CI. Preserve the
 checkout and index, isolate outputs, coordinate shared caches, and retain diagnostics without implicit emulation.
 
-Rationale: Shared execution definitions keep local and hosted verification consistent. Native execution supports
-platform claims; publication authorization and credential isolation limit which code can publish artifacts.
+Rationale: Shared execution definitions keep local and hosted verification consistent. Focused diagnostics shorten
+feedback and reduce hosted runner use during iteration. Native execution supports platform claims; publication
+authorization and credential isolation limit which code can publish artifacts.
