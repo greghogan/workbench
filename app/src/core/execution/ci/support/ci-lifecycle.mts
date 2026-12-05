@@ -61,9 +61,9 @@ export async function withCIScratch<T>(
 
 const capturedOutputLimit = 16 * 1024 * 1024;
 
-export function ciCompletion(): { promise: Promise<void>; resolve: () => void } {
-  let resolve: (() => void) | undefined;
-  const promise = new Promise<void>((complete) => {
+export function ciCompletion<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((complete) => {
     resolve = complete;
   });
   return { promise, resolve: required(resolve, "CI completion gate failed to initialize") };

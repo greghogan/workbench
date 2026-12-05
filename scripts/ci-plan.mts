@@ -2,12 +2,9 @@ import { isMainScript } from "./script-entry.mjs";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import {
-  readPublishedCIImage,
-  type PublishedCIImage,
-} from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import { readHostedCIImage, type HostedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { record, records, required } from "../app/src/core/runtime/values.mjs";
-import { matrixJobGroups, readHostedPlan } from "./ci-plan-contract.mts";
+import { matrixJobGroups, platformQualification, readHostedPlan } from "./ci-plan-contract.mts";
 
 export function planCI(environment = process.env, root = process.cwd(), resolveImages = false) {
   const matrix = readHostedPlan(
@@ -28,13 +25,14 @@ export function planCI(environment = process.env, root = process.cwd(), resolveI
       stdio: "inherit",
     });
     const images = record(JSON.parse(readFileSync(path, "utf8")), "Invalid CI image plan");
-    const selected = (platform: string): PublishedCIImage[] =>
-      records(images[platform] ?? [], "Invalid CI platform images").map(readPublishedCIImage);
+    const selected = (platform: string): HostedCIImage[] =>
+      records(images[platform] ?? [], "Invalid CI platform images").map(readHostedCIImage);
     for (const row of matrix.native.include) row.images = selected(`${row.os}-${row.architecture}`);
     for (const row of matrix.environments.include) row.images = selected(`linux-${row.architecture}`);
   }
   const platforms = matrix.native.include.map((platform) => ({
     ...platform,
+    qualification: platformQualification(platform),
     packages:
       matrix.packages?.include.filter((job) => job.os === platform.os && job.architecture === platform.architecture) ??
       [],

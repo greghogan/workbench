@@ -62,6 +62,8 @@ export interface ConsumerIntegrationReport {
   platform: string;
   architecture: string;
   node: string;
+  candidateRevision?: string;
+  mode?: "prepare" | "check" | "replay" | "complete";
   artifactSha256: string;
   sourceManifestSha256: string;
   installations: ConsumerSuiteReport;
@@ -206,6 +208,12 @@ export function readConsumerIntegrationReport(value: unknown): ConsumerIntegrati
     node: string(input.node, "Invalid report Node version"),
     artifactSha256: text(input.artifactSha256),
     sourceManifestSha256: text(input.sourceManifestSha256),
+    ...(typeof input.candidateRevision === "string" && /^[a-f0-9]{40,64}$/.test(input.candidateRevision)
+      ? { candidateRevision: input.candidateRevision }
+      : {}),
+    ...(input.mode === "prepare" || input.mode === "check" || input.mode === "replay" || input.mode === "complete"
+      ? { mode: input.mode }
+      : {}),
     installations: suite(input.installations),
     error: text(input.error),
     cleanupErrors: strings(input.cleanupErrors, "Invalid cleanup failures"),

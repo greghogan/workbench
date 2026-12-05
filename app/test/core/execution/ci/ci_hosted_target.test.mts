@@ -22,6 +22,7 @@ import {
   writeRunReport,
 } from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
+import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import type { AcquiredCIImage } from "../../../../src/core/execution/ci/support/ci-image-contract.mjs";
 vi.mock("../../../../src/core/execution/ci/ci-targets.ts", async (original) => ({
   ...(await original<typeof import("../../../../src/core/execution/ci/ci-targets.ts")>()),
@@ -33,6 +34,10 @@ vi.mock("../../../../src/core/execution/ci/ci-images.ts", () => ({ acquireCIImag
 vi.mock("../../../../src/core/toolchains/native/native-tools.ts", () => ({ installContainerTools: vi.fn() }));
 vi.mock("../../../../src/core/artifacts/offline-profiles.ts", () => ({ withPreparedProfile: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/support/ci-execution.mjs", () => ({ executeCITargets: vi.fn() }));
+vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({
+  ...(await original<typeof import("../../../../src/core/execution/ci/support/ci-lifecycle.mjs")>()),
+  executeCI: vi.fn().mockResolvedValue(""),
+}));
 vi.mock("../../../../src/core/projects/project-context.ts", () => ({ distributionRoot: () => "/distribution" }));
 const roots: string[] = [];
 let root: string;
@@ -175,6 +180,40 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
+test("mixed network checks send each guest only the roots it can execute", async () => {
+  const check = { name: "test", role: "test", command: ["test"], source: undefined };
+  const selection = (["offline", "online"] as const).map((ciNetwork) => ({
+    ...target,
+    id: ciNetwork,
+    path: ciNetwork,
+    checks: [{ ...check, ciNetwork }],
+  }));
+  executePreparedProfile.mockImplementation((_command, options) => {
+    const reports = required(options?.reports, "Expected guest reports");
+    const network = required(options?.env?.WORKBENCH_CI_CHECK_NETWORK, "Expected guest network");
+    const sent = JSON.parse(readFileSync(join(reports, "targets.json"), "utf8")) as CITarget[];
+    expect(sent.map(({ id }) => id)).toEqual([network]);
+    const report = createRunReport([network], reports);
+    for (const result of report.targets) {
+      result.success = true;
+      result.started = result.finished = new Date().toISOString();
+      delete result.error;
+    }
+    writeRunReport(join(reports, "guest-results.json"), report);
+    return Promise.resolve();
+  });
+  const run = await executePreparedCISelection(root, selection, join(root, "reports"), {
+    operation: CIOperation.Checks,
+    profile: "native",
+    image: image.image,
+  });
+  expect(run.errors).toEqual([]);
+  expect(run.targets.map(({ id, partitions }) => [id, partitions?.map(({ network }) => network)])).toEqual([
+    ["offline", ["offline"]],
+    ["online", ["online"]],
+  ]);
+});
+
 test.each([CIOperation.Checks, CIOperation.Release])(
   "prepared %s reuse selected inputs and preserve release evidence",
   async (operation) => {
@@ -227,6 +266,76 @@ test.each([CIOperation.Checks, CIOperation.Release])(
     );
   },
 );
+
+test("a language job passes prepared consumers to a disconnected container", async () => {
+  target.path = "library";
+  const directory = join(root, "reports"),
+    candidate = join(root, "candidate");
+  mkdirSync(candidate);
+  writeFileSync(join(candidate, "archive"), "candidate package");
+  let volume: string | undefined;
+  executePreparedProfile.mockImplementation((command, options) => {
+    const reports = required(options?.reports, "Expected guest reports");
+    if (command.includes("--fixture-phase")) {
+      expect(command).toContain("/run/workbench-consumer/fixtures");
+      expect(command).toContain("/run/workbench-consumer/candidate");
+      const output = join(reports, options?.network === "host" ? "prepare" : "check");
+      mkdirSync(output, { recursive: true });
+      writeFileSync(
+        join(output, "results.json"),
+        JSON.stringify({
+          version: 3,
+          kind: "workbench-consumer-integration",
+          status: "passed",
+          success: true,
+          profiles: [
+            {
+              status: "passed",
+              cases: ["go-new-project", "go-adoption"].map((name) => ({ name, status: "passed", durationMs: 1 })),
+            },
+          ],
+        }),
+      );
+      const scratch = required(options?.consumerScratch, "Expected volume for consumer fixtures");
+      if (options?.network === "host") {
+        expect(command).toContain("prepare");
+        expect(scratch.candidate).toBe(candidate);
+        expect(options.githubAPI).toBe(true);
+        volume = scratch.volume;
+      } else {
+        expect(options?.network).toBe("none");
+        expect(command).toContain("check");
+        expect(scratch).toEqual({ volume });
+        expect(options?.githubAPI).toBe(false);
+      }
+    } else {
+      const run = createRunReport([target.id], reports);
+      const result = required(run.targets[0], "Expected the example result");
+      result.success = true;
+      result.started = result.finished = new Date().toISOString();
+      delete result.error;
+      writeRunReport(join(reports, "guest-results.json"), run);
+    }
+    return Promise.resolve();
+  });
+  const report = await executePreparedCISelection(root, [target], directory, {
+    profile: "native",
+    image: image.image,
+    operation: CIOperation.Checks,
+    candidate,
+    consumerLanguage: "go",
+  });
+  expect(report.errors).toEqual([]);
+  expect(executePreparedProfile.mock.calls.map(([, options]) => options?.network)).toEqual([
+    "none",
+    "host",
+    "host",
+    "none",
+  ]);
+  expect(existsSync(join(directory, "consumer/fixtures"))).toBe(false);
+  expect(executeCI).toHaveBeenCalledWith("docker", ["volume", "create", volume], { capture: true });
+  expect(executeCI).toHaveBeenCalledWith("docker", ["volume", "rm", volume]);
+});
 
 test.each(["offline", "online"])(
   "a failure in %s retains independent outcomes from both partitions",
@@ -306,12 +415,21 @@ test("an online-only plan skips the empty offline container and retains phase ti
 });
 
 test("failed dependency preparation retains its own timing and failure before any check starts", async () => {
+  target.checks = ["Selected", "Other"].map((name) => ({
+    name,
+    role: "test",
+    command: [],
+    source: undefined,
+    ciNetwork: "offline",
+  }));
   vi.mocked(withPreparedProfile).mockRejectedValueOnce(new Error("dependency archive unavailable"));
   const run = await executePreparedCISelection(root, [target], join(root, "reports"), {
     profile: image.profile,
     image: image.image,
     operation: CIOperation.Checks,
+    nativeCheck: "Selected",
   });
+  expect(run.targets[0]?.partitions).toMatchObject([{ network: "offline", checks: ["Selected"], success: false }]);
   expect(run.errors).toEqual([{ phase: "dependency preparation", message: "dependency archive unavailable" }]);
   expect(run.timings?.map(({ phase }) => phase)).toEqual(["dependency preparation"]);
   expect(run.timings?.[0]?.milliseconds).toBeGreaterThanOrEqual(0);

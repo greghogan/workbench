@@ -1,3 +1,5 @@
+import { compareOrdinal } from "../../runtime/invariants.js";
+import { checkExecutionDescription } from "./check-configuration.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { createHash } from "node:crypto";
 import {
@@ -36,7 +38,7 @@ import { hashFileAsync } from "../../runtime/file-reads.js";
 import { mapWork } from "./work-admission.mjs";
 import { stagedCheckSource, sourceFileConcurrency } from "./check-source-view.js";
 import { checkToolDigests } from "./check-tool-digests.js";
-import { coverageSummaryPath } from "./coverage-contract.mjs";
+import { coverageReportLimit, coverageSummaryPath } from "./coverage-contract.mjs";
 
 export const coverageDirectories = (plan: CheckPlan) =>
   plan.sessions.flatMap(({ directory, checks }) => (checks.some(({ role }) => role === "coverage") ? [directory] : []));
@@ -96,15 +98,17 @@ function committedCoverage(owner: string, paths: readonly string[], env: NodeJS.
     encoding: "utf8",
   });
   if (head.error) throw new Error("Git coverage baseline is unavailable", { cause: head.error });
+  if (head.status !== 0 && head.status !== 1)
+    throw new Error("Git coverage baseline is unavailable: " + head.stderr.trim());
   const commit = head.status === 0 ? head.stdout.trim() : undefined;
   if (!commit) return new Map(paths.map((path) => [path, null] as const));
   const objects = readGitObjects(
     owner,
     paths.map((path) => commit + ":" + path),
-    8 * 1024 * 1024,
+    coverageReportLimit,
     {
       readBatch: (args, input) => gitBytes(owner, args, input, gitEnv),
-      retainedBytes: 64 * 1024 * 1024,
+      retainedBytes: coverageReportLimit,
     },
   );
   return new Map(paths.map((path) => [path, objects.get(commit + ":" + path)?.toString("utf8") ?? null]));
@@ -141,6 +145,7 @@ function sourceInventory(
   discover?: readonly string[],
   digest = memoize(hashFileAsync),
   frozen?: string,
+  metadataFor = memoize(sourceMetadata),
 ) {
   const env = checkBaseEnvironment(root, root);
   if (!staged && realpathSync(git(root, ["rev-parse", "--show-toplevel"], env).trim()) !== root)
@@ -168,13 +173,16 @@ function sourceInventory(
       .filter(Boolean))
       names.add(name);
   const policy = checkSourcePolicy(root);
-  const metadataFor = memoize(sourceMetadata);
+  const expanded = new Set<string>();
   const addInput = (name: string): void => {
     const path = ownedPath(root, name);
     const metadata = metadataFor(path);
     if (!metadata) return;
-    if (metadata.isDirectory()) for (const child of readdirSync(path)) addInput(`${name}/${child}`);
-    else names.add(name);
+    if (metadata.isDirectory()) {
+      if (expanded.has(path)) return;
+      expanded.add(path);
+      for (const child of readdirSync(path)) addInput(`${name}/${child}`);
+    } else names.add(name);
   };
   for (const input of policy.inputs) addInput(input);
   function validateName(name: string): void {
@@ -296,6 +304,7 @@ async function distributionFingerprint(
   root: string,
   runtimeOnly: boolean,
   digest: (path: string) => Promise<string>,
+  metadataFor: typeof sourceMetadata,
 ): Promise<string> {
   try {
     if (!runtimeOnly) return await sourceFingerprint(root);
@@ -311,7 +320,7 @@ async function distributionFingerprint(
     )
       return;
     const path = join(root, name);
-    const metadata = sourceMetadata(path);
+    const metadata = metadataFor(path);
     if (metadata?.isDirectory()) for (const child of readdirSync(path).sort()) walk(`${name}/${child}`);
     else if (metadata?.isFile()) entries.push([name, metadata.mode & 0o111, path]);
     else if (metadata?.isSymbolicLink()) throw new Error("distribution links require fresh checks");
@@ -383,11 +392,15 @@ export function safeEnvironmentDigests(value: unknown): Record<string, string> |
   return Object.fromEntries(entries);
 }
 
-export function changedEnvironmentVariables(before: CheckFingerprint, after: CheckFingerprint): string[] {
-  if (!before.environmentVariables || !after.environmentVariables) return [];
-  return [...new Set([...Object.keys(before.environmentVariables), ...Object.keys(after.environmentVariables)])]
-    .filter((name) => before.environmentVariables?.[name] !== after.environmentVariables?.[name])
+function changedNames(before?: Record<string, string>, after?: Record<string, string>) {
+  if (!before || !after) return [];
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((name) => before[name] !== after[name])
     .sort();
+}
+
+export function changedEnvironmentVariables(before: CheckFingerprint, after: CheckFingerprint): string[] {
+  return changedNames(before.environmentVariables, after.environmentVariables);
 }
 
 export function safeConfigurationDigests(value: unknown): Record<string, string> | undefined {
@@ -410,15 +423,14 @@ export function safeConfigurationDigests(value: unknown): Record<string, string>
 }
 
 export function changedConfigurationFiles(before: CheckFingerprint, after: CheckFingerprint): string[] {
-  if (!before.configurationFiles || !after.configurationFiles) return [];
-  return [...new Set([...Object.keys(before.configurationFiles), ...Object.keys(after.configurationFiles)])]
-    .filter((path) => before.configurationFiles?.[path] !== after.configurationFiles?.[path])
-    .sort();
+  return changedNames(before.configurationFiles, after.configurationFiles);
 }
 
 /** Compare digests only; diagnostics never expose source or environment values. */
 export function changedCheckInputs(before: CheckFingerprint, after: CheckFingerprint): string[] {
-  return Object.keys(before.components).filter((name) => before.components[name] !== after.components[name]);
+  return Object.keys(before.components).filter(
+    (category) => before.components[category] !== after.components[category],
+  );
 }
 
 export function changedRunInputs(before: CheckFingerprint, after: CheckFingerprint): string[] {
@@ -451,10 +463,11 @@ function sourceReader(
   staged: boolean,
   digest: typeof hashFileAsync,
   frozen?: string,
+  metadataFor = memoize(sourceMetadata),
 ): ReadSource {
   let inventory: ReturnType<typeof sourceInventory> | undefined;
   const read = memoize(async (key: string) => {
-    inventory ??= sourceInventory(root, owner, staged, undefined, digest, frozen);
+    inventory ??= sourceInventory(root, owner, staged, undefined, digest, frozen, metadataFor);
     const [paths, whole] = JSON.parse(key) as [string[] | null, boolean];
     const entries = await inventory(paths ?? undefined, whole);
     return {
@@ -484,6 +497,8 @@ function checkInputObservation(
     stagedDigests.set(path, captured);
     return captured;
   };
+  // The first source and runtime inventories may share observations. Confirmation must see subsequent edits.
+  const metadataFor = memoize(sourceMetadata);
   const observedDigest = memoize(sourceDigest);
   const digest = memoize(fileDigest);
   const host = () => [
@@ -538,10 +553,10 @@ function checkInputObservation(
     base: () => base(root),
     directory,
     coverageBaselines: baselines,
-    source: sourceReader(root, sourceOwner, staged, observedDigest, frozen),
+    source: sourceReader(root, sourceOwner, staged, observedDigest, frozen, metadataFor),
     confirm: sourceReader(root, sourceOwner, staged, memoize(sourceDigest), frozen),
     shared: () => shared(undefined),
-    distribution: memoize((path: string) => distributionFingerprint(path, path === root, observedDigest)),
+    distribution: memoize((path: string) => distributionFingerprint(path, path === root, observedDigest, metadataFor)),
     executable: (name: string, cwd: string, { PATH, PATHEXT }: NodeJS.ProcessEnv) =>
       resolveTool(JSON.stringify([name, cwd, PATH, PATHEXT])),
     binaryDigest: memoize((path: string) => inputDigest(toolDigests.read(path))),
@@ -582,14 +597,14 @@ export function checkFingerprintBatch(
   };
 }
 
-async function configuredFingerprint(
+async function observeCheckInputs(
   root: string,
   options: CheckSelection,
   plan: CheckPlan,
   batch: ReturnType<typeof checkInputObservation>,
   scope?: CheckInputScope,
   confirm = true,
-): Promise<CheckFingerprint> {
+) {
   if (plan.sessions.some((session) => session.environment !== "native"))
     throw new Error("managed environments require fresh checks");
   const { owner } = batch;
@@ -648,7 +663,7 @@ async function configuredFingerprint(
     const { env, configuration: files, tools } = batch.directory(session.directory).environment(allocation.cpuLimit);
     const configuration = files
       .map(([path, hash]): [string, string | null] => [normalize(path), hash])
-      .sort(([a], [b]) => a.localeCompare(b));
+      .sort(([a], [b]) => compareOrdinal(a, b));
     for (const [path, digest] of configuration) configurationInputs.set(path, inputDigest(digest));
     const scope = slash(relative(root, session.directory)) || ".";
     const variables = Object.entries(env)
@@ -661,7 +676,7 @@ async function configuredFingerprint(
             "WORKBENCH_POLICY_REVIEW",
           ].includes(name),
       )
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareOrdinal(a, b))
       .map(([name, value]): [string, string] => [name, normalize(value ?? "")]);
     environments.push([scope, variables, configuration]);
     for (const [name, value] of variables) {
@@ -725,15 +740,17 @@ async function configuredFingerprint(
         if (existsSync(path) && statSync(path).isFile()) binary(path, session.directory, env);
       }
       return [
-        check.name,
-        check.role,
-        check.command.map(normalize),
-        check.warnSeconds ?? null,
-        check.requiresSetup,
+        checkExecutionDescription(check, normalize),
         effectiveCheckWorkers(check, allocation.cpuLimit ?? allocation.availableCpus) ?? null,
       ];
     });
-    return [slash(relative(root, session.directory)) || ".", session.environment, commands, toolVersions];
+    return [
+      slash(relative(root, session.directory)) || ".",
+      session.environment,
+      commands,
+      toolVersions,
+      session.coverageTools === true,
+    ];
   });
   const base = batch.base();
   for (const name of [process.execPath, "git", "sh", "bash", "env"]) binary(name, root, base);
@@ -753,17 +770,33 @@ async function configuredFingerprint(
       distribution === root && inputScope.mode === "whole-project"
         ? source.digest
         : await batch.distribution(distribution),
-    tools: [...toolFiles].sort(([a], [b]) => a.localeCompare(b)),
+    tools: [...toolFiles].sort(([a], [b]) => compareOrdinal(a, b)),
     platform,
     allocation,
     preferences,
   };
+  return { material, inputScope, freshSource, entries: source.entries, baselines, variableInputs, configurationInputs };
+}
+
+async function configuredFingerprint(...args: Parameters<typeof observeCheckInputs>): Promise<CheckFingerprint> {
+  return fingerprintFromObservations(await observeCheckInputs(...args));
+}
+
+function fingerprintFromObservations({
+  material,
+  inputScope,
+  freshSource,
+  entries,
+  baselines,
+  variableInputs,
+  configurationInputs,
+}: Awaited<ReturnType<typeof observeCheckInputs>>): CheckFingerprint {
   return {
     key: inputDigest(material),
     inputScope,
     ...(freshSource === undefined ? {} : { freshSource }),
     ...(inputScope.mode === "scoped"
-      ? { scopedSource: source.entries, coverageBaselines: Object.fromEntries(baselines) }
+      ? { scopedSource: entries, coverageBaselines: Object.fromEntries(baselines) }
       : {}),
     environmentVariables: safeEnvironmentDigests(
       Object.fromEntries([...variableInputs].map(([name, values]) => [name, inputDigest(values)])),
@@ -771,7 +804,7 @@ async function configuredFingerprint(
     configurationFiles: safeConfigurationDigests(Object.fromEntries(configurationInputs)),
     components: {
       source: inputDigest([material.source, material.baselines]),
-      checks: inputDigest([material.sessions, material.allocation.dependencies]),
+      checks: inputDigest([material.sessions, material.allocation.dependencies, material.offline === true]),
       environment: inputDigest(material.environment),
       host: inputDigest([material.hostFiles, material.platform]),
       distribution: inputDigest(material.distribution),

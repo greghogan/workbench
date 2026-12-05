@@ -92,8 +92,11 @@ platform. Windows Rust requires an initialized MSVC SDK environment. Prepared Li
 setup does not claim that arbitrary hosted runner images contain these prerequisites. Both adapters require native
 execution for the declared OS and architecture; neither implicitly emulates another platform.
 
-A consumer's workflow acquires its immutable `[tool]` Git revision before executing Workbench. Private executable
-sources require read credentials on the runner. The Workbench source repository executes its checked-out launcher.
+Generated consumer workflows read the repository and immutable executable revision from `[tool]` in the checked-out
+`workbench/config.toml`. Runners need Python 3.11 or newer on `PATH` as `python3`, `python`, or `py -3` for the standard TOML reader, before
+Workbench or project dependencies are installed. Changing the executable revision updates the next CI run. Adopted
+records use independent collection pins. Private executable sources require read credentials on the runner.
+The Workbench source repository executes its checked-out launcher.
 GitHub components are pinned by full commit identity, and its workflow token has read-only permissions. GitLab jobs
 prefer `CI_DEPLOY_USER` and `CI_DEPLOY_PASSWORD` when supplied; provision that deploy token with `read_registry` only.
 The built-in `CI_REGISTRY_USER` and `CI_REGISTRY_PASSWORD` fallback has GitLab's job-scoped read/write registry access;
@@ -199,3 +202,14 @@ Provider documentation: [GitLab child pipelines](https://docs.gitlab.com/ci/pipe
 [GitLab CI Lint API](https://docs.gitlab.com/api/lint/),
 [ECR Docker authentication](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html), and
 [Artifact Registry Docker authentication](https://docs.cloud.google.com/artifact-registry/docs/docker/authentication).
+
+### Reading consumer evidence
+
+The full plan assigns standalone starter journeys to language jobs and the remaining starters, mixed projects and
+concurrent checks to shared integration. Focused runs keep those assignments. The runner checks the plan before
+dispatch, then matches the passed cases in each integration report with the assigned work. A split fixture needs
+both online preparation and offline check evidence. A successful process exit with missing scenarios fails qualification.
+
+Use the operation elapsed time to compare runs. Individual preparation, verification, consumer, and cleanup durations
+help locate the slow work. Several targets and compiler profiles may overlap. Summing their durations can exceed the
+elapsed job time. The underlying per-profile reports retain individual command durations and diagnostics.

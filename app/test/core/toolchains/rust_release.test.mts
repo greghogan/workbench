@@ -247,6 +247,8 @@ test
     expect(readFileSync(join(output, "notes.txt"), "utf8")).toBe("unrelated user file");
     if (outcome === "success") {
       expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toMatch(/Rust release: finished binary build \(\d+\.\ds\)/);
+      expect(result.stderr).toContain("Rust release: finished executable verification");
       expect(readFileSync(join(output, "LICENSE"), "utf8")).toBe("project license");
       expect(JSON.parse(readFileSync(join(output, "rust-release.json"), "utf8"))).toEqual({
         target: "x86_64-unknown-linux-gnu",
@@ -255,6 +257,8 @@ test
       expect(spawnSync(join(output, "rust-reference"), ["20", "22"], { encoding: "utf8" }).stdout).toBe("42\n");
     } else {
       expect(result.status).not.toBe(0);
+      if (outcome === "standalone-fails")
+        expect(result.stderr).toContain("Rust release: failed executable verification");
       expect(result.stderr, result.stderr).toMatch(
         outcome === "standalone-fails"
           ? /Standalone release result/

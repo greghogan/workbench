@@ -19,6 +19,15 @@ for (const file of workflowPaths(process.cwd()))
       throw new Error(`${file}: action pin differs from scripts/ci-actions.json: ${pin.name}`);
   }
 const config = [".github/actionlint.yaml", ".github/actionlint.yml"].find(existsSync);
-const result = spawnSync("actionlint", [...(config ? ["-config-file", config] : []), ...files], { stdio: "inherit" });
+const shellcheck = spawnSync("shellcheck", ["--version"], { stdio: "pipe" });
+if (shellcheck.error || shellcheck.status !== 0)
+  throw new Error("Workflow validation requires ShellCheck. Run it through the configured Workbench check.", {
+    cause: shellcheck.error ?? String(shellcheck.stderr),
+  });
+const result = spawnSync(
+  "actionlint",
+  ["-shellcheck", "shellcheck", ...(config ? ["-config-file", config] : []), ...files],
+  { stdio: "inherit" },
+);
 if (result.error || result.status !== 0)
   throw new Error(`Workflow validation failed: ${String(result.error ?? result.status)}`);
