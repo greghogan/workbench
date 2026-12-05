@@ -35,6 +35,12 @@ export function planCI(environment = process.env, root = process.cwd(), resolveI
   }
   const platforms = matrix.native.include.map((platform) => ({
     ...platform,
+    qualification: {
+      services: platform.os !== "windows" || platform.architecture === "x64",
+      archive:
+        (platform.os === "macos" && platform.architecture === "arm64") ||
+        (platform.os === "windows" && platform.architecture === "x64"),
+    },
     packages:
       matrix.packages?.include.filter((job) => job.os === platform.os && job.architecture === platform.architecture) ??
       [],

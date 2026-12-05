@@ -52,7 +52,14 @@ interface ProgressStream {
 interface ActiveCheckGroup {
   label: string;
   started: number;
-  tasks: Map<string, { label: string; started: number }>;
+  tasks: Map<number, { number: number; label: string; started: number }>;
+}
+
+interface ProgressEvent {
+  step: number;
+  number: number;
+  label: string;
+  event: CheckEvent;
 }
 
 function runtime(milliseconds: number): string {
@@ -70,7 +77,7 @@ export class CheckProgress {
   private deferred: string[] = [];
   private omittedMessages = 0;
   private readonly active = new Map<string, ActiveCheckGroup>();
-  private readonly finished = new Set<string>();
+  private readonly finished = new Set<number>();
   private failures = 0;
   private stopping = false;
   private readonly interactive: boolean;
@@ -94,22 +101,21 @@ export class CheckProgress {
     this.updateRefresh();
     this.draw();
   }
-  event(id: string, label: string, step: number, task: string, event: CheckEvent): void {
-    const key = `${id}:${String(step)}`;
-    if (this.closed || this.stopping || this.finished.has(key)) return;
+  event(id: string, label: string, { step, number, label: task, event }: ProgressEvent): void {
+    if (this.closed || this.stopping || this.finished.has(number)) return;
     const now = this.now();
     const group: ActiveCheckGroup = this.active.get(id) ?? { label, started: now, tasks: new Map() };
     this.active.set(id, group);
     if (event === CheckEvent.Start) {
-      group.tasks.set(key, { label: task, started: now });
-      if (!this.interactive) this.message(`Running ${label}: ${task}`);
+      group.tasks.set(step, { number, label: task, started: now });
+      if (!this.interactive) this.message(`${this.prefix(number)} Running ${label}: ${task}`);
     } else {
-      const elapsed = now - (group.tasks.get(key)?.started ?? now);
-      this.finished.add(key);
+      const elapsed = now - (group.tasks.get(step)?.started ?? now);
+      this.finished.add(number);
       if (event === CheckEvent.Fail) this.failures++;
-      group.tasks.delete(key);
+      group.tasks.delete(step);
       this.message(
-        `[${String(this.completed)}/${String(this.total)}] ${event === CheckEvent.Pass ? "Passed" : "Failed"} ${label}: ${task} (${runtime(elapsed)})`,
+        `${this.prefix(number)} ${event === CheckEvent.Pass ? "Passed" : "Failed"} ${label}: ${task} (${runtime(elapsed)})`,
       );
     }
     this.updateRefresh();
@@ -118,13 +124,13 @@ export class CheckProgress {
   activity(id: string, writes: [number, number][]): void {
     const group = this.active.get(id);
     if (this.interactive || this.closed || this.stopping || !group) return;
-    const byStep = new Map(writes.map(([step, time]) => [`${id}:${String(step)}`, time]));
-    for (const [key, task] of group.tasks) {
+    const byStep = new Map(writes);
+    for (const [step, task] of group.tasks) {
       const elapsed = this.now() - task.started;
       if (elapsed < 60_000) continue;
-      const last = byStep.get(key);
+      const last = byStep.get(step);
       this.message(
-        `Still running ${group.label}: ${task.label} (${runtime(elapsed)}; ${last === undefined ? "no captured output" : `last output ${new Date(last).toISOString()}`})`,
+        `${this.prefix(task.number)} Still running ${group.label}: ${task.label} (${runtime(elapsed)}; ${last === undefined ? "no captured output" : `last output ${new Date(last).toISOString()}`})`,
       );
     }
   }
@@ -136,7 +142,7 @@ export class CheckProgress {
     const task = group?.tasks.values().next().value;
     if (failed === "cancelled" || (failed && task)) {
       this.message(
-        `${failed === "cancelled" ? "Cancelled" : "Failed"} ${label}${task ? `: ${task.label}` : ""} (${duration})`,
+        `${task ? this.prefix(task.number) + " " : ""}${failed === "cancelled" ? "Cancelled" : "Failed"} ${label}${task ? `: ${task.label}` : ""} (${duration})`,
       );
     } else if (!this.interactive) this.message(`${failed ? "Failed" : "Completed"} ${label} (${duration})`);
     this.updateRefresh();
@@ -189,6 +195,9 @@ export class CheckProgress {
       `${success ? "Passed" : "Stopped"} ${String(this.completed)}/${String(this.total)} checks${this.failures ? ` (${String(this.failures)} failed)` : ""} in ${runtime(this.now() - this.started)}.\n`,
     );
   }
+  private prefix(number: number): string {
+    return `[${String(number)}/${String(this.total)}]`;
+  }
   private updateRefresh(): void {
     const running = this.interactive && !this.closed && !this.paused && !this.stopping;
     if (running && !this.refresh) {
@@ -217,10 +226,12 @@ export class CheckProgress {
     if (!height) return;
     const now = this.now();
     const tasks = [...this.active.values()].flatMap((group) => {
-      const running = [...group.tasks.values()];
-      return (running.length ? running : [{ label: "preparing / finishing session", started: group.started }]).map(
-        (task) => ({ label: `${group.label}: ${task.label}`, started: task.started }),
-      );
+      if (!group.tasks.size)
+        return [{ label: `${group.label}: preparing / finishing session`, started: group.started }];
+      return Array.from(group.tasks.values(), (task) => ({
+        label: `${this.prefix(task.number)} ${group.label}: ${task.label}`,
+        started: task.started,
+      }));
     });
     const slots = Math.max(0, height - 1 - (tasks.length >= height && height > 1 ? 1 : 0));
     const timed = (text: string, duration: number) => {

@@ -11,7 +11,7 @@ import { ciDestination } from "../core/execution/ci/ci-destinations.js";
 import { acquireCIImage, resolveCIImage, restoreCIImage } from "../core/execution/ci/ci-images.js";
 import { executeHostedCISelection, executePreparedCISelection } from "../core/execution/ci/ci-hosted-target.js";
 import { readCITargets } from "../core/execution/ci/support/ci-contract.mjs";
-import { operationPhases, readCIOperation } from "../core/execution/ci/support/ci-operations.mjs";
+import { CIOperation, operationPhases, readCIOperation } from "../core/execution/ci/support/ci-operations.mjs";
 import { runSucceeded, writeRunReport } from "../core/execution/ci/support/ci-results.mjs";
 import { direnvWatchPaths } from "../core/execution/environments/direnv.js";
 import { checkEnvironment } from "../core/execution/environments/environments.js";
@@ -95,9 +95,32 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
     .argument("<path>")
     .option("--environment <environment>", "", "native")
     .option("--toolchain <name>")
+    .option("--role <role>")
+    .option("--check <name>")
+    .option("--report <path>")
     .addOption(new Option("--network <selection>").choices(Object.values(CheckNetwork)).default(CheckNetwork.All))
-    .action((path: string, options: { environment: string; toolchain?: string; network: CheckNetwork }) =>
-      runCIChecks(root, path, options.environment, options.network, options.toolchain),
+    .action(
+      (
+        path: string,
+        options: {
+          environment: string;
+          toolchain?: string;
+          network: CheckNetwork;
+          role?: string;
+          report?: string;
+          check?: string;
+        },
+      ) =>
+        runCIChecks(
+          root,
+          path,
+          options.environment,
+          options.network,
+          options.toolchain,
+          options.role,
+          options.report,
+          options.check,
+        ),
     );
   registerCommand(program, "ci-image-job", { hidden: true })
     .argument("<profile>")
@@ -107,6 +130,8 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
     .option("--local-image <id>")
     .option("--operation <operation>")
     .option("--candidate <path>")
+    .option("--result <path>")
+    .option("--consumer-language <language>")
     .action(
       async (
         profile: string,
@@ -117,12 +142,16 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
           localImage?: string;
           operation?: string;
           candidate?: string;
+          result?: string;
+          consumerLanguage?: string;
         },
       ) => {
         const json = (path: string, bytes: number): unknown =>
           JSON.parse(readBoundedFile(resolve(path), bytes, "CI operation input").toString("utf8")) as unknown;
         const targets = readCITargets(json(options.targets, 16 * 1024 * 1024));
         const operation = options.operation === undefined ? undefined : readCIOperation(options.operation);
+        if (options.consumerLanguage && (operation !== CIOperation.Checks || !options.candidate))
+          throw new Error("Consumer language verification requires native checks and an installed package candidate");
         if (
           process.platform !== "linux" ||
           !targets.length ||
@@ -146,9 +175,10 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
               image: localImage,
               ...(operation === undefined ? {} : { operation }),
               ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+              ...(options.consumerLanguage === undefined ? {} : { consumerLanguage: options.consumerLanguage }),
             }),
           );
-          writeRunReport(resolve(reports, "job-results.json"), run);
+          writeRunReport(options.result ? resolve(options.result) : resolve(reports, "job-results.json"), run);
           if (!runSucceeded(run)) process.exitCode = 1;
           return;
         }
@@ -158,8 +188,10 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
         await executeHostedCISelection(root, targets, options.reports, {
           image,
           profile,
+          ...(options.result === undefined ? {} : { resultFile: resolve(options.result) }),
           ...(operation === undefined ? {} : { operation }),
           ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+          ...(options.consumerLanguage === undefined ? {} : { consumerLanguage: options.consumerLanguage }),
         });
       },
     );

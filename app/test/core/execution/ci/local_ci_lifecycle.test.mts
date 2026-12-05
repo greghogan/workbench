@@ -12,10 +12,43 @@ import {
   privateCIJobObjects,
 } from "../../../../src/core/execution/ci/ci-workspace.ts";
 import { localCIFixture } from "../../../fixtures/local-ci-execution.mjs";
-import { CILifecycle } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
+import {
+  CILifecycle,
+  ciProcessOwner,
+  withCIProcessOwner,
+} from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import { nativeCISeed, withNativeCIInputs } from "../../../../src/core/artifacts/prepared-ci-inputs.ts";
 
 const { fixture } = localCIFixture();
+
+test("local CI releases a prepared job while another job is starting", async () => {
+  const { root } = await fixture();
+  const lifecycle = new CILifecycle();
+  const run = new CIWorkspace(root);
+  try {
+    await run.snapshot(lifecycle);
+    run.owner.beforeSpawn();
+    try {
+      const candidate = await withCIProcessOwner(run.owner, () =>
+        run.prepareJob("candidate", (workspace) => {
+          expect(ciProcessOwner()).toBeDefined();
+          expect(ciProcessOwner()).not.toBe(run.owner);
+          expect(existsSync(workspace)).toBe(true);
+          return Promise.resolve(workspace);
+        }),
+      );
+      expect(existsSync(candidate)).toBe(false);
+      expect(() => {
+        run.owner.assertIdle();
+      }).toThrow(/owned processes may still be active/i);
+    } finally {
+      run.owner.spawned(undefined, false);
+    }
+  } finally {
+    lifecycle.close();
+    expect(await run.close()).toEqual([]);
+  }
+});
 
 test("local CI shares verified vcpkg tools read-only and gives each job a private download cache", async () => {
   const { root } = await fixture();

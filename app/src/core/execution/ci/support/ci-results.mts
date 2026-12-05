@@ -17,11 +17,15 @@ export interface InfrastructureError {
   phase: string;
   message: string;
 }
+const consumerPhases = ["consumer prepare", "consumer check", "consumer cleanup"] as const;
+export type ConsumerPhase = (typeof consumerPhases)[number];
+type PhaseOutcome = "passed" | "failed";
 export interface RunReport {
   version: 1;
   targets: TargetResult[];
   errors: InfrastructureError[];
   timings?: CIPhaseTiming[];
+  consumer?: Partial<Record<ConsumerPhase, PhaseOutcome>>;
 }
 
 export interface CIPhaseTiming {
@@ -41,6 +45,26 @@ export async function measureCIPhase<T>(timings: CIPhaseTiming[], phase: string,
     recordCIPhase(timings, phase, started);
   }
 }
+export async function reportConsumerPhase<T>(
+  run: RunReport,
+  phase: ConsumerPhase,
+  execute: () => Promise<T>,
+): Promise<T> {
+  const outcomes = (run.consumer ??= {});
+  try {
+    const result = await measureCIPhase((run.timings ??= []), phase, execute);
+    outcomes[phase] = "passed";
+    return result;
+  } catch (failure) {
+    outcomes[phase] = "failed";
+    throw failure;
+  }
+}
+
+export function consumerPhaseSummary(run: RunReport): string[] {
+  return consumerPhases.map((phase) => `- ${phase}: ${run.consumer?.[phase] ?? "did not start"}`);
+}
+
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -91,7 +115,7 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   };
   if (
     !object(value) ||
-    !keys(value, ["version", "targets", "errors", "timings"]) ||
+    !keys(value, ["version", "targets", "errors", "timings", "consumer"]) ||
     value.version !== 1 ||
     !Array.isArray(value.targets) ||
     !Array.isArray(value.errors)
@@ -159,10 +183,22 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
       return { phase: entry.phase, milliseconds: entry.milliseconds };
     });
   }
+  let consumer: RunReport["consumer"];
+  if (value.consumer !== undefined) {
+    if (!object(value.consumer) || !keys(value.consumer, [...consumerPhases])) invalid();
+    consumer = {};
+    for (const phase of consumerPhases) {
+      if (!Object.hasOwn(value.consumer, phase)) continue;
+      const state = value.consumer[phase];
+      if (state !== "passed" && state !== "failed") invalid();
+      consumer[phase] = state;
+    }
+  }
   return {
     version: 1,
     targets,
     errors,
+    ...(consumer ? { consumer } : {}),
     ...(timings === undefined ? {} : { timings }),
   };
 }

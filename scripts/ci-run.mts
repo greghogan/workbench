@@ -52,6 +52,8 @@ for (const [index, root] of roots.entries()) {
         // A preceding container may have used a tool absent from the fresh image.
         cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
       }
+    } else if (mode === "consumer-runtime") {
+      cli("tools", "install", "--path", root, "--tool", "node");
     } else if (["native", "native-install", "native-check"].includes(mode)) {
       // Miri is an explicitly selected manual check, not part of the ordinary CI stage.
       if (mode !== "native-check") {
@@ -78,6 +80,22 @@ for (const [index, root] of roots.entries()) {
         if (report && name) verifyDiagnosticCheck(JSON.parse(readFileSync(report, "utf8")), name);
       }
     } else if (mode === "integration") {
+      const consumer = process.argv.slice(3);
+      if (consumer.length) {
+        cli(
+          "shell",
+          "--path",
+          root,
+          "--environment",
+          "native",
+          ...toolchain,
+          "--",
+          "node",
+          join(distribution, "scripts/check-consumers.mts"),
+          ...consumer,
+        );
+        continue;
+      }
       const source = join(workspace, root, "build", "consumer-integration");
       const before = reportState(source);
       const destination = join(

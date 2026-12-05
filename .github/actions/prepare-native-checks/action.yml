@@ -1,0 +1,27 @@
+name: Native check inputs
+description: Restore verified host caches and prepare the selected native SDKs.
+inputs:
+  target:
+    description: Configured platform and roots as JSON
+    required: false
+  signing:
+    description: Prepare native Windows signing tools
+    default: 'false'
+    required: false
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/ci-cache
+      if: inputs.target != ''
+      with:
+        target: ${{ inputs.target }}
+    - name: Restore native SDK host prerequisites
+      if: inputs.target != ''
+      shell: bash
+      env:
+        CHECK_ROOTS: ${{ toJSON(fromJSON(inputs.target || '{}').paths) }}
+      run: node scripts/ci-native-prerequisites.mts
+    - name: Prepare native Windows signing tools
+      if: runner.os == 'Windows' && inputs.signing == 'true'
+      shell: pwsh
+      run: ./scripts/ci-windows-gnupg.ps1

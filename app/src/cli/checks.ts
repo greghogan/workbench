@@ -25,7 +25,7 @@ import {
   executeCompatibilityRuntime,
   runCompatibilityChecks,
 } from "../core/execution/ci/ci-runtime.js";
-import { ciTargets, groupedCIMatrix } from "../core/execution/ci/ci-targets.js";
+import { ciOperationJobs, ciTargets, groupedCIMatrix } from "../core/execution/ci/ci-targets.js";
 import { validateHostedCI } from "../core/execution/ci/ci-validation.js";
 import { setupCI, writeCIPipeline, type CISetupOptions } from "../core/execution/ci/ci-workflows.js";
 import { ciMatrix } from "../core/execution/ci/ci.js";
@@ -412,10 +412,21 @@ export function registerCheckCommands(program: Command, root: string): void {
   checks
     .command("matrix")
     .description("Print configured CI matrices as JSON")
-    .addOption(new Option("--grouped", "Group roots sharing CI setup").conflicts("targets"))
+    .addOption(new Option("--grouped", "Group roots sharing CI setup").conflicts(["targets", "native-operations"]))
     .option("--targets", "Print exact per-root tool and environment selections")
-    .action((options: { grouped?: boolean; targets?: boolean }) => {
-      if (options.targets) console.log(JSON.stringify(ciTargets(root)));
+    .addOption(
+      new Option("--native-operations <platform>", "Plan native CI operations for an OS and architecture")
+        .conflicts("targets")
+        .hideHelp(),
+    )
+    .action((options: { grouped?: boolean; targets?: boolean; nativeOperations?: string }) => {
+      if (options.nativeOperations) {
+        const targets = ciTargets(root).filter(
+          (target) =>
+            target.kind !== "environment" && `${target.os}-${target.architecture}` === options.nativeOperations,
+        );
+        console.log(JSON.stringify({ targets, jobs: ciOperationJobs(root, targets) }));
+      } else if (options.targets) console.log(JSON.stringify(ciTargets(root)));
       else {
         const matrix = ciMatrix(root);
         if (!options.grouped) console.log(JSON.stringify(matrix));

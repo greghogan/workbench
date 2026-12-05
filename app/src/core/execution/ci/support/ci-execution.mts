@@ -2,10 +2,18 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { CITarget } from "../ci-targets.js";
 import { targetEnvironment, targetPhases } from "./ci-contract.mjs";
-import { CIOperation, operationPhases } from "./ci-operations.mjs";
+import { CIOperation, operationPhases, consumerCommand, type ConsumerSelection } from "./ci-operations.mjs";
 import { ciCoverageEnvironment } from "./ci-reports.mjs";
 import { CILifecycle, executeCI } from "./ci-lifecycle.mjs";
-import { createRunReport, runReportedTargetAsync, writeRunReport } from "./ci-results.mjs";
+import {
+  createRunReport,
+  measureCIPhase,
+  reportConsumerPhase,
+  errorMessage,
+  runReportedTargetAsync,
+  writeRunReport,
+  type CIPhaseTiming,
+} from "./ci-results.mjs";
 
 export interface CIExecution {
   targets: CITarget[];
@@ -19,6 +27,7 @@ export interface CIExecution {
   env?: NodeJS.ProcessEnv;
   lifecycle?: CILifecycle;
   installPrerequisites?: boolean | "verified";
+  consumer?: { selection: ConsumerSelection; candidate: string };
 }
 /** Host, guest, and local managed jobs own exactly the same phase, failure and report lifecycle. */
 export async function executeCITargets(options: CIExecution) {
@@ -27,6 +36,8 @@ export async function executeCITargets(options: CIExecution) {
     options.reports,
   );
   const lifecycle = options.lifecycle ?? new CILifecycle();
+  const timings: CIPhaseTiming[] = [];
+  run.timings = timings;
   const save = () => {
     writeRunReport(options.resultFile, run);
   };
@@ -58,19 +69,51 @@ export async function executeCITargets(options: CIExecution) {
         if (!phases.length) throw new Error("Target has no phases in this operation");
         const execute = async (phase: string) => {
           await lifecycle.checkpoint();
-          await executeCI(process.execPath, [join(options.distribution, "scripts/ci-run.mjs"), phase], {
-            cwd: options.workspace,
-            env,
-          });
+          const consumer = phase === "integration" && target.path === "." ? options.consumer : undefined;
+          const args = consumer
+            ? consumerCommand(consumer.selection, consumer.candidate, join(report, "consumer-integration"))
+            : [];
+          await measureCIPhase(timings, phase, () =>
+            executeCI(process.execPath, [join(options.distribution, "scripts/ci-run.mjs"), phase, ...args], {
+              cwd: options.workspace,
+              env,
+            }),
+          );
         };
         // Operation workspaces share verified caches, not complete installations or project setup.
         if (options.installPrerequisites && target.kind === "native" && !phases.includes("native-install"))
-          await execute(options.installPrerequisites === "verified" ? "native-verify" : "native-install");
+          await execute(
+            target.path === "." && options.consumer?.selection.kind === "shared"
+              ? "consumer-runtime"
+              : options.installPrerequisites === "verified"
+                ? "native-verify"
+                : "native-install",
+          );
         for (const phase of phases)
           await execute(
             phase === "native-install" && options.installPrerequisites === "verified" ? "native-verify" : phase,
           );
       });
+      save();
+    }
+    if (options.consumer?.selection.kind === "language") {
+      const { selection, candidate } = options.consumer;
+      try {
+        await lifecycle.checkpoint();
+        await reportConsumerPhase(run, "consumer check", () =>
+          executeCI(
+            process.execPath,
+            [
+              join(options.distribution, "scripts/check-consumers.mts"),
+              ...consumerCommand(selection, candidate, join(options.reports, "consumer")),
+            ],
+            { cwd: options.workspace, ...(options.env ? { env: options.env } : {}) },
+          ),
+        );
+      } catch (error) {
+        await lifecycle.checkpoint();
+        run.errors.push({ phase: "consumer check", message: errorMessage(error) });
+      }
       save();
     }
     return run;

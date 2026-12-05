@@ -1,16 +1,30 @@
-import { record, records } from "../../../runtime/values.mjs";
+import { isStringArray, record, records } from "../../../runtime/values.mjs";
 import { cpSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-export function ciCoverageEnvironment(root: string, report: string): Record<string, string> {
-  return { WORKBENCH_CI_COVERAGE_ROOT: resolve(root), WORKBENCH_CI_COVERAGE_OUTPUT: join(report, "coverage") };
+export function ciCoverageEnvironment(root: string, report: string, paths?: readonly string[]): Record<string, string> {
+  return {
+    WORKBENCH_CI_COVERAGE_ROOT: resolve(root),
+    WORKBENCH_CI_COVERAGE_OUTPUT: join(report, "coverage"),
+    WORKBENCH_CI_COVERAGE_PATHS: paths ? JSON.stringify(paths) : "",
+  };
 }
 
-/** Nested checks on other roots keep their own outputs. */
+/** Only roots selected by this CI operation publish into its report directory. */
 export function ciCoverageOutput(root: string): string | undefined {
-  const directory = process.env.WORKBENCH_CI_COVERAGE_OUTPUT;
-  const selected = process.env.WORKBENCH_CI_COVERAGE_ROOT;
-  return directory && isAbsolute(directory) && selected === resolve(root) ? directory : undefined;
+  const {
+    WORKBENCH_CI_COVERAGE_OUTPUT: directory,
+    WORKBENCH_CI_COVERAGE_ROOT: selected,
+    WORKBENCH_CI_COVERAGE_PATHS: paths,
+  } = process.env;
+  if (!directory || !isAbsolute(directory) || !selected || !isAbsolute(selected)) return;
+  const subproject = relative(selected, resolve(root));
+  if (!subproject) return directory;
+  if (!paths || isAbsolute(subproject) || subproject === ".." || subproject.startsWith(`..${sep}`)) return;
+  const roots: unknown = JSON.parse(paths);
+  return isStringArray(roots) && roots.includes(subproject.split(sep).join("/"))
+    ? join(directory, subproject)
+    : undefined;
 }
 
 /** Compare filesystem revisions, including identical content freshly written by a target. */

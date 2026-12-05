@@ -32,7 +32,10 @@ test.each([CIOperation.Integration, CIOperation.Release])(
           phases: ["native-install", "native-check", "integration", "release"],
         })),
       );
-      writeFileSync(join(root, "targets.json"), JSON.stringify(targets));
+      writeFileSync(
+        join(root, "targets.json"),
+        JSON.stringify({ targets, jobs: nativeCIJobs(targets, "linux", process.arch) }),
+      );
       writeFileSync(
         join(root, "bin/workbench.mjs"),
         `import {readFileSync} from 'node:fs';
@@ -63,17 +66,18 @@ if(phase!=='native-install' && process.env.WORKBENCH_CI_TARGET==='.' && process.
         WORKBENCH_CI_CANDIDATE: candidate,
         GITHUB_REPOSITORY: "owner/project",
         GITHUB_SHA: revision,
-        ...(process.platform === "linux" && operation === CIOperation.Integration
-          ? { FIXTURE_CI_IMAGES: JSON.stringify({ native: "native-toolchain" }) }
-          : {}),
+        GITHUB_OUTPUT: join(temporary, "github-output"),
         FAIL_TARGET: "1",
       };
-      const run = (extra: NodeJS.ProcessEnv = {}) =>
-        spawnSync(process.execPath, [join(repository, "scripts/ci-platform.mts"), "run"], {
+      const run = (extra: NodeJS.ProcessEnv = {}, stage = "run") =>
+        spawnSync(process.execPath, [join(repository, "scripts/ci-platform.mts"), stage], {
           cwd: root,
           env: { ...env, ...extra },
           encoding: "utf8",
         });
+      const plan = run({}, "plan");
+      expect(plan.status, plan.stdout + plan.stderr).toBe(0);
+      expect(() => readFileSync(join(root, "events"))).toThrow(/ENOENT/);
       const failure = run();
       expect(failure.stderr, failure.stdout + failure.stderr).not.toContain("CI candidate source identity");
       expect(failure.status, failure.stdout + failure.stderr).toBe(1);
@@ -90,12 +94,19 @@ if(phase!=='native-install' && process.env.WORKBENCH_CI_TARGET==='.' && process.
       ]);
       const report = JSON.parse(readFileSync(join(temporary, "workbench-reports/results.json"), "utf8")) as {
         targets: { id: string; success: boolean; finished: string }[];
+        timings: { phase: string }[];
       };
       expect(report.targets.map(({ id, success }) => ({ id, success }))).toEqual([
         { id: ".", success: false },
         { id: "library", success: true },
       ]);
       expect(report.targets.every((result) => Number.isFinite(Date.parse(result.finished)))).toBe(true);
+      expect(report.timings.map(({ phase }) => phase)).toEqual([
+        "native-install",
+        operation,
+        "native-install",
+        operation,
+      ]);
       writeFileSync(join(root, "events"), "");
       const rejected = run({ CI_OPERATION: "unconfigured" });
       expect(rejected.status).not.toBe(0);
@@ -150,21 +161,19 @@ test.skipIf(process.platform !== "linux")(
           phases: ["native-install", "native-check", "integration", "release"],
         },
       ]);
-      writeFileSync(join(root, "targets.json"), JSON.stringify(targets));
-      writeCandidate(candidate, revision);
-      const image = "sha256:" + "b".repeat(64);
       writeFileSync(
-        join(temporary, "platform-inputs/image.json"),
-        JSON.stringify({
-          version: 1,
-          profile: "fixture",
-          platform: "linux-" + process.arch,
-          inputs: "a".repeat(64),
-          reference: "registry.example/project:fixture",
-          image,
-          published: "registry.example/project@sha256:" + "c".repeat(64),
-        }),
+        join(root, "targets.json"),
+        JSON.stringify({ targets, jobs: nativeCIJobs(targets, "linux", process.arch) }),
       );
+      writeCandidate(candidate, revision);
+      const image = {
+        version: 1,
+        profile: "fixture",
+        platform: "linux-" + process.arch,
+        inputs: "a".repeat(64),
+        reference: "registry.example/project:fixture",
+        published: "registry.example/project@sha256:" + "c".repeat(64),
+      };
       writeFileSync(
         join(root, "bin/workbench.mjs"),
         `
@@ -175,29 +184,37 @@ else if(args[0]==='check') console.log(readFileSync('targets.json','utf8'));
 else if(args[0]==='config') console.log(JSON.stringify({native:'fixture'}));
 else if(args[0]==='ci-image-job') {
  const option = (name) => args[args.indexOf(name)+1];
+ const targets = JSON.parse(readFileSync(option('--targets'),'utf8'));
  writeFileSync('executed.json',JSON.stringify({
    profile: args[1], operation: option('--operation'), candidate: option('--candidate'),
-   image: JSON.parse(readFileSync(option('--prepared'),'utf8')).image,
-   targets: JSON.parse(readFileSync(option('--targets'),'utf8')),
+   image: JSON.parse(readFileSync(option('--prepared'),'utf8')),
+   targets,
  }), { flag: 'wx' });
+ const now = new Date().toISOString();
+ writeFileSync(option('--result'), JSON.stringify({version: 1, targets: targets.map(({id}) => ({id, success: true, report: 'report', started: now, finished: now})), errors: []}));
 } else throw Error('Unexpected CLI operation');
 `,
       );
       const job = nativeCIJobs(targets, "linux", process.arch).find((job) => job.operation === CIOperation.Release);
       if (!job) throw Error("Missing release operation");
-      const result = spawnSync(process.execPath, [join(repository, "scripts/ci-platform.mts"), "run"], {
-        cwd: root,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          CI_MATRIX: JSON.stringify({ os: "linux", architecture: process.arch }),
-          CI_OPERATION: job.artifact,
-          RUNNER_TEMP: temporary,
-          WORKBENCH_CI_CANDIDATE: candidate,
-          GITHUB_REPOSITORY: "owner/project",
-          GITHUB_SHA: revision,
-        },
-      });
+      const run = (stage: string) =>
+        spawnSync(process.execPath, [join(repository, "scripts/ci-platform.mts"), stage], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            CI_MATRIX: JSON.stringify({ os: "linux", architecture: process.arch, images: [image] }),
+            GITHUB_OUTPUT: join(temporary, "github-output"),
+            CI_OPERATION: job.artifact,
+            RUNNER_TEMP: temporary,
+            WORKBENCH_CI_CANDIDATE: candidate,
+            GITHUB_REPOSITORY: "owner/project",
+            GITHUB_SHA: revision,
+          },
+        });
+      const plan = run("plan");
+      expect(plan.status, plan.stdout + plan.stderr).toBe(0);
+      const result = run("run");
       expect(result.status, result.stdout + result.stderr).toBe(0);
       const executed = JSON.parse(readFileSync(join(root, "executed.json"), "utf8")) as Record<string, string>;
       expect(executed).toEqual({ profile: "fixture", operation: CIOperation.Release, image, candidate, targets });

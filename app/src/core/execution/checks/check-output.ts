@@ -66,6 +66,10 @@ export function checkOutputPrelude(total: number, verbose: boolean, run: string,
     printf '\nWORKBENCH_CHECK_CONTROL\t%s\t%s\t%s\n' "$workbench_check_control" "$1" "$workbench_check_step"
   else printf '\nWORKBENCH_CHECK_EVENT\t%s\t%s\n' "$1" "$workbench_check_step"; fi
 }
+workbench_check_progress() {
+  if [ "$workbench_check_events" = 1 ]; then workbench_check_event "$1"
+  else printf '[%s/%s] %s %s\n' "$workbench_check_step" "$workbench_check_total" "$2" "$workbench_check_label"; fi
+}
 workbench_check_show_log() {
   if [ "$workbench_check_tag_details" = 1 ]; then
     sed "s/^WORKBENCH_CHECK_DETAIL	/&$workbench_check_step	/"
@@ -74,16 +78,14 @@ workbench_check_show_log() {
 workbench_check_failed() {
   workbench_check_status=$?
   exec 1>&3 2>&4
-  if [ "$workbench_check_events" = 1 ]; then workbench_check_event fail
-  else printf '[check %s/%s] Failed %s\n' "$workbench_check_step" "$workbench_check_total" "$workbench_check_label"; fi
+  workbench_check_progress fail Failed
   if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ] && [ "$workbench_check_replay" != 0 ]; then workbench_check_show_log < "$workbench_check_log"; fi
   exit "$workbench_check_status"
 }
 workbench_check_start() {
   workbench_check_step=$1 workbench_check_label=$2 workbench_check_replay=1
   workbench_check_stream=$3
-  if [ "$workbench_check_events" = 1 ]; then workbench_check_event start
-  else printf 'Running %s\n' "$workbench_check_label"; fi
+  workbench_check_progress start Running
   if [ "$workbench_check_verbose" = 0 ] && [ "$workbench_check_stream" = 0 ]; then
     mkdir -p "$workbench_check_log_dir"
     workbench_check_log=$(mktemp "$workbench_check_log_dir/step-$workbench_check_step.XXXXXX")
@@ -97,8 +99,7 @@ workbench_check_done() {
       grep '^WORKBENCH_CHECK_DETAIL' "$workbench_check_log" | workbench_check_show_log
     else grep '^WORKBENCH_CHECK_DETAIL' "$workbench_check_log" || :; fi
   fi
-  if [ "$workbench_check_events" = 1 ]; then workbench_check_event pass
-  else printf '[check %s/%s] Passed %s\n' "$workbench_check_step" "$workbench_check_total" "$workbench_check_label"; fi
+  workbench_check_progress pass Passed
 }
 # POSIX wait only names a particular child; private completion files identify children ready to reap.
 workbench_check_run_parallel() {

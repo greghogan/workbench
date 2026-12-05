@@ -1,6 +1,6 @@
-import { ciTargets, type CITarget } from "./ci-targets.js";
+import { ciOperationJobs, ciTargets, type CITarget } from "./ci-targets.js";
 import { readConfig } from "../../projects/project-configuration.js";
-import { configuredCIJobs, assertOperationCoverage, CIOperation, type CIJob } from "./support/ci-operations.mjs";
+import { assertOperationCoverage, CIOperation, type CIJob } from "./support/ci-operations.mjs";
 import { ciPlatform, type ImageBuilder } from "./ci-hosting.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 
@@ -46,7 +46,7 @@ export function ciJobGroups(root: string, targets?: CITarget[]): CIJobGroup[] {
       }
       group.targets.push(target);
     }
-    for (const group of groups.values()) group.jobs = configuredCIJobs(group.targets);
+    for (const group of groups.values()) group.jobs = ciOperationJobs(root, group.targets);
     assertOperationCoverage(
       selected,
       [...groups.values()].flatMap((group) => group.jobs),

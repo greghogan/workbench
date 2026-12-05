@@ -22,6 +22,7 @@ import {
   writeRunReport,
 } from "../../../../src/core/execution/ci/support/ci-results.mjs";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
+import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import type { AcquiredCIImage } from "../../../../src/core/execution/ci/support/ci-image-contract.mjs";
 vi.mock("../../../../src/core/execution/ci/ci-targets.ts", async (original) => ({
   ...(await original<typeof import("../../../../src/core/execution/ci/ci-targets.ts")>()),
@@ -33,6 +34,10 @@ vi.mock("../../../../src/core/execution/ci/ci-images.ts", () => ({ acquireCIImag
 vi.mock("../../../../src/core/toolchains/native/native-tools.ts", () => ({ installContainerTools: vi.fn() }));
 vi.mock("../../../../src/core/artifacts/offline-profiles.ts", () => ({ withPreparedProfile: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/support/ci-execution.mjs", () => ({ executeCITargets: vi.fn() }));
+vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({
+  ...(await original<typeof import("../../../../src/core/execution/ci/support/ci-lifecycle.mjs")>()),
+  executeCI: vi.fn().mockResolvedValue(""),
+}));
 vi.mock("../../../../src/core/projects/project-context.ts", () => ({ distributionRoot: () => "/distribution" }));
 const roots: string[] = [];
 let root: string;
@@ -227,6 +232,58 @@ test.each([CIOperation.Checks, CIOperation.Release])(
     );
   },
 );
+
+test("a language job passes prepared consumers to a disconnected container", async () => {
+  const directory = join(root, "reports"),
+    candidate = join(root, "candidate");
+  mkdirSync(candidate);
+  writeFileSync(join(candidate, "archive"), "candidate package");
+  let volume: string | undefined;
+  executePreparedProfile.mockImplementation((command, options) => {
+    const reports = required(options?.reports, "Expected guest reports");
+    if (command.includes("--fixture-phase")) {
+      expect(command).toContain("/run/workbench-consumer/fixtures");
+      expect(command).toContain("/run/workbench-consumer/candidate");
+      const scratch = required(options?.consumerScratch, "Expected volume for consumer fixtures");
+      if (options?.network === "host") {
+        expect(command).toContain("prepare");
+        expect(scratch.candidate).toBe(candidate);
+        expect(options.githubAPI).toBe(true);
+        volume = scratch.volume;
+      } else {
+        expect(options?.network).toBe("none");
+        expect(command).toContain("check");
+        expect(scratch).toEqual({ volume });
+        expect(options?.githubAPI).toBe(false);
+      }
+    } else {
+      const run = createRunReport([target.id], reports);
+      const result = required(run.targets[0], "Expected the example result");
+      result.success = true;
+      result.started = result.finished = new Date().toISOString();
+      delete result.error;
+      writeRunReport(join(reports, "guest-results.json"), run);
+    }
+    return Promise.resolve();
+  });
+  const report = await executePreparedCISelection(root, [target], directory, {
+    profile: "native",
+    image: image.image,
+    operation: CIOperation.Checks,
+    candidate,
+    consumerLanguage: "go",
+  });
+  expect(report.errors).toEqual([]);
+  expect(executePreparedProfile.mock.calls.map(([, options]) => options?.network)).toEqual([
+    "none",
+    "host",
+    "host",
+    "none",
+  ]);
+  expect(existsSync(join(directory, "consumer/fixtures"))).toBe(false);
+  expect(executeCI).toHaveBeenCalledWith("docker", ["volume", "create", volume], { capture: true });
+  expect(executeCI).toHaveBeenCalledWith("docker", ["volume", "rm", volume]);
+});
 
 test.each(["offline", "online"])(
   "a failure in %s retains independent outcomes from both partitions",

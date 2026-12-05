@@ -13,15 +13,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { publisherSigningFixture } from "../app/test/fixtures/publisher-signing.mts";
 import { fixtureExecutableEnvironment, fixtureToolTable } from "../app/test/fixtures/project-pin-data.mts";
+import { readAcquiredCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import { record, string } from "../app/src/core/runtime/values.mjs";
 
 const distribution = resolve(import.meta.dirname, "..");
 const linux = process.platform === "linux";
 const operatingSystem = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
 const target = `${operatingSystem}-${process.arch}`;
-const bootstrap = process.argv[2];
-if (linux && !bootstrap) throw new Error("Supply the pinned Linux bootstrap image for this qualification");
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { destination: { type: "string" } } });
+if (positionals.length > 1) throw new Error("Select at most one native archive bootstrap image");
 if (!["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"].includes(target))
   throw new Error(`No native archive qualification for ${target}`);
 
@@ -63,6 +66,51 @@ function run(project: string, args: string[], offline = false): string {
 
 let signing: ReturnType<typeof publisherSigningFixture> | undefined;
 try {
+  let bootstrap = positionals[0];
+  if (linux) {
+    if (!bootstrap) {
+      const inspect = (args: string[]) =>
+        execFileSync(process.execPath, [cli, ...args], { cwd: distribution, encoding: "utf8" });
+      const configured = record(
+        JSON.parse(inspect(["config", "get", "ci.images", "--scope", "project"])),
+        "Invalid CI image configuration",
+      );
+      const profile = string(
+        configured.native,
+        "Select a native toolchain image in ci.images.native for archive qualification",
+      );
+      const evidence = join(temporary, "bootstrap.json");
+      inspect([
+        "ci-image-acquire",
+        profile,
+        "--output",
+        evidence,
+        ...(values.destination ? ["--destination", values.destination] : []),
+      ]);
+      bootstrap = readAcquiredCIImage(JSON.parse(readFileSync(evidence, "utf8"))).image;
+    }
+    try {
+      execFileSync(
+        "docker",
+        [
+          "run",
+          "--rm",
+          "--pull=never",
+          "--network=none",
+          "--entrypoint",
+          "/bin/sh",
+          bootstrap,
+          "-ec",
+          "command -v node >/dev/null && command -v git >/dev/null",
+        ],
+        { stdio: "inherit" },
+      );
+    } catch (cause) {
+      throw new Error(`Native archive bootstrap ${bootstrap} must be available locally with Node.js and Git`, {
+        cause,
+      });
+    }
+  }
   mkdirSync(join(builder, "workbench"), { recursive: true });
   copyFileSync(example, join(builder, ".go-version"));
   writeFileSync(join(builder, "go.mod"), "module workbench.example/archive\n\ngo 1.24\n");

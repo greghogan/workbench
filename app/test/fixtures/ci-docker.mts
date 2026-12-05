@@ -86,6 +86,9 @@ if (operation === "info") {
   const cache = required(env.WORKBENCH_CACHE_HOME, "Guest cache");
   if (env.CARGO_HOME !== join(cache, "ci/cargo") || env.UV_PYTHON_INSTALL_DIR !== join(cache, "uv-python/python"))
     fail("guest cache isolation failed");
+  const buildStorage = required(env.WORKBENCH_STORAGE_ROOT, "Guest build storage");
+  if (mounts.get(cache) !== cache || mounts.get(buildStorage) !== buildStorage)
+    fail("guest cache or build storage is not mounted at its configured location");
   writeFileSync(required(process.env.FIXTURE_REPORTS, "Reports receipt"), reports);
   if (mode === "no-results") process.exit(0);
   const child = spawnSync(

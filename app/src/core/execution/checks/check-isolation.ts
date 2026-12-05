@@ -195,7 +195,26 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
   if (process.platform !== "darwin") {
     return linuxCheckBackend();
   }
-  const scratch = createOwnedScratch(join(tmpdir(), "workbench-checks"), "launcher");
+  try {
+    return qualifyMacosCheckIsolation();
+  } catch (error) {
+    diagnostic(
+      LogLevel.Info,
+      DiagnosticOperation.CheckCache,
+      DiagnosticOutcome.Unavailable,
+      {
+        backend: "macOS App Sandbox",
+      },
+      error,
+    );
+    return undefined;
+  }
+}
+
+/** Exercise the same launcher with filesystem, child-process and generated executable checks. */
+export function qualifyMacosCheckIsolation(): CheckIsolationBackend {
+  if (process.platform !== "darwin") throw new Error("App Sandbox qualification requires macOS");
+  const scratch = createOwnedScratch(join(realpathSync(tmpdir()), "workbench-checks"), "launcher");
   let launcher: ReturnType<typeof signCheckShell> | undefined;
   try {
     const visible = join(scratch.directory, "visible");
@@ -244,14 +263,6 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
       executable: macosCheckTools[0],
       identity: inputDigest(["macos-app-sandbox", 3, ...macosCheckTools.map(fileDigest)]),
     };
-  } catch (error) {
-    diagnostic(
-      LogLevel.Info,
-      DiagnosticOperation.CheckCache,
-      DiagnosticOutcome.Unavailable,
-      { backend: "macOS App Sandbox" },
-      error,
-    );
   } finally {
     try {
       launcher?.release();
@@ -259,7 +270,6 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
       scratch.release();
     }
   }
-  return undefined;
 }
 
 export function checkBackendName(backend: CheckIsolationBackend) {

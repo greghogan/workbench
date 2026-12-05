@@ -608,6 +608,8 @@ function localImageExecution(
   return parsed.identity;
 }
 
+const preparedBuildStorage = "/run/workbench-build-storage";
+
 async function runImage(
   root: string,
   profile: ReturnType<typeof offlineProfile>,
@@ -620,9 +622,13 @@ async function runImage(
     network?: "host" | "bridge" | "none";
     env?: Record<string, string>;
     reports?: string;
+    consumerScratch?: { volume: string; candidate?: string };
+    githubAPI?: boolean;
+    copyTimings?: CIPhaseTiming[];
     distributionMount?: string;
     managedInputs?: { root: string; directory: string }[];
     nativeDependencyMounts?: NativeDependencyMount[];
+    hostBuildStorage?: string;
     acquisitionTimings?: CIPhaseTiming[];
     executionIdentity?: string;
     linkedGitDirectory?: string;
@@ -749,6 +755,28 @@ async function runImage(
             ),
           ]
         : []),
+      ...(options.consumerScratch
+        ? [
+            "--mount",
+            mountFields(
+              "type=volume",
+              `src=${options.consumerScratch.volume}`,
+              "dst=/run/workbench-consumer",
+              "volume-nocopy",
+            ),
+          ]
+        : []),
+      ...(options.consumerScratch?.candidate
+        ? [
+            "--mount",
+            mountFields(
+              "type=bind",
+              `src=${options.consumerScratch.candidate}`,
+              "dst=/run/workbench-candidate",
+              "readonly",
+            ),
+          ]
+        : []),
       ...dependencies.flatMap(({ directory, guest }) => [
         "--mount",
         mountFields("type=bind", `src=${directory}`, `dst=${guest}`, "readonly"),
@@ -763,6 +791,9 @@ async function runImage(
           ...(readOnly ? ["readonly"] : []),
         ),
       ]),
+      ...(options.hostBuildStorage
+        ? ["--mount", mountFields("type=bind", `src=${options.hostBuildStorage}`, `dst=${preparedBuildStorage}`)]
+        : []),
       ...(config.overrideCommand === false ? [] : ["--entrypoint", "/bin/sh"]),
       image,
       ...(config.overrideCommand === false ? [] : ["-c", store ? start : "while :; do sleep 3600; done"]),
@@ -829,12 +860,30 @@ async function runImage(
             to,
             identity,
           ]);
-        await copy(sourceMount, workspace);
+        const timedCopy = (from: string, to: string, phase: string) =>
+          options.copyTimings ? measureCIPhase(options.copyTimings, phase, () => copy(from, to)) : copy(from, to);
+        await timedCopy(sourceMount, workspace, "copy container source");
         if (options.reports) {
-          await copy(reportsMount, "/reports");
+          await timedCopy(reportsMount, "/reports", "copy container reports");
           reportsReady = true;
         }
       }
+    }
+    if (options.consumerScratch?.candidate) {
+      const prepareConsumer = () =>
+        docker([
+          "exec",
+          "--user",
+          "0",
+          container,
+          "/bin/sh",
+          "-ec",
+          'cp -a /run/workbench-candidate /run/workbench-consumer/candidate; chown -R "$1" /run/workbench-consumer',
+          "workbench-consumer-init",
+          required(identity, "Consumer fixture requires a container execution identity"),
+        ]);
+      if (options.copyTimings) await measureCIPhase(options.copyTimings, "stage consumer candidate", prepareConsumer);
+      else await prepareConsumer();
     }
     const environment: Record<string, string> = {
       ...config.remoteEnv,
@@ -845,7 +894,6 @@ async function runImage(
       WORKBENCH_PROJECT_ROOT: workspace,
       WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
       ...(process.env.CI ? { CI: process.env.CI } : {}),
-      ...(!store && !preparation && !packageRoot && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
       ...(dependencies.length
         ? {
             WORKBENCH_CI_MANAGED_INPUTS: JSON.stringify(
@@ -855,6 +903,11 @@ async function runImage(
         : {}),
       ...options.env,
     };
+    if (options.githubAPI && options.network !== "none" && !store && !preparation && !packageRoot) {
+      const token = environment.GH_TOKEN ?? process.env.GH_TOKEN;
+      if (token !== undefined) environment.GH_TOKEN = token;
+    } else delete environment.GH_TOKEN;
+    delete environment.GITHUB_TOKEN;
     if (packageRoot) {
       environment.WORKBENCH_RELEASE_OUTPUT = "/reports";
       if (packageRoot.builder === "nix") environment.NIX_REMOTE = "daemon";
@@ -902,9 +955,10 @@ async function runImage(
         throw processFailure("Archive shell", result) ?? new Error("Archive shell returned no exit status");
       return result.status;
     }
+    const availableCredentials = { ...process.env, GH_TOKEN: environment.GH_TOKEN, GITHUB_TOKEN: undefined };
     const invoke = () =>
       docker(["exec", ...execution, ...command], {
-        env: { ...process.env, ...(environment.GH_TOKEN === undefined ? {} : { GH_TOKEN: environment.GH_TOKEN }) },
+        env: availableCredentials,
       });
     if (options.acquisitionTimings) {
       recordCIPhase(options.acquisitionTimings, "prepare and verify acquisition container", setupStarted);
@@ -1953,6 +2007,8 @@ export async function inspectOfflineImages(
 
 interface PreparedExecution {
   reports?: string;
+  consumerScratch?: { volume: string; candidate?: string };
+  githubAPI?: boolean;
   env?: Record<string, string>;
   network?: "host" | "none";
 }
@@ -2051,6 +2107,33 @@ export async function withPreparedProfile(
       executionIdentity ??
       (selected === image ? trustedIdentity : undefined) ??
       (await imageExecutionIdentity(selected, config.remoteUser ?? config.containerUser, process.arch));
+    const storage = process.env.WORKBENCH_STORAGE_ROOT;
+    const checkout = process.env.WORKBENCH_CONTAINER_CHECKOUT;
+    const target = process.env.WORKBENCH_CI_TARGET;
+    const buildStorage =
+      runDirectory &&
+      identity === hostExecutionIdentity() &&
+      storage &&
+      storage !== process.env.WORKBENCH_CACHE_HOME &&
+      checkout &&
+      target
+        ? {
+            path: storage,
+            env: {
+              WORKBENCH_STORAGE_ROOT: preparedBuildStorage,
+              WORKBENCH_STORAGE_EXTERNAL: "true",
+              WORKBENCH_CONTAINER_CHECKOUT: checkout,
+              WORKBENCH_LOCAL_CI_IMAGE: selected,
+              WORKBENCH_CI_TARGET: target,
+            },
+          }
+        : undefined;
+    if (runDirectory && storage && target)
+      writeDiagnosticText(
+        buildStorage
+          ? `Prepared CI build storage: ${buildStorage.path}`
+          : "Prepared CI uses private container build storage.",
+      );
     const run: PreparedRun = async (command, execution = {}) => {
       await runImage(root, profile, config, selected, root, {
         ...common,
@@ -2058,9 +2141,15 @@ export async function withPreparedProfile(
         ...(linkedGitDirectory ? { linkedGitDirectory } : {}),
         ...(gitObjects ? { gitObjects } : {}),
         verifiedImage: selected,
-        ...(acquired ? { env: { ...execution.env, WORKBENCH_ENVIRONMENTS: acquired.environments } } : {}),
+        env: {
+          ...execution.env,
+          ...(acquired ? { WORKBENCH_ENVIRONMENTS: acquired.environments } : {}),
+          ...buildStorage?.env,
+        },
+        ...(buildStorage ? { hostBuildStorage: buildStorage.path } : {}),
         command,
         network: execution.network ?? "host",
+        copyTimings: timings,
         ...(managedInputs.length ? { managedInputs } : {}),
         ...(nativeDependencyMounts ? { nativeDependencyMounts } : {}),
         executionIdentity: identity,
@@ -2204,6 +2293,8 @@ export async function withPreparedProfile(
               ...(!scoped && gitObjects ? { gitObjects } : {}),
               nativeDependencyMounts,
               acquisitionTimings: timings,
+              copyTimings: timings,
+              githubAPI: true,
               executionIdentity,
               network: "host",
               env: {

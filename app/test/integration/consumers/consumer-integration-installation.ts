@@ -89,6 +89,7 @@ export async function exerciseConsumerInstallations(
   base: NodeJS.ProcessEnv,
   commands: ConsumerCommands,
   scenarios: ConsumerScenarios,
+  projectPinOnly = false,
 ): Promise<void> {
   const root = join(installed.temporary, "installation space 雪");
   mkdirSync(root, { recursive: true });
@@ -138,10 +139,11 @@ export async function exerciseConsumerInstallations(
     await task(name, path, environment);
     return path;
   };
-  await scenarios.run("installation-system-prefix", async () => {
-    const environment = { ...env, PATH: [prefixBin, env.PATH].join(delimiter) };
-    await project("system-prefix", environment);
-  });
+  if (!projectPinOnly)
+    await scenarios.run("installation-system-prefix", async () => {
+      const environment = { ...env, PATH: [prefixBin, env.PATH].join(delimiter) };
+      await project("system-prefix", environment);
+    });
 
   const source = join(root, "source"),
     releases = join(root, "releases"),

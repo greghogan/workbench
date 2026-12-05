@@ -1,6 +1,12 @@
 import { linuxCompilerFamilies } from "../../../toolchains/compiler-catalog.mjs";
 import type { CITarget } from "../ci-targets.js";
-import { readCIOperation, operationPhases, CIOperation } from "./ci-operations.mjs";
+import {
+  readCIOperation,
+  readConsumerSelection,
+  operationPhases,
+  CIOperation,
+  type ConsumerSelection,
+} from "./ci-operations.mjs";
 export interface CIWorkerRequest {
   operation?: CIOperation;
   version: 1;
@@ -14,6 +20,8 @@ export interface CIWorkerRequest {
   candidate?: string;
   profile?: string;
   cache: string;
+  storage: string;
+  consumer?: ConsumerSelection;
   shared: Record<string, string>;
   adapter: string;
   uid: number;
@@ -64,6 +72,8 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
     "candidate",
     "profile",
     "cache",
+    "storage",
+    "consumer",
     "shared",
     "adapter",
     "uid",
@@ -84,7 +94,7 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
   )
     fail("gitObjects", "the immutable object directory for the run's private job repositories");
   absolute(value.distribution, "distribution");
-  for (const name of ["reports", "cache", "adapter"]) absolute(value[name], name);
+  for (const name of ["reports", "cache", "storage", "adapter"]) absolute(value[name], name);
   if (
     !contains(value.workspace, value.distribution) &&
     (!runWorkspace || value.distribution !== join(dirname(checkout), "runtime"))
@@ -98,6 +108,8 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) fail("shared", "valid environment variable names");
     if (typeof entry !== "string" || entry.includes("\0")) fail(`shared.${key}`, "a string without NUL");
   }
+  if (value.shared.WORKBENCH_STORAGE_ROOT !== value.storage)
+    fail("shared.WORKBENCH_STORAGE_ROOT", "the planned build storage");
   positiveInteger(value.shared.WORKBENCH_CPU_BUDGET, "Invalid local CI worker request: shared.WORKBENCH_CPU_BUDGET");
   if (value.shared.WORKBENCH_CPUS !== undefined)
     positiveInteger(value.shared.WORKBENCH_CPUS, "Invalid local CI worker request: shared.WORKBENCH_CPUS");
@@ -169,12 +181,21 @@ function assertCIWorkerRequest(value: unknown): asserts value is CIWorkerRequest
   )
     fail("operation", "an operation declared for this target");
   if (value.profile !== undefined) text(value.profile, "profile");
+  const consumer = value.consumer === undefined ? undefined : readConsumerSelection(value.consumer);
+  if (
+    consumer &&
+    (!value.candidate ||
+      (consumer.kind === "language"
+        ? value.operation !== CIOperation.Checks
+        : value.operation !== CIOperation.Integration || target.path !== "."))
+  )
+    fail("consumer", "an applicable operation with a candidate");
   if (value.candidate !== undefined) {
     absolute(value.candidate, "candidate");
     if (
       target.kind !== "native" ||
-      target.path !== "." ||
-      ![CIOperation.Release, CIOperation.Integration].some((op) => op === value.operation)
+      (consumer?.kind !== "language" &&
+        (target.path !== "." || ![CIOperation.Release, CIOperation.Integration].some((op) => op === value.operation)))
     )
       fail("candidate", "a candidate for a root native release or integration operation");
   }

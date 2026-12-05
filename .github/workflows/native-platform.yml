@@ -52,11 +52,9 @@ jobs:
         with:
           arch: x64
       - name: Package the shared bundles with this platform's service helper
-        env:
-          WORKBENCH_RELEASE_OUTPUT: ${{ runner.temp }}/platform-package
-        run: |
-          node scripts/package-workbench.mts --prepared-bundles
-          node scripts/ci-candidate.mts record "$RUNNER_TEMP/platform-package"
+        uses: ./.github/actions/package-native-candidate
+        with:
+          output: ${{ runner.temp }}/platform-package
       - name: Install the exact package offline
         working-directory: ${{ runner.temp }}
         run: |
@@ -82,13 +80,50 @@ jobs:
 
   prepare:
     needs: candidate
-    name: Acquire verified inputs
+    name: Plan platform operations
     runs-on: ${{ fromJSON(inputs.platform).runner }}
     timeout-minutes: 90
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       container: ${{ steps.plan.outputs.container }}
+      registry: ${{ steps.plan.outputs.registry }}
       artifact: ${{ steps.identity.outputs.artifact }}
+    steps:
+      - name: Configure checkout text and symlinks
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ fromJSON(inputs.platform).node }}
+          architecture: ${{ fromJSON(inputs.platform).architecture }}
+      - uses: ./.github/actions/prepare-runtime
+        with:
+          artifact: ${{ needs.candidate.outputs.artifact }}
+      - id: plan
+        env:
+          CI_MATRIX: ${{ inputs.platform }}
+        run: node scripts/ci-platform.mts plan
+      - id: identity
+        run: echo "artifact=platform-inputs-${{ fromJSON(inputs.platform).os }}-${{ fromJSON(inputs.platform).architecture }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.identity.outputs.artifact }}
+          path: ${{ runner.temp }}/platform-inputs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  qualification:
+    needs: candidate
+    name: Qualify services and signed imports
+    runs-on: ${{ fromJSON(inputs.platform).runner }}
+    timeout-minutes: 35
     steps:
       - name: Configure checkout text and symlinks
         run: |
@@ -107,124 +142,67 @@ jobs:
         uses: ./.github/actions/prepare-runtime
         with:
           artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Qualify installed Linux services
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
-        timeout-minutes: 10
+      - name: Resolve native qualification for this runner
+        id: qualification
+        env:
+          QUALIFICATION_PLAN: ${{ toJSON(fromJSON(inputs.platform).qualification) }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/ci-qualification.mts plan
+      - name: Prepare native service prerequisites
+        if: steps.qualification.outputs.services == 'true'
         env:
           GH_TOKEN: ""
+          CHECK_ROOTS: '["."]'
         run: |
-          CHECK_ROOTS='["."]' node scripts/ci-native-prerequisites.mts
-          bash scripts/check-linux-service.sh user "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-          bash scripts/check-linux-service.sh system "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify the installed macOS user service
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+          case "$RUNNER_OS" in
+            Linux) node scripts/ci-native-prerequisites.mts ;;
+            macOS) command -v gmake >/dev/null || brew install make ;;
+            Windows)
+              node bin/workbench.mjs project add .
+              node bin/workbench.mjs tools install --path examples/languages/c --tool ninja
+              ;;
+          esac
+      - name: Qualify installed services
+        id: services
+        if: steps.qualification.outputs.services == 'true'
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ""
+          WORKBENCH_EXTENDED_DISPOSABLE_HOST: "1"
+          WORKBENCH_EXTENDED_ARTIFACTS: ${{ runner.temp }}/runtime-candidate/workbench-artifacts
+        run: node scripts/check-installed-services.mts
+      - id: signing
+        uses: ./.github/actions/prepare-native-checks
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && steps.qualification.outputs.archive == 'true' }}
         timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: bash scripts/check-macos-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify the installed shared macOS service
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts"
-      - name: Qualify scoped and unscoped macOS worker sharing
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ""
-        run: |
-          command -v gmake >/dev/null || brew install make
-          bash scripts/check-macos-system-service.sh "$RUNNER_TEMP/runtime-candidate/workbench-artifacts" workers
-      - name: Qualify cross-account Windows worker sharing
-        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 6
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: |
-          $artifacts = Join-Path $env:RUNNER_TEMP runtime-candidate/workbench-artifacts
-          $archive = Join-Path $artifacts workbench.tar.gz
-          $checksum = (Get-Content -LiteralPath (Join-Path $artifacts SHA256SUMS) -Raw).Split(' ')[0]
-          $node = (Get-Command node.exe).Source
-          node bin/workbench.mjs project add .
-          if ($LASTEXITCODE -ne 0) { throw 'Could not register the source checkout for jobserver qualification.' }
-          node bin/workbench.mjs tools install --path examples/languages/c --tool ninja
-          if ($LASTEXITCODE -ne 0) { throw 'Could not acquire pinned Ninja for jobserver qualification.' }
-          $tools = node bin/workbench.mjs tools --path examples/languages/c --json | ConvertFrom-Json
-          $ninja = ($tools | Where-Object tool -eq ninja).executables | Where-Object name -eq ninja.exe
-          if (-not $ninja.path) { throw 'Could not locate the verified Ninja executable.' }
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -WorkerNinja $ninja.path
-      - name: Qualify the installed Windows services
-        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && runner.os == 'Windows' && runner.environment == 'github-hosted' && fromJSON(inputs.platform).architecture == 'x64' }}
-        timeout-minutes: 12
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: |
-          $artifacts = Join-Path $env:RUNNER_TEMP runtime-candidate/workbench-artifacts
-          $archive = Join-Path $artifacts workbench.tar.gz
-          $checksum = (Get-Content -LiteralPath (Join-Path $artifacts SHA256SUMS) -Raw).Split(' ')[0]
-          $node = (Get-Command node.exe).Source
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -ResumeWorker -IdleWorkers -Handoff
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -PrivateService
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -Recovery
-          & scripts/check-windows-service.ps1 -Node $node -Archive $archive -Digest $checksum -DesktopTask
-      - name: Prepare native GnuPG for Windows archive signing
-        if: runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 5
-        shell: pwsh
-        run: ./scripts/ci-windows-gnupg.ps1
-      - name: Qualify signed native toolchain ZIP imports on Windows
-        if: runner.os == 'Windows' && fromJSON(inputs.platform).architecture == 'x64'
-        timeout-minutes: 12
-        shell: pwsh
-        env:
-          GH_TOKEN: ""
-        run: node scripts/check-native-archive.mts
-      - name: Qualify signed native toolchain ZIP imports on macOS
-        if: runner.os == 'macOS' && fromJSON(inputs.platform).architecture == 'arm64'
+        with:
+          signing: 'true'
+      - name: Qualify signed native toolchain ZIP imports
+        id: archive
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && steps.qualification.outputs.archive == 'true' && (runner.os != 'Windows' || steps.signing.outcome == 'success') }}
         timeout-minutes: 12
         env:
           GH_TOKEN: ""
-        run: node scripts/check-native-archive.mts
-      - id: plan
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            gnupg_bin=$(cygpath -u "$WORKBENCH_CI_GNUPG_BIN")
+            export PATH="$gnupg_bin:$PATH"
+          fi
+          node scripts/check-native-archive.mts
+      - name: Verify the planned qualification outcomes
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
         env:
-          CI_MATRIX: ${{ inputs.platform }}
-        run: node scripts/ci-platform.mts plan
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        if: fromJSON(inputs.platform).msvc && runner.os == 'Windows'
+          QUALIFICATION_SERVICES: ${{ steps.services.outcome }}
+          QUALIFICATION_ARCHIVE: ${{ steps.archive.outcome }}
+        run: node scripts/ci-qualification.mts verify
+      - name: Retain qualification outcomes
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          arch: ${{ fromJSON(inputs.platform).architecture }}
-      - id: cache
-        uses: ./.github/actions/ci-cache
-        if: steps.plan.outputs.container != 'true'
-        with:
-          target: ${{ inputs.platform }}
-      - name: Prepare host SDK prerequisites
-        if: steps.plan.outputs.container != 'true'
-        env:
-          CHECK_ROOTS: ${{ toJSON(fromJSON(inputs.platform).paths) }}
-        run: node scripts/ci-native-prerequisites.mts
-      - name: Acquire declared tools or prepared image
-        env:
-          CI_MATRIX: ${{ inputs.platform }}
-        run: node scripts/ci-platform.mts prepare
-      - name: Measure retained host inputs
-        if: always() && steps.cache.conclusion == 'success'
-        run: node scripts/ci-cache-metrics.mts finish
-      - id: identity
-        run: echo "artifact=platform-inputs-${{ fromJSON(inputs.platform).os }}-${{ fromJSON(inputs.platform).architecture }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.identity.outputs.artifact }}
-          path: ${{ runner.temp }}/platform-inputs/
+          name: native-qualification-${{ fromJSON(inputs.platform).os }}-${{ fromJSON(inputs.platform).architecture }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-qualification.json
           if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-      - name: Remove transient registry credentials
-        if: always() && steps.plan.outputs.container == 'true'
-        run: docker logout ghcr.io
+          retention-days: 30
 
   operations:
     name: ${{ matrix.label }}
@@ -252,37 +230,30 @@ jobs:
         with:
           artifact: ${{ needs.candidate.outputs.artifact }}
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        if: fromJSON(inputs.platform).msvc && runner.os == 'Windows'
+        if: matrix.msvc && runner.os == 'Windows'
         with:
           arch: ${{ fromJSON(inputs.platform).architecture }}
       - name: Make room for retained images
         if: needs.prepare.outputs.container == 'true' && matrix.operation != 'integration'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
       - name: Authenticate for read-only image acquisition
-        if: needs.prepare.outputs.container == 'true' && matrix.operation != 'integration'
+        id: registry
+        if: needs.prepare.outputs.registry == 'ghcr.io' && matrix.operation != 'integration'
         env:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          REGISTRY_HOST: ${{ needs.prepare.outputs.registry }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY_HOST" --username "$REGISTRY_USER" --password-stdin
       - id: cache
-        uses: ./.github/actions/ci-cache
+        uses: ./.github/actions/prepare-native-checks
         if: needs.prepare.outputs.container != 'true' || matrix.operation == 'integration'
         with:
-          target: ${{ inputs.platform }}
-      - name: Restore native SDK host prerequisites
-        if: needs.prepare.outputs.container != 'true' || matrix.operation == 'integration'
-        env:
-          CHECK_ROOTS: ${{ toJSON(fromJSON(inputs.platform).paths) }}
-        run: node scripts/ci-native-prerequisites.mts
+          target: ${{ toJSON(matrix.cache) }}
+          signing: 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.prepare.outputs.artifact }}
           path: ${{ runner.temp }}/platform-inputs
-      - name: Prepare native GnuPG for Windows verification
-        if: runner.os == 'Windows'
-        timeout-minutes: 5
-        shell: pwsh
-        run: ./scripts/ci-windows-gnupg.ps1
       - name: Run the complete configured operation
         timeout-minutes: ${{ runner.os == 'Windows' && matrix.operation == 'checks' && 55 || 120 }}
         env:
@@ -307,8 +278,10 @@ jobs:
           path: ${{ runner.temp }}/workbench-reports/
           retention-days: 30
       - name: Remove transient registry credentials
-        if: always() && needs.prepare.outputs.container == 'true' && matrix.operation != 'integration'
-        run: docker logout ghcr.io
+        if: always() && steps.registry.outcome == 'success'
+        env:
+          REGISTRY_HOST: ${{ needs.prepare.outputs.registry }}
+        run: docker logout "$REGISTRY_HOST"
 
   release-packages:
     needs: candidate
@@ -415,7 +388,7 @@ jobs:
 
   status:
     name: Platform passed
-    needs: [prepare, operations, release-packages]
+    needs: [prepare, qualification, operations, release-packages]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -423,13 +396,14 @@ jobs:
       - name: Require every configured operation
         env:
           PREPARE_RESULT: ${{ needs.prepare.result }}
+          QUALIFICATION_RESULT: ${{ needs.qualification.result }}
           PACKAGES_RESULT: ${{ needs.release-packages.result }}
           EXPECTED_PACKAGES: ${{ fromJSON(inputs.platform).packages[0] != null && 'success' || 'skipped' }}
           OPERATIONS_RESULT: ${{ needs.operations.result }}
         run: |
-          if [[ "$PREPARE_RESULT" == success && "$OPERATIONS_RESULT" == success && "$PACKAGES_RESULT" == "$EXPECTED_PACKAGES" ]]; then
+          if [[ "$PREPARE_RESULT" == success && "$QUALIFICATION_RESULT" == success && "$OPERATIONS_RESULT" == success && "$PACKAGES_RESULT" == "$EXPECTED_PACKAGES" ]]; then
             echo "Every configured platform operation passed."
           else
-            echo "::error::Platform prerequisites did not pass: acquisition=$PREPARE_RESULT; operations=$OPERATIONS_RESULT; packages=$PACKAGES_RESULT. Inspect the failed execution jobs for the causal error."
+            echo "::error::Platform prerequisites did not pass: acquisition=$PREPARE_RESULT; qualification=$QUALIFICATION_RESULT; operations=$OPERATIONS_RESULT; packages=$PACKAGES_RESULT. Inspect the failed execution jobs for the causal error."
             exit 1
           fi
