@@ -1,8 +1,16 @@
-import { checkTimings, prioritizeMeasured, readySessionPriority, sessionDuration } from "./check-scheduling.js";
+import { workbenchCommand } from "../../distribution/launcher-identity.js";
+import { memoryLanes, availableForProcess, sampleMemoryActivity } from "./host-activity.js";
+import {
+  SessionQueue,
+  checkTimings,
+  prioritizeMeasured,
+  readySessionPriority,
+  sessionDuration,
+} from "./check-scheduling.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { RetainedProcessLogs } from "../../storage/retained-process-logs.js";
 import type { ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
-import { checkAdmissionDigest, CheckMessage, readCheckMessage, retainedCheckFile } from "./check-protocol.js";
+import { admissionReader, executionDigest, checkAdmissionDigest, CheckMessage } from "./check-protocol.js";
 import { recordCheckActivity } from "./check-coordination.js";
 import { performance } from "node:perf_hooks";
 import {
@@ -24,15 +32,16 @@ import { processFailure } from "../../runtime/process-outcome.mjs";
 import {
   CheckReport,
   writeCheckReport,
+  retainFailedCheckLogs,
   type CheckCacheReport,
   type CheckPhaseObserver,
   type CheckRunResult,
 } from "./check-report.js";
 import { checkDetailPrefix } from "./check-detail-data.mjs";
-import { spawn } from "node:child_process";
+import { runCheckWorker } from "./check-worker-transport.js";
 import { once } from "node:events";
 import { randomUUID, randomBytes } from "node:crypto";
-import { relative, join } from "node:path";
+import { isAbsolute, relative, join } from "node:path";
 import { checkFailureExcerpt, checkDetailLines } from "./check-output.js";
 import { checkProgressLimit, checkProgressPrefix, ciProgressPrefix } from "./check-progress-event.mjs";
 import { distributionRoot } from "../../projects/project-context.js";
@@ -49,7 +58,7 @@ import type { CheckCancellation } from "./check-cancellation.js";
 import type { ProcessLock } from "../../storage/process-lock.js";
 import { CheckLines, CheckProgress, checkEventPrefix } from "./check-progress.js";
 import { safeOutput } from "../../diagnostics/terminal-output.js";
-import type { CheckSelection, CheckPlan } from "./check-plan.js";
+import { checkNumbers, type CheckSelection, type CheckPlan } from "./check-plan.js";
 
 /** Drain every admitted group before returning, so staged checkouts and shared outputs outlive active work. */
 export async function runCheckGroups(
@@ -64,10 +73,10 @@ export async function runCheckGroups(
   buildProducts?: Map<string, string>,
   observe?: CheckPhaseObserver,
 ): Promise<CheckRunResult> {
-  const total = plan.sessions.reduce((sum, session) => sum + session.checks.length, 0);
-  const progress = new CheckProgress(total);
+  const numbering = checkNumbers(plan);
+  const progress = new CheckProgress(numbering.total);
   const allocation = checkExecution(root, plan);
-  const scheduleChecks = !plan.cleanup && total > 0;
+  const scheduleChecks = !plan.cleanup && numbering.total > 0;
   // A hook entered this user namespace only after finding no service. If one starts
   // during the gate its administrator UID cannot be authenticated from inside it.
   const env = currentExecutionEnvironment();
@@ -81,14 +90,10 @@ export async function runCheckGroups(
           ).findWindowsJobserver(distributionRoot(root), cancellation.signal)
         : await findUnixJobserver(cancellation.signal);
   if (scheduleChecks && !machineJobserver) writeDiagnosticText("Using standalone check scheduling.");
-  const { dependencies, maxJobs: concurrency } = allocation;
-  const pending = new Set(plan.sessions.map((_, index) => index));
-  const complete = new Set<number>();
-  const setupComplete = new Set<number>();
+  const { maxJobs: concurrency } = allocation;
   const active = new Map<number, Promise<void>>();
-  const workers = new Set<ReturnType<typeof spawn>>();
   const failures: Error[] = [];
-  let admissionFailed = false;
+
   let notifyChange: (() => void) | undefined;
   let diagnostics = Promise.resolve();
   const verbose = options.verbose ?? currentExecutionEnvironment().WORKBENCH_VERBOSE === "1";
@@ -110,16 +115,13 @@ export async function runCheckGroups(
           ),
         ),
   );
-  const parallelSlots = widths.some((width) => width > 1)
-    ? Math.min(
-        checkExecutionResources(
-          root,
-          widths.reduce((total, width) => total + width, 0),
-        ).maxJobs,
-        Math.max(concurrency, Math.floor(process.availableMemory() / (3 * 1024 ** 3))),
-      )
+  const memorySlots = memoryLanes(availableForProcess((await sampleMemoryActivity()).availableMemory), concurrency);
+  const workerSlots = widths.some((width) => width > 1)
+    ? checkExecutionResources(
+        root,
+        widths.reduce((total, width) => total + width, 0),
+      ).maxJobs
     : concurrency;
-  let activeSlots = 0;
   const storageRoot = buildStorageSettings(root).root;
   const checkout = currentExecutionEnvironment().WORKBENCH_LOCAL_CONFIG_ROOT ?? buildCheckout(root);
   const timings = plan.cleanup
@@ -129,18 +131,26 @@ export async function runCheckGroups(
     plan.automatic && !options.measure && !options.path && !options.project && options.stage !== "ci";
   const priority =
     timings &&
-    readySessionPriority(plan.sessions, dependencies, (session, index) =>
+    readySessionPriority(plan.sessions, allocation, (session, index) =>
       sessionDuration(session, widths[index] ?? 1, privateChecks.get(session.directory), timings.estimate),
     );
   const run = randomUUID();
   const report = new CheckReport(run, plan);
+  const queue = new SessionQueue(
+    allocation,
+    widths,
+    concurrency,
+    Math.min(workerSlots, memorySlots),
+    memorySlots < workerSlots,
+    priority,
+  );
   if (cache) report.result.cache = cache;
   const reportState = { finished: false };
   const logs = checkLogDirectory(storageRoot, checkout, ".", run);
   const finishReport = async (owned: boolean, failure?: unknown) => {
     reportState.finished = true;
     report.finish(
-      failure === undefined && !failures.length && !cancellation.cancelled && !pending.size,
+      failure === undefined && !failures.length && !cancellation.cancelled && !queue.pending,
       cancellation.cancelled,
     );
     if (failure !== undefined) report.result.error = describeError(failure);
@@ -150,6 +160,7 @@ export async function runCheckGroups(
           `${safeOutput(check.name)}: ${String(check.omittedDetails)} check details omitted from the report (size limit).`,
         );
     const finalizationStarted = performance.now();
+    let ciEvidence: Awaited<ReturnType<typeof retainFailedCheckLogs>>;
     if (owned) {
       writeDiagnosticText("Finalizing check logs…");
       try {
@@ -167,11 +178,12 @@ export async function runCheckGroups(
           }
         }
         for (const group of report.result.groups) {
-          const stdout = group.stdout,
-            stderr = group.stderr;
-          if (stdout && retainedPaths.has(stdout + ".zst")) group.stdout = stdout + ".zst";
-          if (stderr && retainedPaths.has(stderr + ".zst")) group.stderr = stderr + ".zst";
+          if (group.stdout) group.stdout = retainedPath(group.stdout);
+          if (group.stderr) group.stderr = retainedPath(group.stderr);
         }
+        const reportLogs = process.env.WORKBENCH_CI_CHECK_LOGS;
+        if (reportLogs && isAbsolute(reportLogs))
+          ciEvidence = await retainFailedCheckLogs(reportLogs, logs, report.result, retained.files);
       } catch (error) {
         report.logIssue(error);
         diagnostic(
@@ -190,6 +202,19 @@ export async function runCheckGroups(
         `Finalizing check logs: ${report.result.logIssues.length ? "issues reported" : "finished"} (${(report.result.logFinalizationDurationMs / 1000).toFixed(1)}s).`,
       );
     report.result.finished = new Date().toISOString();
+    if (ciEvidence) {
+      try {
+        writeCheckReport(join(ciEvidence.directory, "results.json"), {
+          ...ciEvidence.report,
+          finished: report.result.finished,
+          logFinalizationDurationMs: report.result.logFinalizationDurationMs,
+        });
+        writeDiagnosticText(`CI evidence: check-logs/${run}/`);
+      } catch (error) {
+        report.logIssue(error);
+        diagnostic(LogLevel.Warn, DiagnosticOperation.CheckLogs, DiagnosticOutcome.Unavailable, {}, error);
+      }
+    }
     try {
       if (owned) {
         writeCheckReport(join(logs, "results.json"), report.result);
@@ -205,293 +230,44 @@ export async function runCheckGroups(
   };
   const interrupt = () => {
     progress.stop();
-    for (const child of workers)
-      if (child.connected)
-        child.send({ type: CheckMessage.Cancel }, () => {
-          /* Close still drains an exiting worker. */
-        });
+    queue.stop();
   };
   cancellation.signal.addEventListener("abort", interrupt, { once: true });
 
   async function execute(index: number, parallelJobs: number): Promise<void> {
     const session = plan.sessions[index];
     if (!session) throw new Error("missing check session");
-    const batches = checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory));
-    const checks = timings ? batches.flatMap((batch) => prioritizeMeasured(batch, timings.estimate)) : session.checks;
-    report.orderChecks(
+    const { label, logPath, errorPath, error, failedCheck } = await runAdmittedSession({
       index,
-      checks.map(({ name }) => name),
-    );
-    const id = String(index);
-    const path = relative(root, session.directory).replaceAll("\\", "/") || ".";
-    const label = `${path} (${session.environment})`;
-    const logPath = join(logs, `group-${id}.log`);
-    progress.startGroup(id, label);
-    const errorPath = join(logs, `group-${id}.stderr.log`);
-    report.startGroup(index, logPath, errorPath);
-    let termination: ProcessTermination | undefined;
-    let error: Error | undefined;
-    let child: ReturnType<typeof spawn> | undefined;
-    let workerFailure: Error | undefined;
-    let failedCheck: CheckPlan["sessions"][number]["checks"][number] | undefined;
-    const token = randomBytes(16).toString("hex");
-    const control = new CheckControl(
-      token,
-      session.checks.length,
-      batches.map((batch) => batch.length),
+      session,
       parallelJobs,
-    );
-    const detailForStep = (text: string) => {
-      const tag = /^([1-9][0-9]*)\t/.exec(text.slice(checkDetailPrefix.length));
-      return report.detail(
-        index,
-        tag ? checkDetailPrefix + text.slice(checkDetailPrefix.length + tag[0].length) : text,
-        tag ? Number(tag[1]) : undefined,
-      );
-    };
-    const setupStep = checks.reduce((last, check, index) => (check.role === "setup" ? index + 1 : last), 0);
-    const retained = new RetainedProcessLogs(logPath, errorPath, logFailure);
-    const line = (text: string) => {
-      if (text.startsWith(checkControlPrefix)) {
-        try {
-          const event = control.accept(text);
-          if (!event) return;
-          // A signal can overtake buffered worker output. Preserve completed steps
-          // without admitting successors or counting an interrupted command as failed.
-          if (cancellation.cancelled) {
-            if (event.event !== "fail") report.event(index, event.step, event.event);
-            return;
-          }
-          const check = required(checks[event.step - 1], "missing controlled check");
-          const result = report.event(index, event.step, event.event);
-          if (event.event === "start")
-            recordCheckActivity(checkout, `${label}: ${check.name} (${check.role})`, logPath);
-          progress.event(id, label, event.step, `${check.name} (${check.role})`, event.event);
-          if (!verbose && event.event !== "start")
-            for (const detail of result.details)
-              for (const line of checkDetailLines(detail)) progress.message(`  ${line}`);
-          if (event.event === "fail") {
-            failedCheck ??= check;
-            admissionFailed = true;
-            notifyChange?.();
-          } else if (event.event === "pass" && event.step === setupStep) {
-            setupComplete.add(index);
-            notifyChange?.();
-          }
-        } catch (failure) {
-          error ??= failure instanceof Error ? failure : new Error(String(failure));
-          admissionFailed = true;
-          notifyChange?.();
-        }
-        return;
-      }
-      if (text.startsWith(checkDetailPrefix)) {
-        try {
-          const stored = detailForStep(text);
-          if (!verbose && stored?.check.status === CheckState.Failed)
-            for (const line of checkDetailLines(stored.detail)) progress.message(`  ${label}: ${line}`);
-        } catch (failure) {
-          error ??= failure instanceof Error ? failure : new Error(String(failure));
-          admissionFailed = true;
-          notifyChange?.();
-        }
-        return;
-      }
-      // Public progress from nested tools is cosmetic and cannot satisfy this session's milestones.
-      if (text.startsWith(checkEventPrefix)) return;
-      if (text.startsWith(checkProgressPrefix)) {
-        const message = text.slice(checkProgressPrefix.length);
-        if (message.length > 0 && message.length <= checkProgressLimit && !cancellation.cancelled) {
-          const display = safeOutput(redact(message));
-          if (process.env.WORKBENCH_CI_PROGRESS === "1") console.log(ciProgressPrefix + display);
-          else progress.message(`${label}: ${display}`);
-        }
-        return;
-      }
-      if (verbose && text.length > 0) progress.message(`[${path}] ${text}`);
-    };
-    const longLine = (text: string) => {
-      if (text.startsWith(checkDetailPrefix) && Buffer.byteLength(text) > 16384) detailForStep(text);
-      if (verbose) progress.message(`[${path}] ${text}`);
-    };
-    const stdout = new CheckLines(line, longLine),
-      stderr = new CheckLines(line, longLine);
-    try {
-      await retained.open();
-      cancellation.checkpoint();
-      const selection: CheckSelection = { ...options };
-      selection.admittedChecks = checks.map(({ name, role, maxWorkers }) => ({
-        name,
-        role,
-        ...(maxWorkers === undefined ? {} : { maxWorkers }),
-      }));
-      selection.verifySession =
-        completePlan.automatic &&
-        completePlan.sessions.some(
-          (original) =>
-            original.directory === session.directory &&
-            original.environment === session.environment &&
-            original.checks.length === session.checks.length,
-        );
-      selection.parallelJobs = parallelJobs;
-      const isolationGroups = (plan.isolated ?? [])
-        .filter(({ directory }) => directory === session.directory)
-        .map(({ group }) => group);
-      selection.isolationDigest = checkAdmissionDigest(isolationGroups);
-      const productKeys = new Set(isolationGroups.flatMap(({ build }) => (build ? [build.key] : [])));
-      if (machineJobserver) selection.machineJobserver = machineJobserver;
-      delete selection.path;
-      delete selection.project;
-      delete selection.profile;
-      const cpus = allocation.cpuLimit;
-      await new Promise<void>((resolve) => {
-        let completed: (() => void) | undefined;
-        owner.beforeSpawn();
-        child = spawn(
-          process.execPath,
-          [
-            join(distributionRoot(root), "bin/workbench.mjs"),
-            "checks-session",
-            path,
-            session.environment,
-            JSON.stringify(selection),
-            token,
-            join(logs, `session-${id}`),
-          ],
-          {
-            cwd: root,
-            detached: true,
-            windowsHide: true,
-            env: {
-              ...currentExecutionEnvironment(),
-              ...(options.offline && { WORKBENCH_OFFLINE: "1" }),
-              ...(cpus === null ? {} : cpuEnvironment(cpus)),
-              WORKBENCH_PROJECT_ROOT: root,
-              WORKBENCH_CHECK_EVENTS: "1",
-            },
-            stdio: ["ignore", "pipe", "pipe", "ipc"],
-          },
-        );
-        workers.add(child);
-        const phases = new Set<string>();
-        child.on("message", (value: unknown) => {
-          const message = readCheckMessage(value);
-          if (message?.type === CheckMessage.Phase) {
-            if (!phases.has(message.phase.name)) {
-              phases.add(message.phase.name);
-              observe?.({ ...message.phase, root: path, environment: session.environment });
-            }
-            return;
-          }
-          if (message?.type === CheckMessage.Activity) {
-            progress.activity(id, message.writes);
-            return;
-          }
-          if (message?.type === CheckMessage.BuildProducts) {
-            for (const [key, digest] of message.products) if (productKeys.has(key)) buildProducts?.set(key, digest);
-            return;
-          }
-          if (message && typeof message === "object" && "type" in message && message.type === CheckMessage.Failure) {
-            workerFailure = restoreDiagnosticError("error" in message ? message.error : undefined);
-            return;
-          }
-          if (message && typeof message === "object" && "type" in message && message.type === CheckMessage.LogError) {
-            report.logIssue(restoreDiagnosticError("error" in message ? message.error : undefined));
-            return;
-          }
-          if (
-            message &&
-            typeof message === "object" &&
-            "type" in message &&
-            message.type === CheckMessage.Logs &&
-            "directory" in message &&
-            typeof message.directory === "string" &&
-            "files" in message &&
-            Array.isArray(message.files)
-          ) {
-            if (message.directory !== join(logs, `session-${id}`)) {
-              report.logIssue(new Error("Worker log directory differs from its admitted directory"));
-              return;
-            }
-            report.retainedLogs(
-              index,
-              message.directory,
-              message.files.filter(retainedCheckFile).slice(0, session.checks.length * 5),
-            );
-            if ("errors" in message && Array.isArray(message.errors))
-              for (const error of message.errors.slice(0, 32)) report.logIssue(restoreDiagnosticError(error));
-            return;
-          }
-          if (
-            message &&
-            typeof message === "object" &&
-            "type" in message &&
-            message.type === CheckMessage.Ready &&
-            child?.connected
-          )
-            child.send(
-              cancellation.cancelled ? { type: CheckMessage.Cancel } : { type: CheckMessage.Start, isolationGroups },
-              (failure) => {
-                if (failure && child?.connected) child.disconnect();
-              },
-            );
-        });
-        if (child.stdout) {
-          child.stdout.on("data", (chunk: Buffer) => {
-            stdout.push(chunk);
-          });
-          retained.attach(child.stdout, "stdout", [...secretValues(), token]);
-        }
-        if (child.stderr) {
-          child.stderr.on("data", (chunk: Buffer) => {
-            stderr.push(chunk);
-          });
-          retained.attach(child.stderr, "stderr");
-        }
-        child.on("error", (failure) => {
-          error ??= failure;
-          admissionFailed = true;
-          notifyChange?.();
-        });
-        child.once("close", (code, signal) => {
-          if (child) workers.delete(child);
-          termination = { pid: child?.pid ?? null, status: code, signal };
-          if (code !== 0)
-            error ??= processFailure(`${label}${failedCheck ? `: ${failedCheck.name} (${failedCheck.role})` : ""}`, {
-              ...termination,
-              pid: termination.pid ?? 0,
-              ...(workerFailure ? { error: workerFailure } : {}),
-            });
-          else if (!control.complete && !cancellation.cancelled)
-            error ??= new Error(`${label} exited without completing its check control sequence`);
-          try {
-            completed?.();
-          } catch (failure) {
-            const ownership = failure instanceof Error ? failure : new Error(String(failure));
-            error = error
-              ? new AggregateError([error, ownership], "Check execution and ownership update failed", { cause: error })
-              : ownership;
-          }
-          resolve();
-        });
-        try {
-          completed = owner.spawned(child.pid, false);
-        } catch (failure) {
-          error ??= failure instanceof Error ? failure : new Error(String(failure));
-          cancellation.cancel();
-          // An unregistered worker never receives admission; disconnect also covers its startup window.
-          if (child.connected) child.disconnect();
-        }
-      });
-    } catch (failure) {
-      error = failure instanceof Error ? failure : new Error(String(failure));
-    } finally {
-      await retained.close();
-      stdout.end();
-      stderr.end();
-    }
-    report.finishGroup(index, error, termination, cancellation.cancelled);
-    progress.finishGroup(id, label, cancellation.cancelled ? "cancelled" : !!error);
+      plan,
+      completePlan,
+      root,
+      checkout,
+      logs,
+      verbose,
+      options,
+      numbering,
+      progress,
+      report,
+      owner,
+      cancellation,
+      machineJobserver,
+      privateChecks,
+      timings,
+      buildProducts,
+      observe,
+      cpus: allocation.cpuLimit,
+      onSetup() {
+        queue.release(index, "setup");
+        notifyChange?.();
+      },
+      stop() {
+        queue.stop();
+        notifyChange?.();
+      },
+    });
     if (error) {
       failures.push(error);
       if (!verbose && !cancellation.cancelled) {
@@ -502,7 +278,10 @@ export async function runCheckGroups(
             const primary = logs.find((log) => log.name === failedCheck?.name) ?? logs[0];
             const excerpt = primary
               ? logs
-                  .map(({ name, path }) => `${name}: workbench logs read '${path.replaceAll("'", "'\\''")}'`)
+                  .map(
+                    ({ name, path }) =>
+                      `${name}: ${workbenchCommand(root)} logs read '${path.replaceAll("'", "'\\''")}'`,
+                  )
                   .join("\n") +
                 "\n" +
                 (await checkFailureExcerpt(primary.path, cancellation.signal))
@@ -518,14 +297,10 @@ export async function runCheckGroups(
         await diagnostics;
       }
       progress.message(
-        `${cancellation.cancelled ? `${label} cancelled` : `${label} failed`}; read full output: workbench logs read '${logPath.replaceAll("'", "'\\''")}'`,
+        `${cancellation.cancelled ? `${label} cancelled` : `${label} failed`}; read full output: ${workbenchCommand(root)} logs read '${logPath.replaceAll("'", "'\\''")}'`,
       );
-    } else complete.add(index);
-    function logFailure(failure: unknown): void {
-      report.logIssue(failure);
-      error ??= failure instanceof Error ? failure : new Error(String(failure));
-      admissionFailed = true;
-      notifyChange?.();
+    } else {
+      queue.release(index, "complete");
     }
   }
 
@@ -541,36 +316,16 @@ export async function runCheckGroups(
         startLogRun(logs);
         recordCheckActivity(checkout, "Preparing check sessions", logs);
         report.result.logs = logs;
-        const dependenciesReady = (index: number, releasingSetup?: number) =>
-          dependencies[index]?.every(
-            ({ session, phase }) =>
-              complete.has(session) ||
-              (phase === "setup" && (session === releasingSetup || setupComplete.has(session))),
-          ) ?? true;
         const work = async () => {
           try {
-            while (pending.size || active.size) {
+            while (queue.pending || active.size) {
               const changed = new Promise<void>((resolve) => {
                 notifyChange = resolve;
               });
-              if (await cancellation.ready()) {
-                const ready = [...pending].filter((index) => dependenciesReady(index));
-                const readyOrder = priority ? prioritizeMeasured(ready, (index) => priority[index]) : ready;
-                for (const index of readyOrder) {
-                  if (active.size >= concurrency || activeSlots >= parallelSlots || failures.length || admissionFailed)
-                    break;
-
-                  pending.delete(index);
-                  const width = required(widths[index], "Missing check session width");
-                  const available = parallelSlots - activeSlots;
-                  // A session keeps its grant until it exits. Leave room for work its setup can release.
-                  const reserve =
-                    available > 1 &&
-                    width >= available &&
-                    active.size + 1 < concurrency &&
-                    [...pending].some((next) => dependenciesReady(next, index));
-                  const slots = Math.min(width, available - Number(reserve));
-                  activeSlots += slots;
+              if ((await cancellation.ready()) && !failures.length) {
+                for (const { index, admission } of queue.grants()) {
+                  required(report.result.groups[index], "Missing report group").admission = admission;
+                  const slots = admission.slots;
                   active.set(
                     index,
                     execute(index, slots)
@@ -578,7 +333,6 @@ export async function runCheckGroups(
                         failures.push(failure instanceof Error ? failure : new Error(String(failure)));
                       })
                       .finally(() => {
-                        activeSlots -= slots;
                         active.delete(index);
                       }),
                   );
@@ -593,7 +347,7 @@ export async function runCheckGroups(
                 failures,
                 `Check gate failed (${String(failures.length)} group${failures.length === 1 ? "" : "s"}); see the failed check and retained output above`,
               );
-            if (pending.size) throw new Error("check group dependencies could not be satisfied");
+            if (queue.pending) throw new Error("check group dependencies could not be satisfied");
           } finally {
             await Promise.allSettled(active.values());
           }
@@ -618,7 +372,7 @@ export async function runCheckGroups(
         () => Promise.allSettled(active.values()),
         () => {
           cancellation.signal.removeEventListener("abort", interrupt);
-          progress.close(!failures.length && !cancellation.cancelled && !pending.size);
+          progress.close(!failures.length && !cancellation.cancelled && !queue.pending);
         },
         () => (reportState.finished ? undefined : finishReport(false, runFailure)),
         restoreDiagnostics,
@@ -627,4 +381,302 @@ export async function runCheckGroups(
     );
   }
   return report.result;
+}
+
+/** The scheduler owns grants and dependency release. The admitted worker owns
+ * its protocol and drains both logs before returning a single outcome. */
+interface AdmittedSession {
+  index: number;
+  session: CheckPlan["sessions"][number];
+  parallelJobs: number;
+  plan: CheckPlan;
+  completePlan: CheckPlan;
+  root: string;
+  checkout: string;
+  logs: string;
+  verbose: boolean;
+  options: CheckSelection;
+  numbering: ReturnType<typeof checkNumbers>;
+  progress: CheckProgress;
+  report: CheckReport;
+  owner: ProcessLock;
+  cancellation: CheckCancellation;
+  machineJobserver: string | undefined;
+  privateChecks: ReadonlyMap<string, Set<string>>;
+  timings: ReturnType<typeof checkTimings> | undefined;
+  buildProducts: Map<string, string> | undefined;
+  observe: CheckPhaseObserver | undefined;
+  cpus: number | null;
+  onSetup: () => void;
+  stop: () => void;
+}
+async function runAdmittedSession({
+  index,
+  session,
+  parallelJobs,
+  plan,
+  completePlan,
+  root,
+  checkout,
+  logs,
+  verbose,
+  options,
+  numbering,
+  progress,
+  report,
+  owner,
+  cancellation,
+  machineJobserver,
+  privateChecks,
+  timings,
+  buildProducts,
+  observe,
+  cpus,
+  onSetup,
+  stop,
+}: AdmittedSession) {
+  const numbers = required(numbering.bySession[index], "missing check numbers for session");
+  const batches = checkBatches(session.checks, parallelJobs, privateChecks.get(session.directory));
+  const checks = timings ? batches.flatMap((batch) => prioritizeMeasured(batch, timings.estimate)) : session.checks;
+  report.orderChecks(
+    index,
+    checks.map(({ name }) => name),
+  );
+  const id = String(index);
+  const path = relative(root, session.directory).replaceAll("\\", "/") || ".";
+  const label = `${path} (${session.environment})`;
+  const logPath = join(logs, `group-${id}.log`);
+  progress.startGroup(id, label);
+  const errorPath = join(logs, `group-${id}.stderr.log`);
+  report.startGroup(index, logPath, errorPath);
+  let termination: ProcessTermination | undefined;
+  let error: Error | undefined;
+
+  let workerFailure: Error | undefined;
+  let failedCheck: CheckPlan["sessions"][number]["checks"][number] | undefined;
+  const token = randomBytes(16).toString("hex");
+  const control = new CheckControl(
+    token,
+    session.checks.length,
+    batches.map((batch) => batch.length),
+    parallelJobs,
+  );
+  const detailForStep = (text: string) => {
+    const tag = /^([1-9][0-9]*)\t/.exec(text.slice(checkDetailPrefix.length));
+    return report.detail(
+      index,
+      tag ? checkDetailPrefix + text.slice(checkDetailPrefix.length + tag[0].length) : text,
+      tag ? Number(tag[1]) : undefined,
+    );
+  };
+  const setupStep = checks.reduce((last, check, index) => (check.role === "setup" ? index + 1 : last), 0);
+  const retained = new RetainedProcessLogs(logPath, errorPath, logFailure);
+  const readWait = admissionReader(token, checks.length);
+  const line = (text: string) => {
+    const wait = readWait(text);
+    if (wait) {
+      report.machineAdmission(index, wait);
+      if (wait.reason && !cancellation.cancelled && wait.reason !== "job startup")
+        progress.message(
+          `${label} · ${checks[wait.step - 1]?.name ?? "session"}: waiting for the machine jobserver (${safeOutput(redact(wait.reason))}).`,
+        );
+      return;
+    }
+    if (text.startsWith(checkControlPrefix)) {
+      try {
+        const event = control.accept(text);
+        if (!event) return;
+        // A signal can overtake buffered worker output. Preserve completed steps
+        // without admitting successors or counting an interrupted command as failed.
+        if (cancellation.cancelled) {
+          if (event.event !== "fail") report.event(index, event.step, event.event);
+          return;
+        }
+        const check = required(checks[event.step - 1], "missing controlled check");
+        const result = report.event(index, event.step, event.event);
+        if (event.event === "start") recordCheckActivity(checkout, `${label}: ${check.name} (${check.role})`, logPath);
+        progress.event(id, label, {
+          ...event,
+          number: required(numbers.get(check), "missing planned check number"),
+          label: `${check.name} (${check.role})`,
+        });
+        if (!verbose && event.event !== "start")
+          for (const detail of result.details)
+            for (const line of checkDetailLines(detail)) progress.message(`  ${line}`);
+        if (event.event === "fail") {
+          failedCheck ??= check;
+          stop();
+        } else if (event.event === "pass" && event.step === setupStep) {
+          onSetup();
+        }
+      } catch (failure) {
+        error ??= failure instanceof Error ? failure : new Error(String(failure));
+        stop();
+      }
+      return;
+    }
+    if (text.startsWith(checkDetailPrefix)) {
+      try {
+        const stored = detailForStep(text);
+        if (!verbose && stored?.check.status === CheckState.Failed)
+          for (const line of checkDetailLines(stored.detail)) progress.message(`  ${label}: ${line}`);
+      } catch (failure) {
+        error ??= failure instanceof Error ? failure : new Error(String(failure));
+        stop();
+      }
+      return;
+    }
+    // Public progress from nested tools is cosmetic and cannot satisfy this session's milestones.
+    if (text.startsWith(checkEventPrefix)) return;
+    if (text.startsWith(checkProgressPrefix)) {
+      const message = text.slice(checkProgressPrefix.length);
+      if (message.length > 0 && message.length <= checkProgressLimit && !cancellation.cancelled) {
+        const display = safeOutput(redact(message));
+        if (process.env.WORKBENCH_CI_PROGRESS === "1") console.log(ciProgressPrefix + display);
+        else progress.message(`${label}: ${display}`);
+      }
+      return;
+    }
+    if (verbose && text.length > 0) progress.message(`[${path}] ${text}`);
+  };
+  const longLine = (text: string) => {
+    if (text.startsWith(checkDetailPrefix) && Buffer.byteLength(text) > 16384) detailForStep(text);
+    if (verbose) progress.message(`[${path}] ${text}`);
+  };
+  const stdout = new CheckLines(line, longLine),
+    stderr = new CheckLines(line, longLine);
+  try {
+    await retained.open();
+    cancellation.checkpoint();
+    const selection: CheckSelection = { ...options };
+    selection.coverageTools = session.coverageTools === true;
+    selection.admittedChecks = checks.map(({ name, role }) => ({ name, role }));
+    selection.executionDigest = executionDigest(checks);
+    selection.verifySession =
+      completePlan.automatic &&
+      completePlan.sessions.some(
+        (original) =>
+          original.directory === session.directory &&
+          original.environment === session.environment &&
+          original.checks.length === session.checks.length,
+      );
+    selection.parallelJobs = parallelJobs;
+    const isolationGroups = (plan.isolated ?? [])
+      .filter(({ directory }) => directory === session.directory)
+      .map(({ group }) => group);
+    selection.isolationDigest = checkAdmissionDigest(isolationGroups);
+    const productKeys = new Set(isolationGroups.flatMap(({ build }) => (build ? [build.key] : [])));
+    if (machineJobserver) selection.machineJobserver = machineJobserver;
+    delete selection.path;
+    delete selection.project;
+    delete selection.profile;
+
+    const phases = new Set<string>();
+    const directory = join(logs, "session-" + id);
+    termination = await runCheckWorker({
+      args: [
+        join(distributionRoot(root), "bin/workbench.mjs"),
+        "checks-session",
+        path,
+        session.environment,
+        JSON.stringify(selection),
+        token,
+        directory,
+      ],
+      cwd: root,
+      owner,
+      cancellation,
+      isolationGroups,
+      env: {
+        ...currentExecutionEnvironment(),
+        ...(options.offline && { WORKBENCH_OFFLINE: "1" }),
+        ...(cpus === null ? {} : cpuEnvironment(cpus, currentExecutionEnvironment())),
+        WORKBENCH_PROJECT_ROOT: root,
+        WORKBENCH_CHECK_EVENTS: "1",
+      },
+      attach(out, err) {
+        out.on("data", (chunk: Buffer) => {
+          stdout.push(chunk);
+        });
+        err.on("data", (chunk: Buffer) => {
+          stderr.push(chunk);
+        });
+        retained.attach(out, "stdout", [...secretValues(), token]);
+        retained.attach(err, "stderr");
+      },
+      failure(failure) {
+        error = error
+          ? new AggregateError([error, failure], "Check execution and cleanup failed", { cause: error })
+          : failure;
+        stop();
+      },
+      message(message) {
+        switch (message.type) {
+          case CheckMessage.Ready:
+          case CheckMessage.Cancel:
+            break;
+          case CheckMessage.Phase:
+            if (!phases.has(message.phase.name)) {
+              phases.add(message.phase.name);
+              observe?.({ ...message.phase, root: path, environment: session.environment });
+            }
+            break;
+          case CheckMessage.Activity:
+            progress.activity(id, message.writes);
+            break;
+          case CheckMessage.BuildProducts:
+            for (const [key, digest] of message.products) if (productKeys.has(key)) buildProducts?.set(key, digest);
+            break;
+          case CheckMessage.Failure:
+            workerFailure ??= restoreDiagnosticError(message.error);
+            break;
+          case CheckMessage.LogError:
+            report.logIssue(restoreDiagnosticError(message.error));
+            break;
+          case CheckMessage.Logs:
+            if (message.directory !== directory) {
+              report.logIssue(new Error("Worker log directory differs from its admitted directory"));
+              break;
+            }
+            report.retainedLogs(index, directory, message.files.slice(0, session.checks.length * 5));
+            for (const failure of message.errors) report.logIssue(restoreDiagnosticError(failure));
+            break;
+        }
+      },
+    });
+    if (termination.status !== 0)
+      error ??= processFailure(label + (failedCheck ? ": " + failedCheck.name + " (" + failedCheck.role + ")" : ""), {
+        ...termination,
+        pid: termination.pid ?? 0,
+        ...(workerFailure ? { error: workerFailure } : {}),
+      });
+    else if (!control.complete && !cancellation.cancelled)
+      error ??= new Error(label + " exited without completing its check control sequence");
+  } catch (failure) {
+    error ??= failure instanceof Error ? failure : new Error(String(failure));
+  } finally {
+    try {
+      await retained.close();
+    } catch (failure) {
+      logFailure(failure);
+    }
+    for (const stream of [stdout, stderr])
+      try {
+        stream.end();
+      } catch (failure) {
+        logFailure(failure);
+      }
+  }
+  report.finishGroup(index, error, termination, cancellation.cancelled);
+  progress.finishGroup(id, label, cancellation.cancelled ? "cancelled" : !!error);
+  return { label, logPath, errorPath, error, failedCheck };
+  function logFailure(failure: unknown): void {
+    report.logIssue(failure);
+    error = error
+      ? new AggregateError([error, failure], "Check execution and log retention failed", { cause: error })
+      : failure instanceof Error
+        ? failure
+        : new Error(String(failure));
+    stop();
+  }
 }

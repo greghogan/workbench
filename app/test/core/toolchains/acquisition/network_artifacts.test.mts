@@ -162,7 +162,8 @@ else {console.log(args[0]==='manifest'?JSON.stringify({schemaVersion:2}):'fixtur
     const pending = withCIProcessOwner(owner, () => acquireRegistryImage(reference, { signal: cancellation.signal }));
     const outcome = pending.catch((error: unknown) => error);
     try {
-      await waitForCondition(() => read().calls.length === count + 1, pending, "the registry attempt to start");
+      await waitForCondition(() => read().calls.length > count, pending, "the registry attempt to start");
+      expect(read().calls).toHaveLength(count + 1);
       const running = read().calls.at(-1);
       const ownership = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")) as {
         launching: boolean;

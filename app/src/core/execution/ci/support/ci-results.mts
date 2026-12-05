@@ -17,11 +17,15 @@ export interface InfrastructureError {
   phase: string;
   message: string;
 }
+const consumerPhases = ["consumer prepare", "consumer check", "consumer cleanup"] as const;
+export type ConsumerPhase = (typeof consumerPhases)[number];
+type PhaseOutcome = "passed" | "failed";
 export interface RunReport {
   version: 1;
   targets: TargetResult[];
   errors: InfrastructureError[];
   timings?: CIPhaseTiming[];
+  consumer?: Partial<Record<ConsumerPhase, PhaseOutcome>>;
 }
 
 export interface CIPhaseTiming {
@@ -41,6 +45,33 @@ export async function measureCIPhase<T>(timings: CIPhaseTiming[], phase: string,
     recordCIPhase(timings, phase, started);
   }
 }
+export async function reportConsumerPhase<T>(
+  run: RunReport,
+  phase: ConsumerPhase,
+  execute: () => Promise<T>,
+): Promise<T> {
+  const outcomes = (run.consumer ??= {});
+  try {
+    const result = await measureCIPhase((run.timings ??= []), phase, execute);
+    outcomes[phase] = "passed";
+    return result;
+  } catch (failure) {
+    outcomes[phase] = "failed";
+    throw failure;
+  }
+}
+
+export function consumerPhaseSummary(run: RunReport): string[] {
+  return consumerPhases
+    .filter(
+      (phase) =>
+        phase === "consumer check" ||
+        Object.hasOwn(run.consumer ?? {}, "consumer prepare") ||
+        Object.hasOwn(run.consumer ?? {}, "consumer cleanup"),
+    )
+    .map((phase) => `- ${phase}: ${run.consumer?.[phase] ?? "did not start"}`);
+}
+
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -76,11 +107,18 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   const outcomeKeys = ["success", "error", "report", "started", "finished"];
   const outcome = (result: Record<string, unknown>): CheckOutcome => {
     const { success, error, report, started, finished } = result;
-    const timestamp = (value: unknown): value is string => text(value) && Number.isFinite(Date.parse(value));
+    const timestamp = (value: unknown): value is string =>
+      text(value) &&
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString() === value.replace(/(T[0-9]{2}:[0-9]{2}:[0-9]{2})Z$/, "$1.000Z");
     if (typeof success !== "boolean" || !text(report)) invalid();
     if (success ? error !== undefined || !timestamp(started) || !timestamp(finished) : !text(error)) invalid();
     if (started !== undefined && !timestamp(started)) invalid();
-    if (finished !== undefined && (started === undefined || !timestamp(finished))) invalid();
+    if (
+      finished !== undefined &&
+      (!timestamp(started) || !timestamp(finished) || Date.parse(finished) < Date.parse(started))
+    )
+      invalid();
     return {
       success,
       report,
@@ -91,7 +129,7 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   };
   if (
     !object(value) ||
-    !keys(value, ["version", "targets", "errors", "timings"]) ||
+    !keys(value, ["version", "targets", "errors", "timings", "consumer"]) ||
     value.version !== 1 ||
     !Array.isArray(value.targets) ||
     !Array.isArray(value.errors)
@@ -121,6 +159,8 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
           (phase.network !== "offline" && phase.network !== "online") ||
           (partitions.length === 2 && phase.network !== (index === 0 ? "offline" : "online")) ||
           !Array.isArray(phase.checks) ||
+          !phase.checks.length ||
+          new Set(phase.checks).size !== phase.checks.length ||
           !phase.checks.every(text)
         )
           invalid();
@@ -159,10 +199,22 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
       return { phase: entry.phase, milliseconds: entry.milliseconds };
     });
   }
+  let consumer: RunReport["consumer"];
+  if (value.consumer !== undefined) {
+    if (!object(value.consumer) || !keys(value.consumer, [...consumerPhases])) invalid();
+    consumer = {};
+    for (const phase of consumerPhases) {
+      if (!Object.hasOwn(value.consumer, phase)) continue;
+      const state = value.consumer[phase];
+      if (state !== "passed" && state !== "failed") invalid();
+      consumer[phase] = state;
+    }
+  }
   return {
     version: 1,
     targets,
     errors,
+    ...(consumer ? { consumer } : {}),
     ...(timings === undefined ? {} : { timings }),
   };
 }
@@ -252,7 +304,15 @@ export async function runReportedTargetAsync(
 }
 
 export function runSucceeded(run: RunReport): boolean {
-  return !run.errors.length && run.targets.length > 0 && run.targets.every((target) => target.success);
+  return (
+    (!run.consumer ||
+      (run.consumer["consumer check"] === "passed" &&
+        !Object.values(run.consumer).includes("failed") &&
+        (run.consumer["consumer prepare"] === undefined || run.consumer["consumer cleanup"] === "passed"))) &&
+    !run.errors.length &&
+    run.targets.length > 0 &&
+    run.targets.every((target) => target.success)
+  );
 }
 
 export function runSummary(run: RunReport, reports: string): string {

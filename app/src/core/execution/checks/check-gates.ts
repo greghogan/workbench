@@ -244,16 +244,30 @@ export async function runGate(
   return withCheckReport(resolve(root, options.report), async (path) => {
     const runs: CheckRunResult[] = [];
     const phases: CheckPhase[] = [];
+    const startTime = performance.now();
     const started = new Date().toISOString();
     let success = false;
     let error: string | undefined;
     const save = () => {
+      // Reused results carry timestamps from an earlier invocation.
+      let first = Infinity,
+        last = -Infinity;
+      for (const run of runs)
+        if (!run.reused)
+          for (const check of run.checks) {
+            if (check.started && check.finished) {
+              first = Math.min(first, Date.parse(check.started));
+              last = Math.max(last, Date.parse(check.finished));
+            }
+          }
       writeCheckReport(path, {
         version: 1,
         kind: "workbench-check-report",
         success,
         started,
         finished: new Date().toISOString(),
+        durationMs: performance.now() - startTime,
+        checksElapsedMs: Math.max(0, last - first),
         phases,
         ...(error === undefined ? {} : { error }),
         runs,
@@ -265,6 +279,16 @@ export async function runGate(
         mode,
         options,
         (run) => {
+          // Walk actual dependency releases, including setup overlaps, from the final group.
+          if (!run.reused && run.lastFinishedGroup !== undefined) {
+            const chain = new Set<number>();
+            let group: number | undefined = run.lastFinishedGroup;
+            while (group !== undefined && !chain.has(group)) {
+              chain.add(group);
+              group = run.groups[group]?.admission?.predecessor?.group;
+            }
+            run.completionChain = [...chain].reverse();
+          }
           runs.push(run);
         },
         (phase) => {

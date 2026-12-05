@@ -66,6 +66,16 @@ export function additionalMaintenanceTargets(root: string): MaintenanceTarget[] 
       });
     }
 
+  const windowsGnuPG = "scripts/ci-windows-gnupg.json";
+  if (existsSync(join(root, windowsGnuPG)))
+    add({
+      kind: MaintenanceKind.Toolchains,
+      provider: MaintenanceProvider.Tool,
+      path: windowsGnuPG,
+      name: "gnupg-windows",
+      current: string(readJSON(windowsGnuPG).version, `${windowsGnuPG}: missing installer version`),
+      locator: locations.field("version"),
+    });
   const containerTools = "scripts/container-tools/package.json";
   if (existsSync(join(root, containerTools))) {
     const manifest = readJSON(containerTools);

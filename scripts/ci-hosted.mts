@@ -2,7 +2,15 @@ import { CILifecycle, executeCI } from "../app/src/core/execution/ci/support/ci-
 import { readPublishedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { runCIEntry } from "./ci-errors.mts";
 import { CIOperation } from "../app/src/core/execution/ci/support/ci-operations.mjs";
-import { required, record, records, string, strings, stringRecord } from "../app/src/core/runtime/values.mjs";
+import {
+  errorFrom,
+  required,
+  record,
+  records,
+  string,
+  strings,
+  stringRecord,
+} from "../app/src/core/runtime/values.mjs";
 
 interface HostedMatrix {
   paths: string[];
@@ -15,7 +23,8 @@ interface HostedMatrix {
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { targetEnvironment, targetPhases, readCITargets } from "../app/src/core/execution/ci/support/ci-contract.mjs";
-import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-reports.mjs";
+import { readWorkerReport } from "../app/src/core/execution/ci/support/ci-worker-results.mjs";
+import { ciEvidenceEnvironment, writeCheckQualification } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import {
   createRunReport,
   runReportedTargetAsync,
@@ -84,17 +93,41 @@ await runCIEntry("Hosted CI operation", async () => {
         if (!image) throw new Error(`CI pipeline did not resolve the image for '${profile}'`);
         writeFileSync(prepared, JSON.stringify(image) + "\n");
       }
-      await run([
-        cli,
-        "ci-image-job",
-        profile,
-        "--targets",
-        selection,
-        "--reports",
+      const resultFile = join(reports, "results.json");
+      let failure: Error | undefined;
+      try {
+        await run([
+          cli,
+          "ci-image-job",
+          profile,
+          "--targets",
+          selection,
+          "--reports",
+          reports,
+          "--result",
+          resultFile,
+          ...(prepared ? ["--prepared", prepared] : []),
+          ...(kind === "environment" ? ["--operation", CIOperation.Checks] : []),
+        ]);
+      } catch (error) {
+        failure = errorFrom(error);
+      }
+      const result = readWorkerReport(
+        resultFile,
+        targets.map(({ id }) => id),
         reports,
-        ...(prepared ? ["--prepared", prepared] : []),
-        ...(kind === "environment" ? ["--operation", CIOperation.Checks] : []),
-      ]);
+        kind ?? "hosted checks",
+        failure,
+      );
+      writeCheckQualification(
+        reports,
+        required(process.env.GITHUB_SHA, "Missing revision"),
+        kind ?? "checks",
+        targets,
+        result,
+      );
+      if (failure) throw failure;
+      if (!runSucceeded(result)) throw new Error("Hosted image checks did not complete successfully");
     } else {
       if (builder === "devcontainer") await run([cli, "tools", "install", "--devcontainer"]);
       const result = createRunReport(
@@ -114,7 +147,7 @@ await runCIEntry("Hosted CI operation", async () => {
             const env = {
               ...process.env,
               ...targetEnvironment(target),
-              ...ciCoverageEnvironment(join(process.cwd(), target.path), report),
+              ...ciEvidenceEnvironment(join(process.cwd(), target.path), report),
               RUNNER_TEMP: report,
             };
             for (const phase of targetPhases(target)) await run(["scripts/ci-run.mjs", phase], env);
@@ -122,6 +155,13 @@ await runCIEntry("Hosted CI operation", async () => {
         );
         save();
       }
+      writeCheckQualification(
+        reports,
+        required(process.env.GITHUB_SHA, "Missing revision"),
+        kind ?? "checks",
+        targets,
+        result,
+      );
       if (!runSucceeded(result))
         throw new Error(
           result.targets

@@ -1,0 +1,15 @@
+name: Package native Workbench
+description: Package prepared bundles and record the archive digest for this source and platform.
+inputs:
+  output:
+    description: Absolute output directory on the runner
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKBENCH_RELEASE_OUTPUT: ${{ inputs.output }}
+      run: |
+        node scripts/package-workbench.mts --prepared-bundles
+        node scripts/ci-candidate.mts record "$WORKBENCH_RELEASE_OUTPUT"

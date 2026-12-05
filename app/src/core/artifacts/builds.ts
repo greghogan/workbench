@@ -1,3 +1,4 @@
+import { inputStamp } from "../runtime/file-identity.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { microsoftToolset, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../toolchains/msvc.js";
@@ -746,18 +747,32 @@ export function withBuildLock<T>(
 }
 
 /** Release generations created in a disposable checkout without inspecting neighboring cache entries. */
-export function cleanCheckBuild(generation: CheckBuildGeneration): void {
+export function buildReceiptStamp({ directory, kind }: CheckBuildGeneration) {
+  return inputStamp(ownedPath(directory, markers[kind]));
+}
+
+/** Release generations created in a disposable checkout without inspecting neighboring cache entries. */
+export function cleanCheckBuild(generation: CheckBuildGeneration, stillOwned: () => boolean = () => true): boolean {
   const { directory, identity, kind, storageRoot } = generation;
-  withBuildLock(generation, () => {
-    if (!existsSync(directory) || buildUseBlocker(identity)) return;
-    withCacheMeasurementLocks([directory], () => {
-      readBuildGeneration(storageRoot, directory, kind, identity);
-      if (kind === "dependencies") {
-        guixProfileRegistrations(directory);
-        releaseGuixProfiles(directory);
-      }
-      removeOwnedCacheSync(directory);
-    });
+  return withBuildLock({ identity }, () => {
+    if (!existsSync(directory)) return true;
+    if (buildUseBlocker(identity)) return false;
+    withCacheLocksSync(
+      kind === "dependencies" ? [directory] : [],
+      () => {
+        withCacheMeasurementLocks([directory], () => {
+          if (!stillOwned()) return;
+          readBuildGeneration(storageRoot, directory, kind, identity);
+          if (kind === "dependencies") {
+            guixProfileRegistrations(directory);
+            releaseGuixProfiles(directory);
+          }
+          removeOwnedCacheSync(directory);
+        });
+      },
+      { mutable: false },
+    );
+    return true;
   });
 }
 

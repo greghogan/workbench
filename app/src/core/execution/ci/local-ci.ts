@@ -6,7 +6,7 @@ import { ciImageContext, verifyCIImage } from "./support/ci-image.mjs";
 import { provisionCollectionSnapshot } from "../../collections/collection-provision.js";
 import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { ciTargets, preparedTargetInputs, printCITargets, type CITarget } from "./ci-targets.js";
+import { ciOperationJobs, ciTargets, preparedTargetInputs, printCITargets, type CITarget } from "./ci-targets.js";
 import {
   prepareOfflineProfile,
   preparedOfflineProfile,
@@ -20,7 +20,7 @@ import { gitEnvironment } from "../../distribution/update-git.js";
 import { readText } from "../../runtime/files.js";
 import { readConfig, readProjects } from "../../projects/project-configuration.js";
 import { CILifecycle, CIInterrupted, ciCompletion, executeCI, withCIProcessOwner } from "./support/ci-lifecycle.mjs";
-import { acquireCIImage, ciPackageImageProfiles } from "./ci-images.js";
+import { acquireCIImage, ciPackageImageProfiles, ciRequiredImages } from "./ci-images.js";
 import { ciImageBuilder, operationImageProfile } from "./ci-job-plan.js";
 import { rehearsalDestination } from "./ci-destinations.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
@@ -29,15 +29,14 @@ import { parseCIWorkerRequest, type CIWorkerRequest } from "./support/ci-worker-
 import { userDirectory } from "../../storage/storage.js";
 import { quote } from "../../toolchains/toolchains.js";
 import { required } from "../../runtime/invariants.js";
-import { settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
 import { readWorkerReport } from "./support/ci-worker-results.mjs";
-import { CIWorkspace, identifyRehearsalSource, localCIScratchRoot } from "./ci-workspace.js";
+import { CIWorkspace, identifyRehearsalSource, localCIBuildStorage, localCIScratchRoot } from "./ci-workspace.js";
 import { localCIResources } from "../environments/execution-resources.js";
 import { currentExecutionEnvironment, withExecutionEnvironment } from "../environments/execution-context.js";
 import { cpuEnvironment } from "../checks/cpu-budget.mjs";
 import { runCIWorkers, type CIWork } from "./local-ci-workers.js";
 import { ciCacheEnvironment } from "./support/ci-layout.mjs";
-import { configuredCIJobs, assertOperationCoverage, CIOperation } from "./support/ci-operations.mjs";
+import { CIOperation, type ConsumerSelection } from "./support/ci-operations.mjs";
 import { targetPhases } from "./support/ci-contract.mjs";
 import { plannedCIPackages } from "./ci-packages.js";
 import {
@@ -121,8 +120,7 @@ export function localCIPlan(root: string, options: LocalCIOptions = {}, localRoo
     }
   }
   if (!selected.length) throw new Error("Local CI selection has no configured Linux x64 targets");
-  const operations = configuredCIJobs(selected);
-  assertOperationCoverage(selected, operations);
+  const operations = ciOperationJobs(root, selected);
   const native = targets.filter((target) => target.kind === "native");
   const packages = plannedCIPackages(root, new Set(native.map(({ os, architecture }) => `${os}-${architecture}`)));
   const scopePaths = new Map(packages.selected.length ? readProjects(root).map(({ id, path }) => [id, path]) : []);
@@ -167,6 +165,7 @@ export function localCIPlan(root: string, options: LocalCIOptions = {}, localRoo
     selected,
     excluded,
     cache: userDirectory("cache"),
+    storage: localCIBuildStorage(localRoot),
     scratch: localCIScratchRoot(localRoot),
     resources: {
       ...localCIResources(
@@ -190,6 +189,7 @@ export function listLocalCI(root: string, options: LocalCIOptions, json = false)
   console.log("Local CI: Linux x64; native execution without emulation.");
   printCITargets(plan.selected);
   console.log(`Cache: ${plan.cache}`);
+  console.log(`Build storage: ${plan.storage}`);
   console.log(`Scratch: ${plan.scratch}`);
   console.log(
     `CPU budget: ${String(plan.resources.cpusPerJob)} per job; up to ${String(plan.resources.maxJobs)} concurrent jobs (${String(plan.resources.availableCpus)} available CPUs).`,
@@ -287,7 +287,8 @@ export async function runLocalCI(root: string, options: LocalCIOptions = {}): Pr
       const plan = localCIPlan(resources.workspace, options, root);
       earlyPhase = "prepare captured workspace";
       const needsCandidate =
-        plan.operations.some(({ operation }) => operation !== CIOperation.Checks) || plan.packages.length > 0;
+        plan.operations.some(({ operation, consumer }) => consumer !== undefined || operation !== CIOperation.Checks) ||
+        plan.packages.length > 0;
       if (!lifecycle.interrupted && needsCandidate) {
         const source = await identifyRehearsalSource(
           resources.workspace,
@@ -347,6 +348,12 @@ export async function runLocalCI(root: string, options: LocalCIOptions = {}): Pr
   });
 }
 
+type Preparation<T> = { state: "ready"; value: T } | { state: "failed" | "cancelled"; error: unknown };
+function preparedValue<T>(result: Preparation<T> | undefined) {
+  if (result && result.state !== "ready") throw result.error;
+  return result?.value;
+}
+
 async function rehearse(
   plan: ReturnType<typeof localCIPlan>,
   resources: CIWorkspace,
@@ -371,7 +378,8 @@ async function rehearse(
       const builder = ciImageBuilder(target.environment);
       const profile = operationImageProfile(job.operation, plan.prepared[builder as keyof typeof plan.prepared]);
       const inputKey = JSON.stringify([profile, preparedTargetInputs(target)]);
-      return { target, operation: job.operation, id: `${target.id}/${job.artifact}`, profile, inputKey };
+      const consumer = job.consumer?.kind === "language" && target !== job.targets[0] ? undefined : job.consumer;
+      return { target, consumer, operation: job.operation, id: `${target.id}/${job.artifact}`, profile, inputKey };
     }),
   );
   const targets = new Map(
@@ -394,6 +402,7 @@ async function rehearse(
       stderr: string;
       timings: CIPhaseTiming[];
       logIssues: string[];
+      consumer?: RunReport["consumer"];
       cleanup: InfrastructureError[];
     }
   >();
@@ -401,7 +410,7 @@ async function rehearse(
     writeRunReport(resultsPath, run);
     writeAtomic(operationsPath, JSON.stringify(Object.fromEntries(operations), null, 2) + "\n");
   };
-  const imageReady = new Map<string, ReturnType<typeof ciCompletion>>();
+
   try {
     await lifecycle.checkpoint();
     save();
@@ -414,19 +423,19 @@ async function rehearse(
       );
     const prepared = new Map<string, PreparedCIImage>();
     const imageSources = new Map<string, "local" | "registry" | "build">();
-    const blocked = new Map<string, string>();
+
     const linkedProfiles = new Set<string>();
     const profileExecutions = new Map<string, Awaited<ReturnType<typeof preparedProfileExecution>>>();
     const checkProfiles = new Set(
       units.filter(({ operation }) => operation === CIOperation.Checks).map(({ profile }) => profile),
     );
-    const profiles = new Set(units.flatMap(({ profile }) => (profile ? [profile] : [])));
-    const packageProfiles = ciPackageImageProfiles(
-      snapshot,
-      plan.packages.map(({ row }) => row),
+    const packageRows = plan.packages.map(({ row }) => row);
+    const packageProfiles = ciPackageImageProfiles(snapshot, packageRows);
+    const checkImages = units.flatMap(({ profile }) => (profile ? [{ profile, architecture: "x64" }] : []));
+    const profiles = new Set(
+      ciRequiredImages(snapshot, checkImages, packageRows, packageProfiles).map(({ profile }) => profile),
     );
-    for (const profile of packageProfiles.values()) profiles.add(profile);
-    for (const profile of profiles) imageReady.set(profile, ciCompletion());
+
     const prepareImage = async (profile: string) => {
       const imageStarted = performance.now();
       try {
@@ -462,14 +471,11 @@ async function rehearse(
           }
           imageSources.set(profile, "registry");
         }
-      } catch (error) {
-        const message = errorMessage(error);
-        blocked.set(profile, message);
-        run.errors.push({ phase: `image:${profile}`, message });
       } finally {
         recordCIPhase(timings, `image:${profile}:${imageSources.get(profile) ?? "unavailable"}`, imageStarted);
       }
-      const image = prepared.get(profile)?.image;
+      const selected = required(prepared.get(profile), "Missing prepared CI image");
+      const image = selected.image;
       if (image) {
         try {
           const execution = await preparedProfileExecution(snapshot, offlineProfile(snapshot, profile), image);
@@ -480,6 +486,7 @@ async function rehearse(
           writeDiagnosticText(`Using independent checkouts for ${profile}: ${errorMessage(error)}`);
         }
       }
+      return selected;
     };
     const saveImages = () => {
       if (prepared.size)
@@ -493,7 +500,7 @@ async function rehearse(
         );
     };
     const shared: Record<string, string> = {
-      ...ciCacheEnvironment(plan.cache, undefined, true),
+      ...ciCacheEnvironment(plan.cache, undefined, true, process.platform, plan.storage),
       WORKBENCH_CONTAINER_CHECKOUT: realpathSync(root),
       WORKBENCH_COLLECTIONS_MATERIALIZED: "1",
     };
@@ -516,32 +523,44 @@ async function rehearse(
       );
     await lifecycle.checkpoint();
     const workers: CIWork[] = [];
-    const baseReady = ciCompletion();
-    const candidateReady = ciCompletion();
-    let image: string | undefined;
-    let baseFailure: string | undefined;
-    if (
-      units.some(
-        ({ target, operation, profile }) =>
-          !profile && target.kind !== "environment" && operation !== CIOperation.Integration,
-      )
-    )
+    // Readiness and outcome are one promise. A failed dependency blocks only
+    // the jobs that consume it. Waiting preparations never hold a worker slot.
+    function schedule<T>(id: string, phase: string, build: () => Promise<T>, ready?: Promise<void>) {
+      const completion = ciCompletion<Preparation<T>>();
+      const cancel = () => {
+        completion.resolve({ state: "cancelled", error: new CIInterrupted() });
+      };
+      lifecycle.signal.addEventListener("abort", cancel, { once: true });
       workers.push({
-        id: "base image",
+        id,
+        ...(ready ? { ready } : {}),
         prepare: async () => {
           try {
-            image = await measureCIPhase(timings, "image:base", () =>
-              rehearsalImage(root, resolve(resources.workspace, guestDistribution), resources.context, plan.image),
-            );
+            await lifecycle.checkpoint();
+            completion.resolve({ state: "ready", value: await build() });
           } catch (error) {
-            baseFailure = errorMessage(error);
-            run.errors.push({ phase: "container preparation", message: baseFailure });
+            if (error instanceof CIInterrupted) cancel();
+            else {
+              run.errors.push({ phase, message: errorMessage(error) });
+              completion.resolve({ state: "failed", error });
+            }
           } finally {
-            baseReady.resolve();
+            lifecycle.signal.removeEventListener("abort", cancel);
           }
         },
       });
-    else baseReady.resolve();
+      return completion.promise;
+    }
+    const baseReady = units.some(
+      ({ target, operation, profile }) =>
+        !profile && target.kind !== "environment" && operation !== CIOperation.Integration,
+    )
+      ? schedule("base image", "container preparation", () =>
+          measureCIPhase(timings, "image:base", () =>
+            rehearsalImage(root, resolve(resources.workspace, guestDistribution), resources.context, plan.image),
+          ),
+        )
+      : undefined;
     await lifecycle.checkpoint();
     for (const path of [
       plan.cache,
@@ -549,69 +568,43 @@ async function rehearse(
       required(shared.RUSTUP_HOME, "CI rustup cache"),
     ])
       mkdirSync(path, { recursive: true });
-    let candidate: string | undefined;
-    let candidateFailure: string | undefined;
-    if (units.some(({ target, operation }) => target.path === "." && operation !== CIOperation.Checks))
-      workers.push({
-        id: "candidate",
-        prepare: async () => {
-          try {
-            candidate = await buildLocalCandidate(resources, guestDistribution, units, lifecycle);
-          } catch (error) {
-            if (!(error instanceof CIInterrupted)) {
-              candidateFailure = errorMessage(error);
-              run.errors.push({ phase: "candidate", message: candidateFailure });
-            }
-          } finally {
-            candidateReady.resolve();
-          }
-        },
-      });
-    else candidateReady.resolve();
+    const candidateReady = units.some(
+      ({ target, operation, consumer }) =>
+        consumer !== undefined || (target.path === "." && operation !== CIOperation.Checks),
+    )
+      ? schedule("candidate", "candidate", () => buildLocalCandidate(resources, guestDistribution, units, lifecycle))
+      : undefined;
+    const imageReady = new Map<string, Promise<Preparation<PreparedCIImage>>>();
     let previousImage: Promise<void> | undefined;
     for (const profile of profiles) {
-      const ready = required(imageReady.get(profile), "Missing CI image preparation");
-      workers.push({
-        id: profile,
-        ...(previousImage ? { ready: previousImage } : {}),
-        prepare: async () => {
-          try {
-            await prepareImage(profile);
-          } catch (error) {
-            blocked.set(profile, errorMessage(error));
-            run.errors.push({ phase: `image:${profile}`, message: errorMessage(error) });
-          } finally {
-            ready.resolve();
-          }
-        },
-      });
-      if (plan.buildImages) previousImage = ready.promise;
+      const result = schedule(profile, `image:${profile}`, () => prepareImage(profile), previousImage);
+      imageReady.set(profile, result);
+      if (plan.buildImages) previousImage = result.then(() => undefined);
     }
     for (const unit of units) {
-      const { target, operation, profile, inputKey } = unit;
+      const { target, consumer, operation, profile, inputKey } = unit;
       const targetResult = required(targets.get(target.id), "Selected CI target");
       const multiple = targetResult.expected > 1;
       const report = multiple ? join(targetResult.report, "operations", operation) : targetResult.report;
-      const needsCandidate = target.path === "." && operation !== CIOperation.Checks;
+      const needsCandidate = Boolean(consumer) || (target.path === "." && operation !== CIOperation.Checks);
       const needsBase = !profile && target.kind !== "environment" && operation !== CIOperation.Integration;
-      const prerequisites = [
-        ...(needsCandidate ? [candidateReady.promise] : []),
-        ...(needsBase ? [baseReady.promise] : []),
-        ...(profile ? [required(imageReady.get(profile), "Missing CI image preparation").promise] : []),
-      ];
+      const prerequisites = Promise.all([
+        needsCandidate ? required(candidateReady, "Missing candidate preparation") : Promise.resolve(undefined),
+        needsBase ? required(baseReady, "Missing base preparation") : Promise.resolve(undefined),
+        profile ? required(imageReady.get(profile), "Missing CI image preparation") : Promise.resolve(undefined),
+      ] as const);
       mkdirSync(report, { recursive: true });
       const jobTimings: CIPhaseTiming[] = [];
       const cleanupTimings: CIPhaseTiming[] = [];
       workers.push({
         id: unit.id,
         log: join(report, "job.log"),
-        ...(prerequisites.length ? { ready: Promise.all(prerequisites).then(() => undefined) } : {}),
+        ready: prerequisites.then(() => undefined),
         start: async () => {
-          const problem = (needsCandidate ? candidateFailure : undefined) ?? (needsBase ? baseFailure : undefined);
-          if (problem) throw new Error(problem);
-          const preparedTarget = profile ? prepared.get(profile) : undefined;
-          if (profile && !preparedTarget)
-            throw new Error(blocked.get(profile) ?? `CI image preparation failed: ${profile}`);
+          const [build, base, environment] = await prerequisites;
+          const selectedCandidate = preparedValue(build);
+          const image = preparedValue(base);
+          const preparedTarget = preparedValue(environment);
           const imageExecution = profile ? profileExecutions.get(profile) : undefined;
           const shareGit =
             operation === CIOperation.Checks &&
@@ -625,11 +618,23 @@ async function rehearse(
               guestDistribution,
             ),
           );
+          // The frozen checkout may contain bundles from before the candidate was built.
+          if (selectedCandidate)
+            await measureCIPhase(jobTimings, "activate candidate bundles", () =>
+              executeCI(process.execPath, ["scripts/ci-candidate.mts", "activate", selectedCandidate.directory], {
+                cwd: workspace,
+                env: {
+                  ...gitEnvironment(),
+                  GITHUB_REPOSITORY: rehearsalCandidateRepository,
+                  GITHUB_SHA: selectedCandidate.revision,
+                },
+              }),
+            );
           const gitDirectory = resources.sharedGitDirectory(workspace);
           const gitObjects = resources.sharedGitObjects(workspace);
           const jobShared: Record<string, string> = {
             ...shared,
-            ...(needsCandidate && candidate ? { WORKBENCH_CI_REPOSITORY: rehearsalCandidateRepository } : {}),
+            ...(selectedCandidate ? { WORKBENCH_CI_REPOSITORY: rehearsalCandidateRepository } : {}),
             ...cpuEnvironment(plan.resources.cpusPerJob),
             WORKBENCH_CI_TARGET: target.id,
             WORKBENCH_CI_PROGRESS: "1",
@@ -661,7 +666,8 @@ async function rehearse(
             distribution: jobDistribution,
             target,
             operation,
-            ...(candidate && target.path === "." && operation !== CIOperation.Checks ? { candidate } : {}),
+            ...(selectedCandidate ? { candidate: selectedCandidate.directory } : {}),
+            ...(consumer ? { consumer } : {}),
             reports: report,
             ...(preparedTarget
               ? { image: preparedTarget.image, profile: preparedTarget.profile }
@@ -669,6 +675,7 @@ async function rehearse(
                 ? { image }
                 : {}),
             cache: plan.cache,
+            storage: plan.storage,
             shared: jobShared,
             adapter: resources.adapter,
             uid,
@@ -687,9 +694,11 @@ async function rehearse(
           if (executionMilliseconds !== undefined)
             jobTimings.push({ phase: "worker", milliseconds: executionMilliseconds });
           let execution: TargetResult;
+          let consumerOutcome: RunReport["consumer"];
           try {
             const returned = readWorkerReport(join(report, "job-results.json"), [target.id], report, unit.id, error);
             jobTimings.push(...(returned.timings ?? []));
+            consumerOutcome = returned.consumer;
             const outcome = required(returned.targets[0], "Worker target result");
             const infrastructure = returned.errors[0];
             execution =
@@ -710,7 +719,15 @@ async function rehearse(
             ...cleanup.map(({ message }) => message),
           ];
           const result = failures.length ? { ...execution, success: false, error: failures.join("; ") } : execution;
-          const completed = { execution, result, ...logs, timings: jobTimings, logIssues, cleanup };
+          const completed = {
+            execution,
+            result,
+            ...logs,
+            timings: jobTimings,
+            logIssues,
+            cleanup,
+            ...(consumerOutcome ? { consumer: consumerOutcome } : {}),
+          };
           writeAtomic(join(report, "operation.json"), JSON.stringify(completed, null, 2) + "\n");
           operations.set(unit.id, completed);
           targetResult.results.set(unit.id, result);
@@ -745,6 +762,8 @@ async function rehearse(
     };
     await runCIWorkers(workers, plan.resources.maxJobs, lifecycle, root);
     saveImages();
+    const candidateResult = await candidateReady;
+    const candidate = candidateResult?.state === "ready" ? candidateResult.value : undefined;
     const packages = plan.packages.filter(
       ({ row }) =>
         row.builder === "native" ||
@@ -782,7 +801,7 @@ async function rehearse(
               ...shared,
               ...(candidate ? { WORKBENCH_CI_REPOSITORY: rehearsalCandidateRepository } : {}),
               ...cpuEnvironment(plan.resources.cpusPerJob),
-              WORKBENCH_CI_CANDIDATE: candidate,
+              WORKBENCH_CI_CANDIDATE: candidate?.directory,
               WORKBENCH_LOCAL_CI_WORKSPACE: workspace,
               WORKBENCH_COLLECTIONS_MATERIALIZED: "1",
               WORKBENCH_PROJECT_ROOT: workspace,
@@ -820,13 +839,16 @@ async function rehearse(
 async function buildLocalCandidate(
   resources: CIWorkspace,
   guestDistribution: string,
-  units: { target: CITarget; operation: CIOperation }[],
+  units: { target: CITarget; operation: CIOperation; consumer?: ConsumerSelection | undefined }[],
   lifecycle: CILifecycle,
-): Promise<string | undefined> {
+) {
   const source = resources.workspace;
   if (
     guestDistribution !== "" ||
-    !units.some(({ target, operation }) => target.path === "." && operation !== CIOperation.Checks) ||
+    !units.some(
+      ({ target, operation, consumer }) =>
+        consumer !== undefined || (target.path === "." && operation !== CIOperation.Checks),
+    ) ||
     !existsSync(join(source, "scripts/setup-development.mts")) ||
     !existsSync(join(source, "scripts/package-workbench.mts"))
   )
@@ -834,19 +856,16 @@ async function buildLocalCandidate(
   const packageMetadata = JSON.parse(readText(join(source, "package.json"))) as { name?: string };
   if (packageMetadata.name !== "@workbench/cli") return;
   const candidate = join(resources.reports, "candidate");
-  const id = "candidate";
-  const root = await resources.fork(id);
-  const env = {
-    ...gitEnvironment(),
-    ...checkoutStorage,
-    WORKBENCH_PROJECT_ROOT: root,
-    WORKBENCH_DISTRIBUTION_ROOT: root,
-    WORKBENCH_LOCAL_CONFIG_ROOT: resources.root,
-    WORKBENCH_CI_CANDIDATE: undefined,
-    WORKBENCH_RELEASE_OUTPUT: candidate,
-  };
-  let failure: unknown;
-  try {
+  return resources.prepareJob("candidate", async (root) => {
+    const env = {
+      ...gitEnvironment(),
+      ...checkoutStorage,
+      WORKBENCH_PROJECT_ROOT: root,
+      WORKBENCH_DISTRIBUTION_ROOT: root,
+      WORKBENCH_LOCAL_CONFIG_ROOT: resources.root,
+      WORKBENCH_CI_CANDIDATE: undefined,
+      WORKBENCH_RELEASE_OUTPUT: candidate,
+    };
     await lifecycle.checkpoint();
     await executeCI(process.execPath, ["scripts/setup-development.mts", "--reuse-prepared"], { cwd: root, env });
     await lifecycle.checkpoint();
@@ -857,20 +876,6 @@ async function buildLocalCandidate(
       cwd: root,
       env: { ...env, GITHUB_REPOSITORY: rehearsalCandidateRepository, GITHUB_SHA: revision },
     });
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    await settleCleanup(
-      [
-        async () => {
-          resources.owner.assertIdle();
-          const errors = await resources.release(id);
-          if (errors.length) throw new Error(errors.map(({ message }) => message).join("\n"));
-        },
-      ],
-      failure,
-    );
-  }
-  return candidate;
+    return { directory: candidate, revision };
+  });
 }

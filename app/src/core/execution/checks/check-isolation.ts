@@ -196,7 +196,26 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
   if (process.platform !== "darwin") {
     return linuxCheckBackend();
   }
-  const scratch = createOwnedScratch(join(tmpdir(), "workbench-checks"), "launcher");
+  try {
+    return qualifyMacosCheckIsolation();
+  } catch (error) {
+    diagnostic(
+      LogLevel.Info,
+      DiagnosticOperation.CheckCache,
+      DiagnosticOutcome.Unavailable,
+      {
+        backend: "macOS App Sandbox",
+      },
+      error,
+    );
+    return undefined;
+  }
+}
+
+/** Exercise the same launcher with filesystem, child-process and generated executable checks. */
+export function qualifyMacosCheckIsolation(): CheckIsolationBackend {
+  if (process.platform !== "darwin") throw new Error("App Sandbox qualification requires macOS");
+  const scratch = createOwnedScratch(join(realpathSync(tmpdir()), "workbench-checks"), "launcher");
   let launcher: ReturnType<typeof signCheckShell> | undefined;
   try {
     const visible = join(scratch.directory, "visible");
@@ -245,14 +264,6 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
       executable: macosCheckTools[0],
       identity: inputDigest(["macos-app-sandbox", 3, ...macosCheckTools.map(fileDigest)]),
     };
-  } catch (error) {
-    diagnostic(
-      LogLevel.Info,
-      DiagnosticOperation.CheckCache,
-      DiagnosticOutcome.Unavailable,
-      { backend: "macOS App Sandbox" },
-      error,
-    );
   } finally {
     try {
       launcher?.release();
@@ -260,7 +271,6 @@ export function nativeCheckBackend(project?: string): CheckIsolationBackend | un
       scratch.release();
     }
   }
-  return undefined;
 }
 
 export function checkBackendName(backend: CheckIsolationBackend) {
@@ -821,6 +831,19 @@ export async function prepareIsolatedChecks(
           seedCache(cache);
           environment.XDG_CACHE_HOME = managerCache;
         }
+      }
+      if (
+        group.setup.some(
+          ({ directory: root, command }) =>
+            root === directory && command.includes("{workbench}/scripts/python-checks.mjs"),
+        )
+      ) {
+        // These groups use the same captured project and interpreter. Keep the venv
+        // at one absolute path so its launchers work in each read-only source view.
+        const python = join(scratch.directory, "python-venv");
+        appendOutput(python, outputs, python);
+        environment.UV_PROJECT_ENVIRONMENT = python;
+        environment.WORKBENCH_SCOPED_PYTHON_ENV = python;
       }
       if (group.coverage) {
         appendOutput(

@@ -82,9 +82,8 @@ its implicit slot and can borrow available slots up to its local worker limit. E
 inherited jobserver keep their own scheduling. Isolated build environments and other commands use command-level
 admission.
 
-On Linux, the launcher acquires its permit before entering the offline sandbox. A scoped check can borrow worker
-slots through its own FIFO, while the service endpoint stays outside the scope. On macOS, scoped checks use
-command-level admission.
+On Linux and macOS, the launcher acquires its permit before entering the sandbox. A compatible scoped check can
+borrow worker slots through its own FIFO. The service endpoint and other jobs' pipes stay outside the scope.
 
 Set `parallel = true` on independent offline `docs`, `format`, `license`, `lint`, `test`, or `type` checks that do not modify
 shared inputs or outputs. Adjacent opted-in checks within a native session may run together while other roots are
@@ -622,12 +621,16 @@ sequentially. The direct Workbench CLI remains available without Make; the refer
 wrappers selecting their own root.
 
 Inspect the same resolved plans with `workbench check --list`. The tables show each check's root, role, environment,
-name, and definition source. `--all` adds excluded checks and their reasons; `--json` also includes commands. Both
-imply `--list` and never execute checks. Selection flags match execution, including `--stage ci` and `--role test`. A
-focused role includes its setup but skips structural validation. `make pre-commit` and `workbench pre-commit` run
+name, plan number, and definition source. `--all` adds excluded checks and their reasons. `--json` also includes commands.
+Both imply `--list` and never execute checks. Selection flags match execution, including `--stage ci` and `--role test`.
+A focused role includes its setup but skips structural validation. `make pre-commit` and `workbench pre-commit` run
 complete commit gates. `make check` and `workbench check` additionally attempt online checks.
 
 ## Check output
+
+Each running, passed, or failed check shows its number and the size of the run, such as `[4/27]`. Numbers follow plan
+order and stay with their checks when execution overlaps. After partial cache reuse, the fresh checks are numbered as
+their own run. The final line reports how many checks finished and whether the gate passed.
 
 Independent check roots run concurrently up to the user's `execution.max_jobs`, bounded by the available CPU count. CPU
 allowances do not reserve capacity for a group. Ancestor roots finish before descendants start unless an applicable
@@ -703,6 +706,9 @@ status, its retained `logs` directory when allocated, a bounded `error` message 
 `logIssues`. Checks include their name, role, root, environment, status, start/finish timestamps, duration in
 milliseconds when started, a source-specific `log` when retained, a structured error when known, and `details`. Groups
 identify preparation failures even when no check starts, stdout/stderr log locations, and observed process termination.
+For each admitted group, `admission` records its slot grant, dependency time, the last prerequisite and phase
+that released it, time waiting once ready, and any limiting resource observed. Start with `lastFinishedGroup`
+and follow the predecessor group indexes to trace the last completion. The cache section explains reuse.
 Error records preserve bounded cause graphs and OS codes. Check statuses are `pending`, `running`, `passed`, `failed`,
 `cancelled`, or `blocked`; completed failures explain blocked checks through `blockedReason`. Cancellation also marks
 queued work cancelled, without implying it ran. Final run statuses are `passed`, `failed`, or `cancelled`. Nonempty

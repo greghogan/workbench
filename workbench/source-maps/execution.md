@@ -8,11 +8,13 @@
 - `scripts/check-consumers.mts`: Provide the independently invocable integration check and fast regressions for its execution and CI selection.
 - `scripts/check-go-starter.mts`: Verify initialization copies the shipped Go implementation.
 - `scripts/ci-plan-contract.mts`: validate and type hosted matrix output and define intentional job skips.
+- `scripts/coverage-producers.mts`: Match the latest attempt of each CI job with the planned operations and actual check outcomes.
 - `scripts/ci-plan.mts`: validates the complete configured hosted matrix and presents its coverage.
 - `scripts/ci-status.mts`: requires validation and every selected hosted job to succeed.
 - `scripts/cache-ownership.mts`: restores shared cache ownership without following links or failing on removed entries.
 - `scripts/split-prepared-inputs.mts`: partitions prepared native inputs into tool and dependency image layers.
 - `.github/workflows/checks.yml`: runs four native platform jobs and project-wide prepared Nix/Guix environments.
+- `.github/workflows/native-diagnostics.yml`, `scripts/ci-diagnostic-plan.mts`, `scripts/ci-diagnostics.mts`, `scripts/ci-diagnostic-tests.mts`: Run one selected diagnostic group on a native CI target and retain its evidence.
 - `.github/actionlint.yaml`: lists verified hosted-runner labels absent from the pinned validator's built-in list.
 - `scripts/ci-run.mts`: executes shared native, compatibility, managed-environment, and standalone release phases.
 - `scripts/ci-linux`: contains the authenticated Ubuntu bootstrap image and local target/report coordinator.
@@ -47,7 +49,9 @@
 - `scripts/test-failures.mts`: Keep bounded failed-test assertions in retained gate excerpts.
 - `scripts/managed-image-import.mts`: Serialize managed archive imports and remove operation-owned source tags while preserving preexisting tags.
 - `.github/workflows/native-platform.yml`, `.github/actions/ci-cache/action.yml`, `.github/actions/prepare-runtime/action.yml`: Restores source-matched portable bundles and verified inputs before native operations, preserving platform-specific cache boundaries.
+- `.github/actions/package-native-candidate/action.yml`, `.github/actions/prepare-native-checks/action.yml`: Package the selected native candidate and prepare the verified host inputs shared by full and focused CI.
 - `.github/actions/prepare-workbench-source/action.yml`: Build the CI adapter and share the verified source dependency cache across workflows.
+- `.github/actions/retain-coverage/action.yml`: Upload compact line evidence and skipped-test reports for the advisory coverage job.
 - `scripts/check-linux-service.sh`: Qualifies user and system service installation, restart, and removal with the built
   candidate on disposable Linux runners.
 - `scripts/check-macos-system-service.sh`: Qualifies installed launchd activation, per-account browser isolation,

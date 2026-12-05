@@ -1,4 +1,7 @@
+import { ownDisposableBuild, recoverDisposableBuilds } from "../../../src/core/storage/disposable-builds.ts";
+import { spawnSync } from "node:child_process";
 import {
+  readdirSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +16,7 @@ import { tmpdir } from "node:os";
 import { afterEach, expect, test, vi } from "vitest";
 import { vcpkgTripletName } from "../../../src/core/toolchains/vcpkg.ts";
 import {
+  acquireBuildUse,
   assertBuildOutput,
   buildEnvironment,
   buildLockDirectory,
@@ -380,4 +384,37 @@ test("native build storage preserves an explicit Cargo target while managed envi
   expect(buildEnvironment(managed, { CARGO_TARGET_DIR: configured }).CARGO_TARGET_DIR).toBe(
     join(managed.directory, "cargo"),
   );
+});
+
+test("interrupted temporary builds recover after the last nested user and preserve replacement generations", () => {
+  const { root, temporaryRoot } = fixture();
+  const external = join(temporaryRoot, "external");
+  vi.stubEnv("WORKBENCH_STORAGE_ROOT", external);
+  const paths = buildPaths(root, root, "native");
+  const journal = join(external, "disposable-builds");
+  const failed = (error: unknown) => {
+    throw error;
+  };
+  prepareBuild(paths, ownDisposableBuild);
+  recoverDisposableBuilds(external, failed);
+  expect(readdirSync(journal)).toHaveLength(2);
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  for (const name of readdirSync(journal)) {
+    const path = join(journal, name);
+    const receipt: unknown = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...(receipt as object), pid }));
+  }
+  const nested = acquireBuildUse(paths);
+  try {
+    recoverDisposableBuilds(external, failed);
+    expect(readdirSync(journal)).toHaveLength(2);
+  } finally {
+    nested.release();
+  }
+  rmSync(paths.directory, { recursive: true });
+  prepareBuild(paths);
+  recoverDisposableBuilds(external, failed);
+  expect(existsSync(paths.directory)).toBe(true);
+  expect(existsSync(paths.dependencies)).toBe(false);
+  expect(readdirSync(journal)).toHaveLength(0);
 });

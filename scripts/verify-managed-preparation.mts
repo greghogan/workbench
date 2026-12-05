@@ -18,6 +18,8 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
+import { spawnSync } from "node:child_process";
+import { ciCoverageOutput } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import { withManagedProcesses, type ManagedProcessScope } from "./managed-process.mjs";
 import { containerToolsDirectory } from "../app/src/core/artifacts/container-tools.ts";
 import { imageDigest, preparedImageTag } from "../app/src/core/artifacts/image-contract.ts";
@@ -51,6 +53,26 @@ if (
 )
   throw new Error("Use verify-managed-preparation.mjs nix|guix [--store system|managed] on Linux");
 const distribution = resolve(import.meta.dirname, "..");
+const coverage = ciCoverageOutput(distribution);
+if (coverage && !process.env.WORKBENCH_WORKFLOW_COVERAGE_CHILD) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(distribution, "scripts/workflow-coverage.mjs"),
+      "run",
+      "--workflow",
+      `${builder}-managed-store`,
+      "--output",
+      join(coverage, `${builder}-managed-store-line-coverage.json`),
+      "--",
+      process.execPath,
+      ...process.argv.slice(1),
+    ],
+    { stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 const guixFiles = ["environments.scm", "image.json", "image.scm", "prepare.sh"];
 const sha256 = /^[a-f0-9]{64}$/;
