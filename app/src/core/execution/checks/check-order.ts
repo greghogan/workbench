@@ -15,7 +15,7 @@ export interface CheckDependency {
   phase: "setup" | "complete";
 }
 
-export function checkFollowers(dependencies: readonly CheckDependency[][]) {
+function checkFollowers(dependencies: readonly CheckDependency[][]) {
   const followers = dependencies.map((): CheckDependency[] => []);
   for (const [index, row] of dependencies.entries())
     for (const { session, phase } of row) followers[session]?.push({ session: index, phase });
@@ -28,7 +28,7 @@ export function checkGroupDependencies(
   sessions: readonly OrderedCheckSession[],
   ordering: readonly CheckOrderDefinition[],
   automatic: boolean,
-): CheckDependency[][] {
+) {
   const rules = new Map<string, Map<string, CheckOrderDefinition["phase"]>>();
   for (const rule of ordering) {
     const directory = resolve(root, rule.root);
@@ -44,6 +44,7 @@ export function checkGroupDependencies(
     group.push(index);
     byDirectory.set(directory, group);
   }
+  const previous = new Map<string, number>();
   const dependencies = sessions.map((session, index) => {
     const configured = rules.get(session.directory);
     const parents = new Set(configured?.keys());
@@ -53,10 +54,11 @@ export function checkGroupDependencies(
       parents.add(current);
     }
     const row: CheckDependency[] = [];
-    for (const other of byDirectory.get(session.directory) ?? []) {
-      if (other >= index) break;
-      row.push({ session: other, phase: "complete" });
-    }
+    // Completion is transitive. Earlier invocations are already covered by
+    // the immediately preceding invocation, even across environments.
+    const last = previous.get(session.directory);
+    if (last !== undefined) row.push({ session: last, phase: "complete" });
+    previous.set(session.directory, index);
     for (const parent of parents) {
       const setup = automatic && configured?.get(parent) === "setup";
       for (const other of byDirectory.get(parent) ?? []) {
@@ -70,6 +72,12 @@ export function checkGroupDependencies(
     }
     return row.sort((a, b) => a.session - b.session);
   });
+  return checkGraph(dependencies);
+}
+
+export type CheckGraph = ReturnType<typeof checkGraph>;
+
+export function checkGraph(dependencies: CheckDependency[][]) {
   const counts = dependencies.map((row) => row.length);
   const ready = counts.flatMap((count, index) => (count ? [] : [index]));
   const next = checkFollowers(dependencies);
@@ -80,8 +88,8 @@ export function checkGroupDependencies(
       if (!count) ready.push(session);
     }
   }
-  if (ready.length !== sessions.length) throw new InvalidInput("check_order: ordering contains a cycle");
-  return dependencies;
+  if (ready.length !== dependencies.length) throw new InvalidInput("check_order: ordering contains a cycle");
+  return { dependencies, followers: next, order: ready };
 }
 
 /** Validate the complete configured graph even when a caller selects only one root. */

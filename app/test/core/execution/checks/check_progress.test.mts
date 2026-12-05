@@ -57,20 +57,20 @@ test("interactive progress replaces active rows without erasing earlier output",
   progress.message("Earlier validation passed.");
   progress.startGroup("a", "Python");
   progress.startGroup("b", "Rust");
-  progress.event("a", "Python", 1, "lint", "start");
-  progress.event("b", "Rust", 1, "coverage", "start");
-  expect(lines.join("\n")).toContain("Python: lint");
-  expect(lines.join("\n")).toContain("Rust: coverage");
-  progress.event("a", "Python", 1, "lint", "pass");
+  progress.event("a", "Python", { step: 1, number: 1, label: "lint", event: "start" });
+  progress.event("b", "Rust", { step: 1, number: 2, label: "coverage", event: "start" });
+  expect(lines.join("\n")).toContain("[1/3] Python: lint");
+  expect(lines.join("\n")).toContain("[2/3] Rust: coverage");
+  progress.event("a", "Python", { step: 1, number: 1, label: "lint", event: "pass" });
   progress.finishGroup("a", "Python", false);
   const finished = "[1/3] Passed Python: lint (0.0s)";
   expect(lines).toContain(finished);
   expect(lines.filter((line) => line !== finished).join("\n")).not.toContain("Python:");
   expect(lines.join("\n")).toContain("Rust: coverage");
   expect(lines.filter(Boolean).at(-1)).toBe("Elapsed [0.0s]");
-  progress.event("b", "Rust", 1, "coverage", "pass");
+  progress.event("b", "Rust", { step: 1, number: 2, label: "coverage", event: "pass" });
   progress.message("  Coverage vs HEAD: lines 100% (0.00 pp)");
-  progress.event("b", "Rust", 2, "docs", "pass");
+  progress.event("b", "Rust", { step: 2, number: 3, label: "docs", event: "pass" });
   progress.finishGroup("b", "Rust", false);
   progress.diagnostic("Full check logs: /retained/logs\n", (text) => {
     output.write(text);
@@ -88,20 +88,31 @@ test("interactive progress replaces active rows without erasing earlier output",
   ]);
 });
 
-test("redirected output prints lifecycle events once without terminal cursor controls", () => {
+test("redirected output keeps planned numbers when concurrent checks finish out of order", () => {
   const { chunks, progress } = screen(false, 200);
   progress.startGroup("a", "Python");
-  progress.event("a", "Python", 1, "test", "start");
-  progress.event("a", "Python", 1, "test", "pass");
-  progress.event("a", "Python", 1, "test", "pass");
+  progress.startGroup("b", "Rust");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "start" });
+  progress.event("b", "Rust", { step: 1, number: 2, label: "lint", event: "start" });
+  progress.event("b", "Rust", { step: 1, number: 2, label: "lint", event: "pass" });
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
   progress.finishGroup("a", "Python", false);
+  progress.finishGroup("b", "Rust", false);
   progress.close(true);
   expect(chunks.join("")).not.toContain("\u001b");
-  expect(progress.completed).toBe(1);
-  expect(chunks.join("").match(/Passed Python: test/g)).toHaveLength(1);
-  expect(chunks.join("")).toContain("Starting Python");
-  expect(chunks.join("").split("\n")).toContain("Running Python: test");
-  expect(chunks.join("")).toContain("Completed Python");
+  expect(progress.completed).toBe(2);
+  expect(chunks.join("").split("\n").filter(Boolean)).toEqual([
+    "Starting Python",
+    "Starting Rust",
+    "[1/3] Running Python: test",
+    "[2/3] Running Rust: lint",
+    "[2/3] Passed Rust: lint (0.0s)",
+    "[1/3] Passed Python: test (0.0s)",
+    "Completed Python (0.0s)",
+    "Completed Rust (0.0s)",
+    "Passed 2/3 checks in 0.0s.",
+  ]);
 });
 
 test("status diagnostics preserve the final log path and leave no timer in scrollback", () => {
@@ -115,7 +126,7 @@ test("status diagnostics preserve the final log path and leave no timer in scrol
   });
   try {
     progress.startGroup("a", "Python");
-    progress.event("a", "Python", 1, "test", "pass");
+    progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
     progress.finishGroup("a", "Python", false);
     advance(1250);
     writeDiagnosticText("Full check logs: /retained/logs");
@@ -139,7 +150,7 @@ test("narrow terminals clip labels and sanitize external controls before redraw"
   expect(frames.length).toBeGreaterThan(0);
   for (const frame of frames)
     for (const line of frame.trimEnd().split("\n")) expect(stringWidth(line)).toBeLessThan(24);
-  progress.event("a", "Python", 1, "test", "fail");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "fail" });
   progress.stop();
   progress.finishGroup("a", "Python", true);
   progress.close(false);
@@ -151,7 +162,7 @@ test("diagnostic output temporarily removes the tracker and restores pending upd
   progress.startGroup("a", "Python");
   progress.suspend();
   progress.message("Deferred diagnostic");
-  progress.event("a", "Python", 1, "test", "pass");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
   expect(lines.filter(Boolean)).toEqual([]);
   progress.resume();
   expect(lines[0]).toBe("Deferred diagnostic");
@@ -198,16 +209,16 @@ test("a terminal with unknown dimensions uses readable fallback dimensions", () 
 test("active runtimes refresh while completed task durations remain fixed in scrollback", () => {
   const { lines, chunks, progress, advance } = screen(true, 120);
   progress.startGroup("a", "Python");
-  progress.event("a", "Python", 1, "lint", "start");
+  progress.event("a", "Python", { step: 1, number: 1, label: "lint", event: "start" });
   advance(1250);
   expect(lines.join("\n")).toContain("Python: lint [1.3s]");
-  progress.event("a", "Python", 1, "lint", "pass");
-  progress.event("a", "Python", 2, "test", "start");
+  progress.event("a", "Python", { step: 1, number: 1, label: "lint", event: "pass" });
+  progress.event("a", "Python", { step: 2, number: 2, label: "test", event: "start" });
   advance(2000);
   expect(lines.join("\n")).toContain("Passed Python: lint (1.3s)");
   expect(lines.join("\n")).toContain("Python: test [2.0s]");
   expect(chunks.join("").match(/Passed Python: lint/g)).toHaveLength(1);
-  progress.event("a", "Python", 2, "test", "pass");
+  progress.event("a", "Python", { step: 2, number: 2, label: "test", event: "pass" });
   progress.finishGroup("a", "Python", false);
   expect(vi.getTimerCount()).toBe(1);
   advance(2000);
@@ -239,9 +250,9 @@ test.each([1, 2, 3, 5])("the active pane stays within a %s-row viewport", (rows)
 test("plain progress has fixed completed runtimes and no refresh timer", () => {
   const { chunks, progress, advance } = screen(false);
   progress.startGroup("a", "Python");
-  progress.event("a", "Python", 1, "test", "start");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "start" });
   advance(65000);
-  progress.event("a", "Python", 1, "test", "pass");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
   progress.finishGroup("a", "Python", false);
   progress.close(true);
   expect(chunks.join("")).toContain("Passed Python: test (1m 05s)");
@@ -264,15 +275,15 @@ test("cancelled groups are reported without claiming completion or failure", () 
 test("cancellation clears active rows and stops animation and late progress events immediately", () => {
   const { lines, progress, advance } = screen();
   progress.startGroup("a", "Python");
-  progress.event("a", "Python", 1, "test", "start");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "start" });
   progress.stop();
   expect(vi.getTimerCount()).toBe(0);
   const stopped = [...lines];
   advance(1250);
   progress.stop();
   progress.startGroup("b", "Rust");
-  progress.event("a", "Python", 1, "test", "pass");
-  progress.event("b", "Rust", 2, "build", "start");
+  progress.event("a", "Python", { step: 1, number: 1, label: "test", event: "pass" });
+  progress.event("b", "Rust", { step: 2, number: 3, label: "build", event: "start" });
   expect(lines).toEqual(stopped);
   expect(lines.filter(Boolean)).toEqual(["Cancelling; waiting for cleanup."]);
   expect(progress.completed).toBe(0);
@@ -282,7 +293,7 @@ test("cancellation clears active rows and stops animation and late progress even
   progress.close(false);
   expect(lines.filter(Boolean)).toEqual([
     "Cancelling; waiting for cleanup.",
-    "Cancelled Python: test (1.3s)",
+    "[1/3] Cancelled Python: test (1.3s)",
     "Stopped 0/3 checks in 2.3s.",
   ]);
 });
@@ -290,9 +301,9 @@ test("cancellation clears active rows and stops animation and late progress even
 test("plain heartbeats show only long-running active checks and their latest captured output", () => {
   const { progress, chunks, advance } = screen(false);
   progress.startGroup("g", "demo");
-  progress.event("g", "demo", 1, "types", "start");
-  progress.event("g", "demo", 2, "coverage", "start");
-  progress.event("g", "demo", 1, "types", "pass");
+  progress.event("g", "demo", { step: 1, number: 1, label: "types", event: "start" });
+  progress.event("g", "demo", { step: 2, number: 2, label: "coverage", event: "start" });
+  progress.event("g", "demo", { step: 1, number: 1, label: "types", event: "pass" });
   progress.activity("g", []);
   expect(chunks.join("")).not.toContain("Still running");
   advance(60_000);
@@ -300,10 +311,10 @@ test("plain heartbeats show only long-running active checks and their latest cap
     [1, 123],
     [2, 456],
   ]);
-  expect(chunks.at(-1)).toContain("coverage (1m 00s; last output 1970-01-01T00:00:00.456Z)");
+  expect(chunks.at(-1)).toContain("[2/3] Still running demo: coverage (1m 00s; last output 1970-01-01T00:00:00.456Z)");
   progress.activity("g", []);
   expect(chunks.at(-1)).toContain("no captured output");
-  progress.event("g", "demo", 2, "coverage", "pass");
+  progress.event("g", "demo", { step: 2, number: 2, label: "coverage", event: "pass" });
   const size = chunks.length;
   progress.activity("g", [[2, 789]]);
   expect(chunks).toHaveLength(size);

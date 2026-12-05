@@ -1,3 +1,4 @@
+import { acquireProcessLock } from "../../../../src/core/storage/process-lock.js";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -7,15 +8,75 @@ import { expect, test, vi } from "vitest";
 import { runLocalCI } from "../../../../src/core/execution/ci/local-ci.ts";
 import {
   CIWorkspace,
+  withCIJobOwner,
   linkedCIJobGitDirectory,
   markCIDependencies,
   privateCIJobObjects,
 } from "../../../../src/core/execution/ci/ci-workspace.ts";
 import { localCIFixture } from "../../../fixtures/local-ci-execution.mjs";
-import { CILifecycle } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
+import {
+  CILifecycle,
+  ciProcessOwner,
+  withCIProcessOwner,
+} from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
 import { nativeCISeed, withNativeCIInputs } from "../../../../src/core/artifacts/prepared-ci-inputs.ts";
 
 const { fixture } = localCIFixture();
+
+test("local CI releases a prepared job while another job is starting", async () => {
+  const { root } = await fixture();
+  // Local Docker rehearsals require POSIX ownership. On Windows exercise the
+  // same per-job lock and async owner handoff with a disposable job directory.
+  if (process.platform === "win32") {
+    const parent = required(acquireProcessLock(join(root, "parent"), true), "Missing parent lock");
+    const workspace = join(root, "checkout", "jobs", "candidate");
+    mkdirSync(workspace, { recursive: true });
+    vi.stubEnv("WORKBENCH_LOCAL_CI_WORKSPACE", workspace);
+    try {
+      parent.beforeSpawn();
+      await withCIProcessOwner(parent, () =>
+        withCIJobOwner(workspace, () => {
+          expect(ciProcessOwner()).toBeDefined();
+          expect(ciProcessOwner()).not.toBe(parent);
+          return Promise.resolve();
+        }),
+      );
+      expect(existsSync(join(root, "owners", "candidate"))).toBe(false);
+      expect(() => {
+        parent.assertIdle();
+      }).toThrow(/owned processes may still be active/i);
+    } finally {
+      parent.spawned(undefined, false);
+      parent.release();
+    }
+    return;
+  }
+  const lifecycle = new CILifecycle();
+  const run = new CIWorkspace(root);
+  try {
+    await run.snapshot(lifecycle);
+    run.owner.beforeSpawn();
+    try {
+      const candidate = await withCIProcessOwner(run.owner, () =>
+        run.prepareJob("candidate", (workspace) => {
+          expect(ciProcessOwner()).toBeDefined();
+          expect(ciProcessOwner()).not.toBe(run.owner);
+          expect(existsSync(workspace)).toBe(true);
+          return Promise.resolve(workspace);
+        }),
+      );
+      expect(existsSync(candidate)).toBe(false);
+      expect(() => {
+        run.owner.assertIdle();
+      }).toThrow(/owned processes may still be active/i);
+    } finally {
+      run.owner.spawned(undefined, false);
+    }
+  } finally {
+    lifecycle.close();
+    expect(await run.close()).toEqual([]);
+  }
+});
 
 test("local CI shares verified vcpkg tools read-only and gives each job a private download cache", async () => {
   const { root } = await fixture();

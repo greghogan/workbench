@@ -14,7 +14,7 @@ import {
   writeFileSync,
   copyFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -22,6 +22,41 @@ import {
   isCompilerFamily,
   type CompilerFamily,
 } from "../app/src/core/toolchains/compiler-catalog.mjs";
+
+function collectCMakeFailureLogs(root: string, builds: string, directory: string, buildtrees: string) {
+  try {
+    const output = join(root, "coverage", "cmake", relative(builds, directory).replaceAll(sep, "-"));
+    const portLogs = existsSync(buildtrees)
+      ? files(buildtrees).filter((path) => path.endsWith(".log") && lstatSync(path).isFile())
+      : [];
+    for (const path of portLogs) {
+      const destination = join(output, "vcpkg_buildtrees", relative(buildtrees, path));
+      mkdirSync(join(destination, ".."), { recursive: true });
+      copyFileSync(path, destination);
+      if (/-(out|err)\.log$/.test(path))
+        console.error(`${path}\n${readFileSync(path, "utf8").slice(-8192).split(/\r?\n/).slice(-40).join("\n")}`);
+    }
+    // Compiler detection can succeed before a dependency fails. Preserve the manifest's actual error,
+    // and print it last so bounded terminal excerpts retain the cause rather than compiler warnings.
+    const manifest = join(directory, "vcpkg-manifest-install.log");
+    if (existsSync(manifest) && lstatSync(manifest).isFile()) {
+      mkdirSync(output, { recursive: true });
+      copyFileSync(manifest, join(output, "vcpkg-manifest-install.log"));
+      console.error(
+        // codeql[js/file-system-race] This is a read-only diagnostic from the owned build directory; the check grants no permission to modify it.
+        `${manifest}\n${readFileSync(manifest, "utf8").slice(-8192).split(/\r?\n/).slice(-40).join("\n")}`,
+      );
+    }
+    if (portLogs.length || existsSync(manifest)) console.error(`CMake failure logs: ${output}`);
+  } catch (error) {
+    console.error(`Could not retain CMake failure logs: ${String(error)}`);
+  }
+}
+function files(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? files(join(directory, entry.name)) : [join(directory, entry.name)],
+  );
+}
 
 export async function runNativeChecks(language: "c" | "cpp", distribution: string, role: string): Promise<void> {
   const root = realpathSync.native(process.cwd());
@@ -91,40 +126,6 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       }
       return job.run(command, args, { cwd: root, ...options, capture: options.stdio === "pipe" });
     };
-    function collectCMakeFailureLogs(directory: string, buildtrees: string) {
-      try {
-        const output = join(root, "coverage", "cmake", relative(builds, directory).replaceAll(sep, "-"));
-        const portLogs = existsSync(buildtrees)
-          ? files(buildtrees).filter((path) => path.endsWith(".log") && lstatSync(path).isFile())
-          : [];
-        for (const path of portLogs) {
-          const destination = join(output, "vcpkg_buildtrees", relative(buildtrees, path));
-          mkdirSync(join(destination, ".."), { recursive: true });
-          copyFileSync(path, destination);
-          if (/-(out|err)\.log$/.test(path))
-            console.error(`${path}\n${readFileSync(path, "utf8").slice(-8192).split(/\r?\n/).slice(-40).join("\n")}`);
-        }
-        // Compiler detection can succeed before a dependency fails. Preserve the manifest's actual error,
-        // and print it last so bounded terminal excerpts retain the cause rather than compiler warnings.
-        const manifest = join(directory, "vcpkg-manifest-install.log");
-        if (existsSync(manifest) && lstatSync(manifest).isFile()) {
-          mkdirSync(output, { recursive: true });
-          copyFileSync(manifest, join(output, "vcpkg-manifest-install.log"));
-          console.error(
-            // codeql[js/file-system-race] This is a read-only diagnostic from the owned build directory; the check grants no permission to modify it.
-            `${manifest}\n${readFileSync(manifest, "utf8").slice(-8192).split(/\r?\n/).slice(-40).join("\n")}`,
-          );
-        }
-        if (portLogs.length || existsSync(manifest)) console.error(`CMake failure logs: ${output}`);
-      } catch (error) {
-        console.error(`Could not retain CMake failure logs: ${String(error)}`);
-      }
-    }
-    function files(directory: string): string[] {
-      return readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
-        entry.isDirectory() ? files(join(directory, entry.name)) : [join(directory, entry.name)],
-      );
-    }
     const sources = ["src", "include", "tests"]
       .filter((dir) => existsSync(dir))
       .flatMap(files)
@@ -197,7 +198,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
           ...options,
         ]);
       } catch (error) {
-        collectCMakeFailureLogs(directory, join(scratch ?? directory, "bt"));
+        collectCMakeFailureLogs(root, builds, directory, join(scratch ?? directory, "bt"));
         throw error;
       }
     }
@@ -383,7 +384,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       } else {
         await run("cmake", ["--build", directory, "--parallel", parallelism]);
         if (role === "docs")
-          await run(process.execPath, [join(distribution, "bin/workbench.mjs"), "docs", "README.md"]);
+          await run(process.execPath, [join(distribution, "bin/workbench.mjs"), "docs", "README.md"], {
+            // Exercise the same commands as a standalone CMake build, using this check's private binary.
+            env: { ...process.env, PATH: [directory, process.env.PATH].filter(Boolean).join(delimiter) },
+          });
       }
     } else if (role === "lto") {
       for (const mode of selectedCompiler === "clang" ? ["off", "thin", "full"] : ["off", "full"]) {
@@ -403,11 +407,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       await test(debug);
     } else if (role === "coverage") {
       const { nativeCoverageSources, assertNativeCoverageScope } = await import("./native-coverage.mjs");
-      if (existsSync("coverage") && lstatSync("coverage").isSymbolicLink())
+      const output = process.env.WORKBENCH_COVERAGE_DIR ?? "coverage";
+      if (existsSync(output) && lstatSync(output).isSymbolicLink())
         throw new Error("coverage must be a real directory");
-      mkdirSync("coverage", { recursive: true });
-      for (const name of readdirSync("coverage"))
-        if (name !== "coverage-summary.json") rmSync(join("coverage", name), { recursive: true, force: true });
+      mkdirSync(output, { recursive: true });
       if (selectedCompiler !== "clang") {
         await configure(debug);
         await test(debug);
@@ -433,7 +436,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         const report = JSON.parse(await run("llvm-cov", ["export", ...coverageArgs], { stdio: "pipe" })) as {
           data: { files: { filename: string }[]; totals: Record<string, { count: number; percent: number }> }[];
         };
-        writeFileSync("coverage/report.json", JSON.stringify(report));
+        writeFileSync(join(output, "report.json"), JSON.stringify(report));
         assert.ok(report.data[0], "LLVM coverage did not report totals");
         assertNativeCoverageScope(
           report.data[0].files.map((file) => file.filename),

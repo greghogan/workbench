@@ -22,6 +22,7 @@ command = [ "node", "scripts/check.mjs", "test", "{workbench}" ]
 warn_seconds = 120
 
 [command.coverage]
+report = "coverage-summary.json"
 command = [ "node", "scripts/check.mjs", "coverage", "{workbench}" ]
 stages = [ "commit", "ci" ]
 operating_systems = [ "linux" ]

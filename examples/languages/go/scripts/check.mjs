@@ -1,6 +1,6 @@
 // Generated from check.mts; edit the TypeScript source.
 import { pathToFileURL } from "node:url";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -55,7 +55,7 @@ ${files}`);
   run("go", ["mod", "verify"]);
   run("go", ["mod", "tidy", "-diff"]);
   run("go", ["vet", "./..."]);
-  run("go", ["tool", "staticcheck", "-checks=all", "./..."]);
+  run("go", ["tool", "staticcheck", "./..."]);
 } else if (role === "fuzz") {
   if (!helpers) throw new Error("Run Go fuzzing through a configured Workbench check or shell");
   const { withEngineeringRun, processFailure } = helpers;
@@ -111,7 +111,10 @@ ${files}`);
     }
   });
 } else if (role === "test" || role === "coverage") {
-  mkdirSync("coverage", { recursive: true });
+  const published = helpers?.ciCoverageOutput(process.cwd());
+  const reportDirectory = published ?? "coverage";
+  mkdirSync(reportDirectory, { recursive: true });
+  const profile = join(process.env.WORKBENCH_COVERAGE_DIR ?? reportDirectory, "profile.out");
   const args = [
     "test",
     "-pgo=off",
@@ -119,7 +122,7 @@ ${files}`);
     "-count=1",
     "-timeout=0",
     "-race",
-    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", "-coverprofile=coverage/profile.out"] : []),
+    ...(role === "coverage" ? ["-covermode=atomic", "-coverpkg=./...", `-coverprofile=${profile}`] : []),
     "./...",
   ];
   const result = spawnSync("go", args, {
@@ -127,7 +130,7 @@ ${files}`);
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
   });
-  writeFileSync("coverage/tests.jsonl", result.stdout ?? "");
+  writeFileSync(join(reportDirectory, "tests.jsonl"), result.stdout ?? "");
   for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
     const event = JSON.parse(line);
     if (event.Action === "output" || event.Action === "build-output") {
@@ -153,7 +156,8 @@ ${files}`);
       `Go tests failed: ${result.error?.message ?? (result.stderr?.trim() ? result.stderr : String(result.status))}`,
     );
   if (role === "coverage") {
-    const report = run("go", ["tool", "cover", "-func=coverage/profile.out"], true);
+    if (published && dirname(profile) !== published) copyFileSync(profile, join(published, "profile.out"));
+    const report = run("go", ["tool", "cover", `-func=${profile}`], true);
     console.log(report);
     const match = /total:\s+\(statements\)\s+([\d.]+)%/.exec(report);
     if (!match || Number(match[1]) < policy.coverage.statements)

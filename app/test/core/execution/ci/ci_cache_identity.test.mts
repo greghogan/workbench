@@ -109,10 +109,24 @@ test("hosted persistence selection reads the configured image table or selects h
       env: {
         ...process.env,
         GITHUB_OUTPUT: output,
+        GITHUB_SHA: "a".repeat(40),
         RUNNER_TEMP: root,
         CI_MATRIX: JSON.stringify({
           os: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux",
           architecture: process.arch,
+          images:
+            configured && process.platform === "linux"
+              ? [
+                  {
+                    version: 1,
+                    profile: config.ci?.images?.native,
+                    platform: `linux-${process.arch}`,
+                    inputs: "a".repeat(64),
+                    reference: "registry.example/project/native:pinned",
+                    published: `registry.example/project/native@sha256:${"b".repeat(64)}`,
+                  },
+                ]
+              : [],
         }),
       },
       encoding: "utf8",
@@ -147,7 +161,7 @@ test("cache measurement records elapsed time and counts overlapping directories 
       "rust-key": "rust-v1",
       "rust-paths": "",
       "builds-key": "builds-v1",
-      "builds-paths": "",
+      "builds-paths": join(directory, "cache/nested"),
       "downloads-path": "",
     }),
   );
@@ -178,7 +192,7 @@ test("cache measurement records elapsed time and counts overlapping directories 
   expect(measured.groups).toEqual([
     { name: "tools-paths", restore: "exact", bytes: 5 },
     { name: "rust-paths", restore: "fallback", bytes: 0 },
-    { name: "builds-paths", restore: "miss", bytes: 0 },
+    { name: "builds-paths", restore: "miss", bytes: 5 },
     { name: "downloads-path", restore: "disabled", bytes: 0 },
   ]);
   expect(measured).toMatchObject({ files: 1, directories: 2 });

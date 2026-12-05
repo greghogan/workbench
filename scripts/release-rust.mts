@@ -32,7 +32,13 @@ const env: NodeJS.ProcessEnv = {
 };
 const cancellation = processCancellation();
 async function run(command: string, args: string[], capture = false) {
-  const options = { cwd: root, env, signal: cancellation.signal };
+  const options = {
+    cwd: root,
+    env,
+    signal: cancellation.signal,
+    // Cargo has joined its tests when it exits. MSVC's vctip can otherwise keep the Windows job alive for 15 minutes.
+    stopDescendantsOnExit: process.platform === "win32" && command === "cargo" && args[0] === "test",
+  };
   if (capture) {
     const result = await captureOwnedChild(command, args, options, 16 * 1024 * 1024);
     if (result.stderr) process.stderr.write(result.stderr);
@@ -46,11 +52,26 @@ async function run(command: string, args: string[], capture = false) {
   return "";
 }
 
+// Keep diagnostics separate from Cargo's machine-readable build events.
+async function timed<T>(phase: string, operation: () => T | Promise<T>): Promise<T> {
+  console.error(`Rust release: starting ${phase}`);
+  const start = performance.now();
+  let outcome = "failed";
+  try {
+    const result = await operation();
+    outcome = "finished";
+    return result;
+  } finally {
+    const seconds = ((performance.now() - start) / 1000).toFixed(1);
+    console.error(`Rust release: ${outcome} ${phase} (${seconds}s)`);
+  }
+}
+
 let runner = "cargo";
 let imageDirectory: string | undefined;
 let failure: unknown;
 try {
-  const compiler = await run("rustc", ["-vV"], true);
+  const compiler = await timed("rustc probe", () => run("rustc", ["-vV"], true));
   const host = /^host: (.+)$/m.exec(compiler)?.[1];
   const compilerVersion = /^rustc (\d+\.\d+\.\d+)\b/.exec(compiler)?.[1];
   if (!host || !compilerVersion) throw new Error("Rust release: rustc did not report its version and host target");
@@ -159,13 +180,18 @@ try {
   const prefix = values.target ? [toolchain] : [];
   const build = resolve(process.env.CARGO_TARGET_DIR ?? join(process.env.WORKBENCH_BUILD_DIR ?? root, "target"));
   const selection = ["--release", "--locked", "--target", target, "--target-dir", build];
-  await run(runner, [...prefix, "test", "--workspace", "--all-targets", "--no-fail-fast", ...selection]);
-  const doctests = rustDoctestSelection();
-  if (doctests.length) await run(runner, [...prefix, "test", "--doc", ...doctests, ...selection]);
-  const messages = await run(
-    runner,
-    [...prefix, "build", "--workspace", "--bins", "--message-format=json-render-diagnostics", ...selection],
-    true,
+  await timed("workspace tests", () =>
+    run(runner, [...prefix, "test", "--workspace", "--all-targets", "--no-fail-fast", ...selection]),
+  );
+  const doctests = await timed("Cargo metadata", rustDoctestSelection);
+  if (doctests.length)
+    await timed("doctests", () => run(runner, [...prefix, "test", "--doc", ...doctests, ...selection]));
+  const messages = await timed("binary build", () =>
+    run(
+      runner,
+      [...prefix, "build", "--workspace", "--bins", "--message-format=json-render-diagnostics", ...selection],
+      true,
+    ),
   );
   const binaries = new Set<string>();
   for (const line of messages.split("\n").filter(Boolean)) {
@@ -206,7 +232,9 @@ try {
         2,
       ) + "\n",
     );
-    await run(process.execPath, [join(root, "scripts/release-verify.mjs"), staging, root]);
+    await timed("executable verification", () =>
+      run(process.execPath, [join(root, "scripts/release-verify.mjs"), staging, root]),
+    );
     mkdirSync(output, { recursive: true });
     // Verification finishes before any accepted file is replaced. Each replacement is an atomic rename.
     for (const name of readdirSync(staging)) renameSync(join(staging, name), join(output, name));

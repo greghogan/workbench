@@ -31,6 +31,8 @@ if (args[0] === "paths") {
       ...event,
       checkout: process.env.WORKBENCH_CONTAINER_CHECKOUT,
       localCIImage: process.env.WORKBENCH_LOCAL_CI_IMAGE,
+      cache: process.env.WORKBENCH_CACHE_HOME,
+      buildStorage: process.env.WORKBENCH_STORAGE_ROOT,
     }),
   );
   if (process.env.FIXTURE_BEHAVIOR === "managed-failure" && event.environment === "guix") process.exitCode = 2;

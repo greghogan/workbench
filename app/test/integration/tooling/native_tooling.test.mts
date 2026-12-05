@@ -10,7 +10,15 @@ import {
   unshippedToolingOutput,
 } from "../../../src/core/distribution/tooling-artifacts.mts";
 import { verifyNativeTooling } from "../../../../scripts/runtime-dependencies.mjs";
+import { launchdHelperBytes } from "../../../../scripts/launchd-helper.mts";
 import { buildTooling } from "../../../../scripts/build-tooling.mts";
+
+test.runIf(process.platform === "darwin")("a source build compiles and signs the universal macOS helper", () => {
+  const helper = launchdHelperBytes(resolve(import.meta.dirname, "../../../.."));
+  expect(helper).toBeDefined();
+  expect(helper?.readUInt32BE(0)).toBe(0xcafebabe);
+  expect(helper?.readUInt32BE(4)).toBe(2);
+});
 
 test("new helpers are neither shipped nor committed implicitly, while bootstrap tracking is independent of shipment", () => {
   expect(toolingArtifact("scripts/future-tool.mts")).toMatchObject({ tracked: false, shipped: false });
@@ -18,8 +26,18 @@ test("new helpers are neither shipped nor committed implicitly, while bootstrap 
   expect(untrackedToolingOutput("scripts/check-bootstrap.mjs")).toBe(false);
   expect(unshippedToolingOutput("scripts/check-bootstrap.mjs")).toBe(true);
   expect(toolingArtifact("app/src/core/runtime/owned-child.mts")).toMatchObject({ tracked: true, shipped: true });
-  for (const source of nativeSources)
-    expect(toolingArtifact(source)).toMatchObject({ tracked: false, shipped: false, emission: "none", output: null });
+  expect(toolingArtifact("scripts/check-pgo.mts")).toMatchObject({ tracked: false, shipped: true });
+  expect(untrackedToolingOutput("scripts/check-pgo.mjs")).toBe(true);
+  expect(unshippedToolingOutput("scripts/check-pgo.mjs")).toBe(false);
+  for (const source of nativeSources) {
+    const consumer = source.startsWith("examples/") || source.startsWith("languages/");
+    expect(toolingArtifact(source)).toMatchObject({
+      tracked: consumer,
+      shipped: consumer,
+      emission: "none",
+      output: null,
+    });
+  }
 });
 test("source-run modules reject compiler-only syntax and do not regenerate obsolete JavaScript", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-native-tooling-"));
@@ -85,6 +103,7 @@ test("CI planning runs from source before development dependency installation", 
       env: {
         ...process.env,
         GITHUB_OUTPUT: join(directory, "output"),
+        GITHUB_SHA: "a".repeat(40),
         RUNNER_TEMP: directory,
         CI_MATRIX: JSON.stringify({
           os: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform,
@@ -92,6 +111,19 @@ test("CI planning runs from source before development dependency installation", 
           node: process.versions.node,
           paths: ["."],
           msvc: false,
+          images:
+            process.platform === "linux"
+              ? [
+                  {
+                    version: 1,
+                    profile: "native-toolchain",
+                    platform: `linux-${process.arch}`,
+                    inputs: "a".repeat(64),
+                    reference: "registry.example/project/native:pinned",
+                    published: `registry.example/project/native@sha256:${"b".repeat(64)}`,
+                  },
+                ]
+              : [],
         }),
       },
     });

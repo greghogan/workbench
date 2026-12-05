@@ -3,8 +3,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
+import { createHash } from "node:crypto";
+import { consumerCandidate } from "./consumer-candidate.ts";
 import { consumerEnvironment } from "./consumer-environment.ts";
-import { consumerFault, consumerFaults, consumerSnapshot } from "./consumer-integration-fixtures.ts";
+import { consumerFault, installedStarter, consumerSnapshot } from "./consumer-integration-fixtures.ts";
 import { ConsumerCommands, consumerCommandDiagnostics } from "./consumer-integration-runner.ts";
 import { ciTargets } from "../../../src/core/execution/ci/ci-targets.ts";
 import { readCITargets, targetPhases } from "../../../src/core/execution/ci/support/ci-contract.mjs";
@@ -22,6 +24,28 @@ function fixture() {
   temporary.push(root);
   return root;
 }
+
+test("only the verified local package for the captured tree can be reused", () => {
+  const storage = fixture(),
+    source = fixture(),
+    target = fixture();
+  const candidate = consumerCandidate(storage, "a".repeat(40));
+  expect(candidate.restore(target)).toBe(false);
+  mkdirSync(join(source, "workbench-artifacts"));
+  const file = "workbench-artifacts/workbench.tar.gz";
+  writeFileSync(join(source, file), "candidate");
+  const checksum = createHash("sha256").update("candidate").digest("hex");
+  expect(() => {
+    candidate.save(source, "f".repeat(64));
+  }).toThrow(/changed/);
+  candidate.save(source, checksum);
+  expect(consumerCandidate(storage, "b".repeat(40)).restore(target)).toBe(false);
+  expect(candidate.restore(target)).toBe(true);
+  writeFileSync(join(storage, "consumer-candidate/workbench.tar.gz"), "corrupt");
+  expect(candidate.restore(fixture())).toBe(false);
+  expect(readFileSync(join(target, file), "utf8")).toBe("candidate");
+  expect(readFileSync(join(target, "workbench-artifacts/SHA256SUMS"), "utf8")).toBe(checksum + "  workbench.tar.gz\n");
+});
 
 test("integration runs once per native platform before release and survives --no-release", () => {
   const targets = ciTargets(repository);
@@ -45,7 +69,7 @@ test("integration runs once per native platform before release and survives --no
   expect(() => readCITargets([{ ...integration[0], integration: "yes" }])).toThrow(/Invalid CI target/);
 });
 
-test("consumer context isolates user and outer-gate settings, preserves authentication and CPU allocation", () => {
+test.each([false, true])("consumer context isolates outer settings with a prepared image=%s", (preparedToolchain) => {
   const root = fixture();
   const env = consumerEnvironment(
     {
@@ -58,6 +82,8 @@ test("consumer context isolates user and outer-gate settings, preserves authenti
         ...process.env,
         WORKBENCH_PROJECT_ROOT: "/outer",
         WORKBENCH_TOOLCHAIN: "outer",
+        WORKBENCH_DEVCONTAINER: "1",
+        WORKBENCH_OFFLINE: "1",
         WORKBENCH_CPU_BUDGET: "2",
         GIT_INDEX_FILE: "/outer/index",
         NODE_OPTIONS: "--bad-option",
@@ -67,17 +93,26 @@ test("consumer context isolates user and outer-gate settings, preserves authenti
         UV_PYTHON_INSTALL_DIR: "/user/python",
       },
     },
-    { tools: join(root, "cache"), builds: join(root, "build-cache") },
+    { tools: join(root, "cache"), builds: join(root, "build-cache"), preparedToolchain },
   );
   expect(env.WORKBENCH_PROJECT_ROOT).toBeUndefined();
   expect(env.WORKBENCH_TOOLCHAIN).toBeUndefined();
+  expect(env.WORKBENCH_DEVCONTAINER).toBe(preparedToolchain ? "1" : undefined);
+  expect(env.WORKBENCH_OFFLINE).toBe(preparedToolchain ? "1" : undefined);
   expect(env.GIT_INDEX_FILE).toBeUndefined();
   expect(env.NODE_OPTIONS).toBeUndefined();
   expect(env.GH_TOKEN).toBe("fixture-authentication");
   expect(env.WORKBENCH_CPU_BUDGET).toBe("2");
   for (const kind of ["CONFIG", "DATA", "STATE"]) expect(env[`WORKBENCH_${kind}_HOME`]).toContain(root);
-  for (const name of ["RUSTUP_HOME", "CARGO_HOME", "UV_PYTHON_INSTALL_DIR"])
-    expect(env[name]).toContain(join(root, "cache"));
+  if (preparedToolchain)
+    expect(env).toMatchObject({
+      RUSTUP_HOME: "/user/rustup",
+      CARGO_HOME: "/user/cargo",
+      UV_PYTHON_INSTALL_DIR: "/user/python",
+    });
+  else
+    for (const name of ["RUSTUP_HOME", "CARGO_HOME", "UV_PYTHON_INSTALL_DIR"])
+      expect(env[name]).toContain(join(root, "cache"));
 });
 
 test("consumer build outputs use isolated storage outside Unicode application paths", () => {
@@ -114,19 +149,13 @@ test("every shipped starter has a distinct behavioral fault and adoption snapsho
   const root = fixture();
   const languages = parse(readFileSync(join(repository, "languages/index.toml"), "utf8")) as { languages: string[] };
   for (const language of languages.languages) {
-    const metadata = parse(readFileSync(join(repository, `languages/${language}/config.toml`), "utf8")) as {
-      reference: string;
-    };
+    const { fixture: source, reference, assets } = installedStarter(repository, language);
+    expect(assets).toContain("README.md");
     const project = join(root, language);
-    const source = consumerFaults[language];
-    expect(source).toBeDefined();
-    for (const path of [source?.path ?? "", "README.md"]) {
+    for (const path of [source.path, "README.md"]) {
       const destination = join(project, path);
       mkdirSync(resolve(destination, ".."), { recursive: true });
-      cpSync(
-        language === "go" && path === "count.go" ? goCountFixture : join(repository, metadata.reference, path),
-        destination,
-      );
+      cpSync(language === "go" && path === "count.go" ? goCountFixture : join(reference, path), destination);
     }
     const fault = consumerFault(language, project);
     expect(fault.broken).not.toBe(fault.original);

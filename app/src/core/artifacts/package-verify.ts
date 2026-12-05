@@ -5,7 +5,7 @@ import { captureOwnedChild, processCancellation } from "../runtime/owned-child.m
 import { settleCleanup } from "../diagnostics/diagnostics.mjs";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { cacheScratchRoot } from "../storage/storage.js";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { npmCommand } from "../toolchains/npm-command.js";
 import { readDistributionManifest } from "../distribution/distribution-source-manifest.js";
@@ -23,16 +23,20 @@ export interface VerifiedWorkbenchPackage {
 }
 
 /** Execute the checksummed release archive outside the source checkout. */
+import { redact } from "../diagnostics/diagnostic-text.mjs";
 export async function verifyWorkbenchPackage(
   artifacts?: string,
   source = process.cwd(),
   exercise?: (installed: VerifiedWorkbenchPackage) => Promise<void>,
   options: {
     packageDirectory?: string;
+    qualification?: "full" | "installation";
+    starterLanguages?: readonly string[];
     signal?: AbortSignal;
     scope?: OwnedScratch;
     environment?: NodeJS.ProcessEnv;
     onCleanupIssue?: (error: unknown) => void;
+    onTiming?: (phase: string, elapsedMs: number) => void;
   } = {},
 ): Promise<void> {
   const root = resolve(source);
@@ -86,17 +90,26 @@ export async function verifyWorkbenchPackage(
   };
   const cancellation = processCancellation();
   const signal = options.signal ? AbortSignal.any([options.signal, cancellation.signal]) : cancellation.signal;
-  async function run(command: string, args: string[], cwd = temporary): Promise<string> {
+  const reportTime = (phase: string, started: number) => {
+    options.onTiming?.(phase, performance.now() - started);
+  };
+  async function run(command: string, args: string[], cwd = temporary, phase?: string): Promise<string> {
+    const started = performance.now();
     const result = await captureOwnedChild(command, args, {
       cwd,
       env,
       signal,
       owner,
+    }).finally(() => {
+      if (phase) reportTime(phase, started);
     });
     if (result.error || result.status !== 0)
-      throw new Error(`Release artifact check failed: ${result.error?.message ?? result.stderr}`, {
-        cause: result.error,
-      });
+      throw new Error(
+        `Release artifact check failed: ${phase ?? command} (${String(result.signal ?? result.status)}): ${redact(result.error?.message ?? (result.stderr.trim() || result.stdout)).slice(-4096)}`,
+        {
+          cause: result.error,
+        },
+      );
     return result.stdout;
   }
   let failure: unknown;
@@ -104,91 +117,120 @@ export async function verifyWorkbenchPackage(
     writeFileSync(join(temporary, "gitconfig"), "");
     const staging = join(temporary, "runtime with spaces 雪");
     mkdirSync(staging, { mode: 0o700 });
+    const extractionStarted = performance.now();
     const { archive, directory, manifest } = await stageReleaseArchive(
       join(packaged, "workbench.tar.gz"),
       readReleaseChecksum(packaged),
       staging,
       signal,
     );
-    const consumer = join(temporary, "consumer");
-    mkdirSync(consumer);
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "--help"], directory);
-    await run("git", ["init", "--quiet"], consumer);
-    await run(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "init", "--id", "consumer", "--no-workbench-collection"],
-      consumer,
-    );
+    reportTime("extract and verify archive", extractionStarted);
+
     const fixtureCharter = verificationCharterPath(directory);
-    copyFileSync(fixtureCharter, join(consumer, projectPaths.charter));
-    writeFileSync(
-      join(consumer, projectPaths.automation),
-      `[[check]]
+    const full = options.qualification !== "installation";
+    if (full) {
+      const consumer = join(temporary, "consumer");
+      const extracted = join(directory, "bin/workbench.mjs");
+      const probe = (...args: string[]) =>
+        run(process.execPath, [extracted, ...args], consumer, "consumer: " + args.join(" "));
+      mkdirSync(consumer);
+      await run(process.execPath, [extracted, "--help"], directory, "bootstrap extracted package");
+      await run("git", ["init", "--quiet"], consumer, "consumer: git init");
+      await probe("init", "--id", "consumer", "--no-workbench-collection");
+      copyFileSync(fixtureCharter, join(consumer, projectPaths.charter));
+      writeFileSync(
+        join(consumer, projectPaths.automation),
+        `[[check]]
   name = "Consumer command"
   role = "test"
   command = ${JSON.stringify(["node", "-e", "require('node:fs').writeFileSync('checked', process.cwd())"])}
   `,
-    );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
-    const references = await run(process.execPath, [join(directory, "bin/workbench.mjs"), "language"], consumer);
-    if (!references.includes(join(directory, "examples/languages/javascript")))
-      throw new Error("Release artifact does not discover its own reference examples");
-    const removedCommand = await captureOwnedChild(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "language", "check"],
-      { cwd: consumer, env, signal, owner },
-    );
-    if (
-      removedCommand.error ||
-      removedCommand.status === 0 ||
-      !/too many arguments for ['"]language['"]/.test(removedCommand.stderr)
-    )
-      throw new Error(
-        `Release artifact did not reject the removed reference-check command: ${removedCommand.error?.message ?? removedCommand.stderr}`,
       );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "pre-commit"], consumer);
-    if (realpathSync(readFileSync(join(consumer, "checked"), "utf8")) !== realpathSync(consumer))
-      throw new Error("Release artifact did not run the consumer's configured check in its project root");
-    mkdirSync(join(consumer, "application"));
-    await run(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "language", "init", "javascript", "application"],
-      consumer,
-    );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "validate"], consumer);
+      await probe("sync");
+      const references = await probe("language");
+      if (!references.includes(join(directory, "examples/languages/javascript")))
+        throw new Error("Release artifact does not discover its own reference examples");
+      const rejectionStarted = performance.now();
+      const removedCommand = await captureOwnedChild(process.execPath, [extracted, "language", "check"], {
+        cwd: consumer,
+        env,
+        signal,
+        owner,
+      });
+      reportTime("consumer: reject removed command", rejectionStarted);
+      if (
+        removedCommand.error ||
+        removedCommand.status === 0 ||
+        !/too many arguments for ['"]language['"]/.test(removedCommand.stderr)
+      )
+        throw new Error(
+          `Release artifact did not reject the removed reference-check command: ${removedCommand.error?.message ?? removedCommand.stderr}`,
+        );
+      await probe("pre-commit");
+      if (realpathSync(readFileSync(join(consumer, "checked"), "utf8")) !== realpathSync(consumer))
+        throw new Error("Release artifact did not run the consumer's configured check in its project root");
+      mkdirSync(join(consumer, "application"));
+      await probe("language", "init", "javascript", "application");
+      await probe("sync");
+      await probe("validate");
+    }
 
     // Extraction alone misses npm's transformations of template files such as .gitignore.
     const npm = npmCommand({ sdkOnly: true });
     const prefix = join(temporary, "npm installation with spaces 雪");
-    await run(npm.command, [
-      ...npm.prefix,
-      "install",
-      "--global",
-      "--offline",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--prefix",
-      prefix,
-      archive,
-    ]);
+    await run(
+      npm.command,
+      [
+        ...npm.prefix,
+        "install",
+        "--global",
+        "--offline",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--prefix",
+        prefix,
+        archive,
+      ],
+      temporary,
+      "npm install",
+    );
     const installed = join(prefix, ...(process.platform === "win32" ? [] : ["lib"]), "node_modules/@workbench/cli");
     const launcher = join(installed, "bin/workbench.mjs");
     if (readDistributionManifest(installed).sha256 !== manifest.sha256)
       throw new Error("npm installation changed the candidate's original source manifest");
     const index = parse(readFileSync(join(installed, "languages/index.toml"), "utf8")) as { languages: string[] };
-    await workQueue(index.languages, { capacity: cpuBudget(), signal }, async (language) => {
-      const project = join(temporary, `consumer-${language}`);
-      await run(process.execPath, [launcher, "init", project, "--language", language, "--no-workbench-collection"]);
-      copyFileSync(fixtureCharter, join(project, projectPaths.charter));
-      await run(process.execPath, [launcher, "sync"], project);
-      await run(process.execPath, [launcher, "validate"], project);
-      const plan = await run(process.execPath, [launcher, "check", "--list", "--stage", "commit"], project);
-      if (!plan.includes(`${language}@.`)) throw new Error(`${language}: installed starter has no configured checks`);
-      if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
-        throw new Error("Ruby starter omits its coverage helper");
-    });
+    const starters = options.starterLanguages ?? (full ? index.languages : []);
+    for (const language of starters)
+      if (!index.languages.includes(language)) throw new Error(`The installed package does not provide '${language}'`);
+    if (starters.length) {
+      const charterContents = readFileSync(fixtureCharter);
+      await workQueue(starters, { capacity: cpuBudget(env), signal }, async (language) => {
+        const project = join(temporary, `consumer-${language}`);
+        // Init synchronizes agent context. Give it the actual charter on its first pass.
+        const charter = join(project, projectPaths.charter);
+        mkdirSync(dirname(charter), { recursive: true });
+        writeFileSync(charter, charterContents);
+        await run(
+          process.execPath,
+          [launcher, "init", project, "--language", language, "--no-workbench-collection"],
+          temporary,
+          `${language}: init`,
+        );
+        if (!readFileSync(charter).equals(charterContents))
+          throw new Error(`${language}: starter replaced the existing charter`);
+        await run(process.execPath, [launcher, "validate"], project, `${language}: validate`);
+        const plan = await run(
+          process.execPath,
+          [launcher, "check", "--list", "--stage", "commit"],
+          project,
+          `${language}: check --list`,
+        );
+        if (!plan.includes(`${language}@.`)) throw new Error(`${language}: installed starter has no configured checks`);
+        if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
+          throw new Error("Ruby starter omits its coverage helper");
+      });
+    }
 
     await exercise?.({
       temporary,
@@ -199,7 +241,7 @@ export async function verifyWorkbenchPackage(
       languages: index.languages,
     });
     console.log(
-      `Verified release artifacts from ${root} outside the source checkout, including npm-installed starters for every bundled language.`,
+      `Verified release artifacts from ${root} outside the source checkout${full ? ", including npm-installed starters for every bundled language." : "."}`,
     );
   } catch (error) {
     failure = error;
@@ -211,9 +253,11 @@ export async function verifyWorkbenchPackage(
         },
         async () => {
           try {
+            const started = performance.now();
             owner.assertIdle();
             if (options.scope) await removeOwnedTreeAsync(temporary);
             else scratch.release();
+            reportTime("remove verification workspace", started);
           } catch (error) {
             options.onCleanupIssue?.(error);
             throw error;

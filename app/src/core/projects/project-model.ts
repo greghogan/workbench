@@ -18,6 +18,7 @@ export interface LanguageRoot {
   ci_environments?: string[];
   ci_versions?: string[];
   ci_platforms?: string[];
+  checks?: "custom";
   ci_compatibility?: boolean;
   standard?: string;
   compiler?: CompilerFamily;
@@ -44,6 +45,7 @@ export interface CheckDefinition {
   ci?: TargetDefinition;
   coverage?: {
     command: string[];
+    report?: string;
     stages?: string[];
     operating_systems?: string[];
     environments?: string[];

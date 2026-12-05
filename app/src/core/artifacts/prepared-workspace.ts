@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
+import {
+  diagnostic,
+  DiagnosticOperation,
+  DiagnosticOutcome,
+  LogLevel,
+  writeDiagnosticText,
+} from "../diagnostics/diagnostics.mjs";
 import { selfHostedCheckout } from "../distribution/launcher-identity.js";
 import {
   forkCapturedCIWorktree,
@@ -16,7 +22,7 @@ import {
   removeCapturedCIWorktree,
   snapshotCIProject,
 } from "../execution/ci/ci-workspace.js";
-import { materializeScopedAcquisitionSource } from "../execution/checks/check-acquisition.js";
+import { materializeScopedAcquisitionSource } from "../execution/checks/acquisition-source.js";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
 import { measureCIPhase, recordCIPhase, type CIPhaseTiming } from "../execution/ci/support/ci-results.mjs";
 import { builderExecutionResources } from "../execution/environments/execution-resources.js";
@@ -44,11 +50,14 @@ import {
   imageExecutionIdentity,
   hostExecutionIdentity,
   localImageExecution,
+  preparedBuildStorage,
   runImage,
 } from "./offline-container.js";
 
 interface PreparedExecution {
   reports?: string;
+  consumerScratch?: { volume: string; candidate?: string };
+  githubAPI?: boolean;
   env?: Record<string, string>;
   network?: "host" | "none";
 }
@@ -144,6 +153,33 @@ export async function withPreparedProfile(
       executionIdentity ??
       (selected === image ? trustedIdentity : undefined) ??
       (await imageExecutionIdentity(selected, config.remoteUser ?? config.containerUser, process.arch));
+    const storage = process.env.WORKBENCH_STORAGE_ROOT;
+    const checkout = process.env.WORKBENCH_CONTAINER_CHECKOUT;
+    const target = process.env.WORKBENCH_CI_TARGET;
+    const buildStorage =
+      runDirectory &&
+      identity === hostExecutionIdentity() &&
+      storage &&
+      storage !== process.env.WORKBENCH_CACHE_HOME &&
+      checkout &&
+      target
+        ? {
+            path: storage,
+            env: {
+              WORKBENCH_STORAGE_ROOT: preparedBuildStorage,
+              WORKBENCH_STORAGE_EXTERNAL: "true",
+              WORKBENCH_CONTAINER_CHECKOUT: checkout,
+              WORKBENCH_LOCAL_CI_IMAGE: selected,
+              WORKBENCH_CI_TARGET: target,
+            },
+          }
+        : undefined;
+    if (runDirectory && storage && target)
+      writeDiagnosticText(
+        buildStorage
+          ? `Prepared CI build storage: ${buildStorage.path}`
+          : "Prepared CI uses private container build storage.",
+      );
     const run: PreparedRun = async (command, execution = {}) => {
       await runImage(root, profile, config, selected, root, {
         ...common,
@@ -151,9 +187,15 @@ export async function withPreparedProfile(
         ...(linkedGitDirectory ? { linkedGitDirectory } : {}),
         ...(gitObjects ? { gitObjects } : {}),
         verifiedImage: selected,
-        ...(acquired ? { env: { ...execution.env, WORKBENCH_ENVIRONMENTS: acquired.environments } } : {}),
+        env: {
+          ...execution.env,
+          ...(acquired ? { WORKBENCH_ENVIRONMENTS: acquired.environments } : {}),
+          ...buildStorage?.env,
+        },
+        ...(buildStorage ? { hostBuildStorage: buildStorage.path } : {}),
         command,
         network: execution.network ?? "host",
+        copyTimings: timings,
         ...(managedInputs.length ? { managedInputs } : {}),
         ...(nativeDependencyMounts ? { nativeDependencyMounts } : {}),
         executionIdentity: identity,
@@ -297,6 +339,8 @@ export async function withPreparedProfile(
               ...(!scoped && gitObjects ? { gitObjects } : {}),
               nativeDependencyMounts,
               acquisitionTimings: timings,
+              copyTimings: timings,
+              githubAPI: true,
               executionIdentity,
               network: "host",
               env: {

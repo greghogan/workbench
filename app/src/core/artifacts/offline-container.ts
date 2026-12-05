@@ -8,6 +8,7 @@ import { executionEnvironment } from "../execution/environments/execution-resour
 import { mountFields, managedBuilderPermissions } from "../execution/environments/managed/managed-contract.mjs";
 import { distributionRoot } from "../projects/project-context.js";
 import { strings } from "../runtime/values.mjs";
+import { required } from "../runtime/invariants.js";
 import { runOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { ownedPath } from "../runtime/paths.js";
@@ -229,6 +230,8 @@ export function localImageExecution(
   return parsed.identity;
 }
 
+export const preparedBuildStorage = "/run/workbench-build-storage";
+
 export async function runImage(
   root: string,
   profile: ReturnType<typeof offlineProfile>,
@@ -241,9 +244,13 @@ export async function runImage(
     network?: "host" | "bridge" | "none";
     env?: Record<string, string>;
     reports?: string;
+    consumerScratch?: { volume: string; candidate?: string };
+    githubAPI?: boolean;
+    copyTimings?: CIPhaseTiming[];
     distributionMount?: string;
     managedInputs?: { root: string; directory: string }[];
     nativeDependencyMounts?: NativeDependencyMount[];
+    hostBuildStorage?: string;
     acquisitionTimings?: CIPhaseTiming[];
     executionIdentity?: string;
     linkedGitDirectory?: string;
@@ -372,6 +379,28 @@ export async function runImage(
             ),
           ]
         : []),
+      ...(options.consumerScratch
+        ? [
+            "--mount",
+            mountFields(
+              "type=volume",
+              `src=${options.consumerScratch.volume}`,
+              "dst=/run/workbench-consumer",
+              "volume-nocopy",
+            ),
+          ]
+        : []),
+      ...(options.consumerScratch?.candidate
+        ? [
+            "--mount",
+            mountFields(
+              "type=bind",
+              `src=${options.consumerScratch.candidate}`,
+              "dst=/run/workbench-candidate",
+              "readonly",
+            ),
+          ]
+        : []),
       ...dependencies.flatMap(({ directory, guest }) => [
         "--mount",
         mountFields("type=bind", `src=${directory}`, `dst=${guest}`, "readonly"),
@@ -386,6 +415,9 @@ export async function runImage(
           ...(readOnly ? ["readonly"] : []),
         ),
       ]),
+      ...(options.hostBuildStorage
+        ? ["--mount", mountFields("type=bind", `src=${options.hostBuildStorage}`, `dst=${preparedBuildStorage}`)]
+        : []),
       ...(config.overrideCommand === false ? [] : ["--entrypoint", "/bin/sh"]),
       image,
       ...(config.overrideCommand === false ? [] : ["-c", store ? start : "while :; do sleep 3600; done"]),
@@ -452,12 +484,30 @@ export async function runImage(
             to,
             identity,
           ]);
-        await copy(sourceMount, workspace);
+        const timedCopy = (from: string, to: string, phase: string) =>
+          options.copyTimings ? measureCIPhase(options.copyTimings, phase, () => copy(from, to)) : copy(from, to);
+        await timedCopy(sourceMount, workspace, "copy container source");
         if (options.reports) {
-          await copy(reportsMount, "/reports");
+          await timedCopy(reportsMount, "/reports", "copy container reports");
           reportsReady = true;
         }
       }
+    }
+    if (options.consumerScratch?.candidate) {
+      const prepareConsumer = () =>
+        docker([
+          "exec",
+          "--user",
+          "0",
+          container,
+          "/bin/sh",
+          "-ec",
+          'cp -a /run/workbench-candidate /run/workbench-consumer/candidate; chown -R "$1" /run/workbench-consumer',
+          "workbench-consumer-init",
+          required(identity, "Consumer fixture requires a container execution identity"),
+        ]);
+      if (options.copyTimings) await measureCIPhase(options.copyTimings, "stage consumer candidate", prepareConsumer);
+      else await prepareConsumer();
     }
     const environment: Record<string, string> = {
       ...config.remoteEnv,
@@ -468,7 +518,6 @@ export async function runImage(
       WORKBENCH_PROJECT_ROOT: workspace,
       WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
       ...(process.env.CI ? { CI: process.env.CI } : {}),
-      ...(!store && !preparation && !packageRoot && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
       ...(dependencies.length
         ? {
             WORKBENCH_CI_MANAGED_INPUTS: JSON.stringify(
@@ -478,6 +527,11 @@ export async function runImage(
         : {}),
       ...options.env,
     };
+    if (options.githubAPI && options.network !== "none" && !store && !preparation && !packageRoot) {
+      const token = environment.GH_TOKEN ?? process.env.GH_TOKEN;
+      if (token !== undefined) environment.GH_TOKEN = token;
+    } else delete environment.GH_TOKEN;
+    delete environment.GITHUB_TOKEN;
     if (packageRoot) {
       environment.WORKBENCH_RELEASE_OUTPUT = "/reports";
       if (packageRoot.builder === "nix") environment.NIX_REMOTE = "daemon";
@@ -525,9 +579,10 @@ export async function runImage(
         throw processFailure("Archive shell", result) ?? new Error("Archive shell returned no exit status");
       return result.status;
     }
+    const availableCredentials = { ...process.env, GH_TOKEN: environment.GH_TOKEN, GITHUB_TOKEN: undefined };
     const invoke = () =>
       docker(["exec", ...execution, ...command], {
-        env: { ...process.env, ...(environment.GH_TOKEN === undefined ? {} : { GH_TOKEN: environment.GH_TOKEN }) },
+        env: availableCredentials,
       });
     if (options.acquisitionTimings) {
       recordCIPhase(options.acquisitionTimings, "prepare and verify acquisition container", setupStarted);

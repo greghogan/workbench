@@ -1,8 +1,21 @@
-import { CheckEvent, type ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
+import type { WorkerCapacity } from "./check-protocol.js";
+import { CheckEvent, LogCompression, type ProcessTermination } from "../../diagnostics/diagnostic-contract.mjs";
 import { CheckState, diagnosticError, describeError, type DiagnosticError } from "../../diagnostics/diagnostics.mjs";
 import { performance } from "node:perf_hooks";
-import { mkdirSync, writeFileSync, linkSync, rmSync, lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import {
+  copyFileSync,
+  constants,
+  mkdirSync,
+  writeFileSync,
+  linkSync,
+  rmSync,
+  lstatSync,
+  realpathSync,
+  createReadStream,
+} from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
+import { Writable } from "node:stream";
+import { transferLog } from "../../storage/logs/log-codec.js";
 import {
   CacheLockState,
   inspectCacheMetadataLock,
@@ -14,7 +27,7 @@ import { userDirectory } from "../../storage/storage.js";
 import { createHash, randomUUID } from "node:crypto";
 import { coverageEvidenceStep } from "./check-protocol.js";
 import { type CheckDetail, checkDetailPrefix, readCheckDetail } from "./check-detail-data.mjs";
-import type { planChecks } from "./check-plan.js";
+import type { CheckPlan } from "./check-plan.js";
 import type { CheckInputScope } from "./check-input-scope.js";
 
 export interface CheckCacheReport {
@@ -66,11 +79,18 @@ export interface CheckResult {
   status: CheckState;
   started?: string;
   finished?: string;
+  group?: number;
   log?: string;
   coverageReports?: string[];
   error?: DiagnosticError;
   blockedReason?: string;
   durationMs?: number;
+  machineWaitMs?: number;
+  commandMs?: number;
+  /** Upper bound sent to the command or its elastic jobserver, not observed CPU usage. */
+  workers?: WorkerCapacity;
+  workerLimitSource?: "project" | "checkout" | "invocation";
+  isolation?: "linux" | "macos" | "unscoped";
   details: CheckDetail[];
   omittedDetails: number;
 }
@@ -89,6 +109,7 @@ export interface CheckRunResult {
   checks: CheckResult[];
   /** Group indices refer to this report's ordered groups. */
   lastFinishedGroup?: number;
+  completionChain?: number[];
   groups: {
     root: string;
     environment: string;
@@ -100,7 +121,10 @@ export interface CheckRunResult {
     error?: DiagnosticError;
     termination?: ProcessTermination;
     admission?: {
+      buildLockMs?: number;
+      dependencyLockMs?: number;
       dependencyMs: number;
+      machineWaitMs?: number;
       readyWaitMs: number;
       predecessor?: { group: number; phase: "setup" | "complete" };
       limit?: "jobs" | "workers" | "memory";
@@ -109,24 +133,130 @@ export interface CheckRunResult {
   }[];
   logIssues: DiagnosticError[];
 }
+
+/** The group transcript also covers checks whose output was streamed live. */
+export function checkTranscript(run: Pick<CheckRunResult, "groups">, check: CheckResult): string | undefined {
+  if (check.log) return check.log;
+  if (check.group !== undefined) return run.groups[check.group]?.stderr ?? run.groups[check.group]?.stdout;
+  const matches = run.groups.filter(
+    ({ root, environment }) => root === check.root && environment === check.environment,
+  );
+  return matches.length === 1 ? (matches[0]?.stderr ?? matches[0]?.stdout) : undefined;
+}
+
+/** Export failed check evidence only after log storage has sanitized the original streams. */
+export async function retainFailedCheckLogs(
+  directory: string,
+  logs: string,
+  run: CheckRunResult,
+  retained: readonly { name: string; bytes: number }[],
+): Promise<{ directory: string; report: CheckRunResult } | undefined> {
+  if (run.status === CheckState.Passed) return;
+  const unsuccessful = (status: CheckState) => status === CheckState.Failed || status === CheckState.Cancelled;
+  const selected = new Set([
+    ...run.checks.filter(({ status }) => unsuccessful(status)).map(({ log }) => log),
+    ...run.groups.filter(({ status }) => unsuccessful(status)).flatMap(({ stdout, stderr }) => [stdout, stderr]),
+  ]);
+  const destination = ownedPath(directory, run.id);
+  let copied = 0;
+  const exported = new Map<string, string>();
+  const omitted: string[] = [];
+  for (const { name, bytes } of retained) {
+    const source = ownedPath(logs, name);
+    if (!selected.has(source)) continue;
+    if (copied + bytes > 32 * 1024 * 1024 - 8192) {
+      omitted.push(name);
+      // Log storage already sanitized these streams. Retain a bounded prefix without inflating the whole log.
+      if (copied + 8192 > 32 * 1024 * 1024) continue;
+      const excerpt = await checkLogPrefix(source);
+      const nameWithExcerpt = `${name}.excerpt.txt`;
+      const output = ownedPath(destination, nameWithExcerpt);
+      mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+      const evidence = `${excerpt}\n[Full log exceeded the CI evidence budget.]\n`;
+      writeFileSync(output, evidence, { flag: "wx", mode: 0o600 });
+      copied += Buffer.byteLength(evidence);
+      exported.set(source, nameWithExcerpt.split(sep).join("/"));
+      continue;
+    }
+    const output = ownedPath(destination, name);
+    mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+    copyFileSync(source, output, constants.COPYFILE_EXCL);
+    copied += bytes;
+    exported.set(source, relative(destination, output).split(sep).join("/"));
+  }
+  if (omitted.length) writeCheckReport(join(destination, "omitted-logs.json"), omitted);
+  if (!exported.size) return;
+  const ref = (path: string | undefined) => (path ? exported.get(path) : undefined);
+  const report: CheckRunResult = {
+    ...run,
+    logs: ".",
+    checks: run.checks.map(({ log, ...check }) => {
+      delete check.coverageReports;
+      const kept = ref(log);
+      return { ...check, ...(kept ? { log: kept } : {}) };
+    }),
+    groups: run.groups.map(({ stdout, stderr, ...group }) => {
+      const out = ref(stdout),
+        err = ref(stderr);
+      return { ...group, ...(out ? { stdout: out } : {}), ...(err ? { stderr: err } : {}) };
+    }),
+  };
+  return { directory: destination, report };
+}
+
+async function checkLogPrefix(path: string): Promise<string> {
+  const compression = path.endsWith(".gz")
+    ? LogCompression.Gzip
+    : path.endsWith(".zst")
+      ? LogCompression.Zstd
+      : LogCompression.None;
+  const buffer = Buffer.alloc(8000);
+  let length = 0;
+  const enough = new Error("Captured the log prefix");
+  const destination = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      length += chunk.copy(buffer, length, 0, buffer.length - length);
+      done(length === buffer.length ? enough : undefined);
+    },
+  });
+  try {
+    await transferLog(createReadStream(path), destination, compression, "decompress");
+  } catch (error) {
+    if (error !== enough) return "The log excerpt could not be read.";
+  }
+  return buffer.subarray(0, length).toString("utf8");
+}
+
 export class CheckReport {
   readonly result: CheckRunResult;
   private readonly groups: CheckResult[][];
   private readonly started = new Map<CheckResult, number>();
+  private readonly waiting = new Map<{ machineWaitMs?: number }, number>();
   private readonly active = new Map<number, CheckResult>();
   constructor(
     id: string,
-    plan: ReturnType<typeof planChecks>,
+    plan: CheckPlan,
     private readonly now = () => performance.now(),
     private readonly wallTime = () => new Date().toISOString(),
   ) {
-    this.groups = plan.sessions.map((session) =>
+    const isolation = new Map<string, Map<string, "linux" | "macos">>();
+    for (const { directory, group } of plan.isolated ?? []) {
+      const checks = isolation.get(directory) ?? new Map<string, "linux" | "macos">();
+      for (const name of group.checks) checks.set(name, group.backend.kind);
+      isolation.set(directory, checks);
+    }
+    this.groups = plan.sessions.map((session, group) =>
       session.checks.map((check): CheckResult => ({
+        group,
         name: check.name,
         role: check.role,
+        ...(check.workerLimitSource ? { workerLimitSource: check.workerLimitSource } : {}),
         root: session.directory,
         environment: session.environment,
         status: CheckState.Pending,
+        ...(session.environment === "native"
+          ? { isolation: isolation.get(session.directory)?.get(check.name) ?? "unscoped" }
+          : {}),
         details: [],
         omittedDetails: 0,
       })),
@@ -157,6 +287,28 @@ export class CheckReport {
       return check;
     });
   }
+  capacity(group: number, step: number, workers: WorkerCapacity) {
+    const check = this.groups[group]?.[step - 1];
+    if (check) check.workers = workers;
+  }
+  machineAdmission(group: number, { step, elapsed, reason }: { step: number; elapsed: number; reason: string }) {
+    const target = step === 0 ? this.result.groups[group]?.admission : this.groups[group]?.[step - 1];
+    if (!target) return;
+    // The worker knows the exact duration at grant. Keep a local clock only
+    // for a worker that exits or is cancelled before it can send that event.
+    if (reason) {
+      if (!this.waiting.has(target)) this.waiting.set(target, this.now() - elapsed);
+      return;
+    }
+    this.waiting.delete(target);
+    target.machineWaitMs = (target.machineWaitMs ?? 0) + elapsed;
+  }
+  private stopWaiting(target: { machineWaitMs?: number }) {
+    const since = this.waiting.get(target);
+    if (since === undefined) return;
+    this.waiting.delete(target);
+    target.machineWaitMs = (target.machineWaitMs ?? 0) + Math.max(0, this.now() - since);
+  }
   event(group: number, step: number, event: CheckEvent): CheckResult {
     const check = this.groups[group]?.[step - 1];
     if (!check) throw new Error("Unknown report check");
@@ -178,6 +330,7 @@ export class CheckReport {
   finishGroup(group: number, error?: unknown, termination?: ProcessTermination, cancelled = false): void {
     const result = this.result.groups[group];
     if (!result) throw new Error("Unknown report group");
+    if (result.admission) this.stopWaiting(result.admission);
     result.status = cancelled ? CheckState.Cancelled : error === undefined ? CheckState.Passed : CheckState.Failed;
     result.finished = this.wallTime();
     this.result.lastFinishedGroup = group;
@@ -206,15 +359,19 @@ export class CheckReport {
     }
   }
   private terminate(check: CheckResult, status: CheckState): void {
+    this.stopWaiting(check);
     check.status = status;
     check.finished ??= this.wallTime();
-    if (check.started !== undefined)
+    if (check.started !== undefined) {
       check.durationMs ??= Math.max(0, this.now() - (this.started.get(check) ?? this.now()));
+      check.commandMs = Math.max(0, check.durationMs - (check.machineWaitMs ?? 0));
+    }
   }
   failureLogs(group: number): { name: string; path: string }[] {
-    return (this.groups[group] ?? []).flatMap((check) =>
-      check.status === CheckState.Failed && check.log ? [{ name: check.name, path: check.log }] : [],
-    );
+    return (this.groups[group] ?? []).flatMap((check) => {
+      const path = checkTranscript(this.result, check);
+      return check.status === CheckState.Failed && path ? [{ name: check.name, path }] : [];
+    });
   }
   retainedLogs(group: number, directory: string, files: string[]): void {
     for (const file of files) {
@@ -256,6 +413,7 @@ export class CheckReport {
   finish(success: boolean, cancelled: boolean): void {
     this.result.status = cancelled ? CheckState.Cancelled : success ? CheckState.Passed : CheckState.Failed;
     this.result.finished = this.wallTime();
+    for (const target of this.waiting.keys()) this.stopWaiting(target);
     for (const check of this.result.checks)
       if (check.status === CheckState.Running) {
         this.terminate(check, cancelled ? CheckState.Cancelled : CheckState.Failed);

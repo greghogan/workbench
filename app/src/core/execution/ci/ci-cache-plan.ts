@@ -1,10 +1,11 @@
+import { acquisitionFiles, variableManifest } from "./ci-acquisition-files.js";
 import { isCompilerFamily } from "../../toolchains/compiler-catalog.mjs";
-import { required } from "../../runtime/invariants.js";
+import { compareOrdinal, required } from "../../runtime/invariants.js";
 import { classifyCICacheTarget, inspectCICache, type CacheInspectionRequest } from "./ci-cache-inspection.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { projectPaths } from "../../projects/project-paths.js";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ciBuildCachePaths, ciCacheEnvironment } from "./support/ci-layout.mjs";
@@ -19,15 +20,7 @@ export function planCICache(
   const source = distributionRoot(project);
   const roots = target.paths ?? ["."];
   const variables = ciCacheEnvironment(cache, join(cache, "..", "data"), true);
-  const inputs = (files: string[]): [string, string][] =>
-    roots.flatMap((root: string) =>
-      files.flatMap((name: string) => {
-        const path = join(root, name);
-        return existsSync(join(project, path))
-          ? [[path, readFileSync(join(project, path), "utf8")] as [string, string]]
-          : [];
-      }),
-    );
+  const inputs = sourceInventory(project, roots);
   const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
   // An installed artifact depends on its pin, not which roots declare the same pin.
   const pinInputs = (files: string[]) =>
@@ -163,7 +156,7 @@ export function planCICache(
             [entry.tool, entry.version, entry.policy, basename(required(entry.directory, "Missing tool directory"))],
           ]),
       ).values(),
-    ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    ].sort((a, b) => compareOrdinal(JSON.stringify(a), JSON.stringify(b)));
   const sourceInputs = (files: string[]) => files.map((file: string | number) => [file, inspection.sources[file]]);
   const acquisitionCode = sourceInputs(sourceGroups.acquisition);
   const vcpkg =
@@ -228,37 +221,7 @@ export function planCICache(
     sourceInputs(sourceGroups.ruby),
     sourceInputs(sourceGroups.packageManager),
   ]);
-  const manifests = inputs([
-    "Gemfile",
-    "Gemfile.lock",
-    "composer.json",
-    "composer.lock",
-    ".composer/checksums.json",
-    ".composer/verify/composer.json",
-    ".composer/verify/src/VerifyPlugin.php",
-    "tools/composer.json",
-    "tools/composer.lock",
-    "tools/.composer/checksums.json",
-    "tools/compat/composer.json",
-    "tools/compat/composer.lock",
-    "tools/compat/.composer/checksums.json",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "pyproject.toml",
-    "uv.lock",
-    "go.mod",
-    "go.sum",
-    "Cargo.toml",
-    "Cargo.lock",
-    "vcpkg-configuration.json",
-    "vcpkg.json",
-    "pom.xml",
-    ".mvn/checksums/checksums.sha256",
-    ".mvn/settings.xml",
-    ".mvn/maven.config",
-    ".mvn/jvm.config",
-  ]);
+  const manifests = inputs(acquisitionFiles, true);
   // Download stores validate their contents through their owning package managers.
   // Installer edits and runtime patch selections must not invalidate those stores.
   const downloads = hash(manifests);
@@ -417,4 +380,23 @@ export function planCICache(
   }
 
   return measuredPlan;
+}
+
+function sourceInventory(project: string, roots: readonly string[]) {
+  const observed = new Map<string, string | null>();
+  return (files: readonly string[], includeVariableNames = false): [string, string][] =>
+    roots.flatMap((root) => {
+      const directory = join(project, root);
+      const additional =
+        includeVariableNames && existsSync(directory) ? readdirSync(directory).filter(variableManifest).sort() : [];
+      return [...files, ...additional].flatMap((name) => {
+        const path = join(root, name);
+        let contents = observed.get(path);
+        if (contents === undefined) {
+          contents = existsSync(join(project, path)) ? readFileSync(join(project, path), "utf8") : null;
+          observed.set(path, contents);
+        }
+        return contents === null ? [] : [[path, contents] as [string, string]];
+      });
+    });
 }

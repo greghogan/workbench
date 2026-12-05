@@ -1,9 +1,9 @@
-import { processCancellation } from "../core/runtime/owned-child.mjs";
+import { withProcessCancellation } from "../core/runtime/owned-child.mjs";
 import { resolveHostedPipelineImages } from "../core/execution/ci/ci-workflows.js";
 import { withCIJobOwner } from "../core/execution/ci/ci-workspace.js";
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
-import { buildEnvironment, buildPaths, cleanBuilds, prepareBuild } from "../core/artifacts/builds.js";
+import { buildEnvironment, buildPaths, prepareBuild } from "../core/artifacts/builds.js";
 import { imageDigest } from "../core/artifacts/image-contract.js";
 import { CheckNetwork } from "../core/execution/checks/check-network.mjs";
 import { runCIChecks } from "../core/execution/ci/ci-checks.js";
@@ -11,7 +11,7 @@ import { ciDestination } from "../core/execution/ci/ci-destinations.js";
 import { acquireCIImage, resolveCIImage, restoreCIImage } from "../core/execution/ci/ci-images.js";
 import { executeHostedCISelection, executePreparedCISelection } from "../core/execution/ci/ci-hosted-target.js";
 import { readCITargets } from "../core/execution/ci/support/ci-contract.mjs";
-import { operationPhases, readCIOperation } from "../core/execution/ci/support/ci-operations.mjs";
+import { CIOperation, operationPhases, readCIOperation } from "../core/execution/ci/support/ci-operations.mjs";
 import { runSucceeded, writeRunReport } from "../core/execution/ci/support/ci-results.mjs";
 import { direnvWatchPaths } from "../core/execution/environments/direnv.js";
 import { checkEnvironment } from "../core/execution/environments/environments.js";
@@ -47,12 +47,6 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
         } else console.log(JSON.stringify({ ...paths, variables: buildEnvironment(paths) }, null, 2));
       },
     );
-  registerCommand(program, "build-clean", { hidden: true })
-    .argument("<repository>")
-    .option("--dependencies")
-    .action((repository: string, options: { dependencies?: boolean }) => {
-      cleanBuilds(buildPaths(resolve(repository), process.cwd(), "native", {}, false), options.dependencies);
-    });
   registerCommand(program, "pnpm-config", { hidden: true })
     .argument("<directory>")
     .action((directory: string) => {
@@ -69,35 +63,59 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
       await autoPrune(requested ? resolve(requested) : root);
     });
   registerCommand(program, "ci-image-plan", { hidden: true })
-    .requiredOption("--output <path>")
+    .requiredOption("--output <path>", "Write the image plan to a file or use - for stdout")
     .action(async ({ output }: { output: string }) => {
       const images = await resolveHostedPipelineImages(root);
-      writeAtomic(resolve(output), JSON.stringify(Object.fromEntries(images)) + "\n");
+      const json = JSON.stringify(Object.fromEntries(images)) + "\n";
+      if (output === "-") process.stdout.write(json);
+      else writeAtomic(resolve(output), json);
     });
   registerCommand(program, "ci-image-acquire", { hidden: true })
     .argument("<profile>")
-    .requiredOption("--output <path>")
+    .requiredOption("--output <path>", "Write the image handoff to a file or use - for stdout")
     .option("--destination <remote>")
     .option("--manifest-only", "Resolve the image handoff without pulling layers")
     .action(async (profile: string, options: { output: string; destination?: string; manifestOnly?: boolean }) => {
       const destination = options.destination ? ciDestination(root, options.destination) : undefined;
-      const owner = processCancellation();
-      try {
+      await withProcessCancellation(async (signal) => {
         const result = options.manifestOnly
-          ? await resolveCIImage(root, profile, process.arch, destination, owner.signal)
+          ? await resolveCIImage(root, profile, process.arch, destination, signal)
           : await acquireCIImage(root, profile, destination);
-        writeAtomic(resolve(options.output), JSON.stringify(result) + "\n");
-      } finally {
-        owner.close();
-      }
+        const json = JSON.stringify(result) + "\n";
+        if (options.output === "-") process.stdout.write(json);
+        else writeAtomic(resolve(options.output), json);
+      });
     });
   registerCommand(program, "ci-checks", { hidden: true })
     .argument("<path>")
     .option("--environment <environment>", "", "native")
     .option("--toolchain <name>")
+    .option("--role <role>")
+    .option("--check <name>")
+    .option("--report <path>")
     .addOption(new Option("--network <selection>").choices(Object.values(CheckNetwork)).default(CheckNetwork.All))
-    .action((path: string, options: { environment: string; toolchain?: string; network: CheckNetwork }) =>
-      runCIChecks(root, path, options.environment, options.network, options.toolchain),
+    .action(
+      (
+        path: string,
+        options: {
+          environment: string;
+          toolchain?: string;
+          network: CheckNetwork;
+          role?: string;
+          report?: string;
+          check?: string;
+        },
+      ) =>
+        runCIChecks(
+          root,
+          path,
+          options.environment,
+          options.network,
+          options.toolchain,
+          options.role,
+          options.report,
+          options.check,
+        ),
     );
   registerCommand(program, "ci-image-job", { hidden: true })
     .argument("<profile>")
@@ -107,6 +125,8 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
     .option("--local-image <id>")
     .option("--operation <operation>")
     .option("--candidate <path>")
+    .option("--result <path>")
+    .option("--consumer-language <language>")
     .action(
       async (
         profile: string,
@@ -117,12 +137,16 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
           localImage?: string;
           operation?: string;
           candidate?: string;
+          result?: string;
+          consumerLanguage?: string;
         },
       ) => {
         const json = (path: string, bytes: number): unknown =>
           JSON.parse(readBoundedFile(resolve(path), bytes, "CI operation input").toString("utf8")) as unknown;
         const targets = readCITargets(json(options.targets, 16 * 1024 * 1024));
         const operation = options.operation === undefined ? undefined : readCIOperation(options.operation);
+        if (options.consumerLanguage && (operation !== CIOperation.Checks || !options.candidate))
+          throw new Error("Consumer language verification requires native checks and an installed package candidate");
         if (
           process.platform !== "linux" ||
           !targets.length ||
@@ -146,9 +170,10 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
               image: localImage,
               ...(operation === undefined ? {} : { operation }),
               ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+              ...(options.consumerLanguage === undefined ? {} : { consumerLanguage: options.consumerLanguage }),
             }),
           );
-          writeRunReport(resolve(reports, "job-results.json"), run);
+          writeRunReport(options.result ? resolve(options.result) : resolve(reports, "job-results.json"), run);
           if (!runSucceeded(run)) process.exitCode = 1;
           return;
         }
@@ -158,8 +183,10 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
         await executeHostedCISelection(root, targets, options.reports, {
           image,
           profile,
+          ...(options.result === undefined ? {} : { resultFile: resolve(options.result) }),
           ...(operation === undefined ? {} : { operation }),
           ...(options.candidate === undefined ? {} : { candidate: resolve(options.candidate) }),
+          ...(options.consumerLanguage === undefined ? {} : { consumerLanguage: options.consumerLanguage }),
         });
       },
     );
