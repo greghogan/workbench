@@ -1,0 +1,103 @@
+name: Native diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Native runner
+        type: choice
+        required: true
+        options: [linux-x64, linux-arm64, macos-arm64, windows-x64]
+      profile:
+        description: Node profile
+        type: string
+        default: development
+      group:
+        description: Test group
+        type: choice
+        required: true
+        options: [check-scheduling, windows-process-ownership, rust-release]
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: native-diagnostics-${{ github.ref }}-${{ inputs.target }}-${{ inputs.profile }}-${{ inputs.group }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DIAGNOSTIC_TARGET: ${{ inputs.target }}
+  DIAGNOSTIC_PROFILE: ${{ inputs.profile }}
+  DIAGNOSTIC_GROUP: ${{ inputs.group }}
+
+jobs:
+  plan:
+    name: Select diagnostic target
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      runner: ${{ steps.selection.outputs.runner }}
+      architecture: ${{ steps.selection.outputs.architecture }}
+      node: ${{ steps.selection.outputs.node }}
+      image: ${{ steps.selection.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Prepare the local CI adapter
+        run: node scripts/setup-development.mjs --build-only
+      - id: selection
+        run: node scripts/ci-diagnostics.mjs plan
+
+  diagnose:
+    name: ${{ inputs.target }} / ${{ inputs.profile }} / ${{ inputs.group }}
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Configure checkout text and symlinks
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.symlinks true
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+          architecture: ${{ needs.plan.outputs.architecture }}
+      - name: Prepare the local CI adapter
+        run: node scripts/setup-development.mjs --build-only
+      - name: Restore root SDK host prerequisites
+        if: needs.plan.outputs.image == ''
+        env:
+          CHECK_ROOTS: '["."]'
+        run: node scripts/ci-native-prerequisites.mts
+      - name: Authenticate for read-only image acquisition
+        if: needs.plan.outputs.image != ''
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+      - name: Run focused tests
+        run: node scripts/ci-diagnostics.mjs run
+      - name: Retain diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-diagnostics/
+          retention-days: 14
+      - name: Remove transient registry credentials
+        if: always() && needs.plan.outputs.image != ''
+        run: docker logout ghcr.io

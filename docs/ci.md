@@ -37,6 +37,25 @@ Run `workbench pre-push` for the separate online checks, including dependency ad
 not repeat the offline test gate. CI includes these checks automatically; the complete Linux rehearsal remains
 `workbench ci`.
 
+## Focused hosted diagnostics
+
+Use the same loop as when fixing a local test failure. Run the failing test or smallest relevant group while working on
+the fix, then run the full suite. When the failure requires a hosted runner, use the same OS, architecture, and
+toolchain profile as the failed job.
+
+1. Put the candidate fix on an authorized temporary CI branch. On GitHub, include `[skip ci]` in the message of
+   each diagnostic branch tip you push. This suppresses automatic push and pull-request runs for that revision.
+2. In Actions, run the repository's focused workflow manually. Select the temporary branch, the failing native target,
+   and the relevant tests. Confirm the run shows the pushed commit and expected toolchain. Repeat on the same branch
+   as the fix evolves.
+3. Apply the verified fix to the intended delivery history with a normal commit message. Run the complete configured
+   CI gate on that revision before merging or publishing it.
+
+The focused workflow file must be present on the default branch before GitHub accepts manual dispatch. Repositories
+that have yet to install a focused workflow can use the complete gate for hosted verification.
+[GitHub manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) and
+[skip instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs).
+
 ## Network acquisition and failures
 
 Transient connection failures, rate limits, and upstream HTTP 5xx responses use up to eight attempts with exponential
@@ -67,7 +86,7 @@ tests and verify each static artifact in offline Ubuntu and Alpine containers. T
 `workbench artifact build rust-linux-ARCH-musl --kind release` command rehearses this check locally on its matching
 architecture.
 
-Every push, pull request, and manual run checks all configured roots. There are no changed-path filters. Coverage
+The full Checks workflow checks all configured roots on ordinary pushes, pull requests, and manual runs. Coverage
 replaces the ordinary suite only where configured, and reports its difference from the recorded summary. Native release
 artifacts are prepared and exercised outside their source checkout. Independent targets continue after a failure.
 

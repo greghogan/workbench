@@ -13,6 +13,7 @@
 - `scripts/cache-ownership.mts`: restores shared cache ownership without following links or failing on removed entries.
 - `scripts/split-prepared-inputs.mts`: partitions prepared native inputs into tool and dependency image layers.
 - `.github/workflows/checks.yml`: runs four native platform jobs and project-wide prepared Nix/Guix environments.
+- `.github/workflows/native-diagnostics.yml`, `scripts/ci-diagnostics.mts`, `scripts/ci-diagnostic-tests.mts`: Run selected test files on one native CI target and retain separate diagnostic evidence.
 - `.github/actionlint.yaml`: lists verified hosted-runner labels absent from the pinned validator's built-in list.
 - `scripts/ci-run.mts`: executes shared native, compatibility, managed-environment, and standalone release phases.
 - `scripts/ci-linux`: contains the authenticated Ubuntu bootstrap image and local target/report coordinator.
