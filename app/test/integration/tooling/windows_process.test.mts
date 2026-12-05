@@ -224,21 +224,26 @@ process.stdout.write(Buffer.concat(chunks)); process.stderr.write('diagnostic æ–
   },
 );
 
+function descendantFixture(root: string) {
+  const marker = join(root, "descendant.pid"),
+    rootMarker = join(root, "root.pid"),
+    script = join(root, "parent.mjs");
+  writeFileSync(
+    script,
+    `import {spawn} from 'node:child_process';
+import {writeFileSync} from 'node:fs';writeFileSync(${JSON.stringify(rootMarker)},String(process.pid));
+const child=spawn(process.execPath,['-e',${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid)); process.send('ready'); setInterval(()=>{},1000);`)}],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
+child.once('message',()=>{child.disconnect();child.unref();process.stdout.write('root exiting\\n',()=>process.exit(7))});
+`,
+  );
+  return { marker, rootMarker, script };
+}
+
 test.skipIf(process.platform !== "win32")(
   "an exited parent cannot release detached descendants; cancellation empties the retained job",
   async () => {
-    const root = fixture(),
-      marker = join(root, "descendant.pid"),
-      rootMarker = join(root, "root.pid"),
-      script = join(root, "parent.mjs");
-    writeFileSync(
-      script,
-      `import {spawn} from 'node:child_process';
-import {writeFileSync} from 'node:fs';writeFileSync(${JSON.stringify(rootMarker)},String(process.pid));
-const child=spawn(process.execPath,['-e',${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid)); process.send('ready'); setInterval(()=>{},1000);`)}],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
-child.once('message',()=>{child.disconnect();child.unref();console.log('root exiting');process.exit(7)});
-`,
-    );
+    const root = fixture();
+    const { marker, rootMarker, script } = descendantFixture(root);
     const owned = await spawnWindowsProcess(process.execPath, [script], {
       cwd: root,
       env: process.env,
@@ -326,19 +331,12 @@ test.skipIf(process.platform !== "win32")(
   "coordinator loss cancels its job without relying on the original root PID",
   async () => {
     const root = fixture(),
-      launcher = join(root, "coordinator.mjs"),
-      marker = join(root, "root.pid"),
-      descendant = join(root, "descendant.pid");
-    const leaf = `require('node:fs').writeFileSync(${JSON.stringify(descendant)},String(process.pid)); console.log('descendant-ready'); setInterval(()=>{},1000)`;
-    const target = `
-require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));
-const child = require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(leaf)}],{stdio:'inherit'});
-child.once('spawn',()=>process.exit(0));
-`;
+      launcher = join(root, "coordinator.mjs");
+    const { marker, rootMarker, script } = descendantFixture(root);
     writeFileSync(
       launcher,
       `import {spawnWindowsProcess} from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../../../../app/src/core/runtime/windows-process.mjs")).href)};
-const owned=await spawnWindowsProcess(process.execPath,['-e',${JSON.stringify(target)}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'ignore'});
+const owned=await spawnWindowsProcess(process.execPath,[${JSON.stringify(script)}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'ignore'});
 owned.child.stdout.pipe(process.stdout);owned.child.stderr.pipe(process.stderr);
 await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify(owned.directory));await owned.completion;
 `,
@@ -355,16 +353,21 @@ await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify
     });
     let directory: string | undefined;
     try {
-      while (!output.includes("descendant-ready") || !output.includes("supervisor "))
-        await once(coordinator.stdout, "data", { signal: AbortSignal.timeout(30000) });
+      const deadline = AbortSignal.timeout(30_000);
+      try {
+        while (!output.includes("root exiting") || !output.includes("supervisor "))
+          await once(coordinator.stdout, "data", { signal: deadline });
+      } catch (error) {
+        throw new Error(`Coordinator fixture did not start: ${output} ${errors}`, { cause: error });
+      }
       const supervisor = /supervisor (\d+) ("[^\n]+")/.exec(output);
       expect(supervisor, errors).not.toBeNull();
       if (!supervisor?.[1] || !supervisor[2]) throw new Error("Missing Windows supervisor identity");
       const parsed: unknown = JSON.parse(supervisor[2]);
       if (typeof parsed !== "string") throw new Error("Invalid supervisor directory");
       directory = parsed;
-      await waitGone(Number(readFileSync(marker, "utf8")));
-      const descendantPid = Number(readFileSync(descendant, "utf8"));
+      await waitGone(Number(readFileSync(rootMarker, "utf8")));
+      const descendantPid = Number(readFileSync(marker, "utf8"));
       expect(process.kill(descendantPid, 0)).toBe(true);
       coordinator.kill();
       await closed;
