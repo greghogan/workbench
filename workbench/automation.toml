@@ -149,6 +149,7 @@ paths = [
   "examples/languages/go/manifest.scm",
   "examples/languages/go/package.scm",
   "examples/languages/go/release-manifest.scm",
+  "examples/languages/go/staticcheck.conf",
   "examples/languages/go/workbench",
   "examples/languages/java",
   "examples/languages/javascript",
@@ -406,6 +407,7 @@ project = "workbench"
 command = [ "node", "node_modules/vitest/vitest.mjs", "run", "--configLoader", "native" ]
 
 [check.coverage]
+report = "coverage-summary.json"
 command = [ "node", "scripts/test-coverage.mjs" ]
 stages = [ "commit", "ci" ]
 environments = [ "native" ]

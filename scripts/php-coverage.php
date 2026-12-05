@@ -46,7 +46,7 @@ if (in_array(0, $measured, true)) {
     throw new RuntimeException('PHP coverage lacks production line, branch or function counters');
 }
 ksort($files);
-$directory = $root . '/coverage';
+$directory = $root . '/' . (getenv('WORKBENCH_COVERAGE_DIR') ?: 'coverage');
 if (!is_dir($directory)) {
     mkdir($directory, 0700, true);
 }

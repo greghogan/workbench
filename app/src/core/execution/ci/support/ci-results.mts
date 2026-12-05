@@ -1,3 +1,4 @@
+import { consumerJourneys, type ConsumerSelection } from "./ci-operations.mjs";
 import { writeDiagnosticText } from "../../../diagnostics/diagnostics.mjs";
 import { appendBrowserTimings } from "./ci-browser-timings.mjs";
 import { describeError } from "../../../diagnostics/diagnostic-errors.mjs";
@@ -17,11 +18,15 @@ export interface InfrastructureError {
   phase: string;
   message: string;
 }
+const consumerPhases = ["consumer prepare", "consumer check", "consumer cleanup"] as const;
+export type ConsumerPhase = (typeof consumerPhases)[number];
+type PhaseOutcome = "passed" | "failed";
 export interface RunReport {
   version: 1;
   targets: TargetResult[];
   errors: InfrastructureError[];
   timings?: CIPhaseTiming[];
+  consumer?: Partial<Record<ConsumerPhase, PhaseOutcome>>;
 }
 
 export interface CIPhaseTiming {
@@ -41,6 +46,120 @@ export async function measureCIPhase<T>(timings: CIPhaseTiming[], phase: string,
     recordCIPhase(timings, phase, started);
   }
 }
+export async function reportConsumerPhase<T>(
+  run: RunReport,
+  phase: ConsumerPhase,
+  execute: () => Promise<T>,
+): Promise<T> {
+  const outcomes = (run.consumer ??= {});
+  try {
+    const result = await measureCIPhase((run.timings ??= []), phase, execute);
+    outcomes[phase] = "passed";
+    return result;
+  } catch (failure) {
+    outcomes[phase] = "failed";
+    throw failure;
+  }
+}
+
+// Successful process exit alone does not demonstrate which consumer journeys ran.
+// Keep the full report beside its logs and project only validated case durations
+// into the existing native/container result contract.
+export function consumerEvidence(value: unknown, selection: ConsumerSelection, phase?: "prepare" | "check") {
+  if (
+    !object(value) ||
+    value.version !== 3 ||
+    value.success !== true ||
+    value.kind !== "workbench-consumer-integration" ||
+    value.status !== "passed" ||
+    !Array.isArray(value.profiles) ||
+    !value.profiles.length
+  )
+    throw new Error("Missing or unsuccessful consumer profiles");
+  const expected = new Set(consumerJourneys(selection, phase));
+  const missing = new Set(expected);
+  const cases: CIPhaseTiming[] = [];
+  for (const profile of value.profiles as unknown[]) {
+    if (!object(profile) || profile.status !== "passed" || !Array.isArray(profile.cases))
+      throw new Error("Unsuccessful consumer profile");
+    const seen = new Set<string>();
+    for (const entry of profile.cases as unknown[]) {
+      if (
+        !object(entry) ||
+        typeof entry.name !== "string" ||
+        !expected.has(entry.name) ||
+        seen.has(entry.name) ||
+        entry.status !== "passed" ||
+        typeof entry.durationMs !== "number" ||
+        !Number.isFinite(entry.durationMs) ||
+        entry.durationMs < 0
+      )
+        throw new Error("Unexpected, failed or duplicate consumer journey");
+      seen.add(entry.name);
+      missing.delete(entry.name);
+      cases.push({
+        phase: "journey/" + (phase ?? "complete") + "/" + entry.name,
+        milliseconds: Math.round(entry.durationMs),
+      });
+    }
+  }
+  if (missing.size) throw new Error("Missing consumer journey: " + [...missing].join(", "));
+  return cases;
+}
+
+export function collectConsumerEvidence(
+  run: RunReport,
+  output: string,
+  selection: ConsumerSelection,
+  phase?: "prepare" | "check",
+) {
+  const rows = consumerEvidence(
+    JSON.parse(readBoundedFile(join(output, "results.json"), 16 * 1024 * 1024, "consumer evidence").toString("utf8")),
+    selection,
+    phase,
+  );
+  (run.timings ??= []).push(...rows);
+}
+
+export function requireConsumerEvidence(run: RunReport, selection?: ConsumerSelection) {
+  if (!selection || !runSucceeded(run)) return;
+  const phases =
+    run.consumer?.["consumer prepare"] !== undefined ? (["prepare", "check"] as const) : (["complete"] as const);
+  for (const phase of phases) {
+    const expected = consumerJourneys(selection, phase === "complete" ? undefined : phase);
+    for (const name of expected) {
+      if (!run.timings?.some((item) => item.phase === "journey/" + phase + "/" + name)) {
+        run.errors.push({ phase: "consumer", message: "Missing consumer result for " + name + " (" + phase + ")" });
+        return;
+      }
+    }
+  }
+  if (!run.consumer) run.errors.push({ phase: "consumer", message: "Missing consumer phase result" });
+}
+
+export function timingSummary(timings: readonly CIPhaseTiming[]) {
+  const totals = new Map<string, number>();
+  for (const { phase, milliseconds } of timings) totals.set(phase, (totals.get(phase) ?? 0) + milliseconds);
+  const lines: string[] = [];
+  for (const [phase, duration] of totals) {
+    const name = phase.replace(/[^a-zA-Z0-9_ .+:/-]/g, "_");
+    lines.push("- " + name + " " + (duration / 1000).toFixed(1) + " s");
+  }
+  return lines;
+}
+
+export function consumerPhaseSummary(run: RunReport): string[] {
+  return consumerPhases
+    .filter(
+      (phase) =>
+        phase === "consumer check" ||
+        Object.hasOwn(run.consumer ?? {}, "consumer prepare") ||
+        Object.hasOwn(run.consumer ?? {}, "consumer cleanup"),
+    )
+    .map((phase) => `- ${phase}: ${run.consumer?.[phase] ?? "did not start"}`);
+}
+
+import { readBoundedFile } from "../../../runtime/file-reads.ts";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -76,11 +195,18 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   const outcomeKeys = ["success", "error", "report", "started", "finished"];
   const outcome = (result: Record<string, unknown>): CheckOutcome => {
     const { success, error, report, started, finished } = result;
-    const timestamp = (value: unknown): value is string => text(value) && Number.isFinite(Date.parse(value));
+    const timestamp = (value: unknown): value is string =>
+      text(value) &&
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString() === value.replace(/(T[0-9]{2}:[0-9]{2}:[0-9]{2})Z$/, "$1.000Z");
     if (typeof success !== "boolean" || !text(report)) invalid();
     if (success ? error !== undefined || !timestamp(started) || !timestamp(finished) : !text(error)) invalid();
     if (started !== undefined && !timestamp(started)) invalid();
-    if (finished !== undefined && (started === undefined || !timestamp(finished))) invalid();
+    if (
+      finished !== undefined &&
+      (!timestamp(started) || !timestamp(finished) || Date.parse(finished) < Date.parse(started))
+    )
+      invalid();
     return {
       success,
       report,
@@ -91,7 +217,7 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
   };
   if (
     !object(value) ||
-    !keys(value, ["version", "targets", "errors", "timings"]) ||
+    !keys(value, ["version", "targets", "errors", "timings", "consumer"]) ||
     value.version !== 1 ||
     !Array.isArray(value.targets) ||
     !Array.isArray(value.errors)
@@ -121,6 +247,8 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
           (phase.network !== "offline" && phase.network !== "online") ||
           (partitions.length === 2 && phase.network !== (index === 0 ? "offline" : "online")) ||
           !Array.isArray(phase.checks) ||
+          !phase.checks.length ||
+          new Set(phase.checks).size !== phase.checks.length ||
           !phase.checks.every(text)
         )
           invalid();
@@ -159,10 +287,22 @@ export function parseRunReport(value: unknown, ids: string[], reports: string): 
       return { phase: entry.phase, milliseconds: entry.milliseconds };
     });
   }
+  let consumer: RunReport["consumer"];
+  if (value.consumer !== undefined) {
+    if (!object(value.consumer) || !keys(value.consumer, [...consumerPhases])) invalid();
+    consumer = {};
+    for (const phase of consumerPhases) {
+      if (!Object.hasOwn(value.consumer, phase)) continue;
+      const state = value.consumer[phase];
+      if (state !== "passed" && state !== "failed") invalid();
+      consumer[phase] = state;
+    }
+  }
   return {
     version: 1,
     targets,
     errors,
+    ...(consumer ? { consumer } : {}),
     ...(timings === undefined ? {} : { timings }),
   };
 }
@@ -252,10 +392,53 @@ export async function runReportedTargetAsync(
 }
 
 export function runSucceeded(run: RunReport): boolean {
-  return !run.errors.length && run.targets.length > 0 && run.targets.every((target) => target.success);
+  return (
+    (!run.consumer ||
+      (run.consumer["consumer check"] === "passed" &&
+        !Object.values(run.consumer).includes("failed") &&
+        (run.consumer["consumer prepare"] === undefined || run.consumer["consumer cleanup"] === "passed"))) &&
+    !run.errors.length &&
+    run.targets.length > 0 &&
+    run.targets.every((target) => target.success)
+  );
+}
+
+/** A target's elapsed span includes waits. Parallel spans cannot be added to estimate wall time. */
+export function targetDurations(run: RunReport) {
+  return run.targets
+    .flatMap(({ id, started, finished }) => {
+      if (!started || !finished) return [];
+      const milliseconds = Date.parse(finished) - Date.parse(started);
+      return Number.isFinite(milliseconds) && milliseconds >= 0 ? [{ id, milliseconds }] : [];
+    })
+    .sort((a, b) => b.milliseconds - a.milliseconds || a.id.localeCompare(b.id));
+}
+
+/** A failed target may also have independent collection and cleanup failures.
+ * Keep both and point to the target's retained evidence on either provider. */
+export function runFailures(result: RunReport): string[] {
+  return [
+    ...result.targets
+      .filter((target) => !target.success)
+      .map((target) => `${target.id}: ${target.error ?? "operation failed"}; reports: ${target.report}`),
+    ...result.errors.map(({ phase, message }) => `${phase}: ${message}`),
+  ];
 }
 
 export function runSummary(run: RunReport, reports: string): string {
   const passed = run.targets.filter((target) => target.success).length;
-  return `Local CI: ${String(passed)}/${String(run.targets.length)} Linux x64 targets passed; ${String(run.errors.length)} infrastructure errors. Reports: ${reports}`;
+  const longest = targetDurations(run)[0];
+  const detail =
+    longest && run.targets.length > 1
+      ? " Longest target: " +
+        longest.id.replace(/[^a-zA-Z0-9_.+/-]/g, "_") +
+        " (" +
+        (longest.milliseconds / 1000).toFixed(1) +
+        " s)."
+      : "";
+  const durations = timingSummary(run.timings ?? []);
+  return (
+    `Local CI: ${String(passed)}/${String(run.targets.length)} Linux x64 targets passed; ${String(run.errors.length)} infrastructure errors. Reports: ${reports}${detail}` +
+    (durations.length ? "\n" + durations.join("\n") : "")
+  );
 }

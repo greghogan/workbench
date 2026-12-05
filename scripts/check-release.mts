@@ -10,5 +10,12 @@ await runtime.verifyWorkbenchPackage(
   undefined,
   {
     ...(packageDirectory === undefined ? {} : { packageDirectory }),
+    ...(process.env.WORKBENCH_PROFILE_PACKAGE_VERIFY === "1"
+      ? {
+          onTiming: (phase, elapsedMs) => {
+            console.log(`Package verification ${phase}: ${String(Math.round(elapsedMs))} ms`);
+          },
+        }
+      : {}),
   },
 );

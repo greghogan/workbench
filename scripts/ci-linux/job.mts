@@ -1,3 +1,10 @@
+import {
+  requireConsumerEvidence,
+  recordCIPhase,
+  createRunReport,
+  runSucceeded,
+  writeRunReport,
+} from "../../app/src/core/execution/ci/support/ci-results.mjs";
 import { readWorkerReport } from "../../app/src/core/execution/ci/support/ci-worker-results.mjs";
 import { mountFields } from "../../app/src/core/execution/environments/managed/managed-contract.mjs";
 import { required, errorFrom } from "../../app/src/core/runtime/values.mjs";
@@ -5,8 +12,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { executeCITargets } from "../../app/src/core/execution/ci/support/ci-execution.mjs";
-import { CIOperation } from "../../app/src/core/execution/ci/support/ci-operations.mjs";
-import { createRunReport, runSucceeded, writeRunReport } from "../../app/src/core/execution/ci/support/ci-results.mjs";
+import { languageConsumerArgs, CIOperation } from "../../app/src/core/execution/ci/support/ci-operations.mjs";
+
 import { parseCIWorkerRequest } from "../../app/src/core/execution/ci/support/ci-worker-request.mjs";
 
 // This private request is created by the coordinator from its frozen source snapshot.
@@ -22,6 +29,8 @@ const {
   profile,
   candidate,
   cache,
+  storage,
+  consumer,
   shared,
   adapter,
   uid,
@@ -35,6 +44,7 @@ const operationEnvironment = {
   ...(operation === undefined ? {} : { WORKBENCH_CI_OPERATION: operation }),
   ...(operation !== undefined && operation !== CIOperation.Checks ? { WORKBENCH_CI_INSTALL_PREREQUISITES: "1" } : {}),
 };
+const workerStart = performance.now();
 const run = createRunReport([target.id], reports);
 const results = join(reports, "job-results.json");
 writeRunReport(results, run);
@@ -58,6 +68,7 @@ try {
           reports,
           ...(operation === undefined ? [] : ["--operation", operation]),
           ...(candidate === undefined ? [] : ["--candidate", candidate]),
+          ...languageConsumerArgs(consumer),
         ],
         { ...process.env, ...shared },
       );
@@ -68,6 +79,7 @@ try {
     run.targets = returned.targets;
     run.errors = returned.errors;
     if (returned.timings) run.timings = returned.timings;
+    if (returned.consumer) run.consumer = returned.consumer;
   } else if (target.kind === "environment" || operation === CIOperation.Integration) {
     const env = {
       ...process.env,
@@ -88,9 +100,12 @@ try {
       env,
       ...(operation === undefined ? {} : { operation }),
       installPrerequisites: operation === CIOperation.Integration,
+      ...(consumer && candidate ? { consumer: { selection: consumer, candidate } } : {}),
     });
     run.targets = result.targets;
     run.errors = result.errors;
+    if (result.timings) run.timings = result.timings;
+    if (result.consumer) run.consumer = result.consumer;
   } else {
     mkdirSync(join(reports, "home"), { recursive: true });
     writeFileSync(join(reports, "targets.json"), JSON.stringify([target]));
@@ -117,6 +132,7 @@ try {
             [workspace, guestWorkspace],
             ...(gitDirectory ? [[gitDirectory, gitDirectory] as const] : []),
             [cache, cache],
+            ...(storage === cache ? [] : [[storage, storage] as const]),
             [reports, "/reports"],
           ] as const
         ).flatMap(([source, destination]) => {
@@ -139,6 +155,7 @@ try {
           WORKBENCH_PROJECT_ROOT: guestWorkspace,
           WORKBENCH_CI_TARGETS: "/reports/targets.json",
           ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/candidate" } : {}),
+          ...(consumer ? { WORKBENCH_CI_CONSUMER: JSON.stringify(consumer) } : {}),
         }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
         required(image, "Missing worker image"),
         "node",
@@ -156,6 +173,8 @@ try {
     );
     run.targets = returned.targets;
     run.errors = returned.errors;
+    if (returned.timings) run.timings = returned.timings;
+    if (returned.consumer) run.consumer = returned.consumer;
   }
 } catch (error) {
   run.errors.push({
@@ -163,6 +182,8 @@ try {
     message: error instanceof Error ? error.message : String(error),
   });
 } finally {
+  requireConsumerEvidence(run, consumer);
+  recordCIPhase((run.timings ??= []), "worker elapsed", workerStart);
   writeRunReport(results, run);
 }
 if (!runSucceeded(run)) process.exitCode = 1;

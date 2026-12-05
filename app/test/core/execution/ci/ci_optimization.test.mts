@@ -235,14 +235,18 @@ test("compiler compatibility executes ordinary, sanitizer, and optimized release
     encoding: "utf8",
   });
   expect(installation.status, installation.stderr).toBe(0);
-  expect(
-    JSON.parse(
-      required(
-        readFileSync(join(root, "events.jsonl"), "utf8").trim().split("\n").at(-1),
-        'Fixture value readFileSync(join(root, "events.jsonl"), "utf8").trim().split("\\n").at',
-      ),
-    ),
-  ).toEqual(["tools", "install", "--path", "native", "--compiler", "gcc", "--compiler-version", "14.4.0"]);
+  const installedEvents = readFileSync(join(root, "events.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .slice(events.length)
+    .map((text) => JSON.parse(text) as string[]);
+  const compiler = ["--compiler", "gcc", "--compiler-version", "14.4.0"];
+  expect(installedEvents).toEqual([
+    ["tools", "install", "--path", "native", ...compiler],
+    ...(process.platform === "linux"
+      ? [["image-tool-probe", "native", "--path", "native", "--selected-only", "--inspect-abi", ...compiler]]
+      : []),
+  ]);
 });
 
 test("compatibility wrapper selects one verified runtime per root and forwards the exact version", () => {

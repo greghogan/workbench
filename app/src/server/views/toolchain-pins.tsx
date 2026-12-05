@@ -1,3 +1,4 @@
+import { languageLabels } from "../../core/configuration/language-labels.mjs";
 import { pinSize, type ToolPinVersion } from "../../core/toolchains/pin-inventory.js";
 import { cachedPinUpstream, workbenchUpstreamKey, type PinUpstream } from "../../core/toolchains/pin-upstream.js";
 import { toolchainRelease } from "../cache/toolchain-release.js";
@@ -93,27 +94,18 @@ const sortLabels = { tool: "Tool", pins: "Pins", projects: "Projects", size: "In
 const generalGroup = "General tools";
 const generalTools = new Set(["workbench", "actionlint", "chromium-headless-shell", "shellcheck", "shfmt"]);
 const javascriptFamily = "JavaScript and TypeScript";
-const languageLabels = new Map(
-  Object.entries({
-    c: "C and C++",
-    cpp: "C and C++",
-    go: "Go",
-    java: "Java",
-    javascript: javascriptFamily,
-    php: "PHP",
-    python: "Python",
-    ruby: "Ruby",
-    rust: "Rust",
-    typescript: javascriptFamily,
-  }),
-);
+function languageLabel(language: string) {
+  if (language === "c" || language === "cpp") return "C and C++";
+  if (language === "javascript" || language === "typescript") return javascriptFamily;
+  return Object.hasOwn(languageLabels, language) ? (languageLabels[language] ?? language) : language;
+}
 type ToolOverview = PinOverview["tools"][number];
 type SortField = NonNullable<Query["sort"]>;
 
 function languageGroup({ tool, languages }: ToolOverview): string {
   if (tool === "node") return javascriptFamily;
   if (generalTools.has(tool) || languages.length === 0) return generalGroup;
-  return Array.from(new Set(languages.map((language) => languageLabels.get(language) ?? language)))
+  return Array.from(new Set(languages.map(languageLabel)))
     .sort((left, right) => left.localeCompare(right, "en"))
     .join(" · ");
 }

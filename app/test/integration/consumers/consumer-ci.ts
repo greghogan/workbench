@@ -11,9 +11,9 @@ import type { ConsumerScenarios } from "./consumer-integration-scenarios.js";
 import { record, records, string } from "../../../src/core/runtime/values.mjs";
 import { standaloneTools } from "../../../src/core/toolchains/toolchains.js";
 import { resolveNativeTool } from "../../../src/core/toolchains/native/native-installation.js";
-import { verifyInstalledTool } from "../../../src/core/toolchains/native/native-tools.js";
+import { installNativeTools, verifyInstalledTool } from "../../../src/core/toolchains/native/native-tools.js";
 
-/** Exercise the installed archive's public CLI; no Git host, registry, or account is contacted. */
+/** Exercise the installed archive's public CLI; the generated workflows never run on a Git host. */
 export async function exerciseCIHosting(
   installed: VerifiedWorkbenchPackage,
   source: string,
@@ -102,6 +102,8 @@ export async function exerciseCIHosting(
       const version = standaloneTools(source).get("actionlint");
       assert.ok(version, "The development environment must declare actionlint");
       const tool = { name: "actionlint", version, source: "declared development actionlint" };
+      // A standalone consumer job starts without the application check's tool cache.
+      await installNativeTools(source, ".", {}, tool.name);
       const selected = resolveNativeTool(installed.directory, source, tool);
       assert.equal(selected.provider, "artifact");
       verifyInstalledTool(source, tool, selected.asset, selected.destination, environment);

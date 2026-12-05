@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { ciJobGroups } from "../../../../src/core/execution/ci/ci-job-plan.ts";
+import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
 import { localCIPlan, listLocalCI, rehearsalDocker } from "../../../../src/core/execution/ci/local-ci.ts";
 import {
@@ -140,6 +141,19 @@ test("local default preserves every configured Linux x64 native, compatibility, 
     },
   ]);
   expect(focused.excluded.some(({ reason }) => reason === "outside selected targets")).toBe(true);
+  expect(focused.operations.map(({ operation }) => operation)).toEqual(["checks", "integration"]);
+  const shared = required(
+    plan.operations.find((job) => job.consumer?.kind === "shared"),
+    "Missing shared consumer job",
+  );
+  expect(focused.operations.find((job) => job.operation === CIOperation.Integration)?.consumer).toEqual(
+    shared.consumer,
+  );
+  expect(shared.consumer).toEqual({ kind: "shared", remaining: [] });
+  expect(
+    localCIPlan(repository, { path: "." }).operations.find((job) => job.operation === CIOperation.Integration)
+      ?.consumer,
+  ).toEqual(shared.consumer);
   expect(focused.packages).toEqual([]);
   expect(plan.packages.some(({ row }) => row.requirements.abi === "musl")).toBe(true);
   expect(plan.packages.some(({ row }) => row.builder === "guix")).toBe(true);

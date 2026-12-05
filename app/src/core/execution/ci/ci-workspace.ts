@@ -1,4 +1,4 @@
-import { materializeDistribution } from "../../distribution/runtime-distribution.js";
+import { copyPreparedRuntime, materializeDistribution } from "../../distribution/runtime-distribution.js";
 import { gitEnvironment } from "../../distribution/update-git.js";
 import { buildStorageSettings } from "../../artifacts/builds.js";
 import { userDirectory } from "../../storage/storage.js";
@@ -151,7 +151,10 @@ export async function removeCapturedCIWorktree(root: string, destination: string
 
 /** Child launchers keep their detached command claims within the coordinator's job directory. */
 export async function withCIJobOwner<T>(root: string, action: () => Promise<T>): Promise<T> {
-  if (!localCIJobDirectory(root)) return action();
+  return localCIJobDirectory(root) ? trackCIJob(root, action) : action();
+}
+
+async function trackCIJob<T>(root: string, action: () => Promise<T>): Promise<T> {
   const owner = acquireProcessLock(jobOwner(root), true);
   if (!owner) throw new Error(`Local CI job already owns ${root}`);
   let failure: unknown;
@@ -350,9 +353,13 @@ function ciOwnershipDirectory(root: string, parent: string): string {
   return join(parent, createHash("sha256").update(checkout).digest("hex").slice(0, 24), "owned");
 }
 
-export function localCIScratchRoot(root: string): string {
+export function localCIBuildStorage(root: string): string {
   const settings = buildStorageSettings(root);
-  const directory = resolve(settings.external ? settings.root : userDirectory("cache"), "local-ci");
+  return settings.external ? settings.root : userDirectory("cache");
+}
+
+export function localCIScratchRoot(root: string): string {
+  const directory = resolve(localCIBuildStorage(root), "local-ci");
   const inside = relative(root, directory);
   if (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${sep}`))
     throw new Error("Local CI scratch must be outside the project checkout");
@@ -548,14 +555,7 @@ export class CIWorkspace {
     if (this.daemon) writeFileSync(workspaceMarker(destination), "1\n", { mode: 0o600 });
     if (tree && layout === "private") {
       await forkCapturedCIRepository(this.workspace, destination, tree);
-      if (!isAbsolute(runtime)) {
-        const bundle = join(runtime, "bundle");
-        if (existsSync(join(this.workspace, bundle)))
-          await cp(join(this.workspace, bundle), join(destination, bundle), {
-            ...checkoutCopyOptions,
-            force: true,
-          });
-      }
+      if (!isAbsolute(runtime)) copyPreparedRuntime(join(this.workspace, runtime), join(destination, runtime));
     } else if (tree) {
       const linked = dirname(commonGitDirectory(destination));
       // Independent jobs copy the frozen repository. Linked jobs may mutate their shared Git administration.
@@ -574,6 +574,27 @@ export class CIWorkspace {
 
   sharedGitObjects(workspace: string): string | undefined {
     return this.forks.get(workspace) === "private" ? sourceGitObjects(workspace) : undefined;
+  }
+
+  async prepareJob<T>(id: string, action: (workspace: string) => Promise<T>): Promise<T> {
+    const workspace = await this.fork(id);
+    let failure: unknown;
+    try {
+      return await trackCIJob(workspace, () => action(workspace));
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      await settleCleanup(
+        [
+          async () => {
+            const errors = await this.release(id);
+            if (errors.length) throw new Error(errors.map(({ message }) => message).join("\n"));
+          },
+        ],
+        failure,
+      );
+    }
   }
 
   async release(id: string, descendantsActive = false): Promise<InfrastructureError[]> {

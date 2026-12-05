@@ -15,12 +15,16 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/check-native-archive.mts",
   "scripts/ci-cache.mts",
   "scripts/ci-cache-metrics.mts",
+  "scripts/ci-diagnostic-command.mts",
+  "scripts/ci-diagnostic-tests.mts",
+  "scripts/ci-diagnostic-groups.mts",
   "scripts/ci-acquire.mts",
   "scripts/ci-errors.mts",
   "app/src/core/toolchains/acquisition/image-acquisition.mts",
   "app/src/core/toolchains/acquisition/network-retry.mts",
   "app/src/core/toolchains/acquisition/network-command.mts",
   "scripts/ci-candidate.mts",
+  "scripts/ci-candidate-source.mts",
   "scripts/bundle-cache.mts",
   "app/src/core/distribution/bundle-inputs.mts",
   "app/src/core/distribution/bundle-layout.mts",
@@ -28,6 +32,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/ci-hosted.mts",
   "scripts/ci-native-prerequisites.mts",
   "scripts/ci-plan-contract.mts",
+  "scripts/reference-languages.mts",
   "scripts/ci-plan.mts",
   "scripts/ci-platform.mts",
   "scripts/ci-release-ready.mts",
@@ -99,6 +104,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/execution/ci/support/ci-lifecycle.mts",
   "scripts/ci-linux/job.mts",
   "scripts/ci-linux/run.mts",
+  "app/src/core/configuration/language-labels.mts",
   "app/src/core/execution/ci/support/ci-operations.mts",
   "app/src/core/execution/ci/support/ci-reports.mts",
   "app/src/core/execution/ci/support/ci-results.mts",
@@ -172,6 +178,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
 ]);
 
 export const maintainerSources: ReadonlySet<string> = new Set([
+  "scripts/workflow-coverage.mts",
   "app/src/core/distribution/bundle-artifacts.mts",
   "app/src/core/distribution/node-runtimes.mts",
   "app/src/core/execution/checks/work-admission.mts",
@@ -213,6 +220,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
     "check-rust-cache",
     "check-web-browser",
     "check-workflows",
+    "ci-diagnostics",
 
     "coverage-processing",
     "coverage-worker",
@@ -242,8 +250,10 @@ const bundledSources = new Set<string>([
   "scripts/managed-attestations.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   ".githooks/push-destination.mts",
+  "scripts/ci-diagnostics.mts",
   "scripts/release-rust.mts",
   "scripts/check-coverage-summary.mts",
+  "scripts/workflow-coverage.mts",
   "scripts/check-web-browser.mts",
   "scripts/workbench-release-archive.mts",
   "scripts/evaluate-skills.mts",
@@ -251,6 +261,7 @@ const bundledSources = new Set<string>([
   "scripts/builder-store-gc.mts",
   "scripts/java-sources.mts",
   "app/src/core/execution/ci/support/ci-browser-timings.mts",
+  "app/src/core/execution/ci/support/ci-results.mts",
   "app/src/core/execution/ci/support/ci-worker-results.mts",
   // Sent as a standalone program into managed shells; no checkout-relative imports may remain.
   "scripts/cache-ownership.mts",
@@ -296,11 +307,14 @@ export const shippedSources: ReadonlySet<string> = new Set(
   [...bootstrapSources, ...preparedRuntimeSources].filter((source) => !maintainerSources.has(source)),
 );
 
+const transferredTooling = new Set(["scripts/workflow-coverage.mts"]);
+
 interface ArtifactIdentity {
   source: string;
   category: "runtime" | "consumer" | "maintainer";
   tracked: boolean;
   shipped: boolean;
+  selfContained: boolean;
 }
 export type ToolingArtifact = ArtifactIdentity &
   ({ emission: "none"; output: null } | { emission: "transform" | "bundle"; output: string });
@@ -317,6 +331,7 @@ export function toolingArtifact(source: string): ToolingArtifact {
     category: consumer ? "consumer" : shipped ? "runtime" : "maintainer",
     tracked: bootstrapSources.has(source) || consumer,
     shipped,
+    selfContained: (shipped && !consumer) || transferredTooling.has(source),
   };
   if (source === "scripts/build-tooling.mts" || nativeSources.has(source) || bundledOnlySources.has(source))
     return { ...identity, emission: "none", output: null };
