@@ -1,7 +1,9 @@
+import { inputScopeMatcher } from "../checks/check-input-scope.js";
+import { readChecks } from "../checks/check-configuration.js";
 import { createHash } from "node:crypto";
 import { projectPaths } from "../../projects/project-paths.js";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parse } from "smol-toml";
 import { stringify, Document, visit, isScalar } from "yaml";
 import { readText } from "../../runtime/files.js";
@@ -19,7 +21,7 @@ import { ciDestination, pairedRegistries, remoteTransport } from "./ci-destinati
 import { ciTargets } from "./ci-targets.js";
 import { ciJobGroups, type CIJobGroup } from "./ci-job-plan.js";
 import { plannedCIPackages } from "./ci-packages.js";
-import { ciPackageImageProfiles, resolveCIImage } from "./ci-images.js";
+import { ciRequiredImages, resolveCIImage } from "./ci-images.js";
 import type { CIImageFailure, HostedCIImage } from "./support/ci-image-contract.mjs";
 import { withPublishedImageVerification } from "../../artifacts/oci-signatures.js";
 import { processCancellation } from "../../runtime/owned-child.mjs";
@@ -309,21 +311,14 @@ export async function resolveHostedPipelineImages(
     groups.filter(({ environment }) => environment === "native").map(({ os, architecture }) => `${os}-${architecture}`),
   ),
 ): Promise<Map<string, HostedCIImage[]>> {
-  const selected = new Map<string, { profile: string; architecture: string }>();
-  const select = (profile: string, architecture: string) =>
-    selected.set(JSON.stringify([profile, architecture]), { profile, architecture });
-  for (const { profile, architecture } of groups) if (profile) select(profile, architecture);
-  const packageRows = plannedCIPackages(root, packagePlatforms).selected.map(({ row }) => row);
-  const profiles = ciPackageImageProfiles(root, packageRows);
-  for (const { builder, platform } of packageRows) {
-    if (builder === "native") continue;
-    const profile = required(profiles.get(builder), "Missing package image profile");
-    select(profile, platform.slice("linux-".length));
-  }
+  const selections = ciRequiredImages(
+    root,
+    groups.flatMap(({ profile, architecture }) => (profile ? [{ profile, architecture }] : [])),
+    plannedCIPackages(root, packagePlatforms).selected.map(({ row }) => row),
+  );
   const owner = processCancellation();
   try {
     const images = new Map<string, HostedCIImage[]>();
-    const selections = [...selected.values()];
     const failed = (profile: string, architecture: string, error: unknown): CIImageFailure => {
       owner.signal.throwIfAborted();
       const platform = architecture === "arm64" ? "linux-arm64" : "linux-x64";
@@ -398,30 +393,54 @@ async function preparePipeline(
     "channels.scm",
     "manifest.scm",
   ]);
-  const inputs = [...readGitTree(root, "HEAD")].flatMap(([path, { mode, oid }]) => {
-    const name = path.slice(path.lastIndexOf("/") + 1);
-    return manifests.has(name) ||
-      path.startsWith("scripts/keys/") ||
-      /\/workbench\/[^/]+\.toml$/.test(path) ||
-      path.includes("/.mvn/") ||
-      path.includes("/.composer/") ||
-      path === projectPaths.config ||
-      path === projectPaths.projects ||
-      /^scripts\/(?:native-assets|bootstrap-tools|package-managers)\.json$/.test(path) ||
-      /^app\/src\/core\/toolchains\/(?:acquisition\/|native\/)/.test(path)
-      ? [[path, mode, oid]]
-      : [];
-  });
+  const tree = [...readGitTree(root, "HEAD")];
+  const checks = readChecks(root);
+  const setupByRoot = new Map<string, typeof checks>();
+  for (const check of checks) {
+    if (check.role !== "setup") continue;
+    const path = relative(root, check.directory).replaceAll("\\", "/") || ".";
+    const setup = setupByRoot.get(path);
+    if (setup) setup.push(check);
+    else setupByRoot.set(path, [check]);
+  }
+  const inputsFor = (group: CIJobGroup) => {
+    const selected = new Set(group.targets.map(({ path }) => path));
+    const setup = [...selected].flatMap((path) => setupByRoot.get(path) ?? []);
+    const scoped = inputScopeMatcher(setup.flatMap((check) => check.inputs?.paths ?? []));
+    const fallback = inputScopeMatcher(
+      [...selected].filter(
+        (path) => !setupByRoot.get(path)?.length || setupByRoot.get(path)?.some((check) => !check.inputs),
+      ),
+    );
+    return tree.flatMap(([path, { mode, oid }]) => {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const fallbackManifest =
+        fallback(path) && (manifests.has(name) || path.includes("/.mvn/") || path.includes("/.composer/"));
+      return scoped(path) ||
+        fallbackManifest ||
+        nativeToolVersionFiles.some((file) => file === name) ||
+        path.startsWith("scripts/keys/") ||
+        /\/workbench\/[^/]+\.toml$/.test(path) ||
+        path === projectPaths.config ||
+        path === projectPaths.automation ||
+        path === projectPaths.profiles ||
+        path === projectPaths.projects ||
+        /^scripts\/(?:native-assets|bootstrap-tools|package-managers)\.json$/.test(path) ||
+        /^app\/src\/core\/toolchains\/(?:acquisition\/|native\/)/.test(path)
+        ? [[path, mode, oid]]
+        : [];
+    });
+  };
   const cacheKeys = new Map(
     context.groups.map((group) => [
       group.id,
       createHash("sha256")
         .update(
           JSON.stringify([
-            "ci-acquisition-v1",
+            "ci-acquisition-v2",
             group.id,
             context.bootstrap,
-            inputs,
+            inputsFor(group),
             (images.get(`${group.os}-${group.architecture}`) ?? []).filter((image) => !("failure" in image)),
           ]),
         )

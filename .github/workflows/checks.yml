@@ -222,6 +222,8 @@ jobs:
       - run: node bin/workbench.mjs project add .
       - name: Acquire the declared root toolchain
         run: node bin/workbench.mjs tools install --path .
+      - name: Validate workflow and shell syntax before dispatching platform jobs
+        run: node bin/workbench.mjs check --stage ci --path . --check "GitHub workflow validation"
       - name: Build the bootstrap package and shared JavaScript bundles
         run: |
           node bin/workbench.mjs check --role release --path . --environment native --no-cache
@@ -243,7 +245,7 @@ jobs:
           retention-days: 30
 
   native:
-    name: ${{ matrix.os }} ${{ matrix.architecture }}
+    name: ${{ matrix.os == 'macos' && 'macOS' || matrix.os == 'windows' && 'Windows' || 'Linux' }} ${{ matrix.architecture }}
     needs: [plan, candidate]
     if: fromJSON(needs.plan.outputs.matrix).native.include[0] != null
     strategy:
@@ -258,7 +260,7 @@ jobs:
   # Nix and Guix keep their own tool authority. The same retained image serves
   # local offline development and this full Workbench + examples CI gate.
   environments:
-    name: ${{ matrix.environment }} / Linux ${{ matrix.architecture }} / all examples
+    name: ${{ matrix.environment == 'nix' && 'Nix' || matrix.environment == 'guix' && 'Guix' || matrix.environment }} / Linux ${{ matrix.architecture }} / All examples
     needs: [plan, candidate]
     if: fromJSON(needs.plan.outputs.matrix).environments.include[0] != null
     runs-on: ${{ matrix.runner }}
@@ -370,7 +372,21 @@ jobs:
       - name: Exercise the demonstration through the screen reader
         env:
           WORKBENCH_SCREEN_READER_BROWSER: ${{ steps.reader.outputs.browser }}
-        run: node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$RUNNER_TEMP/screen-reader-evidence"
+        run: |
+          evidence="$RUNNER_TEMP/screen-reader-evidence"
+          mkdir -p "$evidence"
+          if node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$evidence/first"; then
+            exit 0
+          fi
+          if [[ "$RUNNER_OS" != Windows ]] || ! node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const report = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            process.exitCode = report.failureKind === "browser-disconnected" ? 0 : 1;
+          ' "$evidence/first/result.json"; then
+            exit 1
+          fi
+          echo "::warning::NVDA browser closed unexpectedly. Repeating the full workflow with a fresh fixture."
+          node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$evidence/retry"
       - name: Retain screen-reader transcripts and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

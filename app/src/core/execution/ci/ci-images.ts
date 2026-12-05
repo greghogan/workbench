@@ -189,17 +189,38 @@ export function ciPackageImageProfiles(root: string, rows: readonly ArtifactPlan
   return profiles;
 }
 
+export interface CIImageDemand {
+  profile: string;
+  architecture: string;
+}
+
+/** Both CI paths resolve the same managed package inputs and deduplicate them across phases. */
+export function ciRequiredImages(
+  root: string,
+  checks: readonly CIImageDemand[],
+  packages: readonly ArtifactPlanEntry[],
+  profiles = ciPackageImageProfiles(root, packages),
+) {
+  const demands = [...checks];
+  for (const { builder, platform } of packages) {
+    if (builder === "native") continue;
+    const profile = profiles.get(builder);
+    if (profile) demands.push({ profile, architecture: platform.slice("linux-".length) });
+  }
+  return [...new Map(demands.map((image) => [JSON.stringify([image.profile, image.architecture]), image])).values()];
+}
+
 /** Check published image manifests required by source checks, release packaging, and tagged releases. */
 export async function verifyCIImages(root: string, remote?: string, url?: string): Promise<void> {
   const configured: Partial<Record<string, string>> = readConfig(root).ci?.images ?? {};
   const targets = Object.keys(configured).length ? ciTargets(root) : [];
-  const selections = new Map<string, { name: string; architecture: string }>();
+  const checks: CIImageDemand[] = [];
   for (const target of targets) {
     if (target.os !== "linux") continue;
     const builder = target.environment === "nix-docker" ? "nix" : target.environment;
     const name = configured[builder];
     if (!name) continue;
-    selections.set(`${name}/${target.architecture}`, { name, architecture: target.architecture });
+    checks.push({ profile: name, architecture: target.architecture });
   }
   const catalog = readArtifactCatalog(root);
   const packages = releasePackageRows(catalog).filter((row) => !row.ciSkipReason);
@@ -208,17 +229,11 @@ export async function verifyCIImages(root: string, remote?: string, url?: string
     packages.push(
       ...releasePackageRows(catalog, { profiles: tag.profiles, targets: tag.targets.map(({ name }) => name) }),
     );
-  const packageProfiles = ciPackageImageProfiles(root, packages);
-  for (const { builder, platform } of packages) {
-    const name = builder === "native" ? undefined : packageProfiles.get(builder);
-    if (!name) continue;
-    const architecture = platform.slice("linux-".length);
-    selections.set(`${name}/${architecture}`, { name, architecture });
-  }
-  if (!selections.size) return;
+  const selections = ciRequiredImages(root, checks, packages);
+  if (!selections.length) return;
   const references = new Map<string, { label: string; identity: ComponentIdentity }>();
   const destinations = pushCIDestinations(root, remote, url);
-  for (const { name, architecture } of selections.values()) {
+  for (const { profile: name, architecture } of selections) {
     const profile = offlineProfile(root, name);
     const inputs = offlineInputs(root, profile, architecture);
     const base = imageReferenceForInputs(root, profile, inputs, architecture);

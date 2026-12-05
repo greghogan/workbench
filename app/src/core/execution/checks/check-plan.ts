@@ -60,6 +60,13 @@ export type CheckPlan = ReturnType<typeof planChecks> & {
   isolated?: { directory: string; group: CheckIsolationGroup }[];
 };
 
+/** Assign display numbers in plan order before the scheduler can reorder checks. */
+export function checkNumbers({ sessions }: Pick<CheckPlan, "sessions">) {
+  let total = 0;
+  const bySession = sessions.map(({ checks }) => new Map(checks.map((check) => [check, ++total])));
+  return { bySession, total };
+}
+
 export function commandArguments(value: unknown, label: string): asserts value is string[] {
   if (!Array.isArray(value) || !value.length || value.some((part: unknown) => typeof part !== "string" || !part))
     throw new InvalidInput(`${label}: needs a nonempty command array`);
