@@ -151,7 +151,24 @@ test.skipIf(process.platform !== "win32")(
   "later jobs reuse the compiled supervisor after its scratch is removed",
   async () => {
     const root = fixture();
+    // Record direct launch baselines on the same runner as the cold and warm supervisor samples.
+    for (const [command, args] of [
+      [process.execPath, ["-e", ""]],
+      ["git", ["--version"]],
+    ] as const) {
+      const started = performance.now();
+      const [status] = (await once(spawn(command, args, { cwd: root, stdio: "ignore" }), "exit")) as [number | null];
+      expect(status).toBe(0);
+      console.log(
+        JSON.stringify({
+          kind: "windows-direct-launch-timing",
+          command: basename(command),
+          elapsedMs: performance.now() - started,
+        }),
+      );
+    }
     for (const status of [7, 13]) {
+      const started = performance.now();
       const owned = await spawnWindowsProcess(process.execPath, ["-e", `process.exit(${String(status)})`], {
         cwd: root,
         env: process.env,
@@ -160,9 +177,19 @@ test.skipIf(process.platform !== "win32")(
       const captured = capture(owned);
       try {
         await owned.ready;
+        const readyAt = performance.now();
+        const compiled = existsSync(join(owned.directory, "supervisor.dll"));
         if (status === 13) expect(existsSync(join(owned.directory, "supervisor.dll"))).toBe(false);
         await owned.admit();
         const proof = await owned.completion;
+        console.log(
+          JSON.stringify({
+            kind: "windows-supervisor-timing",
+            compiled,
+            setupMs: readyAt - started,
+            commandAndDrainMs: performance.now() - readyAt,
+          }),
+        );
         expect(proof.error, captured.errors()).toBeUndefined();
         expect(proof).toMatchObject({ status, jobEmpty: true });
       } finally {

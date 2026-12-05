@@ -3,6 +3,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
+import { createHash } from "node:crypto";
+import { consumerCandidate } from "./consumer-candidate.ts";
 import { consumerEnvironment } from "./consumer-environment.ts";
 import { consumerFault, consumerFaults, consumerSnapshot } from "./consumer-integration-fixtures.ts";
 import { ConsumerCommands, consumerCommandDiagnostics } from "./consumer-integration-runner.ts";
@@ -22,6 +24,28 @@ function fixture() {
   temporary.push(root);
   return root;
 }
+
+test("only the verified local package for the captured tree can be reused", () => {
+  const storage = fixture(),
+    source = fixture(),
+    target = fixture();
+  const candidate = consumerCandidate(storage, "a".repeat(40));
+  expect(candidate.restore(target)).toBe(false);
+  mkdirSync(join(source, "workbench-artifacts"));
+  const file = "workbench-artifacts/workbench.tar.gz";
+  writeFileSync(join(source, file), "candidate");
+  const checksum = createHash("sha256").update("candidate").digest("hex");
+  expect(() => {
+    candidate.save(source, "f".repeat(64));
+  }).toThrow(/changed/);
+  candidate.save(source, checksum);
+  expect(consumerCandidate(storage, "b".repeat(40)).restore(target)).toBe(false);
+  expect(candidate.restore(target)).toBe(true);
+  writeFileSync(join(storage, "consumer-candidate/workbench.tar.gz"), "corrupt");
+  expect(candidate.restore(fixture())).toBe(false);
+  expect(readFileSync(join(target, file), "utf8")).toBe("candidate");
+  expect(readFileSync(join(target, "workbench-artifacts/SHA256SUMS"), "utf8")).toBe(checksum + "  workbench.tar.gz\n");
+});
 
 test("integration runs once per native platform before release and survives --no-release", () => {
   const targets = ciTargets(repository);

@@ -22,6 +22,8 @@ const {
   profile,
   candidate,
   cache,
+  storage,
+  consumer,
   shared,
   adapter,
   uid,
@@ -58,6 +60,7 @@ try {
           reports,
           ...(operation === undefined ? [] : ["--operation", operation]),
           ...(candidate === undefined ? [] : ["--candidate", candidate]),
+          ...(consumer?.kind === "language" ? ["--consumer-language", consumer.language] : []),
         ],
         { ...process.env, ...shared },
       );
@@ -68,6 +71,7 @@ try {
     run.targets = returned.targets;
     run.errors = returned.errors;
     if (returned.timings) run.timings = returned.timings;
+    if (returned.consumer) run.consumer = returned.consumer;
   } else if (target.kind === "environment" || operation === CIOperation.Integration) {
     const env = {
       ...process.env,
@@ -88,9 +92,12 @@ try {
       env,
       ...(operation === undefined ? {} : { operation }),
       installPrerequisites: operation === CIOperation.Integration,
+      ...(consumer && candidate ? { consumer: { selection: consumer, candidate } } : {}),
     });
     run.targets = result.targets;
     run.errors = result.errors;
+    if (result.timings) run.timings = result.timings;
+    if (result.consumer) run.consumer = result.consumer;
   } else {
     mkdirSync(join(reports, "home"), { recursive: true });
     writeFileSync(join(reports, "targets.json"), JSON.stringify([target]));
@@ -117,6 +124,7 @@ try {
             [workspace, guestWorkspace],
             ...(gitDirectory ? [[gitDirectory, gitDirectory] as const] : []),
             [cache, cache],
+            ...(storage === cache ? [] : [[storage, storage] as const]),
             [reports, "/reports"],
           ] as const
         ).flatMap(([source, destination]) => {
@@ -139,6 +147,7 @@ try {
           WORKBENCH_PROJECT_ROOT: guestWorkspace,
           WORKBENCH_CI_TARGETS: "/reports/targets.json",
           ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/candidate" } : {}),
+          ...(consumer ? { WORKBENCH_CI_CONSUMER: JSON.stringify(consumer) } : {}),
         }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
         required(image, "Missing worker image"),
         "node",
@@ -156,6 +165,8 @@ try {
     );
     run.targets = returned.targets;
     run.errors = returned.errors;
+    if (returned.timings) run.timings = returned.timings;
+    if (returned.consumer) run.consumer = returned.consumer;
   }
 } catch (error) {
   run.errors.push({
