@@ -7,11 +7,12 @@ export function ciCacheEnvironment(
   data: string = join(cache, "ci/data"),
   isolateRust = false,
   platform: NodeJS.Platform = process.platform,
+  buildStorage = cache,
 ): Record<string, string> {
   return {
     WORKBENCH_DATA_HOME: data,
     WORKBENCH_CACHE_HOME: cache,
-    WORKBENCH_STORAGE_ROOT: cache,
+    WORKBENCH_STORAGE_ROOT: buildStorage,
     WORKBENCH_STORAGE_EXTERNAL: "true",
     UV_CACHE_DIR: join(cache, "uv"),
     UV_PYTHON_INSTALL_DIR: join(cache, "uv-python", "python"),

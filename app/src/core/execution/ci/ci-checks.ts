@@ -12,6 +12,9 @@ export async function runCIChecks(
   environment: string,
   network: CheckNetwork,
   toolchain?: string,
+  role?: string,
+  report?: string,
+  checkName?: string,
 ): Promise<void> {
   const declared = ciTargets(root).some(
     (target) =>
@@ -23,8 +26,10 @@ export async function runCIChecks(
   );
   if (!declared) throw new Error("CI checks must select a configured native platform, environment, and tool profile");
   if (process.platform === "linux" && network === CheckNetwork.All) {
-    await runCIChecks(root, path, environment, CheckNetwork.Offline, toolchain);
-    await runCIChecks(root, path, environment, CheckNetwork.Online, toolchain);
+    if (report) throw new Error("A CI check report requires one Linux network partition");
+    if (checkName) throw new Error("A named CI check requires its configured Linux network partition");
+    await runCIChecks(root, path, environment, CheckNetwork.Offline, toolchain, role);
+    await runCIChecks(root, path, environment, CheckNetwork.Online, toolchain, role);
     return;
   }
   const options = {
@@ -34,6 +39,9 @@ export async function runCIChecks(
     toolchain: toolchain ?? false,
     cache: false,
     network,
+    ...(role ? { role: [role] } : {}),
+    ...(report ? { report } : {}),
+    ...(checkName ? { checkName } : {}),
   } as const;
   if (network !== CheckNetwork.All && !inspectChecks(root, options).selected.length) {
     // A declared target may have no checks in one partition. Other gate selection rules remain authoritative.

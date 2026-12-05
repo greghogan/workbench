@@ -746,13 +746,17 @@ linuxTest("preparation accepts only a fresh offline execution and records immuta
   expect(state.calls).toHaveLength(calls);
 });
 
-linuxTest.each(["absent", "inherited", "overridden"] as const)(
+linuxTest.each(["absent", "inherited", "overridden", "isolated"] as const)(
   "verification forwards %s credentials without exposing them in process arguments",
   async (mode) => {
     vi.stubEnv("GH_TOKEN", mode === "absent" ? undefined : "credential-inherited");
     await prepareOfflineProfile(root, "offline");
     await withPreparedProfile(root, "offline", {}, (run) =>
-      run(["node", "/workbench/verify.mjs"], mode === "overridden" ? { env: { GH_TOKEN: "credential-override" } } : {}),
+      run(["node", "/workbench/verify.mjs"], {
+        githubAPI: true,
+        ...(mode === "isolated" ? { network: "none" } : {}),
+        ...(mode === "overridden" ? { env: { GH_TOKEN: "credential-override" } } : {}),
+      }),
     );
     const { executeCI } = await import("../../../src/core/execution/ci/support/ci-lifecycle.mjs");
     const invocation = required(
@@ -762,10 +766,14 @@ linuxTest.each(["absent", "inherited", "overridden"] as const)(
       "Expected offline verification",
     );
     expect(invocation[1].join(" ")).not.toContain("credential-");
-    if (mode === "absent") expect(invocation[1]).not.toContain("GH_TOKEN");
+    if (mode === "absent" || mode === "isolated") expect(invocation[1]).not.toContain("GH_TOKEN");
     else expect(invocation[1]).toContain("GH_TOKEN");
     expect(invocation[2]?.env?.GH_TOKEN).toBe(
-      mode === "absent" ? undefined : mode === "overridden" ? "credential-override" : "credential-inherited",
+      mode === "absent" || mode === "isolated"
+        ? undefined
+        : mode === "overridden"
+          ? "credential-override"
+          : "credential-inherited",
     );
     expect(process.env.GH_TOKEN).toBe(mode === "absent" ? undefined : "credential-inherited");
   },

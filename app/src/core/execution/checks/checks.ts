@@ -70,7 +70,7 @@ import {
   withDevelopmentSelection,
   type CheckEnvironment,
 } from "../environments/environments.js";
-import { planChecks, type CheckPlan, type CheckSelection } from "./check-plan.js";
+import { checkNumbers, planChecks, type CheckPlan, type CheckSelection } from "./check-plan.js";
 import { terminalTable } from "../../diagnostics/terminal-table.js";
 import { readChecks, type ConfiguredCheck } from "./check-configuration.js";
 import { prepareCheckCommand } from "./check-preparation.js";
@@ -137,6 +137,7 @@ function inspectConfiguredChecks(root: string, options: CheckSelection) {
   const configured = checkWorkerLimits(root, options);
   const environment = executionPreference(root, options.environment, options.profile);
   const plan = planChecks(root, configured, { ...options, ...(environment ? { environment } : {}) });
+  const numbering = checkNumbers(plan);
   const execution = checkExecution(root, plan);
   const groups = scopedCheckGroups(root, plan, true);
   const isolation = {
@@ -194,7 +195,12 @@ function inspectConfiguredChecks(root: string, options: CheckSelection) {
         }),
       })),
     },
-    selected: plan.sessions.flatMap((session) => session.checks.map((check) => describe(check, session.environment))),
+    selected: plan.sessions.flatMap((session, index) =>
+      Array.from(required(numbering.bySession[index], "missing check numbers for session"), ([check, number]) => ({
+        ...describe(check, session.environment),
+        number,
+      })),
+    ),
     excluded: plan.excluded.map(({ check, reason }) => ({
       ...describe(check, environment ?? check.environment),
       reason,
@@ -224,8 +230,9 @@ export function listChecks(root: string, options: CheckInspectionOptions = {}, h
     const sources = [...new Set(plan.selected.map((check) => check.source ?? "unknown"))];
     console.log(
       terminalTable(
-        ["ROOT", "ROLE", "ENVIRONMENT", "CHECK", "SOURCE"],
+        ["#", "ROOT", "ROLE", "ENVIRONMENT", "CHECK", "SOURCE"],
         plan.selected.map((check) => [
+          String(check.number),
           check.path,
           check.role,
           check.environment,

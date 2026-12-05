@@ -109,10 +109,24 @@ test("hosted persistence selection reads the configured image table or selects h
       env: {
         ...process.env,
         GITHUB_OUTPUT: output,
+        GITHUB_SHA: "a".repeat(40),
         RUNNER_TEMP: root,
         CI_MATRIX: JSON.stringify({
           os: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux",
           architecture: process.arch,
+          images:
+            configured && process.platform === "linux"
+              ? [
+                  {
+                    version: 1,
+                    profile: config.ci?.images?.native,
+                    platform: `linux-${process.arch}`,
+                    inputs: "a".repeat(64),
+                    reference: "registry.example/project/native:pinned",
+                    published: `registry.example/project/native@sha256:${"b".repeat(64)}`,
+                  },
+                ]
+              : [],
         }),
       },
       encoding: "utf8",
