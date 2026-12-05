@@ -38,6 +38,7 @@ export function javaCoverageSummary(xml: string): Summary {
 }
 export function writeJavaCoverage(xml: string, root: string) {
   const summary = javaCoverageSummary(xml);
-  mkdirSync(join(root, "coverage"), { recursive: true });
-  writeAtomic(join(root, "coverage/coverage-summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  const output = join(root, process.env.WORKBENCH_COVERAGE_DIR ?? "coverage");
+  mkdirSync(output, { recursive: true });
+  writeAtomic(join(output, "coverage-summary.json"), JSON.stringify(summary, null, 2) + "\n");
 }

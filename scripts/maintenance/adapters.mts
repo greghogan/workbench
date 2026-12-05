@@ -205,6 +205,10 @@ export function developmentDiscovery(sources = new MaintenanceSources(), root = 
         return [{ version: string(data.id, "Missing Guix revision"), reference: url }];
       },
       [MaintenanceProvider.Tool]: async (target) => {
+        if (target.name === "gnupg-windows")
+          throw new MaintenanceConstraint(
+            "Update the Windows GnuPG installer version, URL, digest and verified Authenticode publisher together",
+          );
         if (target.name === "apt-snapshot")
           throw new MaintenanceConstraint(
             "An APT snapshot timestamp selects authenticated environment state; explicitly select and verify signed repository metadata and the complete replacement package graph before changing it",

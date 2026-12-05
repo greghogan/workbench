@@ -1,4 +1,7 @@
+import { admissionReader, admissionTag } from "../../../../src/core/execution/checks/check-protocol.ts";
+import { checkGraph, checkGroupDependencies } from "../../../../src/core/execution/checks/check-order.ts";
 import { availableParallelism } from "node:os";
+import { stubCheckMemory } from "../../../fixtures/check-memory.ts";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
@@ -20,7 +23,7 @@ const fixture = stageFixtures();
 test("priority accounts for setup overlap and preserves measured paths through missing estimates", () => {
   const scores = readySessionPriority(
     [{ setup: 2, complete: 20 }, {}, { complete: 25 }, { complete: 12 }, {}],
-    [[], [], [{ session: 1, phase: "complete" }], [{ session: 0, phase: "setup" }], []],
+    checkGraph([[], [], [{ session: 1, phase: "complete" }], [{ session: 0, phase: "setup" }], []]),
     (time) => time,
   );
   expect(scores).toEqual([20, 25, 25, 12, undefined]);
@@ -31,10 +34,7 @@ test.runIf(availableParallelism() >= 2)(
   "workers start the long check in the first pair, preserve the barrier, and report each command's own details",
   async ({ onTestFinished }) => {
     // Exercise ordering with two admitted slots even on runners that currently have little free memory.
-    const memory = vi.spyOn(process, "availableMemory").mockReturnValue(6 * 1024 ** 3);
-    onTestFinished(() => {
-      memory.mockRestore();
-    });
+    onTestFinished(stubCheckMemory(6 * 1024 ** 3));
     const { root, config, save } = fixture();
     vi.stubEnv("WORKBENCH_CPUS", "2");
     vi.stubEnv("WORKBENCH_CPU_BUDGET", "2");
@@ -123,4 +123,28 @@ test("measuring a single check preserves its routine timing history", async () =
   expect(latest()).toBe(100_000);
   await runChecks(root, { checkName: check.name, measure: true });
   expect(latest()).toBe(100_000);
+});
+
+test("long repeated roots have linear completion dependencies and iterative priority", () => {
+  const sessions = Array.from({ length: 5000 }, () => ({
+    directory: process.cwd(),
+    environment: "native",
+    checks: [],
+  }));
+  const graph = checkGroupDependencies(process.cwd(), sessions, [], true);
+  expect(graph.dependencies.flat()).toHaveLength(sessions.length - 1);
+  expect(readySessionPriority(sessions, graph, () => ({ complete: 1 }))[0]).toBe(sessions.length);
+});
+
+test("admission progress cannot signal completion and only belongs to its original session", () => {
+  const control = "b".repeat(32);
+  const read = admissionReader(control, 2);
+  const job = `WORKBENCH_JOB\t${admissionTag(control)}:`;
+  expect(read(job + "2\t102\tmemory pressure")).toEqual({ step: 2, elapsed: 102, reason: "memory pressure" });
+  expect(read(job + "2\t305\t")).toMatchObject({ elapsed: 305, reason: "" });
+  expect(read(job + "3\t10\t")).toBeUndefined();
+  expect(read(job + "1\t-3\t")).toBeUndefined();
+  expect(read(job + "1\t\t")).toBeUndefined();
+  expect(read(job + "1\t3\t\tmore")).toBeUndefined();
+  expect(admissionReader("c".repeat(32), 2)(job + "1\t0\t")).toBeUndefined();
 });

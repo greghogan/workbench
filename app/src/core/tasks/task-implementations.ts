@@ -38,7 +38,20 @@ export interface TaskImplementation {
   verified: string;
   evidence: string;
   paths?: string[];
+  checks?: TaskCheckEvidence;
 }
+export interface TaskCheckEvidence {
+  sourceTree: string;
+  inputs: string;
+  platform: string;
+  reports: {
+    id: string;
+    finished: string;
+    reused?: string;
+    checks: { name: string; role: string; root: string; environment: string }[];
+  }[];
+}
+
 export interface ApplicableTaskImplementation extends TaskImplementation {
   baseline: string;
 }
@@ -56,11 +69,50 @@ interface ImplementationCatalogue {
   version: 1;
   entries: TaskImplementation[];
 }
+function decodeTaskCheckEvidence(input: unknown): TaskCheckEvidence {
+  const evidence = record(input, "Invalid task check evidence");
+  const platform = string(evidence.platform, "Missing check platform");
+  const inputs = string(evidence.inputs, "Missing check inputs");
+  if (!/^[0-9a-f]{64}$/.test(inputs)) throw new InvalidInput("Invalid check inputs");
+  const identifier = (value: unknown) => {
+    const text = string(value, "Missing check identity");
+    if (!text || text.length > 4096 || text.includes("\0")) throw new InvalidInput("Invalid check identity");
+    return text;
+  };
+  const time = (value: unknown) => {
+    const text = string(value, "Missing check completion");
+    if (!Number.isFinite(Date.parse(text))) throw new InvalidInput("Invalid check completion");
+    return text;
+  };
+  const results = records(evidence.reports, "Missing check results");
+  if (!/^[a-z]+-[a-z0-9]+$/.test(platform) || !results.length || results.length > 512)
+    throw new InvalidInput("Invalid task check evidence");
+  let count = 0;
+  const reports = results.map(({ id, finished, reused, checks }) => {
+    const entries = records(checks, "Missing passed checks");
+    count += entries.length;
+    if (!entries.length || count > 4096) throw new InvalidInput("Invalid task check selection");
+    return {
+      id: identifier(id),
+      finished: time(finished),
+      ...(reused === undefined ? {} : { reused: time(reused) }),
+      checks: entries.map(({ name, role, root, environment }) => ({
+        name: identifier(name),
+        role: identifier(role),
+        root: identifier(root),
+        environment: identifier(environment),
+      })),
+    };
+  });
+  return { sourceTree: oid(evidence.sourceTree), inputs, platform, reports };
+}
+
 export function decodeTaskImplementation(input: unknown): TaskImplementation {
   const entry = record(input, "Invalid implementation evidence");
   if (
     Object.keys(entry).some(
-      (key) => !["reference", "planDigest", "tree", "checkout", "verified", "evidence", "paths"].includes(key),
+      (key) =>
+        !["reference", "planDigest", "tree", "checkout", "verified", "evidence", "paths", "checks"].includes(key),
     )
   )
     throw new InvalidInput("Unknown implementation evidence field");
@@ -82,7 +134,17 @@ export function decodeTaskImplementation(input: unknown): TaskImplementation {
     throw new InvalidInput("Invalid implementation evidence");
   const tree = oid(entry.tree);
   const paths = entry.paths === undefined ? undefined : decodeTaskVerification({ tree, paths: entry.paths }).paths;
-  return { reference, planDigest, checkout, evidence, verified, tree, ...(paths ? { paths } : {}) };
+  const checks = entry.checks === undefined ? undefined : decodeTaskCheckEvidence(entry.checks);
+  return {
+    reference,
+    planDigest,
+    checkout,
+    evidence,
+    verified,
+    tree,
+    ...(paths ? { paths } : {}),
+    ...(checks ? { checks } : {}),
+  };
 }
 export function decodeApplicableTaskImplementation(input: unknown): ApplicableTaskImplementation {
   const { baseline, ...entry } = record(input, "Invalid applicable implementation evidence");
@@ -110,9 +172,31 @@ export function recordTaskImplementation(
   evidence: string,
   startedFrom?: string,
   previous?: TaskQueueEntry["verification"],
+  checks?: TaskCheckEvidence,
 ): TaskQueueEntry["verification"] {
   const path = taskImplementationPath(root, true);
-  if (!path) return undefined;
+  if (!path) {
+    if (checks) throw new InvalidInput("Recording check results requires a Git repository");
+    return undefined;
+  }
+  const verifiedTree = checks && workingReviewTree(root);
+  if (
+    checks &&
+    verifiedTree !== checks.sourceTree &&
+    gitBytes(root, [
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "-z",
+      checks.sourceTree,
+      verifiedTree ?? "",
+      "--",
+      ".",
+      ":(exclude,glob)**/" + coverageSummaryPath,
+    ]).length
+  )
+    throw new StateConflict("Check inputs changed before task verification was recorded; rerun the checks");
   const head = gitRevision(root, "HEAD");
   const taskPath = relative(root, task.path).replaceAll("\\", "/");
   const readPaths = (args: string[]) => gitBytes(root, args).toString().split("\0").filter(Boolean);
@@ -140,9 +224,10 @@ export function recordTaskImplementation(
       : undefined;
   const tip = scope && head ? readGitTree(root, head) : undefined;
   const tree =
-    scope && head && tip
+    verifiedTree ??
+    (scope && head && tip
       ? refreshReviewPaths(root, head, snapshotPaths(root, [...scope], tip))
-      : workingReviewTree(root);
+      : workingReviewTree(root));
   const entry: TaskImplementation = {
     reference: task.reference,
     planDigest: task.planDigest,
@@ -150,6 +235,7 @@ export function recordTaskImplementation(
     tree,
     verified: new Date().toISOString(),
     evidence,
+    ...(checks ? { checks: decodeTaskCheckEvidence(checks) } : {}),
   };
   const expected = gitBytes(root, ["hash-object", "--path", taskPath, "--stdin"], task.contents).toString().trim(),
     captured = gitBytes(root, ["rev-parse", `${entry.tree}:${taskPath}`])

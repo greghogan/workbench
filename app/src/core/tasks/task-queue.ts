@@ -30,7 +30,7 @@ import { taskDigest, TaskGraph, type TaskRecord } from "./task-model.js";
 import { gitRevision } from "../git/refs.js";
 import { taskRepositoryDirectory } from "./task-project-state.js";
 
-import { recordTaskImplementation } from "./task-implementations.js";
+import { type TaskCheckEvidence, recordTaskImplementation } from "./task-implementations.js";
 import { observeTaskVerifications } from "./task-snapshot.js";
 import {
   applyTaskDecisionChange,
@@ -318,7 +318,8 @@ export function enqueueApprovedPlan(root: string, identity: PlanIdentity, approv
 }
 export type QueueChange =
   | { action: "add"; references: string[] }
-  | { action: "remove" | "start" | "implemented" | "block" | "release"; reference: string; detail?: string }
+  | { action: "remove" | "start" | "block" | "release"; reference: string; detail?: string }
+  | { action: "implemented"; reference: string; detail?: string; checks?: TaskCheckEvidence }
   | { action: "move"; reference: string; before?: string; after?: string };
 export function changeTaskQueue(root: string, change: QueueChange, expected?: string): TaskQueue {
   return withTaskLock(root, () => {
@@ -408,7 +409,14 @@ export function changeTaskQueue(root: string, change: QueueChange, expected?: st
           entry.planDigest = task.planDigest;
           delete entry.reason;
           decodeQueue(queue);
-          const proof = recordTaskImplementation(root, task, entry.evidence, entry.startedFrom, entry.verification);
+          const proof = recordTaskImplementation(
+            root,
+            task,
+            entry.evidence,
+            entry.startedFrom,
+            entry.verification,
+            change.checks,
+          );
           if (proof) entry.verification = proof;
         } else if (change.action === "block") {
           if (!change.detail?.trim()) throw new InvalidInput("Supply the reason work is blocked");

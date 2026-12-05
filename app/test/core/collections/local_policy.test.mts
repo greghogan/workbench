@@ -4,7 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { stringify } from "smol-toml";
 import { consumer, distribution, provider, git } from "../../fixtures/adoption.mjs";
+import { adopt } from "../../fixtures/collection-scenarios.mjs";
+import { onUnix } from "../../fixtures/prerequisite.mts";
 import { installSelectedCollections } from "../../../src/core/collections/collection-install.ts";
 import {
   approveLocalPolicy,
@@ -379,6 +382,102 @@ test("preparation snapshots reuse the owner's review only for matching policy co
   }).toThrow(/review-required/);
   expect(readFileSync(receipt)).toEqual(before);
 });
+
+test(
+  "scoped preparation checks the selected adopted policy while acquisition sees only its inputs",
+  { ...onUnix, timeout: 30_000 },
+  async () => {
+    const f = await fixture();
+    const { root } = f;
+    adopt(root, f.source);
+    stage(f);
+    activate(f);
+    adopt(root, provider(root, "company"));
+    const relativePolicy = "workbench/collections/company/decisions/ADR-00/scope.md";
+    const policy = join(root, relativePolicy);
+    const reviewed = "Reviewed project adaptation.\n";
+    const changed = "Unreviewed project adaptation.\n";
+    mkdirSync(join(policy, ".."));
+    writeFileSync(policy, reviewed);
+    writeFileSync(join(root, "input.md"), "```console\n$ echo scoped input\nscoped input\n```\n");
+    writeFileSync(
+      join(root, "acquire.cjs"),
+      [
+        'const assert = require("node:assert/strict");',
+        'const { existsSync } = require("node:fs");',
+        'const { execFileSync } = require("node:child_process");',
+        'assert.ok(existsSync("input.md"));',
+        'assert.equal(existsSync("workbench/CHARTER.md"), false);',
+        'assert.equal(existsSync("workbench/collections"), false);',
+        'execFileSync(process.execPath, [process.argv[2], "docs", "input.md"], {stdio: "inherit"});',
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(root, "workbench/automation.toml"),
+      stringify({
+        input_groups: { dependencies: { paths: ["acquire.cjs", "input.md"] } },
+        check: [
+          {
+            name: "Acquire fixture input",
+            role: "acquire",
+            command: [process.execPath, "acquire.cjs", "{workbench}/bin/workbench.mjs"],
+            input_groups: ["dependencies"],
+            stages: [],
+          },
+        ],
+      }),
+    );
+    git(
+      root,
+      "add",
+      "workbench/config.toml",
+      "workbench/projects.toml",
+      "workbench/CHARTER.md",
+      "workbench/automation.toml",
+      "workbench/collections",
+      "acquire.cjs",
+      "input.md",
+    );
+    git(root, "commit", "-qm", "Reviewed scoped acquisition");
+    acknowledge(root);
+    const receipt = policyCompatibility(root).receipt;
+    const initial = readFileSync(receipt);
+    const prepare = (...options: string[]) =>
+      spawnSync(
+        process.execPath,
+        [join(distribution, "bin/workbench.mjs"), "prepare", "--environment", "native", ...options],
+        {
+          cwd: root,
+          env: { ...process.env, WORKBENCH_PROJECT_ROOT: root },
+          encoding: "utf8",
+        },
+      );
+    const succeeds = (...options: string[]) => {
+      const result = prepare(...options);
+      expect(result.status, result.stderr + result.stdout).toBe(0);
+      expect(result.stdout).toContain("Passed 1/1 checks");
+    };
+    const needsReview = (...options: string[]) => {
+      const result = prepare(...options);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("policy compatibility is review-required");
+    };
+    writeFileSync(policy, changed);
+    succeeds("--staged");
+    needsReview();
+    git(root, "add", relativePolicy);
+    writeFileSync(policy, reviewed);
+    succeeds();
+    needsReview("--staged");
+    expect(readFileSync(policy, "utf8")).toBe(reviewed);
+    expect(git(root, "show", `:${relativePolicy}`)).toBe(changed.trim());
+    writeFileSync(join(root, "workbench/collections/machine/extra.md"), "Project-only adaptation.\n");
+    const collision = prepare();
+    expect(collision.status).toBe(1);
+    expect(collision.stderr).toMatch(/local and project records\s+collide in namespace 'machine'/);
+    expect(readFileSync(receipt)).toEqual(initial);
+  },
+);
 
 test("managed execution inherits reviewed contents without accepting unrelated policy changes", async () => {
   const fixture_ = await fixture();

@@ -20,6 +20,8 @@ import { required } from "../../../src/core/runtime/invariants.ts";
 import { validateRelationships } from "../../../src/core/records/records.ts";
 import {
   recordTaskImplementation,
+  taskImplementationPath,
+  type TaskCheckEvidence,
   taskVerificationApplies,
   taskVerificationObservation,
 } from "../../../src/core/tasks/task-implementations.ts";
@@ -319,6 +321,37 @@ test("reverification refreshes the retained delivery without claiming edits from
     "Awaiting developer acceptance",
   ]);
   expect(readTaskQueue(root).entries[0]?.verification?.paths).toEqual(["delivered.ts"]);
+});
+
+test("task check evidence binds passed outcomes to its captured source", () => {
+  task(0, "Approved");
+  const selected = readTaskGraph(root).require("demo:TSK-0");
+  const checks: TaskCheckEvidence = {
+    sourceTree: workingReviewTree(root),
+    inputs: "a".repeat(64),
+    platform: "linux-x64",
+    reports: [
+      {
+        id: "verified-run",
+        finished: new Date().toISOString(),
+        checks: [{ name: "Test", role: "test", environment: "native", root: "." }],
+      },
+    ],
+  };
+  expect(recordTaskImplementation(root, selected, "Native checks passed.", undefined, undefined, checks)?.tree).toBe(
+    checks.sourceTree,
+  );
+  const saved: unknown = JSON.parse(readFileSync(required(taskImplementationPath(root), "Task evidence"), "utf8"));
+  expect(saved).toMatchObject({ entries: [{ checks }] });
+  mkdirSync(join(root, "coverage"));
+  writeFileSync(join(root, "coverage/coverage-summary.json"), "{}");
+  expect(recordTaskImplementation(root, selected, "Native checks passed.", undefined, undefined, checks)?.tree).toBe(
+    workingReviewTree(root),
+  );
+  writeFileSync(join(root, "source.txt"), "Changed after the checks.");
+  expect(() => recordTaskImplementation(root, selected, "Native checks passed.", undefined, undefined, checks)).toThrow(
+    "Check inputs changed",
+  );
 });
 
 test("renewing acceptance uses retained delivery paths even if a prior receipt captured unrelated edits", () => {

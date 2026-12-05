@@ -4,19 +4,27 @@ import { mkdtempSync, chmodSync, mkdirSync, readFileSync, writeFileSync, existsS
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
+import { Command } from "commander";
 import { parse as yamlParse } from "yaml";
+import { registerCheckCommands } from "../../../../src/cli/checks.ts";
+import { registerEnvironmentInternals } from "../../../../src/cli/environment-internals.ts";
 import { CIProvider, repositoryIdentity, readCIDestinations } from "../../../../src/core/execution/ci/ci-hosting.ts";
 import { setupCI, renderCIWorkflow, renderCIPipeline } from "../../../../src/core/execution/ci/ci-workflows.ts";
 import { ciDestination, pushCIDestinations } from "../../../../src/core/execution/ci/ci-destinations.ts";
 import { readConfig } from "../../../../src/core/projects/project-configuration.ts";
 import * as offlineProfiles from "../../../../src/core/artifacts/offline-profiles.ts";
+import { hostedImageInputs } from "../../../../src/core/execution/ci/ci-pipeline.ts";
+import { acquisitionFile } from "../../../../src/core/execution/ci/ci-acquisition-files.ts";
 import { ciJobGroups } from "../../../../src/core/execution/ci/ci-job-plan.ts";
 import { operationPhases } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
 import { verifyCIImages } from "../../../../src/core/execution/ci/ci-images.ts";
-import { registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
+import { registryImageDigest, registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
 import { record, records, string, strings } from "../../../../src/core/runtime/values.mjs";
-vi.mock("../../../../src/core/artifacts/registry-images.ts", () => ({ registryImageStatus: vi.fn() }));
+vi.mock("../../../../src/core/artifacts/registry-images.ts", () => ({
+  registryImageDigest: vi.fn(),
+  registryImageStatus: vi.fn(),
+}));
 const roots: string[] = [];
 const distribution = resolve(import.meta.dirname, "../../../../..");
 beforeEach(() => {
@@ -235,6 +243,69 @@ test("both pipeline adapters preserve every configured phase exactly once with o
   const workflow = record(yamlParse(renderCIWorkflow(root, destination)), "workflow");
   expect(record(record(workflow["workbench-checks"], "child").trigger, "trigger").strategy).toBe("mirror");
 });
+
+test.each(["origin", "gitlab"])("ci pipeline for %s emits exactly the rendered document to stdout", async (remote) => {
+  const { root } = fixture();
+  setupCI(root, { remote });
+  const cli = new Command().exitOverride();
+  registerCheckCommands(cli, root);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  vi.mocked(console.log).mockClear();
+  const args = ["ci", "pipeline", "--destination", remote, "--output"];
+  const pipeline = renderCIPipeline(root, ciDestination(root, remote));
+  await cli.parseAsync([...args, "-"], { from: "user" });
+  expect(stdout.mock.calls).toEqual([[pipeline]]);
+  expect(stderr).not.toHaveBeenCalled();
+  expect(console.log).not.toHaveBeenCalled();
+  expect(existsSync(join(root, "-"))).toBe(false);
+
+  const output = "pipeline";
+  writeFileSync(join(root, output), "previous contents");
+  stdout.mockClear();
+  await cli.parseAsync([...args, output], { from: "user" });
+  expect(readFileSync(join(root, output), "utf8")).toBe(pipeline);
+  expect(stdout).not.toHaveBeenCalled();
+});
+
+test("ci pipeline emits image resolution diagnostics on stderr with one JSON document on stdout", async () => {
+  const { root, git } = fixture();
+  setupCI(root, { remote: "origin" });
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture");
+  vi.mocked(registryImageDigest).mockRejectedValueOnce(new Error("fixture registry unavailable"));
+  const cli = new Command().exitOverride();
+  registerCheckCommands(cli, root);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  vi.mocked(console.log).mockClear();
+  await cli.parseAsync(["ci", "pipeline", "--destination", "origin", "--resolve-images", "--output", "-"], {
+    from: "user",
+  });
+  expect(stdout).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toHaveProperty("include");
+  expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain("fixture registry unavailable");
+  expect(console.log).not.toHaveBeenCalled();
+  expect(existsSync(join(root, "-"))).toBe(false);
+});
+
+test("CI image output commands emit single JSON handoffs to stdout", async () => {
+  const { root } = fixture();
+  const digest = `sha256:${"b".repeat(64)}`;
+  vi.mocked(registryImageDigest).mockImplementation((reference) =>
+    Promise.resolve(`${reference.slice(0, reference.lastIndexOf(":"))}@${digest}`),
+  );
+  const cli = new Command().exitOverride();
+  registerEnvironmentInternals(cli, root);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  await cli.parseAsync(["ci-image-plan", "--output", "-"], { from: "user" });
+  expect(stdout).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toHaveProperty("linux-x64");
+  stdout.mockClear();
+  await cli.parseAsync(["ci-image-acquire", "native", "--manifest-only", "--output", "-"], { from: "user" });
+  expect(stdout).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(stdout.mock.calls[0]?.[0]))).toMatchObject({ profile: "native" });
+});
+
 test("self-hosted setup is explicit and existing project-owned workflows are preserved", () => {
   const { root, git } = fixture();
   git("remote", "set-url", "gitlab", "git@git.example:team/project.git");
@@ -671,4 +742,28 @@ test("setup binds cross-host registry management only with an explicit API ident
   expect(readConfig(root).ci?.registry_management?.["registry.gitlab.example/team/project/development-native"]).toEqual(
     { provider: "gitlab", host: "gitlab.example:8443", project: "independent/project" },
   );
+});
+
+test("acquisition keys follow manifests and the images assigned to the group", () => {
+  for (const file of ["pkg.cabal", "pkg.opam.locked", "app.nimble", "info.rkt", "gradle.lockfile", "mix.lock"])
+    expect(acquisitionFile("example/" + file, file)).toBe(true);
+  expect(acquisitionFile("example/pkg.ml", "pkg.ml")).toBe(false);
+  const images = ["nix", "native", "guix"].map(
+    (profile) =>
+      ({ version: 1, platform: "linux-x64", profile, inputs: "pin", reference: "tag", published: "digest" }) as const,
+  );
+  const packages = [
+    { profile: "nix", architecture: "x64" },
+    { profile: "guix", architecture: "arm64" },
+  ];
+  expect(
+    hostedImageInputs(images, { profile: "native", architecture: "x64", environment: "native" }, packages).map(
+      (item) => item.profile,
+    ),
+  ).toEqual(["native", "nix"]);
+  expect(
+    hostedImageInputs(images, { profile: "guix", architecture: "x64", environment: "guix" }, packages).map(
+      (item) => item.profile,
+    ),
+  ).toEqual(["guix"]);
 });

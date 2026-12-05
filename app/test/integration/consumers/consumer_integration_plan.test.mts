@@ -4,7 +4,11 @@ import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { parse } from "smol-toml";
 import { executeConsumerProfiles, planConsumerProfiles } from "./consumer-integration-plan.ts";
-import { configureConsumerCompiler, enableAdoptedApplicationChecks } from "./consumer-integration-fixtures.ts";
+import {
+  installedStarter,
+  configureConsumerCompiler,
+  enableAdoptedApplicationChecks,
+} from "./consumer-integration-fixtures.ts";
 import {
   ConsumerReportRecorder,
   readConsumerIntegrationReport,
@@ -91,7 +95,7 @@ test("compiler fixture setup handles records-only and adopted roots without rewr
     join(root, "workbench/automation.toml"),
     '[[check]]\nname="Existing"\nrole="test"\ncommand=["node","existing.cjs"]\n',
   );
-  enableAdoptedApplicationChecks(root, distribution, "c");
+  enableAdoptedApplicationChecks(root, distribution, installedStarter(distribution, "c"));
   const values = parse(readFileSync(registry, "utf8")) as { language_root: { compiler: string; standard: string }[] };
   expect(values.language_root[0]).toMatchObject({ compiler: "clang", standard: "17" });
   const automation = parse(readFileSync(join(root, "workbench/automation.toml"), "utf8"));

@@ -85,6 +85,7 @@ test("CI planning runs from source before development dependency installation", 
       env: {
         ...process.env,
         GITHUB_OUTPUT: join(directory, "output"),
+        GITHUB_SHA: "a".repeat(40),
         RUNNER_TEMP: directory,
         CI_MATRIX: JSON.stringify({
           os: process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform,
@@ -92,6 +93,19 @@ test("CI planning runs from source before development dependency installation", 
           node: process.versions.node,
           paths: ["."],
           msvc: false,
+          images:
+            process.platform === "linux"
+              ? [
+                  {
+                    version: 1,
+                    profile: "native-toolchain",
+                    platform: `linux-${process.arch}`,
+                    inputs: "a".repeat(64),
+                    reference: "registry.example/project/native:pinned",
+                    published: `registry.example/project/native@sha256:${"b".repeat(64)}`,
+                  },
+                ]
+              : [],
         }),
       },
     });

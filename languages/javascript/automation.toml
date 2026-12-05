@@ -22,6 +22,7 @@ warn_seconds = 120
 command = [ "{packageManager}", "run", "test" ]
 
 [command.coverage]
+report = "coverage-summary.json"
 command = [ "{packageManager}", "run", "coverage" ]
 stages = [ "commit", "ci" ]
 environments = [ "native" ]
