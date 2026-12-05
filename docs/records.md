@@ -341,6 +341,9 @@ returns it to queued and discards its local evidence. `queue remove <reference>`
 selection. Agents maintain this execution progress through the CLI. The browser shows progress and blockers and provides
 human approval, ordering, and acceptance; it does not dispatch agents or change their execution progress.
 
+Add `--check` to `queue implemented` to run the configured native commit checks. The receipt records the passed checks,
+platform, input fingerprint, and source tree. Checks use their usual input-based reuse policy.
+
 Keep delivery notes in the task's Implementation account. After squashing fixes, use `workbench queue` to check the
 task's readiness. If its verification is stale, verify the revised delivery and run `queue implemented` again before
 requesting acceptance.

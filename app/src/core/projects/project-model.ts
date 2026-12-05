@@ -44,6 +44,7 @@ export interface CheckDefinition {
   ci?: TargetDefinition;
   coverage?: {
     command: string[];
+    report?: string;
     stages?: string[];
     operating_systems?: string[];
     environments?: string[];

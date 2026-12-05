@@ -209,3 +209,29 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   readCheckOrder(root, checks);
   return checks;
 }
+
+// Admission and reuse must agree on everything that can change the command
+// or its dependencies. Source locations are only for diagnostics.
+export function checkExecutionDescription(
+  check: ConfiguredCheck,
+  normalize: (text: string) => string = (text) => text,
+) {
+  return [
+    check.name,
+    check.role,
+    check.command.map(normalize),
+    check.environment,
+    check.dockerImage,
+    check.maxWorkers,
+    check.requiresSetup,
+    check.requiresBuild,
+    check.inputs,
+    check.online,
+    check.parallel,
+    check.warnSeconds,
+    check.ciTargets,
+    check.stages,
+    check.extended,
+    ...(check.role === "coverage" && check.coverage?.report ? [check.coverage.report] : []),
+  ];
+}

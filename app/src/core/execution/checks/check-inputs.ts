@@ -1,3 +1,4 @@
+import { checkExecutionDescription } from "./check-configuration.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { createHash } from "node:crypto";
 import {
@@ -141,6 +142,7 @@ function sourceInventory(
   discover?: readonly string[],
   digest = memoize(hashFileAsync),
   frozen?: string,
+  metadataFor = memoize(sourceMetadata),
 ) {
   const env = checkBaseEnvironment(root, root);
   if (!staged && realpathSync(git(root, ["rev-parse", "--show-toplevel"], env).trim()) !== root)
@@ -168,13 +170,16 @@ function sourceInventory(
       .filter(Boolean))
       names.add(name);
   const policy = checkSourcePolicy(root);
-  const metadataFor = memoize(sourceMetadata);
+  const expanded = new Set<string>();
   const addInput = (name: string): void => {
     const path = ownedPath(root, name);
     const metadata = metadataFor(path);
     if (!metadata) return;
-    if (metadata.isDirectory()) for (const child of readdirSync(path)) addInput(`${name}/${child}`);
-    else names.add(name);
+    if (metadata.isDirectory()) {
+      if (expanded.has(path)) return;
+      expanded.add(path);
+      for (const child of readdirSync(path)) addInput(`${name}/${child}`);
+    } else names.add(name);
   };
   for (const input of policy.inputs) addInput(input);
   function validateName(name: string): void {
@@ -296,6 +301,7 @@ async function distributionFingerprint(
   root: string,
   runtimeOnly: boolean,
   digest: (path: string) => Promise<string>,
+  metadataFor: typeof sourceMetadata,
 ): Promise<string> {
   try {
     if (!runtimeOnly) return await sourceFingerprint(root);
@@ -311,7 +317,7 @@ async function distributionFingerprint(
     )
       return;
     const path = join(root, name);
-    const metadata = sourceMetadata(path);
+    const metadata = metadataFor(path);
     if (metadata?.isDirectory()) for (const child of readdirSync(path).sort()) walk(`${name}/${child}`);
     else if (metadata?.isFile()) entries.push([name, metadata.mode & 0o111, path]);
     else if (metadata?.isSymbolicLink()) throw new Error("distribution links require fresh checks");
@@ -451,10 +457,11 @@ function sourceReader(
   staged: boolean,
   digest: typeof hashFileAsync,
   frozen?: string,
+  metadataFor = memoize(sourceMetadata),
 ): ReadSource {
   let inventory: ReturnType<typeof sourceInventory> | undefined;
   const read = memoize(async (key: string) => {
-    inventory ??= sourceInventory(root, owner, staged, undefined, digest, frozen);
+    inventory ??= sourceInventory(root, owner, staged, undefined, digest, frozen, metadataFor);
     const [paths, whole] = JSON.parse(key) as [string[] | null, boolean];
     const entries = await inventory(paths ?? undefined, whole);
     return {
@@ -484,6 +491,8 @@ function checkInputObservation(
     stagedDigests.set(path, captured);
     return captured;
   };
+  // The first source and runtime inventories may share observations. Confirmation must see subsequent edits.
+  const metadataFor = memoize(sourceMetadata);
   const observedDigest = memoize(sourceDigest);
   const digest = memoize(fileDigest);
   const host = () => [
@@ -538,10 +547,10 @@ function checkInputObservation(
     base: () => base(root),
     directory,
     coverageBaselines: baselines,
-    source: sourceReader(root, sourceOwner, staged, observedDigest, frozen),
+    source: sourceReader(root, sourceOwner, staged, observedDigest, frozen, metadataFor),
     confirm: sourceReader(root, sourceOwner, staged, memoize(sourceDigest), frozen),
     shared: () => shared(undefined),
-    distribution: memoize((path: string) => distributionFingerprint(path, path === root, observedDigest)),
+    distribution: memoize((path: string) => distributionFingerprint(path, path === root, observedDigest, metadataFor)),
     executable: (name: string, cwd: string, { PATH, PATHEXT }: NodeJS.ProcessEnv) =>
       resolveTool(JSON.stringify([name, cwd, PATH, PATHEXT])),
     binaryDigest: memoize((path: string) => inputDigest(toolDigests.read(path))),
@@ -725,15 +734,17 @@ async function configuredFingerprint(
         if (existsSync(path) && statSync(path).isFile()) binary(path, session.directory, env);
       }
       return [
-        check.name,
-        check.role,
-        check.command.map(normalize),
-        check.warnSeconds ?? null,
-        check.requiresSetup,
+        checkExecutionDescription(check, normalize),
         effectiveCheckWorkers(check, allocation.cpuLimit ?? allocation.availableCpus) ?? null,
       ];
     });
-    return [slash(relative(root, session.directory)) || ".", session.environment, commands, toolVersions];
+    return [
+      slash(relative(root, session.directory)) || ".",
+      session.environment,
+      commands,
+      toolVersions,
+      session.coverageTools === true,
+    ];
   });
   const base = batch.base();
   for (const name of [process.execPath, "git", "sh", "bash", "env"]) binary(name, root, base);
@@ -771,7 +782,7 @@ async function configuredFingerprint(
     configurationFiles: safeConfigurationDigests(Object.fromEntries(configurationInputs)),
     components: {
       source: inputDigest([material.source, material.baselines]),
-      checks: inputDigest([material.sessions, material.allocation.dependencies]),
+      checks: inputDigest([material.sessions, material.allocation.dependencies, material.offline === true]),
       environment: inputDigest(material.environment),
       host: inputDigest([material.hostFiles, material.platform]),
       distribution: inputDigest(material.distribution),

@@ -1,8 +1,10 @@
+import { checkExecutionDescription, type ConfiguredCheck } from "./check-configuration.js";
 import { diagnosticError, restoreDiagnosticError, type DiagnosticError } from "../../diagnostics/diagnostics.mjs";
 import { isRecord } from "../../runtime/values.mjs";
 import type { CheckPhase } from "./check-report.js";
 import type { CheckIsolationGroup } from "./check-isolation.js";
 import { createHash } from "node:crypto";
+import { coverageEvidenceStep } from "./coverage-contract.mjs";
 export const CheckWorkerPhase = {
   Plan: "Worker configuration",
   Tools: "Worker tool and environment selection",
@@ -20,15 +22,10 @@ export const CheckMessage = {
   BuildProducts: "workbench-check-build-products",
   Phase: "workbench-check-phase",
 } as const;
-const coverageEvidence =
-  /^coverage-([1-9]\d*)\.(?:report\.json|tests\.json|profile\.out|jacoco\.xml|lcov\.info)(?:\.zst|\.gz)?$/;
-export const coverageEvidenceStep = (name: string): number | undefined => {
-  const step = coverageEvidence.exec(name)?.[1];
-  return step === undefined ? undefined : Number(step);
-};
+export { coverageEvidenceStep } from "./coverage-contract.mjs";
 export const retainedCheckFile = (value: unknown): value is string =>
   typeof value === "string" &&
-  (/^step-\d+\.[A-Za-z0-9]{4,12}(?:\.zst|\.gz)?$/.test(value) || coverageEvidence.test(value));
+  (/^step-\d+\.[A-Za-z0-9]{4,12}(?:\.zst|\.gz)?$/.test(value) || coverageEvidenceStep(value) !== undefined);
 export type CheckWorkerMessage =
   | { type: typeof CheckMessage.Ready | typeof CheckMessage.Cancel }
   | { type: typeof CheckMessage.Failure | typeof CheckMessage.LogError; error: DiagnosticError }
@@ -126,6 +123,10 @@ export function readCheckMessage(value: unknown): CheckWorkerMessage | undefined
   }
 }
 
+export function executionDigest(checks: readonly ConfiguredCheck[]) {
+  return checkAdmissionDigest(checks.map((check) => checkExecutionDescription(check)));
+}
+
 export function checkAdmissionDigest(groups: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(groups)).digest("hex");
 }
@@ -136,4 +137,46 @@ export function readCheckAdmission(value: unknown, expected: string | undefined)
   if (!Array.isArray(value.isolationGroups) || checkAdmissionDigest(value.isolationGroups) !== expected)
     throw new Error("Check worker admission does not match its isolation manifest");
   return value.isolationGroups as CheckIsolationGroup[];
+}
+
+// Admission status can explain a delay but can never release a dependency.
+// Use a separate tag so the admitted wrapper never receives the control token.
+export function admissionTag(control: string) {
+  return createHash("sha256")
+    .update("wait:" + control)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+export function admissionReporter(tag: string | undefined) {
+  if (tag && !/^[a-f0-9]{32}:\d+$/.test(tag)) throw new Error("Invalid jobserver progress tag");
+  const start = performance.now();
+  let done = false;
+  return (reason?: string) => {
+    if (!tag || done) return;
+    done = reason === undefined;
+    const elapsed = Math.round(performance.now() - start);
+    process.stdout.write(`\nWORKBENCH_JOB\t${tag}\t${String(elapsed)}\t${reason?.replace(/\s+/g, " ") ?? ""}\n`);
+  };
+}
+export function admissionReader(control: string, count: number) {
+  const prefix = `WORKBENCH_JOB\t${admissionTag(control)}:`;
+  return (text: string) => {
+    if (!text.startsWith(prefix)) return;
+    const [index, time, reason, extra] = text.slice(prefix.length).split("\t", 4);
+    if (!index || !time || extra !== undefined || !/^\d+$/.test(index) || !/^\d+$/.test(time)) return;
+    const step = Number(index),
+      elapsed = Number(time);
+    if (
+      !Number.isSafeInteger(step) ||
+      step < 0 ||
+      step > count ||
+      !Number.isSafeInteger(elapsed) ||
+      elapsed < 0 ||
+      reason === undefined ||
+      reason.length > 200
+    )
+      return;
+    return { step, elapsed, reason };
+  };
 }

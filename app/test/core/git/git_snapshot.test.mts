@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { createHash } from "node:crypto";
 import {
   GitSnapshot,
+  cleanCommitTree,
   gitBytes,
   gitPaths,
   stagedReviewTree,
@@ -31,6 +32,18 @@ import { webServers } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { WorkspaceCollector } from "../../../src/server/workspace/workspace-service.ts";
 const fixtures = webServers();
+
+test("hosted CI only reuses the exact clean committed checkout", () => {
+  const root = fixtures.project();
+  const head = git(root, "rev-parse", "HEAD");
+  expect(cleanCommitTree(root, head)).toBe(git(root, "rev-parse", "HEAD^{tree}"));
+  expect(cleanCommitTree(root, "a".repeat(40))).toBeUndefined();
+  git(root, "update-index", "--assume-unchanged", "workbench/CHARTER.md");
+  expect(cleanCommitTree(root, head)).toBeUndefined();
+  git(root, "update-index", "--no-assume-unchanged", "workbench/CHARTER.md");
+  writeFileSync(join(root, "workbench/CHARTER.md"), "Uncommitted text\n");
+  expect(cleanCommitTree(root, head)).toBeUndefined();
+});
 
 test.each(["split", "sparse"] as const)(
   "staged capture preserves a %s alternate index in a linked worktree",

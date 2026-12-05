@@ -25,8 +25,18 @@ import { isRecord } from "../../runtime/values.mjs";
 export const coverageMetrics = ["lines", "statements", "functions", "branches"] as const;
 export { coverageSummaryPath } from "./coverage-contract.mjs";
 
-export function coveragePercentage({ covered, total }: MetricCounts): number {
-  return total ? Math.floor((covered * 10000) / total) / 100 : 100;
+export function coveragePercentage({ covered, total }: MetricCounts): Totals["pct"] {
+  return total ? Math.floor((covered * 10000) / total) / 100 : "Unknown";
+}
+
+export function displayCoveragePercentage(percentage: Totals["pct"]): string {
+  return typeof percentage === "number" ? `${String(percentage)}%` : "unavailable";
+}
+
+export function coverageDelta(before: Totals["pct"] | undefined, after: Totals["pct"]): string | undefined {
+  if (typeof before !== "number" || typeof after !== "number") return undefined;
+  const delta = Math.round((after - before) * 100) / 100;
+  return `${delta > 0 ? "+" : ""}${delta.toFixed(2)} pp`;
 }
 
 function coverageCounts({ total, covered, skipped }: MetricCounts): MetricCounts {
@@ -136,10 +146,10 @@ function compareCoverage(current: Summary, baseline?: Summary, group?: SummaryOp
     if (added.length || removed.length) {
       const before = coverageTotals(baseline, common),
         after = coverageTotals(current, common);
-      const metric = coverageMetrics.find((name) => before[name] && after[name]);
+      const metric = coverageMetrics.find((name) => before[name]?.total && after[name]?.total);
       notice = `Coverage files: ${String(common.length)} common, ${String(added.length)} added, ${String(removed.length)} removed.`;
       if (metric && before[metric] && after[metric])
-        notice += ` Common files, ${metric}: ${String(coveragePercentage(before[metric]))}% → ${String(coveragePercentage(after[metric]))}%.`;
+        notice += ` Common files, ${metric}: ${displayCoveragePercentage(coveragePercentage(before[metric]))} → ${displayCoveragePercentage(coveragePercentage(after[metric]))}.`;
       if (common.length) groups.push({ label: "Common files", before, after });
       if (added.length) groups.push({ label: "Added files", before: undefined, after: coverageTotals(current, added) });
       if (removed.length) groups.push({ label: "Removed files", before: coverageTotals(baseline, removed), after: {} });
@@ -163,12 +173,13 @@ export function coverageChange(
     "| --- | --- | --- | --- | --- |",
   ];
   const display = (metric: MetricCounts | undefined) =>
-    metric ? `${String(coveragePercentage(metric))}% (${String(metric.covered)}/${String(metric.total)})` : "—";
+    metric
+      ? `${displayCoveragePercentage(coveragePercentage(metric))} (${String(metric.covered)}/${String(metric.total)})`
+      : "—";
   const changes = (before: MetricCounts | undefined, after: MetricCounts | undefined) => {
     if (!before) return "added";
     if (!after) return "removed";
-    const delta = Math.round((coveragePercentage(after) - coveragePercentage(before)) * 100) / 100;
-    return `${delta > 0 ? "+" : ""}${delta.toFixed(2)} pp`;
+    return coverageDelta(coveragePercentage(before), coveragePercentage(after)) ?? "unavailable";
   };
   const append = (file: string, prior: FileSummary | undefined, next: FileSummary | undefined, aggregate: boolean) => {
     for (const name of coverageMetrics) {
@@ -248,12 +259,11 @@ export function reportSummaryChange(current: Summary, root: string, output: stri
     if (!Object.keys(total).length || coverageMetrics.some((metric) => actual[metric] && !total[metric]))
       throw new Error("invalid committed coverage summary");
   }
-  if (options.writeSummary !== false) writeAtomic(output, JSON.stringify(current, null, 2) + "\n");
   const headline = comparison.groups.find(({ label }) => label === options.headlineGroup);
   const lines = headline?.after.lines;
   const headlineNotice =
     lines?.total && headline
-      ? `${headline.label} line coverage ${String(coveragePercentage(lines))}% (${String(lines.covered)}/${String(lines.total)}).`
+      ? `${headline.label} line coverage ${displayCoveragePercentage(coveragePercentage(lines))} (${String(lines.covered)}/${String(lines.total)}).`
       : undefined;
   const notes = [options.notice, headlineNotice].filter(Boolean).join(" ");
   const presentation =
@@ -273,6 +283,7 @@ export function reportSummaryChange(current: Summary, root: string, output: stri
   console.log(presentation);
   const jobSummary = options.jobSummary ?? process.env.GITHUB_STEP_SUMMARY;
   if (jobSummary) appendFileSync(jobSummary, presentation + "\n");
+  if (options.writeSummary !== false) writeAtomic(output, JSON.stringify(current, null, 2) + "\n");
   return current;
 }
 

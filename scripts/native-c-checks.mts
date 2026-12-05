@@ -403,11 +403,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       await test(debug);
     } else if (role === "coverage") {
       const { nativeCoverageSources, assertNativeCoverageScope } = await import("./native-coverage.mjs");
-      if (existsSync("coverage") && lstatSync("coverage").isSymbolicLink())
+      const output = process.env.WORKBENCH_COVERAGE_DIR ?? "coverage";
+      if (existsSync(output) && lstatSync(output).isSymbolicLink())
         throw new Error("coverage must be a real directory");
-      mkdirSync("coverage", { recursive: true });
-      for (const name of readdirSync("coverage"))
-        if (name !== "coverage-summary.json") rmSync(join("coverage", name), { recursive: true, force: true });
+      mkdirSync(output, { recursive: true });
       if (selectedCompiler !== "clang") {
         await configure(debug);
         await test(debug);
@@ -433,7 +432,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         const report = JSON.parse(await run("llvm-cov", ["export", ...coverageArgs], { stdio: "pipe" })) as {
           data: { files: { filename: string }[]; totals: Record<string, { count: number; percent: number }> }[];
         };
-        writeFileSync("coverage/report.json", JSON.stringify(report));
+        writeFileSync(join(output, "report.json"), JSON.stringify(report));
         assert.ok(report.data[0], "LLVM coverage did not report totals");
         assertNativeCoverageScope(
           report.data[0].files.map((file) => file.filename),

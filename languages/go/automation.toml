@@ -24,6 +24,7 @@ warn_seconds = 120
 command = [ "node", "scripts/check.mjs", "test" ]
 
 [command.coverage]
+report = "profile.out"
 command = [ "node", "scripts/check.mjs", "coverage" ]
 stages = [ "commit", "ci" ]
 environments = [ "native" ]

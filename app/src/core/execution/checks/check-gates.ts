@@ -29,6 +29,11 @@ export interface GateOptions extends CheckInspectionOptions {
   remote?: string;
 }
 
+interface GateEvidence {
+  report?: (result: CheckRunResult) => void;
+  fingerprint?: (key: string) => void;
+}
+
 const gateHeadings = {
   check: undefined,
   "pre-commit": "Pre-commit checks",
@@ -91,6 +96,7 @@ async function executeGate(
   options: GateOptions,
   recordReport?: (report: CheckRunResult) => void,
   observe?: CheckPhaseObserver,
+  fingerprint?: GateEvidence["fingerprint"],
 ): Promise<void> {
   if (mode !== "check" && options.extended) throw new Error("--extended applies only to check");
   if (mode !== "check" && (options.role?.length || options.excludeRole?.length))
@@ -210,7 +216,7 @@ async function executeGate(
           recordReport?.(report);
         }
       : recordReport;
-    await runChecks(root, selected, validateGate, observeRun, observe, stagedCommit !== undefined);
+    await runChecks(root, selected, validateGate, observeRun, observe, stagedCommit !== undefined, fingerprint);
     if (receipt) writeNew(receipt, `${stagedCommit}\n${String(fresh)}\n${String(reused)}\n`, 0o600);
   }
   if (mode !== "pre-push" && !combined) return;
@@ -238,22 +244,37 @@ export async function runGate(
   root: string,
   mode: "check" | "pre-commit" | "pre-push",
   options: GateOptions,
+  evidence?: GateEvidence,
 ): Promise<void> {
-  if (!options.report) return executeGate(root, mode, options);
+  if (!options.report) return executeGate(root, mode, options, evidence?.report, undefined, evidence?.fingerprint);
   if (options.list) throw new Error("--report requires execution; --json describes the plan");
   return withCheckReport(resolve(root, options.report), async (path) => {
     const runs: CheckRunResult[] = [];
     const phases: CheckPhase[] = [];
+    const startTime = performance.now();
     const started = new Date().toISOString();
     let success = false;
     let error: string | undefined;
     const save = () => {
+      // Reused results carry timestamps from an earlier invocation.
+      let first = Infinity,
+        last = -Infinity;
+      for (const run of runs)
+        if (!run.reused)
+          for (const check of run.checks) {
+            if (check.started && check.finished) {
+              first = Math.min(first, Date.parse(check.started));
+              last = Math.max(last, Date.parse(check.finished));
+            }
+          }
       writeCheckReport(path, {
         version: 1,
         kind: "workbench-check-report",
         success,
         started,
         finished: new Date().toISOString(),
+        durationMs: performance.now() - startTime,
+        checksElapsedMs: Math.max(0, last - first),
         phases,
         ...(error === undefined ? {} : { error }),
         runs,
@@ -265,11 +286,23 @@ export async function runGate(
         mode,
         options,
         (run) => {
+          // Walk actual dependency releases, including setup overlaps, from the final group.
+          if (!run.reused && run.lastFinishedGroup !== undefined) {
+            const chain = new Set<number>();
+            let group: number | undefined = run.lastFinishedGroup;
+            while (group !== undefined && !chain.has(group)) {
+              chain.add(group);
+              group = run.groups[group]?.admission?.predecessor?.group;
+            }
+            run.completionChain = [...chain].reverse();
+          }
           runs.push(run);
+          evidence?.report?.(run);
         },
         (phase) => {
           phases.push(phase);
         },
+        evidence?.fingerprint,
       );
       success = true;
     } catch (failure) {

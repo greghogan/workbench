@@ -8,7 +8,7 @@ import {
   toolingIgnores,
   type ToolingArtifact,
 } from "../app/src/core/distribution/tooling-artifacts.mts";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { build, transform, version as esbuildVersion } from "esbuild";
 import { format, resolveConfig, version as prettierVersion } from "prettier";
@@ -256,6 +256,8 @@ export async function buildTooling({
       format: "iife",
       minify: true,
       metafile: true,
+      sourcemap: "external",
+      outfile: join(root, "app/src/server/browser/client.js"),
       write: false,
     });
     if (
@@ -264,8 +266,18 @@ export async function buildTooling({
       )
     )
       throw new Error("Server rendering dependencies must not enter the browser bundle");
-    const browserCode = browser.outputFiles[0]?.text;
+    const browserCode = browser.outputFiles.find(({ path }) => path.endsWith("client.js"))?.text;
     if (!browserCode) throw new Error("browser compilation produced no output");
+    const browserMap = browser.outputFiles.find(({ path }) => path.endsWith("client.js.map"));
+    if (!browserMap) throw new Error("Browser compilation produced no coverage map");
+    if (!check) {
+      const coverageMap = {
+        sha256: createHash("sha256").update(browserCode).digest("hex"),
+        map: JSON.parse(browserMap.text) as unknown,
+      };
+      mkdirSync(join(root, "bundle"), { recursive: true });
+      writeAtomic(join(root, "bundle/browser-coverage-map.json"), JSON.stringify(coverageMap) + "\n");
+    }
     const css = await build({
       entryPoints: [join(root, "app/src/server/browser/style.css")],
       bundle: true,
@@ -319,17 +331,18 @@ export async function buildTooling({
     const banner = generatedBanner(policy.source);
     let code: string;
     if (policy.emission === "bundle") {
+      const bundlePackages = policy.selfContained;
       const result = await build({
         absWorkingDir: root,
         entryPoints: [source],
         outfile: destination,
         bundle: true,
-        packages: policy.category === "runtime" ? "bundle" : "external",
+        packages: bundlePackages ? "bundle" : "external",
         platform: "node",
         target: "es2022",
         format: "esm",
         // Physical dependency-store labels must not enter portable generated files.
-        minify: policy.category === "runtime",
+        minify: bundlePackages,
         // XML character tables contain significant newlines and tabs. Keep them escaped in generated strings.
         supported: { "template-literal": false },
         sourcemap: "inline",
@@ -337,7 +350,7 @@ export async function buildTooling({
         banner: {
           js: [
             banner,
-            ...(policy.category === "runtime"
+            ...(bundlePackages
               ? [
                   'import { createRequire as __workbenchCreateRequire } from "node:module";',
                   "const require = __workbenchCreateRequire(import.meta.url);",

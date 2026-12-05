@@ -45,7 +45,7 @@ export function rubyCoverageSummary(report: unknown, root: string): Summary {
 
 export function writeRubyCoverage(report: unknown, root: string) {
   writeAtomic(
-    join(root, "coverage/coverage-summary.json"),
+    join(root, process.env.WORKBENCH_COVERAGE_DIR ?? "coverage", "coverage-summary.json"),
     JSON.stringify(rubyCoverageSummary(report, root), null, 2) + "\n",
   );
 }

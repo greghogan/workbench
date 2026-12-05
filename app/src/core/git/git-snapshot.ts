@@ -649,6 +649,36 @@ export function writeReviewBlobs(root: string, contents: readonly Buffer[]): str
     return writeRawReviewObjects(root, paths);
   });
 }
+/** A hosted trigger can reuse the recorded tree after proving its checkout is clean. */
+export function cleanCommitTree(root: string, expected: string): string | undefined {
+  if (!objectId.test(expected) || process.env.GIT_INDEX_FILE) return undefined;
+  const git = (args: string[]) =>
+    gitOutput(runGit(root, ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args])).toString(
+      "utf8",
+    );
+  try {
+    const status = git([
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--no-ahead-behind",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+      "-z",
+    ]).split("\0");
+    if (!status.includes("# branch.oid " + expected) || status.some((line) => line && !line.startsWith("# ")))
+      return undefined;
+
+    // Sparse or assume-unchanged entries can hide working files from status.
+    const index = git(["ls-files", "-v", "--stage", "-z"]).split("\0");
+    if (index.some((entry) => entry && !/^H (?:100644|100755|120000) [0-9a-f]+ 0\t/.test(entry))) return undefined;
+    const tree = git(["rev-parse", expected + "^{tree}"]).trim();
+    return objectId.test(tree) ? tree : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Git-normalized proposed commit content, including configured clean filters, through a private index. */
 export function workingReviewTree(root: string, base = headAt(root)): string {
   return withPrivateIndex(root, base, (run) => {

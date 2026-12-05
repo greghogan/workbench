@@ -9,8 +9,15 @@ import { toolProfile } from "../../toolchains/tool-profiles.js";
 import { readCheckOrder } from "./check-order.js";
 import { CheckNetwork, readCheckNetwork } from "./check-network.mjs";
 import type { CheckIsolationGroup } from "./check-isolation.js";
+import { normalizedCoverageReports } from "./coverage-contract.mjs";
 
 export const checkStages = ["commit", "ci"] as const;
+
+export function coverageVariant(check: ConfiguredCheck, coverage: NonNullable<ConfiguredCheck["coverage"]>) {
+  // Legacy producers still share the checkout's coverage directory.
+  return { ...check, role: "coverage", command: coverage.command, warnSeconds: undefined, parallel: false };
+}
+
 export const manualCheckRoles = [
   "clean",
   "distclean",
@@ -46,7 +53,9 @@ export interface CheckSelection {
   operatingSystem?: string;
   architecture?: string;
   /** Internal worker selection from the coordinator's already validated plan. */
-  admittedChecks?: { name: string; role: string; maxWorkers?: number }[];
+  admittedChecks?: { name: string; role: string }[];
+  executionDigest?: string;
+  coverageTools?: boolean;
   verifySession?: boolean;
   isolationGroups?: CheckIsolationGroup[] | undefined;
   isolationDigest?: string;
@@ -59,6 +68,13 @@ export type CheckPlan = ReturnType<typeof planChecks> & {
   resourceSessions?: number;
   isolated?: { directory: string; group: CheckIsolationGroup }[];
 };
+
+/** Assign display numbers in plan order before the scheduler can reorder checks. */
+export function checkNumbers({ sessions }: Pick<CheckPlan, "sessions">) {
+  let total = 0;
+  const bySession = sessions.map(({ checks }) => new Map(checks.map((check) => [check, ++total])));
+  return { bySession, total };
+}
 
 export function commandArguments(value: unknown, label: string): asserts value is string[] {
   if (!Array.isArray(value) || !value.length || value.some((part: unknown) => typeof part !== "string" || !part))
@@ -92,11 +108,15 @@ export function checkPolicy(entry: CheckDefinition) {
   if (entry.coverage !== undefined) {
     if (entry.role !== "test") throw new InvalidInput(`${entry.name}: coverage requires a test check and a table`);
     for (const key of Object.keys(entry.coverage))
-      if (!["command", "stages", "operating_systems", "environments", "ci", "extensions"].includes(key))
+      if (!["command", "report", "stages", "operating_systems", "environments", "ci", "extensions"].includes(key))
         throw new InvalidInput(`${entry.name}: unknown coverage field '${key}'`);
     commandArguments(entry.coverage.command, `${entry.name}: coverage`);
+    const report = entry.coverage.report;
+    if (report !== undefined && !normalizedCoverageReports.some((name) => name === report))
+      throw new InvalidInput(`${entry.name}: invalid coverage report '${report}'`);
     coverage = {
       command: entry.coverage.command,
+      report,
       stages: selectedValues(
         entry.coverage.stages ?? (entry.online ? stages : [...checkStages]),
         checkStages,
@@ -260,7 +280,10 @@ export function planChecks(root: string, checks: ConfiguredCheck[], options: Che
     throw new InvalidInput(`check '${options.checkName}' is unavailable in the selected stage and scope`);
   if (options.extended && stage)
     chosen.sort((left, right) => Number(right.stages.includes(stage)) - Number(left.stages.includes(stage)));
-  const sessions = new Map<string, { directory: string; environment: CheckEnvironment; checks: ConfiguredCheck[] }>();
+  const sessions = new Map<
+    string,
+    { directory: string; environment: CheckEnvironment; checks: ConfiguredCheck[]; coverageTools?: boolean }
+  >();
   for (const check of chosen) {
     const environment = cleanup ? "native" : (override ?? check.environment);
     if (environment === "nix-docker" && focused && ["build", "release", "format-write"].includes(check.role))
@@ -274,11 +297,7 @@ export function planChecks(root: string, checks: ConfiguredCheck[], options: Che
       sessions.set(key, session);
     }
     if (session.checks.includes(check)) continue;
-    session.checks.push(
-      instrumented(check) && check.coverage
-        ? { ...check, role: "coverage", command: check.coverage.command, warnSeconds: undefined }
-        : check,
-    );
+    session.checks.push(instrumented(check) && check.coverage ? coverageVariant(check, check.coverage) : check);
   }
   if (!cleanup) {
     for (const session of sessions.values()) {
@@ -311,6 +330,27 @@ export function planChecks(root: string, checks: ConfiguredCheck[], options: Che
         throw new InvalidInput(`${dependent.name}: required setup cannot be excluded`);
       session.checks = [...setup, ...session.checks.filter((check) => check.role !== "setup")];
     }
+  }
+  // A root shares one prepared dependency tree between setup, ordinary checks
+  // and coverage. Compute its capability before partitioning out cached checks.
+  for (const check of scoped) {
+    if (!check.coverage) continue;
+    const environment = override ?? check.environment;
+    const session = sessions.get(check.directory + "\0" + environment);
+    if (
+      session &&
+      check.coverage.stages.some((stage) =>
+        coverageApplies(
+          check,
+          stage,
+          executionOS(environment),
+          environment,
+          options.architecture ?? process.arch,
+          toolchain?.name ?? false,
+        ),
+      )
+    )
+      session.coverageTools = true;
   }
   const selected = new Set([...sessions.values()].flatMap((session) => session.checks.map((check) => check.name)));
   const exclusionReason = (check: ConfiguredCheck) => {

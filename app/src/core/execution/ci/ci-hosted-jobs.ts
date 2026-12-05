@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { workingReviewTree } from "../../git/git-snapshot.js";
+import { cleanCommitTree, workingReviewTree } from "../../git/git-snapshot.js";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ciJobGroups, operationImageProfile, type CIJobGroup } from "./ci-job-plan.js";
@@ -24,7 +24,13 @@ function groupFor(root: string, id: string): CIJobGroup {
   return group;
 }
 function fingerprint(root: string, group: CIJobGroup, remote: string): string {
-  const tree = workingReviewTree(root);
+  const expected =
+    process.env.GITHUB_ACTIONS === "true"
+      ? process.env.GITHUB_SHA
+      : process.env.GITLAB_CI === "true"
+        ? process.env.CI_COMMIT_SHA
+        : undefined;
+  const tree = (expected ? cleanCommitTree(root, expected) : undefined) ?? workingReviewTree(root);
   return createHash("sha256")
     .update(JSON.stringify([tree, group, ciDestination(root, remote)]))
     .digest("hex");

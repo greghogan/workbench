@@ -190,11 +190,22 @@ test.skipIf(process.platform !== "linux")(
       "llvm-paths",
     );
     const workflow = readWorkflow(join(repository, ".github/workflows/native-platform.yml"));
-    for (const name of ["prepare", "operations"] as const) {
-      const job = executionJob(workflow, name);
-      const cache = job.steps.find((step) => step.uses === "./.github/actions/ci-cache");
-      expect(cache?.if).toContain("container");
-    }
+    expect(executionJob(workflow, "candidate").steps.some((step) => step.uses === "./.github/actions/ci-cache")).toBe(
+      false,
+    );
+    expect(
+      executionJob(workflow, "operations").steps.find((step) => step.uses === "./.github/actions/prepare-native-checks")
+        ?.if,
+    ).toContain("container");
+    expect(executionJob(workflow, "operations").steps.find((step) => step.id === "cache")?.with?.target).toBe(
+      "${{ toJSON(matrix.cache) }}",
+    );
+    const native = parse(
+      readFileSync(join(repository, ".github/actions/prepare-native-checks/action.yml"), "utf8"),
+    ) as {
+      runs: { steps: import("../../../fixtures/workflow.mjs").WorkflowStep[] };
+    };
+    expect(native.runs.steps.some((step) => step.uses === "./.github/actions/ci-cache")).toBe(true);
   },
 );
 
@@ -259,4 +270,14 @@ test("CI retains selected Rust versions and the tool versions installed inside D
   if (process.platform === "win32") expect(guest["tools-paths"]).not.toContain(pythonInstall);
   else expect(guest["tools-paths"]).toContain(pythonInstall);
   expect(guest["tools-paths"]).not.toMatch(/\/nix\/store|\/gnu\/store/);
+});
+
+test.each(["perl", "raku"])("focused %s downloads retain the locked files and omit unrelated stores", (language) => {
+  const cache = join(repository, "test-cache");
+  const plan = planCICache(repository, { paths: ["examples/languages/" + language] }, cache);
+  const paths = plan["downloads-paths"]?.split("\n") ?? [];
+  expect(paths.some((path) => /[0-9a-f]{64}-.+\.tar\.gz$/.test(path))).toBe(true);
+  expect(paths).not.toContain(join(cache, "go-mod"));
+  expect(paths).not.toContain(join(cache, "downloads", "composer"));
+  expect(plan["downloads-key"]).toBeDefined();
 });

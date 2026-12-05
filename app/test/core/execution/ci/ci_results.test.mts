@@ -199,6 +199,8 @@ test("phase definitions and forwarded caches preserve runtime, compiler, release
   );
   expect(
     targetEnvironment({
+      os: "linux",
+      architecture: "x64",
       kind: "compatibility",
       release: false,
       environment: "native",

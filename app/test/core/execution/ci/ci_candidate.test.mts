@@ -106,6 +106,8 @@ test("portable runtime activation binds intact bundle bytes to the receiving sou
     saveBundleCache(root, bundleInputDigest(root), outputs);
     const receipt = readFileSync(join(root, bundleCacheFile));
     writeFileSync(join(candidate, "bundle-build.json"), receipt);
+    const collector = "bundle/workflow-coverage.mjs",
+      collectorBytes = "verified collector\n";
     writeFileSync(
       join(candidate, "candidate.json"),
       JSON.stringify({
@@ -116,9 +118,11 @@ test("portable runtime activation binds intact bundle bytes to the receiving sou
         release: "1.2.3",
         sha256,
         bundleBuildSha256: createHash("sha256").update(receipt).digest("hex"),
+        coverageAssets: { "workflow-coverage.mjs": createHash("sha256").update(collectorBytes).digest("hex") },
       }),
     );
     for (const file of outputs) writeFileSync(join(candidate, file.path), file.contents);
+    writeFileSync(join(candidate, collector), collectorBytes);
     rmSync(join(root, "bundle"), { recursive: true });
     const environment = { GITHUB_REPOSITORY: repository, GITHUB_SHA: revision };
     writeFileSync(join(candidate, "bundle/main.cjs"), "damaged");
@@ -133,7 +137,14 @@ test("portable runtime activation binds intact bundle bytes to the receiving sou
     }).toThrow(/do not match/);
     expect(existsSync(join(root, "bundle/main.cjs"))).toBe(false);
     rmSync(join(root, "package.json"));
+    writeFileSync(join(candidate, collector), "changed collector\n");
+    expect(() => {
+      activateCandidate(candidate, environment, root);
+    }).toThrow(/coverage asset .* changed/);
+    expect(existsSync(join(root, collector))).toBe(false);
+    writeFileSync(join(candidate, collector), collectorBytes);
     activateCandidate(candidate, environment, root);
+    expect(readFileSync(join(root, collector), "utf8")).toBe(collectorBytes);
     for (const file of outputs) expect(readFileSync(join(root, file.path))).toEqual(file.contents);
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -8,7 +8,7 @@ import { isRecord } from "../../runtime/values.mjs";
 import { effectiveCheckWorkers } from "./check-resources.js";
 import { checkBatches } from "./check-control.js";
 import type { ConfiguredCheck } from "./check-configuration.js";
-import { checkFollowers, type CheckDependency } from "./check-order.js";
+import type { CheckGraph, CheckDependency } from "./check-order.js";
 import type { CheckPlan } from "./check-plan.js";
 import type { CheckRunResult } from "./check-report.js";
 
@@ -82,7 +82,7 @@ export function checkTimings(storageRoot: string, checkout: string, plan: CheckP
       for (const check of run.checks) {
         const key = keys.get(check.name);
         if (key !== undefined && check.status === "passed" && check.durationMs !== undefined)
-          updates.set(key, Math.round(check.durationMs));
+          updates.set(key, Math.round(check.commandMs ?? check.durationMs));
       }
       if (!updates.size) return;
       try {
@@ -105,24 +105,19 @@ export function checkTimings(storageRoot: string, checkout: string, plan: CheckP
 
 export function readySessionPriority<T>(
   sessions: readonly T[],
-  dependencies: readonly CheckDependency[][],
+  { followers, order }: CheckGraph,
   duration: (session: T, index: number) => { setup?: number; complete?: number },
 ) {
-  const followers = checkFollowers(dependencies);
   const estimates = sessions.map(duration);
-  const scores = new Map<number, number | undefined>();
-  const score = (index: number): number | undefined => {
-    if (scores.has(index)) return scores.get(index);
-    const own = estimates[index];
-    let result = own?.complete;
+  const scores = estimates.map((estimate) => estimate.complete);
+  // Followers have already been scored when walking the validated DAG backwards.
+  for (const index of [...order].reverse()) {
     for (const { session, phase } of followers[index] ?? []) {
-      const tail = score(session);
-      if (tail !== undefined) result = Math.max(result ?? 0, (own?.[phase] ?? 0) + tail);
+      const tail = scores[session];
+      if (tail !== undefined) scores[index] = Math.max(scores[index] ?? 0, (estimates[index]?.[phase] ?? 0) + tail);
     }
-    scores.set(index, result);
-    return result;
-  };
-  return sessions.map((_, index) => score(index));
+  }
+  return scores;
 }
 
 /** Keep unknown work in configured order and rank the measured work in the positions it occupied. */
@@ -207,6 +202,10 @@ export class SessionTimeline {
  * completion can arrive in separate turns, or together when the worker exits. */
 export class SessionQueue {
   private readonly ready = new Set<number>();
+  private ordered: number[] | undefined;
+  private readonly ranked: boolean;
+  private limited: Admission["limit"];
+  private readonly justReady = new Set<number>();
   private readonly remaining: number[];
   private readonly followers: CheckDependency[][];
   private readonly setup = new Set<number>();
@@ -216,16 +215,17 @@ export class SessionQueue {
   private stopped = false;
   private admitted = 0;
   constructor(
-    dependencies: CheckDependency[][],
+    { dependencies, followers }: CheckGraph,
     private readonly widths: readonly number[],
     private readonly concurrency: number,
     private readonly capacity: number,
     private readonly memoryBound: boolean,
     private readonly priority?: readonly (number | undefined)[],
   ) {
+    this.ranked = !priority || dependencies.every((_, i) => priority[i] !== undefined);
     this.timeline = new SessionTimeline(dependencies);
     this.remaining = dependencies.map((row) => row.length);
-    this.followers = checkFollowers(dependencies);
+    this.followers = followers;
     for (const [index, count] of this.remaining.entries()) if (!count) this.ready.add(index);
   }
   get pending() {
@@ -233,6 +233,27 @@ export class SessionQueue {
   }
   stop() {
     this.stopped = true;
+  }
+  private enqueue(index: number) {
+    this.justReady.add(index);
+    this.ready.add(index);
+    // Unknown timings keep their positions in declaration order. In that case a
+    // new arrival can change every measured position, so rebuild at admission.
+    if (!this.ranked || !this.ordered) {
+      this.ordered = undefined;
+      return;
+    }
+    const score = this.priority?.[index] ?? 0;
+    let low = 0,
+      high = this.ordered.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const other = this.ordered[mid] ?? index;
+      const weight = this.priority?.[other] ?? 0;
+      if (weight < score || (weight === score && other > index)) low = mid + 1;
+      else high = mid;
+    }
+    this.ordered.splice(low, 0, index);
   }
   release(index: number, phase: "setup" | "complete") {
     if (!this.running.has(index)) return;
@@ -250,22 +271,26 @@ export class SessionQueue {
       const next = dependency.session;
       const left = (this.remaining[next] ?? 0) - 1;
       this.remaining[next] = left;
-      if (!left) this.ready.add(next);
+      if (!left) this.enqueue(next);
     }
   }
   grants() {
     const grants: { index: number; admission: Admission }[] = [];
     if (this.stopped) return grants;
-    const ordered = [...this.ready].sort((a, b) => a - b);
-    for (const index of this.priority ? prioritizeMeasured(ordered, (i) => this.priority?.[i]) : ordered) {
+    if (!this.ordered) {
+      const indices = [...this.ready].sort((a, b) => a - b);
+      this.ordered = (this.priority ? prioritizeMeasured(indices, (i) => this.priority?.[i]) : indices).reverse();
+    }
+    while (this.ordered.length) {
       const available = this.capacity - this.used;
       if (this.running.size >= this.concurrency || !available) {
-        this.timeline.wait(
-          index,
-          this.running.size >= this.concurrency ? "jobs" : this.memoryBound ? "memory" : "workers",
-        );
-        continue;
+        // Every remaining ready session is blocked by the same limit.
+        this.limited = this.running.size >= this.concurrency ? "jobs" : this.memoryBound ? "memory" : "workers";
+        break;
       }
+      const index = this.ordered.pop();
+      if (index === undefined) break;
+      if (this.limited && !this.justReady.has(index)) this.timeline.wait(index, this.limited);
       this.ready.delete(index);
       this.admitted++;
       const width = this.widths[index] ?? 1;
@@ -280,6 +305,8 @@ export class SessionQueue {
       this.used += slots;
       grants.push({ index, admission: this.timeline.admit(index, slots) });
     }
+    this.justReady.clear();
+    if (!this.ready.size) this.limited = undefined;
     return grants;
   }
 }

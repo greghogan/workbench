@@ -317,6 +317,7 @@ const commandFields = {
   }),
   coverage: table({
     command: array(text),
+    report: text,
     stages: array(text),
     operating_systems: array(text),
     environments: array(text),

@@ -24,6 +24,7 @@ if (process.env.WORKBENCH_CI_TARGET && process.env.RUNNER_TEMP)
     process.env.WORKBENCH_DEVCONTAINER === "1" ? tmpdir() : process.env.RUNNER_TEMP,
     "workbench-state",
   );
+if (process.env.RUNNER_TEMP) process.env.WORKBENCH_CI_CHECK_LOGS ??= join(process.env.RUNNER_TEMP, "check-logs");
 const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT ?? workspace;
 const mode = required(process.argv[2], "Missing CI mode");
 function run(command: string, args: string[], cwd = workspace, env = process.env, capture = false) {
@@ -52,6 +53,8 @@ for (const [index, root] of roots.entries()) {
         // A preceding container may have used a tool absent from the fresh image.
         cli("tools", "install", "--path", root, "--exclude-tool", "miri", ...toolchain);
       }
+    } else if (mode === "consumer-runtime") {
+      cli("tools", "install", "--path", root, "--tool", "node");
     } else if (["native", "native-install", "native-check"].includes(mode)) {
       // Miri is an explicitly selected manual check, not part of the ordinary CI stage.
       if (mode !== "native-check") {
@@ -78,6 +81,13 @@ for (const [index, root] of roots.entries()) {
         if (report && name) verifyDiagnosticCheck(JSON.parse(readFileSync(report, "utf8")), name);
       }
     } else if (mode === "integration") {
+      const consumer = process.argv.slice(3);
+      if (consumer.length) {
+        // Consumer fixtures acquire their own pins. The project shell would require
+        // every tool in the root project before the first fixture even starts.
+        run(process.execPath, [join(distribution, "scripts/check-consumers.mts"), ...consumer], join(workspace, root));
+        continue;
+      }
       const source = join(workspace, root, "build", "consumer-integration");
       const before = reportState(source);
       const destination = join(
@@ -106,7 +116,11 @@ for (const [index, root] of roots.entries()) {
     } else if (mode === "release") {
       // The platform’s native candidate is also the input to its release verification.
       const candidate = root === "." ? process.env.WORKBENCH_CI_CANDIDATE : undefined;
-      if (!candidate) cli("check", "--role", "release", "--path", root, "--environment", "native", ...toolchain);
+      if (!candidate) {
+        // Surface phase timings even when the Windows release check succeeds.
+        const diagnostics = process.platform === "win32" && root === "examples/languages/rust" ? ["--verbose"] : [];
+        cli("check", "--role", "release", "--path", root, "--environment", "native", ...toolchain, ...diagnostics);
+      }
       const artifacts = join(required(process.env.RUNNER_TEMP, "RUNNER_TEMP is required"), "release-artifacts");
       mkdirSync(artifacts, { recursive: true });
       const pathVariables = () =>

@@ -43,10 +43,11 @@ export function targetPhases(target: TargetSelection): CIPhase[] {
 }
 
 export function targetEnvironment(
-  target: TargetSelection & { id: string; path: string; environment: string },
+  target: TargetSelection & { id: string; path: string; environment: string; os: string; architecture: string },
 ): Record<string, string> {
   return {
     WORKBENCH_CI_TARGET: target.id,
+    WORKBENCH_CI_COVERAGE_TARGET: [target.os, target.architecture, target.environment].join("-"),
     CHECK_ROOTS: JSON.stringify([target.path]),
     ...(target.kind === "native" && target.toolchain ? { CHECK_TOOLCHAIN: target.toolchain } : {}),
     ...(target.kind === "environment" ? { CHECK_ENVIRONMENT: target.environment } : {}),
@@ -68,7 +69,11 @@ import { records, string, strings } from "../../../runtime/values.mjs";
 
 /** The hosted and container adapters consume the same configured target contract. */
 export function readCITargets(value: unknown): CITarget[] {
+  const seen = new Set<string>();
   return records(value, "Invalid CI targets").map((entry) => {
+    const id = string(entry.id, "Missing CI target ID");
+    if (!id.trim() || seen.has(id)) throw new Error("Invalid CI target ID");
+    seen.add(id);
     const context = "Invalid CI target";
     const kind = string(entry.kind, context);
     if (typeof entry.release !== "boolean") throw new Error(context);

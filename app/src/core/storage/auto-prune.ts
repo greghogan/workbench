@@ -1,3 +1,4 @@
+import { recoverDisposableBuilds } from "./disposable-builds.js";
 import { browserEvidenceRetentionState, pruneBrowserEvidence } from "./browser-evidence.js";
 import { pruneRuntimeCompileCache, runtimeCompileRetentionState } from "./node-compile-cache.js";
 import { discoverCacheSizes } from "./cache-size.js";
@@ -286,6 +287,7 @@ export async function pruneAfterGate(
   signal?.throwIfAborted();
   if (userConfigValues()["cache.auto_prune"] === false) return "skipped";
   pruneReviewReceipts(root);
+  recoverDisposableBuilds(buildStorageSettings(root).root, maintenanceFailure);
   // Prepared image and store protection also depends on external managers' live state.
   if (refreshArtifacts) await autoPrunePreparedImages(root, undefined, signal);
   await maintenanceCheckpoint(signal);
