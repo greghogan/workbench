@@ -24,6 +24,9 @@ import { exerciseSourceCheckout } from "./consumer-source.js";
 
 export interface ConsumerIntegrationOptions {
   hostingOnly?: boolean;
+  installationsOnly?: boolean;
+  projectPinOnly?: boolean;
+  profilesOnly?: boolean;
   artifacts?: string;
   output?: string;
   languages?: string[];
@@ -35,7 +38,10 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
   const languages = options.languages ?? Object.keys(consumerFaults);
   if (languages.some((language) => !Object.hasOwn(consumerFaults, language)))
     throw new Error("Unsupported integration language");
-  const profiles = options.hostingOnly ? [] : planConsumerProfiles(languages, options.compilers);
+  const profiles =
+    options.hostingOnly || options.installationsOnly || options.projectPinOnly
+      ? []
+      : planConsumerProfiles(languages, options.compilers);
   const source = process.cwd(),
     parent = join(source, "build/consumer-integration");
   if (!options.output) mkdirSync(parent, { recursive: true });
@@ -58,7 +64,9 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
     let artifacts = options.artifacts;
     const hostedRevision = artifacts ? process.env.GITHUB_SHA : undefined;
     const snapshot =
-      hostedRevision || !artifacts || !options.hostingOnly
+      !artifacts ||
+      (!(options.installationsOnly || options.projectPinOnly || options.profilesOnly) &&
+        (hostedRevision || !options.hostingOnly))
         ? await createSourceSnapshot({
             source,
             destination: join(scope.directory, "consumer-source"),
@@ -122,11 +130,22 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
             label: "installations",
           },
           async (commands, scenarios) => {
+            if (options.profilesOnly) {
+              await scenarios.run("Candidate installed and selected starters verified", () => Promise.resolve());
+              return;
+            }
             const temporary = join(installed.temporary, "installations");
             mkdirSync(temporary, { recursive: true });
             const fixture = { ...installed, temporary };
             if (!options.hostingOnly) {
-              await exerciseConsumerInstallations(fixture, consumerEnvironment(fixture, cache), commands, scenarios);
+              await exerciseConsumerInstallations(
+                fixture,
+                consumerEnvironment(fixture, cache),
+                commands,
+                scenarios,
+                options.projectPinOnly,
+              );
+              if (options.installationsOnly || options.projectPinOnly) return;
               if (!snapshot) throw new Error("Missing consumer source snapshot");
               await exerciseSourceCheckout({
                 source: snapshot.directory,
@@ -180,6 +199,8 @@ export async function runConsumerIntegration(options: ConsumerIntegrationOptions
       {
         signal: cancellation.signal,
         scope,
+        qualification: options.projectPinOnly || options.profilesOnly ? "installation" : "full",
+        ...(options.profilesOnly ? { starterLanguages: languages } : {}),
         onCleanupIssue: (error) => {
           report.cleanupErrors.push(describeError(error));
           recorder.save();

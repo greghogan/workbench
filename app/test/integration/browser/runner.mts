@@ -1,5 +1,6 @@
 import { verificationCharterPath } from "../../../src/core/distribution/verification-resources.ts";
 import { BrowserEvidenceRun } from "../../../src/core/storage/browser-evidence.ts";
+import { ciCoverageOutput } from "../../../src/core/execution/ci/support/ci-reports.mjs";
 
 import { createOwnedScratch } from "../../../src/core/runtime/owned-scratch.mjs";
 import { runOwnedChild, processCancellation } from "../../../src/core/runtime/owned-child.mjs";
@@ -16,6 +17,8 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { parseArgs } from "node:util";
 import assert from "node:assert/strict";
+
+const startupScenario = "Browser startup and project dashboard";
 
 /** Browser evidence uses disposable projects; it never approves or edits the developer's checkout. */
 export async function runBrowserIntegration(repo: string, script: string): Promise<void> {
@@ -48,21 +51,24 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
   const directory = realpathSync.native(requestedDirectory);
   console.log(`Browser verification artifacts: ${directory}`);
   if (!values.scenario) {
+    const focus = process.env.WORKBENCH_CI_BROWSER_FOCUS;
+    if (focus && focus !== "startup") throw new Error("Unknown browser diagnostic focus");
+    const configuredScenarios = focus ? [startupScenario] : Object.values(BrowserScenario);
+    const ciEvidence = ciCoverageOutput(repo);
     const results: unknown[] = [];
-    const scenarios: { name: string; script: string; args: string[]; output: string }[] = Object.values(
-      BrowserScenario,
-    ).map((scenario, index) => ({
+    const scenarios = configuredScenarios.map((scenario, index) => ({
       name: scenario,
       script,
       args: ["--scenario", scenario],
       output: join(directory, `session-${String(index)}`),
     }));
-    scenarios.push({
-      name: "Screen-reader browser rehearsal",
-      script: join(repo, "scripts/check-screen-reader.mjs"),
-      args: ["--browser-only"],
-      output: join(directory, `session-${String(scenarios.length)}`),
-    });
+    if (!focus)
+      scenarios.push({
+        name: "Screen-reader browser rehearsal",
+        script: join(repo, "scripts/check-screen-reader.mjs"),
+        args: ["--browser-only"],
+        output: join(directory, `session-${String(scenarios.length)}`),
+      });
     const cancellation = processCancellation();
     let drained = true;
     let failure: unknown;
@@ -97,8 +103,17 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
           if (failure) throw failure;
         } finally {
           // CI collects coverage/, not OS temporary directories. Retain compact evidence, never fixture caches.
-          if (!values.output && (process.env.CI || process.env.WORKBENCH_CI_TARGET) && existsSync(output)) {
-            const retained = join(repo, "coverage", "browser", basename(directory), basename(output));
+          if (
+            !values.output &&
+            (ciEvidence || process.env.CI || process.env.WORKBENCH_CI_TARGET) &&
+            existsSync(output)
+          ) {
+            const retained = join(
+              ciEvidence ?? join(repo, "coverage"),
+              "browser",
+              basename(directory),
+              basename(output),
+            );
             mkdirSync(retained, { recursive: true });
             for (const file of readdirSync(output, { withFileTypes: true }))
               if (file.isFile() && /\.(?:png|html|txt|json|log)$/.test(file.name))
@@ -147,7 +162,10 @@ export async function runBrowserIntegration(repo: string, script: string): Promi
     console.log("Browser workflows passed. Artifacts: " + directory);
     return;
   }
-  if (!Object.values(BrowserScenario).some((scenario) => scenario === values.scenario))
+  if (
+    values.scenario !== startupScenario &&
+    !Object.values(BrowserScenario).some((scenario) => scenario === values.scenario)
+  )
     throw new Error("Unknown browser scenario");
 
   const scratch = createOwnedScratch(tmpdir(), "workbench-browser");
@@ -507,6 +525,7 @@ artifacts:
       assert(destination, "The registered project has a dashboard link");
       const base = new URL(destination, origin).href.replace(/\/$/, "");
       writeFileSync(join(directory, "url"), base);
+      if (values.scenario === startupScenario) await page.screenshot({ path: join(directory, "startup.png") });
       for (const scenario of webBrowserScenarios({
         distribution: repo,
         page,

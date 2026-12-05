@@ -29,6 +29,8 @@ export async function verifyWorkbenchPackage(
   exercise?: (installed: VerifiedWorkbenchPackage) => Promise<void>,
   options: {
     packageDirectory?: string;
+    qualification?: "full" | "installation";
+    starterLanguages?: readonly string[];
     signal?: AbortSignal;
     scope?: OwnedScratch;
     environment?: NodeJS.ProcessEnv;
@@ -110,53 +112,56 @@ export async function verifyWorkbenchPackage(
       staging,
       signal,
     );
-    const consumer = join(temporary, "consumer");
-    mkdirSync(consumer);
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "--help"], directory);
-    await run("git", ["init", "--quiet"], consumer);
-    await run(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "init", "--id", "consumer", "--no-workbench-collection"],
-      consumer,
-    );
     const fixtureCharter = verificationCharterPath(directory);
-    copyFileSync(fixtureCharter, join(consumer, projectPaths.charter));
-    writeFileSync(
-      join(consumer, projectPaths.automation),
-      `[[check]]
+    const full = options.qualification !== "installation";
+    if (full) {
+      const consumer = join(temporary, "consumer");
+      mkdirSync(consumer);
+      await run(process.execPath, [join(directory, "bin/workbench.mjs"), "--help"], directory);
+      await run("git", ["init", "--quiet"], consumer);
+      await run(
+        process.execPath,
+        [join(directory, "bin/workbench.mjs"), "init", "--id", "consumer", "--no-workbench-collection"],
+        consumer,
+      );
+      copyFileSync(fixtureCharter, join(consumer, projectPaths.charter));
+      writeFileSync(
+        join(consumer, projectPaths.automation),
+        `[[check]]
   name = "Consumer command"
   role = "test"
   command = ${JSON.stringify(["node", "-e", "require('node:fs').writeFileSync('checked', process.cwd())"])}
   `,
-    );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
-    const references = await run(process.execPath, [join(directory, "bin/workbench.mjs"), "language"], consumer);
-    if (!references.includes(join(directory, "examples/languages/javascript")))
-      throw new Error("Release artifact does not discover its own reference examples");
-    const removedCommand = await captureOwnedChild(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "language", "check"],
-      { cwd: consumer, env, signal, owner },
-    );
-    if (
-      removedCommand.error ||
-      removedCommand.status === 0 ||
-      !/too many arguments for ['"]language['"]/.test(removedCommand.stderr)
-    )
-      throw new Error(
-        `Release artifact did not reject the removed reference-check command: ${removedCommand.error?.message ?? removedCommand.stderr}`,
       );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "pre-commit"], consumer);
-    if (realpathSync(readFileSync(join(consumer, "checked"), "utf8")) !== realpathSync(consumer))
-      throw new Error("Release artifact did not run the consumer's configured check in its project root");
-    mkdirSync(join(consumer, "application"));
-    await run(
-      process.execPath,
-      [join(directory, "bin/workbench.mjs"), "language", "init", "javascript", "application"],
-      consumer,
-    );
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
-    await run(process.execPath, [join(directory, "bin/workbench.mjs"), "validate"], consumer);
+      await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
+      const references = await run(process.execPath, [join(directory, "bin/workbench.mjs"), "language"], consumer);
+      if (!references.includes(join(directory, "examples/languages/javascript")))
+        throw new Error("Release artifact does not discover its own reference examples");
+      const removedCommand = await captureOwnedChild(
+        process.execPath,
+        [join(directory, "bin/workbench.mjs"), "language", "check"],
+        { cwd: consumer, env, signal, owner },
+      );
+      if (
+        removedCommand.error ||
+        removedCommand.status === 0 ||
+        !/too many arguments for ['"]language['"]/.test(removedCommand.stderr)
+      )
+        throw new Error(
+          `Release artifact did not reject the removed reference-check command: ${removedCommand.error?.message ?? removedCommand.stderr}`,
+        );
+      await run(process.execPath, [join(directory, "bin/workbench.mjs"), "pre-commit"], consumer);
+      if (realpathSync(readFileSync(join(consumer, "checked"), "utf8")) !== realpathSync(consumer))
+        throw new Error("Release artifact did not run the consumer's configured check in its project root");
+      mkdirSync(join(consumer, "application"));
+      await run(
+        process.execPath,
+        [join(directory, "bin/workbench.mjs"), "language", "init", "javascript", "application"],
+        consumer,
+      );
+      await run(process.execPath, [join(directory, "bin/workbench.mjs"), "sync"], consumer);
+      await run(process.execPath, [join(directory, "bin/workbench.mjs"), "validate"], consumer);
+    }
 
     // Extraction alone misses npm's transformations of template files such as .gitignore.
     const npm = npmCommand({ sdkOnly: true });
@@ -178,17 +183,22 @@ export async function verifyWorkbenchPackage(
     if (readDistributionManifest(installed).sha256 !== manifest.sha256)
       throw new Error("npm installation changed the candidate's original source manifest");
     const index = parse(readFileSync(join(installed, "languages/index.toml"), "utf8")) as { languages: string[] };
-    await workQueue(index.languages, { capacity: cpuBudget(), signal }, async (language) => {
-      const project = join(temporary, `consumer-${language}`);
-      await run(process.execPath, [launcher, "init", project, "--language", language, "--no-workbench-collection"]);
-      copyFileSync(fixtureCharter, join(project, projectPaths.charter));
-      await run(process.execPath, [launcher, "sync"], project);
-      await run(process.execPath, [launcher, "validate"], project);
-      const plan = await run(process.execPath, [launcher, "check", "--list", "--stage", "commit"], project);
-      if (!plan.includes(`${language}@.`)) throw new Error(`${language}: installed starter has no configured checks`);
-      if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
-        throw new Error("Ruby starter omits its coverage helper");
-    });
+    const starters = options.starterLanguages ?? (full ? index.languages : []);
+    for (const language of starters)
+      if (!index.languages.includes(language)) throw new Error(`The installed package does not provide '${language}'`);
+    if (starters.length) {
+      await workQueue(starters, { capacity: cpuBudget(), signal }, async (language) => {
+        const project = join(temporary, `consumer-${language}`);
+        await run(process.execPath, [launcher, "init", project, "--language", language, "--no-workbench-collection"]);
+        copyFileSync(fixtureCharter, join(project, projectPaths.charter));
+        await run(process.execPath, [launcher, "sync"], project);
+        await run(process.execPath, [launcher, "validate"], project);
+        const plan = await run(process.execPath, [launcher, "check", "--list", "--stage", "commit"], project);
+        if (!plan.includes(`${language}@.`)) throw new Error(`${language}: installed starter has no configured checks`);
+        if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
+          throw new Error("Ruby starter omits its coverage helper");
+      });
+    }
 
     await exercise?.({
       temporary,
@@ -199,7 +209,7 @@ export async function verifyWorkbenchPackage(
       languages: index.languages,
     });
     console.log(
-      `Verified release artifacts from ${root} outside the source checkout, including npm-installed starters for every bundled language.`,
+      `Verified release artifacts from ${root} outside the source checkout${full ? ", including npm-installed starters for every bundled language." : "."}`,
     );
   } catch (error) {
     failure = error;

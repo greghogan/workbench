@@ -42,12 +42,18 @@ export async function runHostedCITarget(root: string, id: string, remote: string
   });
 }
 
+interface FocusedCIExecution {
+  nativeCheck?: string;
+  setupOnly?: boolean;
+  browserFocus?: string;
+}
+
 /** Share dependency acquisition and partition execution across hosted jobs and local rehearsal. */
 export async function executePreparedCISelection(
   root: string,
   targets: CITarget[],
   directory: string,
-  options: { profile: string; image: string; operation?: CIOperation; candidate?: string },
+  options: FocusedCIExecution & { profile: string; image: string; operation?: CIOperation; candidate?: string },
 ): Promise<RunReport> {
   const lifecycle = new CILifecycle();
   try {
@@ -56,9 +62,13 @@ export async function executePreparedCISelection(
     run.timings = [];
     const timings = run.timings;
     const split =
-      options.operation === CIOperation.Checks && targets.every((target) => target.kind !== "compatibility");
+      !options.setupOnly &&
+      options.operation === CIOperation.Checks &&
+      targets.every((target) => target.kind !== "compatibility");
     const partitions = ["offline", "online"] as const;
-    const checks = targets.flatMap((target) => target.checks);
+    const selectedChecks = (target: CITarget) =>
+      target.checks.filter(({ name }) => !options.nativeCheck || name === options.nativeCheck);
+    const checks = targets.flatMap(selectedChecks);
     const populated = partitions.filter((network) => checks.some((check) => check.ciNetwork === network));
     const networks = split
       ? populated.length
@@ -78,6 +88,9 @@ export async function executePreparedCISelection(
     const env = {
       RUNNER_TEMP: "/reports",
       WORKBENCH_CI_TARGETS: "/reports/targets.json",
+      ...(options.nativeCheck ? { WORKBENCH_CI_NAMED_CHECK: options.nativeCheck } : {}),
+      ...(options.setupOnly ? { WORKBENCH_CI_SETUP_ONLY: "1" } : {}),
+      ...(options.browserFocus ? { WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } : {}),
       ...(candidate ? { WORKBENCH_CI_CANDIDATE: "/reports/candidate" } : {}),
       ...(candidateRepository ? { WORKBENCH_CI_REPOSITORY: candidateRepository } : {}),
       ...Object.fromEntries(
@@ -130,7 +143,7 @@ export async function executePreparedCISelection(
             const previous = new Map(run.targets.map((target) => [target.id, target]));
             run.targets = result.targets.map(({ id, ...outcome }) => {
               const initial = previous.get(id);
-              const checks = targets.find((target) => target.id === id)?.checks ?? [];
+              const target = targets.find((entry) => entry.id === id);
               const previousFailure = initial?.partitions?.find(({ success }) => !success);
               return {
                 id,
@@ -147,7 +160,11 @@ export async function executePreparedCISelection(
                           ...outcome,
                           report: reportDirectory(partition, id),
                           network,
-                          checks: checks.filter((check) => check.ciNetwork === network).map((check) => check.name),
+                          checks: target
+                            ? selectedChecks(target)
+                                .filter((check) => check.ciNetwork === network)
+                                .map((check) => check.name)
+                            : [],
                         },
                       ],
                     }
@@ -200,7 +217,12 @@ export async function executeHostedCISelection(
   root: string,
   targets: CITarget[],
   reports: string,
-  options: { operation?: CIOperation; profile?: string; image?: AcquiredCIImage; candidate?: string } = {},
+  options: FocusedCIExecution & {
+    operation?: CIOperation;
+    profile?: string;
+    image?: AcquiredCIImage;
+    candidate?: string;
+  } = {},
 ): Promise<void> {
   const output = resolve(root, reports);
   mkdirSync(output, { recursive: true });
@@ -231,6 +253,9 @@ export async function executeHostedCISelection(
     distribution: distributionRoot(root),
     reports: directory,
     resultFile: join(directory, "results.json"),
+    ...(options.nativeCheck ? { nativeCheck: options.nativeCheck } : {}),
+    ...(options.setupOnly ? { setupOnly: true } : {}),
+    ...(options.browserFocus ? { env: { ...process.env, WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } } : {}),
     ...(options.operation ? { operation: options.operation, installPrerequisites: true } : {}),
   });
   if (!runSucceeded(result)) throw new Error("CI target failed; inspect retained reports");

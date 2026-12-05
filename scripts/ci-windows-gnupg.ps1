@@ -1,17 +1,21 @@
-$version = '2.5.24'
+$ErrorActionPreference = 'Stop'
+$pin = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ci-windows-gnupg.json') | ConvertFrom-Json
+$version = $pin.version
+$executables = 'gpg.exe', 'gpgconf.exe', 'gpg-agent.exe'
 $bin = @("$env:ProgramFiles\GnuPG\bin", "${env:ProgramFiles(x86)}\GnuPG\bin") | Where-Object {
-  (Test-Path "$_\gpgconf.exe") -and (Test-Path "$_\gpg.exe") -and (Test-Path "$_\gpg-agent.exe") -and
+  $directory = $_
+  -not ($executables | Where-Object { -not (Test-Path (Join-Path $directory $_) -PathType Leaf) }) -and
     ((& "$_\gpg.exe" --version | Select-Object -First 1) -eq "gpg (GnuPG) $version")
 } | Select-Object -First 1
 if (-not $bin) {
   $installer = Join-Path $env:RUNNER_TEMP 'gnupg-w32.exe'
-  curl.exe --fail --location --proto '=https' --retry 2 --max-time 60 --output $installer "https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-${version}_20260923.exe"
+  curl.exe --fail --location --proto '=https' --retry 2 --max-time 60 --output $installer $pin.url
   if ($LASTEXITCODE -ne 0) { throw 'Could not download native GnuPG.' }
-  if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'EA6F9DEE2CCCD83287432625B8B399173805ADD81D27067FCAF019C0C4DA1AD8') {
+  if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $pin.sha256) {
     throw 'The native GnuPG installer differs from its pinned SHA-256.'
   }
   $signature = Get-AuthenticodeSignature -LiteralPath $installer
-  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'g10 Code GmbH') {
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne $pin.publisher) {
     throw 'The native GnuPG publisher signature is invalid.'
   }
   $directory = Join-Path $env:RUNNER_TEMP 'workbench-gnupg'
@@ -19,6 +23,8 @@ if (-not $bin) {
   if ($LASTEXITCODE -ne 0) { throw 'Could not extract the native GnuPG tools.' }
   $bin = Join-Path $directory 'bin'
 }
-if (-not (Test-Path "$bin\gpg-agent.exe")) { throw 'Native GnuPG agent is missing.' }
+foreach ($executable in $executables) {
+  if (-not (Test-Path (Join-Path $bin $executable) -PathType Leaf)) { throw "Native GnuPG is missing $executable." }
+}
 $bin >> $env:GITHUB_PATH
 "WORKBENCH_CI_GNUPG_BIN=$bin" >> $env:GITHUB_ENV

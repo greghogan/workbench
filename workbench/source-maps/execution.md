@@ -13,6 +13,7 @@
 - `scripts/cache-ownership.mts`: restores shared cache ownership without following links or failing on removed entries.
 - `scripts/split-prepared-inputs.mts`: partitions prepared native inputs into tool and dependency image layers.
 - `.github/workflows/checks.yml`: runs four native platform jobs and project-wide prepared Nix/Guix environments.
+- `.github/workflows/native-diagnostics.yml`, `scripts/ci-diagnostic-plan.mts`, `scripts/ci-diagnostics.mts`, `scripts/ci-diagnostic-tests.mts`: Run one selected diagnostic group on a native CI target and retain its evidence.
 - `.github/actionlint.yaml`: lists verified hosted-runner labels absent from the pinned validator's built-in list.
 - `scripts/ci-run.mts`: executes shared native, compatibility, managed-environment, and standalone release phases.
 - `scripts/ci-linux`: contains the authenticated Ubuntu bootstrap image and local target/report coordinator.
@@ -47,6 +48,7 @@
 - `scripts/test-failures.mts`: Keep bounded failed-test assertions in retained gate excerpts.
 - `scripts/managed-image-import.mts`: Serialize managed archive imports and remove operation-owned source tags while preserving preexisting tags.
 - `.github/workflows/native-platform.yml`, `.github/actions/ci-cache/action.yml`, `.github/actions/prepare-runtime/action.yml`: Restores source-matched portable bundles and verified inputs before native operations, preserving platform-specific cache boundaries.
+- `.github/actions/package-native-candidate/action.yml`, `.github/actions/prepare-native-checks/action.yml`: Package the selected native candidate and prepare the verified host inputs shared by full and focused CI.
 - `scripts/check-linux-service.sh`: Qualifies user and system service installation, restart, and removal with the built
   candidate on disposable Linux runners.
 - `scripts/check-macos-system-service.sh`: Qualifies installed launchd activation, per-account browser isolation,

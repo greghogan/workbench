@@ -67,7 +67,7 @@ Scope charter: [CHARTER.md](CHARTER.md).
   color control, safe rendering, cancellation, and restoration.
 - [workbench:ADR-X: Release records and verified artifacts](decisions/ADR-0X.md) — Immutable artifacts, digests,
   yanking.
-- [workbench:ADR-Y: Continuous integration](decisions/ADR-0Y.md) — Configured CI coverage, shared local execution,
+- [workbench:ADR-Y: Continuous integration](decisions/ADR-0Y.md) — Configured CI coverage, focused hosted diagnostics,
   prepared environments, and publication authorization.
 - [workbench:ADR-Z: Rust](decisions/ADR-0Z.md) — Error and unsafe-code contracts, stable and Miri toolchains, compiler
   support, and Linux portability.

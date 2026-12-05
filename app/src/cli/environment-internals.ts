@@ -95,9 +95,32 @@ export function registerEnvironmentInternals(program: Command, root: string): vo
     .argument("<path>")
     .option("--environment <environment>", "", "native")
     .option("--toolchain <name>")
+    .option("--role <role>")
+    .option("--check <name>")
+    .option("--report <path>")
     .addOption(new Option("--network <selection>").choices(Object.values(CheckNetwork)).default(CheckNetwork.All))
-    .action((path: string, options: { environment: string; toolchain?: string; network: CheckNetwork }) =>
-      runCIChecks(root, path, options.environment, options.network, options.toolchain),
+    .action(
+      (
+        path: string,
+        options: {
+          environment: string;
+          toolchain?: string;
+          network: CheckNetwork;
+          role?: string;
+          report?: string;
+          check?: string;
+        },
+      ) =>
+        runCIChecks(
+          root,
+          path,
+          options.environment,
+          options.network,
+          options.toolchain,
+          options.role,
+          options.report,
+          options.check,
+        ),
     );
   registerCommand(program, "ci-image-job", { hidden: true })
     .argument("<profile>")

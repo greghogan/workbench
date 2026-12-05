@@ -15,12 +15,15 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/check-native-archive.mts",
   "scripts/ci-cache.mts",
   "scripts/ci-cache-metrics.mts",
+  "scripts/ci-diagnostic-tests.mts",
+  "scripts/ci-diagnostic-groups.mts",
   "scripts/ci-acquire.mts",
   "scripts/ci-errors.mts",
   "app/src/core/toolchains/acquisition/image-acquisition.mts",
   "app/src/core/toolchains/acquisition/network-retry.mts",
   "app/src/core/toolchains/acquisition/network-command.mts",
   "scripts/ci-candidate.mts",
+  "scripts/ci-candidate-source.mts",
   "scripts/bundle-cache.mts",
   "app/src/core/distribution/bundle-layout.mts",
   "app/src/core/distribution/bundle-receipt.mts",
@@ -192,6 +195,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
     "check-rust-cache",
     "check-web-browser",
     "check-workflows",
+    "ci-diagnostics",
 
     "coverage-processing",
     "coverage-worker",
@@ -217,6 +221,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   ".githooks/push-destination.mts",
+  "scripts/ci-diagnostics.mts",
   "scripts/release-rust.mts",
   "scripts/check-coverage-summary.mts",
   "scripts/check-web-browser.mts",

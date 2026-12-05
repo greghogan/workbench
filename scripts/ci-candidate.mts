@@ -1,85 +1,36 @@
+import { releaseArchiveByteLimit } from "../app/src/core/distribution/bundle-layout.mts";
+import { isCIPlatform } from "../app/src/core/execution/ci/support/ci-platforms.mts";
 import { isMainScript } from "./script-entry.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { record, string, required } from "../app/src/core/runtime/values.mjs";
-import { hashFile, readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
+import { hashFile } from "../app/src/core/runtime/file-reads.ts";
 import { bundleCacheFile, readPreparedBundles, reuseBundles } from "./bundle-cache.mts";
-import { isReleaseTarget } from "./release-contract.mts";
 
-export function hostTarget() {
-  const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
-  return os + "-" + process.arch;
-}
-
-export interface CICandidate {
-  version: 1;
-  repository: string;
-  revision: string;
-  release: string;
-  target: string;
-  sha256: string;
-  bundleBuildSha256?: string;
-}
-
-/** Bind the portable archive to the exact source revision before transferring or executing it. */
-export function readCandidate(
-  directory: string,
-  repository: string,
-  revision: string,
-  expectedTarget?: string,
-): CICandidate {
-  const value = record(
-    JSON.parse(readBoundedFile(join(directory, "candidate.json"), 65536).toString()),
-    "Invalid CI candidate",
-  );
-  const release = string(value.release, "Missing candidate release");
-  const sha256 = hashFile(join(directory, "workbench-artifacts/workbench.tar.gz"));
-  if (
-    value.version !== 1 ||
-    !isReleaseTarget(value.target) ||
-    (expectedTarget !== undefined && value.target !== expectedTarget) ||
-    value.repository !== repository ||
-    value.revision !== revision ||
-    !/^[0-9a-f]{40}$/.test(revision) ||
-    !/^\d+\.\d+\.\d+$/.test(release) ||
-    value.sha256 !== sha256 ||
-    readBoundedFile(join(directory, "workbench-artifacts/SHA256SUMS"), 4096).toString() !==
-      `${sha256}  workbench.tar.gz\n`
-  )
-    throw new Error("CI candidate source identity or archive digest does not match");
-  const bundleBuildSha256 = value.bundleBuildSha256;
-  if (
-    bundleBuildSha256 !== undefined &&
-    (typeof bundleBuildSha256 !== "string" ||
-      !/^[a-f0-9]{64}$/.test(bundleBuildSha256) ||
-      hashFile(join(directory, "bundle-build.json"), 65536) !== bundleBuildSha256)
-  )
-    throw new Error("CI candidate bundle metadata digest does not match");
-  return {
-    version: 1,
-    repository,
-    revision,
-    release,
-    target: value.target,
-    sha256,
-    ...(bundleBuildSha256 === undefined ? {} : { bundleBuildSha256 }),
-  };
-}
-
-export function candidateRevision(root = process.cwd()): string {
-  const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const dirty = execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: root });
-  if (dirty.length) throw new Error("Candidate must be built from a clean selected revision");
-  return revision;
-}
+import {
+  hostTarget,
+  candidateArchiveChecksum,
+  candidateRevision,
+  readCandidate,
+  type CICandidate,
+} from "./ci-candidate-source.mts";
+export { hostTarget, candidateRevision, readCandidate, type CICandidate } from "./ci-candidate-source.mts";
 
 export function recordCandidate(directory: string, environment = process.env): CICandidate {
   const repository = required(environment.GITHUB_REPOSITORY, "Missing candidate repository");
   const revision = required(environment.GITHUB_SHA, "Missing candidate revision");
   if (candidateRevision() !== revision) throw new Error("Candidate must be built from a clean selected revision");
   const metadata = record(JSON.parse(readFileSync("package.json", "utf8")), "Invalid package metadata");
+  const target = hostTarget();
+  const release = string(metadata.version, "Missing package version");
+  const sha256 = candidateArchiveChecksum(directory);
+  if (
+    !isCIPlatform(target) ||
+    !/^\d+\.\d+\.\d+$/.test(release) ||
+    hashFile(join(directory, "workbench-artifacts/workbench.tar.gz"), releaseArchiveByteLimit) !== sha256
+  )
+    throw new Error("CI candidate source identity or archive digest does not match");
   let bundleBuildSha256: string | undefined;
   if (existsSync(bundleCacheFile)) {
     const prepared = readPreparedBundles(process.cwd());
@@ -91,24 +42,30 @@ export function recordCandidate(directory: string, environment = process.env): C
     writeFileSync(join(directory, "bundle-build.json"), bytes);
     bundleBuildSha256 = createHash("sha256").update(bytes).digest("hex");
   }
-  const value = {
+  const value: CICandidate = {
     version: 1,
     repository,
     revision,
-    target: hostTarget(),
-    release: string(metadata.version, "Missing package version"),
-    sha256: hashFile(join(directory, "workbench-artifacts/workbench.tar.gz")),
+    target,
+    release,
+    sha256,
     ...(bundleBuildSha256 === undefined ? {} : { bundleBuildSha256 }),
   };
   writeFileSync(join(directory, "candidate.json"), JSON.stringify(value) + "\n", { flag: "wx" });
-  return readCandidate(directory, repository, revision);
+  return value;
 }
 
-export function activateCandidate(directory: string, environment = process.env, root = process.cwd()): void {
+export function activateCandidate(
+  directory: string,
+  environment = process.env,
+  root = process.cwd(),
+  target?: string,
+): void {
   const candidate = readCandidate(
     directory,
     required(environment.GITHUB_REPOSITORY, "Missing repository"),
     required(environment.GITHUB_SHA, "Missing revision"),
+    target,
   );
   if (
     !candidate.bundleBuildSha256 ||
@@ -123,7 +80,7 @@ export function activateCandidate(directory: string, environment = process.env, 
 if (isMainScript(import.meta.url)) {
   const directory = required(process.argv[3], "Missing candidate directory");
   if (process.argv[2] === "record") recordCandidate(directory);
-  else if (process.argv[2] === "activate") activateCandidate(directory);
+  else if (process.argv[2] === "activate") activateCandidate(directory, process.env, process.cwd(), process.argv[4]);
   else if (process.argv[2] === "verify")
     readCandidate(
       directory,
