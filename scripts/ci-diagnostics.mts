@@ -77,6 +77,7 @@ if (isMainScript(import.meta.url))
       writeFileSync(join(reports, "preparation-time.json"), JSON.stringify({ milliseconds }) + "\n");
       console.log(`Diagnostic preparation: ${(milliseconds / 1000).toFixed(1)}s`);
     };
+    await executeCI(process.execPath, ["bin/workbench.mjs", "project", "add", "."]);
     const imageProfile = plan.image;
     if (imageProfile) {
       const image = await acquireCIImage(root, imageProfile);
@@ -88,7 +89,10 @@ if (isMainScript(import.meta.url))
           { image: image.image, selections: [plan.selection] },
           async (execute) => {
             prepared();
-            await execute(["node", ...shell, ...command, "/reports"], { reports, network: "none" });
+          await execute(
+            ["sh", "-euc", 'node "$1" project add .; exec node "$@"', "workbench", ...shell, ...command, "/reports"],
+            { reports, network: "none" },
+          );
           },
         ),
       );

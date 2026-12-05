@@ -15,9 +15,9 @@ test("diagnostics choose one configured runner, profile and explicit test group"
     selection: { path: ".", toolchain: "node-22" },
     runner: "windows-2025",
     architecture: "x64",
-    node: expect.stringMatching(/^22\./),
     files: ["app/test/integration/tooling/windows_process.test.mts"],
   });
+  expect(plan.node).toMatch(/^22\./);
   expect(plan.image).toBeUndefined();
   expect(planDiagnostic(repository, "linux-arm64", "development", "rust-release").image).toBe("native-toolchain");
 });

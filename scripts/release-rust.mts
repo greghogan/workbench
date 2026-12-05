@@ -5,7 +5,7 @@ import { capturedText, record, string, isRecord, isStringArray } from "../app/sr
 
 import { runOwnedChild, captureOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
-import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
+import { describeError, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 import {
   copyFileSync,
   existsSync,
@@ -21,7 +21,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
 import { rustDoctestSelection } from "./rust-doctests.mjs";
-import { describeError } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 
 const { values } = parseArgs({ options: { target: { type: "string" }, "image-profile": { type: "string" } } });
 const root = process.cwd();

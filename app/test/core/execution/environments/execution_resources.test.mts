@@ -226,7 +226,7 @@ try {
       "both admitted CI workers to announce readiness",
     );
     // Finish callbacks run after asynchronous log compression. Use the blocked child processes to check admission.
-    expect([2, 3, 4].every((id) => !existsSync(`${events}.${id}.log`))).toBe(true);
+    expect([2, 3, 4].every((id) => !existsSync(`${events}.${String(id)}.log`))).toBe(true);
   } finally {
     writeFileSync(events + ".release", "release");
     try {
