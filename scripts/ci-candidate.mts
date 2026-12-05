@@ -2,16 +2,13 @@ import { isMainScript } from "./script-entry.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { record, string, required } from "../app/src/core/runtime/values.mjs";
 import { hashFile, readBoundedFile } from "../app/src/core/runtime/file-reads.ts";
 import { bundleCacheFile, readPreparedBundles, reuseBundles } from "./bundle-cache.mts";
 import { isReleaseTarget } from "./release-contract.mts";
 
-export function hostTarget() {
-  const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
-  return os + "-" + process.arch;
-}
+import { hostTarget, candidateRevision } from "./ci-candidate-source.mts";
+export { hostTarget, candidateRevision } from "./ci-candidate-source.mts";
 
 export interface CICandidate {
   version: 1;
@@ -66,13 +63,6 @@ export function readCandidate(
     sha256,
     ...(bundleBuildSha256 === undefined ? {} : { bundleBuildSha256 }),
   };
-}
-
-export function candidateRevision(root = process.cwd()): string {
-  const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const dirty = execFileSync("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all"], { cwd: root });
-  if (dirty.length) throw new Error("Candidate must be built from a clean selected revision");
-  return revision;
 }
 
 export function recordCandidate(directory: string, environment = process.env): CICandidate {
