@@ -327,11 +327,18 @@ test.skipIf(process.platform !== "win32")(
   async () => {
     const root = fixture(),
       launcher = join(root, "coordinator.mjs"),
-      marker = join(root, "root.pid");
+      marker = join(root, "root.pid"),
+      descendant = join(root, "descendant.pid");
+    const leaf = `require('node:fs').writeFileSync(${JSON.stringify(descendant)},String(process.pid)); console.log('descendant-ready'); setInterval(()=>{},1000)`;
+    const target = `
+require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));
+const child = require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(leaf)}],{stdio:'inherit'});
+child.once('spawn',()=>process.exit(0));
+`;
     writeFileSync(
       launcher,
       `import {spawnWindowsProcess} from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../../../../app/src/core/runtime/windows-process.mjs")).href)};
-const owned=await spawnWindowsProcess(process.execPath,['-e',${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid)); console.log('root-ready'); setInterval(()=>{},1000)`)}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'ignore'});
+const owned=await spawnWindowsProcess(process.execPath,['-e',${JSON.stringify(target)}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'ignore'});
 owned.child.stdout.pipe(process.stdout);owned.child.stderr.pipe(process.stderr);
 await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify(owned.directory));await owned.completion;
 `,
@@ -348,7 +355,7 @@ await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify
     });
     let directory: string | undefined;
     try {
-      while (!output.includes("root-ready") || !output.includes("supervisor "))
+      while (!output.includes("descendant-ready") || !output.includes("supervisor "))
         await once(coordinator.stdout, "data", { signal: AbortSignal.timeout(30000) });
       const supervisor = /supervisor (\d+) ("[^\n]+")/.exec(output);
       expect(supervisor, errors).not.toBeNull();
@@ -356,12 +363,14 @@ await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify
       const parsed: unknown = JSON.parse(supervisor[2]);
       if (typeof parsed !== "string") throw new Error("Invalid supervisor directory");
       directory = parsed;
+      await waitGone(Number(readFileSync(marker, "utf8")));
+      const descendantPid = Number(readFileSync(descendant, "utf8"));
+      expect(process.kill(descendantPid, 0)).toBe(true);
       coordinator.kill();
       await closed;
-      await waitGone(Number(readFileSync(marker, "utf8")));
+      // After a hard coordinator exit, observe the real processes independently of its receipt channel.
+      await waitGone(descendantPid);
       await waitGone(Number(supervisor[1]));
-      const proof: unknown = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
-      expect(proof).toMatchObject({ jobEmpty: true });
     } finally {
       if (coordinator.exitCode === null && coordinator.signalCode === null) coordinator.kill();
       await closed;

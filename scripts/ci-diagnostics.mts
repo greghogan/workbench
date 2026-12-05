@@ -89,10 +89,10 @@ if (isMainScript(import.meta.url))
           { image: image.image, selections: [plan.selection] },
           async (execute) => {
             prepared();
-          await execute(
-            ["sh", "-euc", 'node "$1" project add .; exec node "$@"', "workbench", ...shell, ...command, "/reports"],
-            { reports, network: "none" },
-          );
+            await execute(
+              ["sh", "-euc", 'node "$1" project add .; exec node "$@"', "workbench", ...shell, ...command, "/reports"],
+              { reports, network: "none" },
+            );
           },
         ),
       );
