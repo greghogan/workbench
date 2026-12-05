@@ -40,8 +40,9 @@ export function inspection(roles: string[]): ReturnType<typeof inspectChecks> {
     inputScope: { mode: "whole-project", reason: "No input groups declared" },
     execution: { availableCpus: 1, maxJobs: 1, sessions: [] },
     excluded: [],
-    selected: roles.map((role) => ({
+    selected: roles.map((role, index) => ({
       name: role,
+      number: index + 1,
       role,
       path: ".",
       environment: "native",

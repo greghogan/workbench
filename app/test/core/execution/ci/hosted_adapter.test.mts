@@ -8,6 +8,18 @@ import { planCI } from "../../../../../scripts/ci-plan.mts";
 
 const repository = resolve(import.meta.dirname, "../../../../..");
 
+const revision = "a".repeat(40);
+const writeImageResults = `
+const selected = JSON.parse(readFileSync(args[args.indexOf('--targets') + 1], 'utf8'));
+const now = new Date().toISOString();
+const targets = selected.map(({id}) => ({id, success: true, started: now, finished: now, report: 'fixture'}));
+writeFileSync(args[args.indexOf('--result') + 1], JSON.stringify({version: 1, targets, errors: []}));
+`;
+
+function qualification(root: string) {
+  return JSON.parse(readFileSync(join(root, "workbench-reports/check-qualification.json"), "utf8")) as unknown;
+}
+
 test.skipIf(process.platform !== "linux").each([true, false])(
   "CI registration state stays separate from guest reports (container: %s)",
   (container) => {
@@ -89,7 +101,10 @@ else if(args[0]==='check') console.log(readFileSync('catalog.json','utf8'));
 else if(args[0]==='config') console.log(JSON.stringify({${String(builder)}:'managed'}));
 else if(args[0]==='ci-image-job') {
   if(process.env.IMAGE_AVAILABLE!=='true') process.exitCode=1;
-  else writeFileSync('executed','verified', { flag:'wx' });
+  else {
+    writeFileSync('executed','verified', { flag:'wx' });
+    ${writeImageResults}
+  }
 }
 else throw new Error('unexpected operation');
 `,
@@ -101,6 +116,7 @@ else throw new Error('unexpected operation');
           CI_MATRIX: JSON.stringify({ paths: ["."], environment: builder, architecture: process.arch }),
           RUNNER_TEMP: root,
           IMAGE_AVAILABLE: String(available),
+          GITHUB_SHA: revision,
         },
         encoding: "utf8",
       });
@@ -118,11 +134,17 @@ else throw new Error('unexpected operation');
           join(root, "workbench-reports", "targets.json"),
           "--reports",
           join(root, "workbench-reports"),
+          "--result",
+          join(root, "workbench-reports", "results.json"),
           "--operation",
           "checks",
         ],
       ]);
       expect(JSON.parse(readFileSync(join(root, "workbench-reports", "targets.json"), "utf8"))).toEqual([native]);
+      expect(qualification(root)).toMatchObject({
+        revision,
+        targets: [{ id: native.id, status: available ? "passed" : "not-run" }],
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -205,7 +227,10 @@ appendFileSync('calls.jsonl',JSON.stringify(args)+'\\n');
 if(args[0]==='project' && args[1]==='add') {}
 else if(args[0]==='check') console.log(readFileSync('catalog.json','utf8'));
 else if(args[0]==='config') console.log(JSON.stringify({native:'offline'}));
-else if(args[0]==='ci-image-job' && args[1]==='offline') writeFileSync('executed','complete', { flag:'wx' });
+else if(args[0]==='ci-image-job' && args[1]==='offline') {
+  writeFileSync('executed','complete', { flag:'wx' });
+  ${writeImageResults}
+}
 else throw new Error('unexpected or unauthorized operation');
 `,
       );
@@ -216,6 +241,7 @@ else throw new Error('unexpected or unauthorized operation');
           CI_MATRIX: JSON.stringify({ paths: ["."], os: "linux", architecture: "x64" }),
           RUNNER_TEMP: root,
           WORKBENCH_PUBLISH_IMAGES: "true",
+          GITHUB_SHA: revision,
         },
         encoding: "utf8",
       });
@@ -226,6 +252,13 @@ else throw new Error('unexpected or unauthorized operation');
           ({ id }) => id,
         ),
       ).toEqual(["linux", "minimum"]);
+      expect(qualification(root)).toMatchObject({
+        revision,
+        targets: [
+          { id: "linux", status: "passed" },
+          { id: "minimum", status: "passed" },
+        ],
+      });
       const calls = readFileSync(join(root, "calls.jsonl"), "utf8")
         .trim()
         .split("\n")

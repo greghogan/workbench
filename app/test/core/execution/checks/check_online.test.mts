@@ -62,7 +62,7 @@ test("online selection keeps required setup, respects scopes and remains part of
   expect(() => readChecks(root)).toThrow(/online.*Boolean/);
 });
 
-test("online test coverage inherits the CI-only schedule", () => {
+test("online test coverage inherits the CI and pre-push schedule", () => {
   const { root, config, save } = fixture();
   required(config.check[1], "Expected fixture value: config.check[1]").online = true;
   delete required(
@@ -73,11 +73,31 @@ test("online test coverage inherits the CI-only schedule", () => {
   const check = readChecks(root).find(
     (entry) => entry.name === required(config.check[1], "Expected fixture value: config.check[1]").name,
   );
-  expect(required(check, "Expected fixture value: check").stages).toEqual(["ci"]);
+  expect(required(check, "Expected fixture value: check").stages).toEqual(["ci", "pre-push"]);
   expect(
     required(required(check, "Expected fixture value: check").coverage, "Expected fixture value: check.coverage")
       .stages,
-  ).toEqual(["ci"]);
+  ).toEqual(["ci", "pre-push"]);
+});
+
+test("publication-only checks and hosted-only checks keep shared online defaults and setup", () => {
+  const { root, config, save } = fixture();
+  for (const stages of [["pre-push"], ["ci"], undefined]) {
+    config.check.push({
+      name: stages?.[0] ?? "shared",
+      role: "integration",
+      path: ".",
+      command: [process.execPath, "step.cjs", "integration"],
+      online: true,
+      ...(stages ? { stages } : {}),
+    });
+  }
+  save();
+
+  const selected = (stage: string) =>
+    inspectChecks(root, { stage, network: CheckNetwork.Online, path: "." }).selected.map(({ name }) => name);
+  expect(selected("pre-push")).toEqual([". setup", "pre-push", "shared"]);
+  expect(selected("ci")).toEqual([". setup", "ci", "shared"]);
 });
 
 test("independent online checks run fresh without installing dependencies", async () => {

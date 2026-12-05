@@ -75,6 +75,7 @@ __pycache__/
 !/app/src/core/execution/ci/support/ci-lifecycle.mjs
 !/scripts/ci-linux/job.mjs
 !/scripts/ci-linux/run.mjs
+!/app/src/core/configuration/language-labels.mjs
 !/app/src/core/execution/ci/support/ci-operations.mjs
 !/app/src/core/execution/ci/support/ci-reports.mjs
 !/app/src/core/execution/ci/support/ci-results.mjs

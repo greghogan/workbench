@@ -474,8 +474,13 @@ and Unicode, pinned tool installation, the commit gate, and an actual commit wit
 compiling behavioral defect, requires application-test failure, restores the source, and verifies recovery and an
 offline-mode rerun. Adoption preserves application files and custom checks, then runs the actual language suite with a
 behavioral fault and recovery. Other cases cover repeated initialization, mixed-language roots, concurrent check gates,
-cancellation, and retry. Fixture review receipts apply only to the shipped test charter in disposable repositories; no
-project records are approved.
+cancellation, and retry. Review receipts for the shipped test charter and staged starter apply only in disposable
+repositories.
+
+Local runs can reuse the last verified package for the same captured source tree, platform, architecture and Node
+version. The cache holds one archive and its checksum per build directory. The runner checks the bytes again before
+installing into a new fixture and executing the selected scenarios. `--cold-cache` forces new preparation. When
+`--artifacts` or CI supplies a candidate, the runner uses that specific package.
 
 Once per run, installation scenarios invoke the actual `workbench` command through `PATH` (the native `.cmd` shim on
 Windows). They exercise the release package in an isolated simulated system prefix, first installation of a user

@@ -4,6 +4,7 @@ import {
   withExecutionEnvironment,
 } from "../../../../src/core/execution/environments/execution-context.ts";
 import * as cpu from "../../../../src/core/execution/checks/cpu-budget.mjs";
+import { stubCheckMemory } from "../../../fixtures/check-memory.ts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { spawn } from "node:child_process";
@@ -50,8 +51,8 @@ function fixture(maxJobs = 2, paths = [".", "a", "b", "c"]) {
     `import {appendFileSync, existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 const [root,id,role]=process.argv.slice(2);
-const event=type=>appendFileSync(join(root,'events.jsonl'),JSON.stringify({id,role,type,cpus:process.env.WORKBENCH_CPUS,budget:Number(process.env.WORKBENCH_CPU_BUDGET)})+'\\n');
-process.on('SIGINT',()=>{writeFileSync(join(root,'cancelled-'+id),'cancelled');process.exit(130)});
+const event=type=>appendFileSync(join(root,'events.jsonl'),JSON.stringify({id,role,type,pid:process.pid,cpus:process.env.WORKBENCH_CPUS,budget:Number(process.env.WORKBENCH_CPU_BUDGET)})+'\\n');
+process.on('SIGINT',()=>process.exit(130));
 if(role==='test'&&!existsSync('ready'))throw new Error('setup missing');
 event('start');
 if(role==='setup'&&existsSync(join(root,'hold-setup-'+id))) {
@@ -99,7 +100,15 @@ event('end');
       .split("\n")
       .filter(Boolean)
       .map(
-        (text) => JSON.parse(text) as { id: string; role: string; type: string; cpus?: string; budget: number | null },
+        (text) =>
+          JSON.parse(text) as {
+            id: string;
+            role: string;
+            type: string;
+            pid: number;
+            cpus?: string;
+            budget: number | null;
+          },
       );
   registerProject(root, "fixture");
   return { root, events };
@@ -112,13 +121,9 @@ test("group dependencies order ancestors and repeated environments without seria
     environment: "native" as const,
     checks: [],
   }));
-  expect(checkGroupDependencies(root, sessions, [], false).map((edges) => edges.map((edge) => edge.session))).toEqual([
-    [1],
-    [],
-    [0, 1, 4],
-    [1],
-    [0, 1],
-  ]);
+  expect(
+    checkGroupDependencies(root, sessions, [], false).dependencies.map((edges) => edges.map((edge) => edge.session)),
+  ).toEqual([[1], [], [0, 1, 4], [1], [0, 1]]);
 });
 
 test("explicit setup overlap ignores forged progress and retains the parent's shell and build lock", async () => {
@@ -258,8 +263,10 @@ test("max_jobs=1 preserves serial execution", async () => {
 
 test("parallel checks and dependent roots share the gate's admission slots", async () => {
   const { root, events } = fixture(3, [".", "a"]);
+  vi.stubEnv("TERM", "dumb");
+  const messages = vi.spyOn(CheckProgress.prototype, "message");
   vi.stubEnv("WORKBENCH_CPUS", "2");
-  vi.spyOn(process, "availableMemory").mockReturnValue(16 * 1024 ** 3);
+  stubCheckMemory(16 * 1024 ** 3);
   const config = readConfig(root);
   config.check_order = [{ root: "a", after: ".", phase: "setup" }];
   const selected = required(config.check, "Configured checks");
@@ -276,6 +283,14 @@ test("parallel checks and dependent roots share the gate's admission slots", asy
     command: [process.execPath, join(root, "step.mjs"), root, "second", "lint"],
   });
   writeFileSync(join(root, "workbench/config.toml"), stringify(config));
+  const { selected: planned } = inspectChecks(root, { environment: "native" });
+  expect(planned.map(({ name, number }) => [name, number])).toEqual([
+    [". setup", 1],
+    [". test", 2],
+    ["Second root test", 3],
+    ["a setup", 4],
+    ["a test", 5],
+  ]);
   const admitted = ["first", "second", "a"];
   for (const id of admitted) writeFileSync(join(root, "hold-" + id), "hold");
   const pending = runChecks(root, { environment: "native" });
@@ -293,6 +308,11 @@ test("parallel checks and dependent roots share the gate's admission slots", asy
   } finally {
     for (const id of admitted) writeFileSync(join(root, "release-" + id), "release");
     await pending;
+  }
+  for (const { path, name, number, role } of planned) {
+    const label = `${path} (native): ${name} (${role})`;
+    expect(messages).toHaveBeenCalledWith(`[${String(number)}/5] Running ${label}`);
+    expect(messages).toHaveBeenCalledWith(expect.stringContaining(`[${String(number)}/5] Passed ${label} (`));
   }
 });
 
@@ -363,12 +383,16 @@ test.skipIf(process.platform === "win32").each([
         "active worker readiness",
       );
       const paths = buildPaths(root, join(root, "a"), "native");
+      const worker = required(
+        events().find((event) => event.id === "a" && event.role === "test" && event.type === "start"),
+        "active worker process",
+      );
       expect(existsSync(buildLockDirectory(paths.identity))).toBe(true);
       if (recipient === "foreground group") process.kill(-required(child.pid, "foreground group PID"), signal);
       else child.kill(signal);
       await waitForCondition(() => existsSync(join(root, "signal-observed")), closed, "interruption acknowledgment");
       expect(await closed).toBe(130);
-      expect(existsSync(join(root, "cancelled-a"))).toBe(true);
+      expect(() => process.kill(worker.pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
       expect(events().some((event) => event.id === "a" && event.role === "test" && event.type === "end")).toBe(false);
       expect(events().some((event) => event.id === "b")).toBe(false);
       expect(existsSync(buildLockDirectory(paths.identity))).toBe(false);

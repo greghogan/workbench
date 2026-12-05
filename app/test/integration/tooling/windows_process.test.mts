@@ -1,3 +1,4 @@
+import { onWindows } from "../../fixtures/prerequisite.mts";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -23,7 +24,7 @@ vi.mock("node:child_process", async (original) => {
 
 const roots: string[] = [];
 
-test.skipIf(process.platform !== "win32")("only the supervised child can confirm its Windows job", async () => {
+test("only the supervised child can confirm its Windows job", onWindows, async () => {
   const runtime = new URL("../../../src/core/runtime/windows-process.mjs", import.meta.url).href;
   const code = `import { InheritedWindowsJob } from ${JSON.stringify(runtime)}; await InheritedWindowsJob.confirm(AbortSignal.timeout(30_000));`;
   const run = (shareJob: boolean) =>
@@ -48,50 +49,44 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await removeFixture(root);
 });
 
-test.skipIf(process.platform !== "win32")(
-  "a supervisor stalled before connecting cannot hang cancellation or launch its target",
-  async () => {
-    const root = fixture(),
-      marker = join(root, "must-not-execute");
-    const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-    vi.mocked(spawn).mockImplementationOnce((_command, _args, settings) =>
-      actual.spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], settings),
-    );
-    const owned = await spawnWindowsProcess(
-      process.execPath,
-      ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)},'started')`],
-      { cwd: root, env: process.env, stdin: "ignore" },
-    );
-    capture(owned);
-    const closed = once(owned.child, "close");
-    owned.cancel();
-    const result = await owned.completion;
-    expect(result).toMatchObject({ pid: 0, status: null, jobEmpty: true });
-    expect(existsSync(marker)).toBe(false);
-    await closed;
-    await owned.dispose();
-    expect(existsSync(owned.directory)).toBe(false);
-  },
-);
-test.skipIf(process.platform !== "win32")(
-  "retries a lost supervisor before running the target exactly once",
-  async () => {
-    const root = fixture();
-    const marker = join(root, "target-runs");
-    const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-    vi.mocked(spawn).mockImplementationOnce((_command, _args, settings) =>
-      actual.spawn(process.execPath, ["-e", "process.exit(1)"], settings),
-    );
-    const outcome = await runOwnedChild(
-      process.execPath,
-      ["-e", `require('node:fs').appendFileSync(${JSON.stringify(marker)},'run')`],
-      { cwd: root, env: process.env, signal: new AbortController().signal },
-    );
-    expect(outcome.error).toBeUndefined();
-    expect(outcome.status).toBe(0);
-    expect(readFileSync(marker, "utf8")).toBe("run");
-  },
-);
+test("a supervisor stalled before connecting cannot hang cancellation or launch its target", onWindows, async () => {
+  const root = fixture(),
+    marker = join(root, "must-not-execute");
+  const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  vi.mocked(spawn).mockImplementationOnce((_command, _args, settings) =>
+    actual.spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], settings),
+  );
+  const owned = await spawnWindowsProcess(
+    process.execPath,
+    ["-e", `require('node:fs').writeFileSync(${JSON.stringify(marker)},'started')`],
+    { cwd: root, env: process.env, stdin: "ignore" },
+  );
+  capture(owned);
+  const closed = once(owned.child, "close");
+  owned.cancel();
+  const result = await owned.completion;
+  expect(result).toMatchObject({ pid: 0, status: null, jobEmpty: true });
+  expect(existsSync(marker)).toBe(false);
+  await closed;
+  await owned.dispose();
+  expect(existsSync(owned.directory)).toBe(false);
+});
+test("retries a lost supervisor before running the target exactly once", onWindows, async () => {
+  const root = fixture();
+  const marker = join(root, "target-runs");
+  const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  vi.mocked(spawn).mockImplementationOnce((_command, _args, settings) =>
+    actual.spawn(process.execPath, ["-e", "process.exit(1)"], settings),
+  );
+  const outcome = await runOwnedChild(
+    process.execPath,
+    ["-e", `require('node:fs').appendFileSync(${JSON.stringify(marker)},'run')`],
+    { cwd: root, env: process.env, signal: new AbortController().signal },
+  );
+  expect(outcome.error).toBeUndefined();
+  expect(outcome.status).toBe(0);
+  expect(readFileSync(marker, "utf8")).toBe("run");
+});
 test("Windows executable lookup shares environment precedence and resolves relative PATH entries under the selected cwd", () => {
   expect(
     windowsProcessExecutable(
@@ -185,86 +180,107 @@ async function waitGone(pid: number): Promise<void> {
     await delay(10);
   }
 }
-test.skipIf(process.platform !== "win32")(
-  "later jobs reuse the compiled supervisor after its scratch is removed",
-  async () => {
-    const root = fixture();
-    for (const status of [7, 13]) {
-      const owned = await spawnWindowsProcess(process.execPath, ["-e", `process.exit(${String(status)})`], {
-        cwd: root,
-        env: process.env,
-        stdin: "ignore",
-      });
-      const captured = capture(owned);
-      try {
-        await owned.ready;
-        if (status === 13) expect(existsSync(join(owned.directory, "supervisor.dll"))).toBe(false);
-        await owned.admit();
-        const proof = await owned.completion;
-        expect(proof.error, captured.errors()).toBeUndefined();
-        expect(proof).toMatchObject({ status, jobEmpty: true });
-      } finally {
-        owned.cancel();
-        await owned.dispose();
-      }
-      expect(existsSync(owned.directory)).toBe(false);
+test("later jobs reuse the compiled supervisor after its scratch is removed", onWindows, async () => {
+  const root = fixture();
+  // Record direct launch baselines on the same runner as the cold and warm supervisor samples.
+  for (const [command, args] of [
+    [process.execPath, ["-e", ""]],
+    ["git", ["--version"]],
+  ] as const) {
+    const started = performance.now();
+    const [status] = (await once(spawn(command, args, { cwd: root, stdio: "ignore" }), "exit")) as [number | null];
+    expect(status).toBe(0);
+    console.log(
+      JSON.stringify({
+        kind: "windows-direct-launch-timing",
+        command: basename(command),
+        elapsedMs: performance.now() - started,
+      }),
+    );
+  }
+  for (const status of [7, 13]) {
+    const started = performance.now();
+    const owned = await spawnWindowsProcess(process.execPath, ["-e", `process.exit(${String(status)})`], {
+      cwd: root,
+      env: process.env,
+      stdin: "ignore",
+    });
+    const captured = capture(owned);
+    try {
+      await owned.ready;
+      const readyAt = performance.now();
+      const compiled = existsSync(join(owned.directory, "supervisor.dll"));
+      if (status === 13) expect(existsSync(join(owned.directory, "supervisor.dll"))).toBe(false);
+      await owned.admit();
+      const proof = await owned.completion;
+      console.log(
+        JSON.stringify({
+          kind: "windows-supervisor-timing",
+          compiled,
+          setupMs: readyAt - started,
+          commandAndDrainMs: performance.now() - readyAt,
+        }),
+      );
+      expect(proof.error, captured.errors()).toBeUndefined();
+      expect(proof).toMatchObject({ status, jobEmpty: true });
+    } finally {
+      owned.cancel();
+      await owned.dispose();
     }
-  },
-);
+    expect(existsSync(owned.directory)).toBe(false);
+  }
+});
 
-test.skipIf(process.platform !== "win32")(
-  "creation-time jobs preserve streams, cwd, environment, arguments, and root status",
-  async () => {
-    const root = fixture(),
-      marker = join(root, "started"),
-      script = join(root, "literal arguments 文.mjs");
-    const args = ["", 'embedded " quote', "C:\\trailing space\\", "文", "&|%!^()"];
-    writeFileSync(
-      script,
-      `import {writeFileSync} from 'node:fs';
+test("creation-time jobs preserve streams, cwd, environment, arguments, and root status", onWindows, async () => {
+  const root = fixture(),
+    marker = join(root, "started"),
+    script = join(root, "literal arguments 文.mjs");
+  const args = ["", 'embedded " quote', "C:\\trailing space\\", "文", "&|%!^()"];
+  writeFileSync(
+    script,
+    `import {writeFileSync} from 'node:fs';
 writeFileSync(${JSON.stringify(marker)},'started');
 const chunks=[]; for await(const chunk of process.stdin) chunks.push(chunk);
 process.stdout.write(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),value:process.env.WORKBENCH_FIXTURE_VALUE,request:process.env.WORKBENCH_PROCESS_REQUEST}));
 process.stdout.write(Buffer.concat(chunks)); process.stderr.write('diagnostic 文'); process.exitCode=23;
 `,
-    );
-    const original = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
-    const owned = await spawnWindowsProcess(basename(process.execPath), [script, ...args], {
+  );
+  const original = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+  const owned = await spawnWindowsProcess(basename(process.execPath), [script, ...args], {
+    cwd: root,
+    env: {
+      ...original,
+      Path: join(root, "unselected tools"),
+      PATH: dirname(process.execPath),
+      WORKBENCH_FIXTURE_VALUE: "original value 文",
+    },
+    stdin: "pipe",
+  });
+  const captured = capture(owned);
+  try {
+    await owned.ready;
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(join(owned.directory, "request.json"))).toBe(false);
+    await owned.admit();
+    const bytes = Buffer.from([0, 10, 13, 128, 255]);
+    owned.child.stdin?.end(bytes);
+    const result = await owned.completion;
+    expect(result.error, captured.errors()).toBeUndefined();
+    expect(result).toMatchObject({ status: 23, jobEmpty: true });
+    expect(result.pid).not.toBe(owned.child.pid);
+    const output = captured.output();
+    expect(output.subarray(-bytes.length)).toEqual(bytes);
+    expect(JSON.parse(output.subarray(0, -bytes.length).toString("utf8"))).toEqual({
+      args,
       cwd: root,
-      env: {
-        ...original,
-        Path: join(root, "unselected tools"),
-        PATH: dirname(process.execPath),
-        WORKBENCH_FIXTURE_VALUE: "original value 文",
-      },
-      stdin: "pipe",
+      value: "original value 文",
     });
-    const captured = capture(owned);
-    try {
-      await owned.ready;
-      expect(existsSync(marker)).toBe(false);
-      expect(existsSync(join(owned.directory, "request.json"))).toBe(false);
-      await owned.admit();
-      const bytes = Buffer.from([0, 10, 13, 128, 255]);
-      owned.child.stdin?.end(bytes);
-      const result = await owned.completion;
-      expect(result.error, captured.errors()).toBeUndefined();
-      expect(result).toMatchObject({ status: 23, jobEmpty: true });
-      expect(result.pid).not.toBe(owned.child.pid);
-      const output = captured.output();
-      expect(output.subarray(-bytes.length)).toEqual(bytes);
-      expect(JSON.parse(output.subarray(0, -bytes.length).toString("utf8"))).toEqual({
-        args,
-        cwd: root,
-        value: "original value 文",
-      });
-      expect(captured.errors()).toBe("diagnostic 文");
-    } finally {
-      owned.cancel();
-      await owned.dispose();
-    }
-  },
-);
+    expect(captured.errors()).toBe("diagnostic 文");
+  } finally {
+    owned.cancel();
+    await owned.dispose();
+  }
+});
 
 function descendantFixture(root: string) {
   const marker = join(root, "descendant.pid"),
@@ -281,8 +297,9 @@ child.once('message',()=>{child.disconnect();child.unref();process.stdout.write(
   return { marker, rootMarker, script };
 }
 
-test.skipIf(process.platform !== "win32")(
+test(
   "an exited parent cannot release detached descendants; cancellation empties the retained job",
+  onWindows,
   async () => {
     const root = fixture();
     const { marker, rootMarker, script } = descendantFixture(root);
@@ -315,7 +332,7 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
-test.skipIf(process.platform !== "win32")("canceling before admission never launches the target", async () => {
+test("canceling before admission never launches the target", onWindows, async () => {
   const root = fixture(),
     marker = join(root, "must-not-exist");
   const owned = await spawnWindowsProcess(
@@ -335,91 +352,85 @@ test.skipIf(process.platform !== "win32")("canceling before admission never laun
   }
 });
 
-test.skipIf(process.platform !== "win32")(
-  "inherited standard handles preserve interactive caller streams",
-  async () => {
-    const root = fixture(),
-      launcher = join(root, "inherited-console.mjs");
-    writeFileSync(
-      launcher,
-      `import assert from 'node:assert/strict';
+test("inherited standard handles preserve interactive caller streams", onWindows, async () => {
+  const root = fixture(),
+    launcher = join(root, "inherited-console.mjs");
+  writeFileSync(
+    launcher,
+    `import assert from 'node:assert/strict';
 import {spawnWindowsProcess} from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../../../../app/src/core/runtime/windows-process.mjs")).href)};
 const owned=await spawnWindowsProcess(process.execPath,['-e',${JSON.stringify("(async()=>{const chunks=[];for await(const chunk of process.stdin)chunks.push(chunk);process.stdout.write(Buffer.concat(chunks));process.stderr.write('inherited diagnostic 文')})().catch(error=>{console.error(error);process.exitCode=1})")}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'inherit',output:'inherit'});
 assert.equal(owned.child.stdin,null);assert.equal(owned.child.stdout,null);assert.equal(owned.child.stderr,null);
 try {await owned.admit();const result=await owned.completion;assert.equal(result.error,undefined);assert.equal(result.jobEmpty,true);assert.equal(result.status,0)}
 finally {owned.cancel();await owned.dispose()}
 `,
-    );
-    const caller = spawn(process.execPath, [launcher], { stdio: ["pipe", "pipe", "pipe"], windowsHide: false });
-    const stdout: Buffer[] = [],
-      stderr: Buffer[] = [];
-    caller.stdout.on("data", (chunk: Buffer) => {
-      stdout.push(chunk);
-    });
-    caller.stderr.on("data", (chunk: Buffer) => {
-      stderr.push(chunk);
-    });
-    const closed = once(caller, "close");
-    const bytes = Buffer.from([0, 10, 13, 127, 128, 255]);
-    caller.stdin.end(bytes);
-    await closed;
-    expect(caller.exitCode, Buffer.concat(stderr).toString("utf8")).toBe(0);
-    expect(Buffer.concat(stdout)).toEqual(bytes);
-    expect(Buffer.concat(stderr).toString("utf8")).toBe("inherited diagnostic 文");
-  },
-);
+  );
+  const caller = spawn(process.execPath, [launcher], { stdio: ["pipe", "pipe", "pipe"], windowsHide: false });
+  const stdout: Buffer[] = [],
+    stderr: Buffer[] = [];
+  caller.stdout.on("data", (chunk: Buffer) => {
+    stdout.push(chunk);
+  });
+  caller.stderr.on("data", (chunk: Buffer) => {
+    stderr.push(chunk);
+  });
+  const closed = once(caller, "close");
+  const bytes = Buffer.from([0, 10, 13, 127, 128, 255]);
+  caller.stdin.end(bytes);
+  await closed;
+  expect(caller.exitCode, Buffer.concat(stderr).toString("utf8")).toBe(0);
+  expect(Buffer.concat(stdout)).toEqual(bytes);
+  expect(Buffer.concat(stderr).toString("utf8")).toBe("inherited diagnostic 文");
+});
 
-test.skipIf(process.platform !== "win32")(
-  "coordinator loss cancels its job without relying on the original root PID",
-  async () => {
-    const root = fixture(),
-      launcher = join(root, "coordinator.mjs");
-    const { marker, rootMarker, script } = descendantFixture(root);
-    writeFileSync(
-      launcher,
-      `import {spawnWindowsProcess} from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../../../../app/src/core/runtime/windows-process.mjs")).href)};
+test("coordinator loss cancels its job without relying on the original root PID", onWindows, async () => {
+  const root = fixture(),
+    launcher = join(root, "coordinator.mjs");
+  const { marker, rootMarker, script } = descendantFixture(root);
+  writeFileSync(
+    launcher,
+    `import {spawnWindowsProcess} from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "../../../../app/src/core/runtime/windows-process.mjs")).href)};
 const owned=await spawnWindowsProcess(process.execPath,[${JSON.stringify(script)}],{cwd:${JSON.stringify(root)},env:process.env,stdin:'ignore'});
 owned.child.stdout.pipe(process.stdout);owned.child.stderr.pipe(process.stderr);
 await owned.admit();console.log('supervisor '+owned.child.pid+' '+JSON.stringify(owned.directory));await owned.completion;
 `,
-    );
-    const coordinator = spawn(process.execPath, [launcher], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    const closed = once(coordinator, "close");
-    let output = "",
-      errors = "";
-    coordinator.stdout.on("data", (bytes: Buffer) => {
-      output += bytes.toString("utf8");
-    });
-    coordinator.stderr.on("data", (bytes: Buffer) => {
-      errors += bytes.toString("utf8");
-    });
-    let directory: string | undefined;
+  );
+  const coordinator = spawn(process.execPath, [launcher], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const closed = once(coordinator, "close");
+  let output = "",
+    errors = "";
+  coordinator.stdout.on("data", (bytes: Buffer) => {
+    output += bytes.toString("utf8");
+  });
+  coordinator.stderr.on("data", (bytes: Buffer) => {
+    errors += bytes.toString("utf8");
+  });
+  let directory: string | undefined;
+  try {
+    const deadline = AbortSignal.timeout(30_000);
     try {
-      const deadline = AbortSignal.timeout(30_000);
-      try {
-        while (!output.includes("root exiting") || !output.includes("supervisor "))
-          await once(coordinator.stdout, "data", { signal: deadline });
-      } catch (error) {
-        throw new Error(`Coordinator fixture did not start: ${output} ${errors}`, { cause: error });
-      }
-      const supervisor = /supervisor (\d+) ("[^\n]+")/.exec(output);
-      expect(supervisor, errors).not.toBeNull();
-      if (!supervisor?.[1] || !supervisor[2]) throw new Error("Missing Windows supervisor identity");
-      const parsed: unknown = JSON.parse(supervisor[2]);
-      if (typeof parsed !== "string") throw new Error("Invalid supervisor directory");
-      directory = parsed;
-      await waitGone(Number(readFileSync(rootMarker, "utf8")));
-      const descendantPid = Number(readFileSync(marker, "utf8"));
-      expect(process.kill(descendantPid, 0)).toBe(true);
-      coordinator.kill();
-      await closed;
-      // After a hard coordinator exit, observe the real processes independently of its receipt channel.
-      await waitGone(descendantPid);
-      await waitGone(Number(supervisor[1]));
-    } finally {
-      if (coordinator.exitCode === null && coordinator.signalCode === null) coordinator.kill();
-      await closed;
-      if (directory) await removeFixture(directory);
+      while (!output.includes("root exiting") || !output.includes("supervisor "))
+        await once(coordinator.stdout, "data", { signal: deadline });
+    } catch (error) {
+      throw new Error(`Coordinator fixture did not start: ${output} ${errors}`, { cause: error });
     }
-  },
-);
+    const supervisor = /supervisor (\d+) ("[^\n]+")/.exec(output);
+    expect(supervisor, errors).not.toBeNull();
+    if (!supervisor?.[1] || !supervisor[2]) throw new Error("Missing Windows supervisor identity");
+    const parsed: unknown = JSON.parse(supervisor[2]);
+    if (typeof parsed !== "string") throw new Error("Invalid supervisor directory");
+    directory = parsed;
+    await waitGone(Number(readFileSync(rootMarker, "utf8")));
+    const descendantPid = Number(readFileSync(marker, "utf8"));
+    expect(process.kill(descendantPid, 0)).toBe(true);
+    coordinator.kill();
+    await closed;
+    // After a hard coordinator exit, observe the real processes independently of its receipt channel.
+    await waitGone(descendantPid);
+    await waitGone(Number(supervisor[1]));
+  } finally {
+    if (coordinator.exitCode === null && coordinator.signalCode === null) coordinator.kill();
+    await closed;
+    if (directory) await removeFixture(directory);
+  }
+});

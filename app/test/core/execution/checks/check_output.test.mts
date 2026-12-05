@@ -116,6 +116,16 @@ test("completion details present compact coverage deltas and sanitize warning te
   expect(
     checkDetailLines({
       version: 1,
+      kind: "coverage",
+      root: ".",
+      revision: "HEAD",
+      current: { lines: metric(75), branches: { covered: 0, total: 0, skipped: 0, pct: 100 } },
+      baseline: { lines: metric(50), branches: metric(80) },
+    }),
+  ).toEqual(["Coverage vs HEAD: lines 75% (+25.00 pp); branches unavailable"]);
+  expect(
+    checkDetailLines({
+      version: 1,
       kind: "slow",
       scope: "suite",
       name: "advisory\u001b[2J\nname",
@@ -302,7 +312,8 @@ describe.each(shellModes)("%s shell execution", (mode) => {
         mode,
       );
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toContain("[check 2/4] Passed test");
+      expect(result.stdout).toContain("[2/4] Running test");
+      expect(result.stdout).toContain("[2/4] Passed test");
       expect(result.stdout).toContain(checkDetailPrefix);
       expect(result.stdout).toContain("| total | lines | 90 | 100 | +10 pp |");
       if (verbose) expect(result.stdout).toContain("private command output");
@@ -332,7 +343,7 @@ describe.each(shellModes)("%s shell execution", (mode) => {
         mode,
       );
       expect(result.status).toBe(1);
-      expect(result.stdout).toContain("[check 1/2] Failed test");
+      expect(result.stdout).toContain("[1/2] Failed test");
       expect(result.stdout + result.stderr).toContain("failure cause");
       expect(result.stdout + result.stderr).not.toContain("must-not-run");
       expect(result.stdout).not.toContain("Passed");
@@ -351,7 +362,7 @@ describe.each(shellModes)("%s shell execution", (mode) => {
       ];
       const result = runScript(root, script.join("\n"), mode);
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      expect(result.stdout).toContain("[check 2/2] Passed test");
+      expect(result.stdout).toContain("[2/2] Passed test");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
