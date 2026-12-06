@@ -123,7 +123,7 @@ an adjacent `.sig`. This abbreviated example describes an installed Go SDK.
 ## Delivery checklist
 
 - [x] Verify archive compression variants and add the publisher trust and signature capabilities.
-- [ ] Configure independent publisher subkeys for releases and host-import manifests.
+- [x] Configure independent publisher subkeys for releases and host-import manifests.
 - [ ] Deliver signed release archives, signed native component imports, and configurable Dev Container cache access.
 
 ## Implementing-agent detail
@@ -177,6 +177,9 @@ Compression selection and publisher trust are in place. The release rehearsal us
 archive selection, signature checks, draft recovery, and release record creation. The extended Linux check retrieves
 signed manifest attachments from a disposable OCI registry and verifies toolchain and development imports after shutting
 down the registry. Native macOS and Windows CI cover both ZIP modes.
+
+Workbench now pins its publisher certificate and authorizes separate signing subkeys for release artifacts and
+host-import manifests.
 
 Nix and Guix release jobs use matching verified toolchain images. Tagged builds use the same images when they need to
 build new packages. Each package is verified independently on its target runner.
