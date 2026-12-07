@@ -12,6 +12,8 @@ import {
   publishOfflineProfile,
   verifyOfflineProfile,
 } from "../core/artifacts/offline-profiles.js";
+import { hasPublisherSigningPolicy } from "../core/artifacts/publisher-signatures.mts";
+import { signAndPublishOciImage } from "../core/artifacts/signed-oci-image.js";
 import { configurePresentation } from "../core/diagnostics/presentation.js";
 import { ciDestination } from "../core/execution/ci/ci-destinations.js";
 import { ciImageReference } from "../core/execution/ci/ci-images.js";
@@ -99,6 +101,10 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
     );
     if (operation === "publish")
       command
+        .option(
+          "--replace <digest>",
+          "Replace the signed image only if its current manifest matches this SHA-256 digest",
+        )
         .option("--image <reference>", "Override the configured registry repository and input tag")
         .option("--destination <remote>", "Publish to this CI destination's declared registry");
     if (operation === "verify")
@@ -117,6 +123,7 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
       (
         profile: string,
         options: {
+          replace?: string;
           image?: string;
           build?: boolean;
           pullOnly?: boolean;
@@ -148,6 +155,7 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
     .option("--fresh")
     .option("--refresh-bootstrap")
     .option("--assemble-only")
+    .option("--replace <digest>")
     .option("--allow-hosted-build")
     .option("--pull-only")
     .addOption(new Option("--architecture <architecture>").choices(["x64", "arm64"]))
@@ -163,6 +171,7 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
           refreshBootstrap?: boolean;
           architecture?: string;
           assembleOnly?: boolean;
+          replace?: string;
           allowHostedBuild?: boolean;
         },
       ) => {
@@ -172,14 +181,16 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
         }
         if (operation === "prepare") await prepareOfflineProfile(root, profile, options);
         else if (operation === "verify") await verifyOfflineProfile(root, profile, image, options.architecture);
-        else if (operation === "publish")
-          await publishOfflineProfile(
-            root,
-            profile,
-            image ?? offlineImageReference(root, profile, options.architecture),
-            options.architecture,
-          );
-        else throw new Error("Unknown offline image operation");
+        else if (operation === "publish") {
+          const architecture = options.architecture ?? process.arch;
+          const reference = image ?? offlineImageReference(root, profile, architecture);
+          if (options.replace !== undefined && !hasPublisherSigningPolicy(root))
+            throw new Error("--replace requires a publisher signing policy");
+          if (hasPublisherSigningPolicy(root)) {
+            const digest = await signAndPublishOciImage(root, profile, architecture, reference, options.replace);
+            console.log(`Published and verified ${digest}`);
+          } else await publishOfflineProfile(root, profile, reference, architecture);
+        } else throw new Error("Unknown offline image operation");
       },
     );
   development

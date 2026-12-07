@@ -132,11 +132,14 @@ export function metadataRequests(
 }
 
 export class MaintenanceSources {
-  constructor(readonly request: MetadataRequest = metadataRequests()) {}
+  constructor(
+    readonly request: MetadataRequest = metadataRequests(),
+    readonly project = process.cwd(),
+  ) {}
   async json(url: string, accept?: string): Promise<unknown> {
     return JSON.parse(await this.request(url, accept)) as unknown;
   }
-  private async githubFile(repository: string, ref: string, path: string, accept: string): Promise<string> {
+  async githubFile(repository: string, ref: string, path: string, accept: string): Promise<string> {
     try {
       return await this.request(`https://raw.githubusercontent.com/${repository}/${ref}/${path}`, accept);
     } catch (primary) {

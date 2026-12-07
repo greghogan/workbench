@@ -5,6 +5,17 @@ import { boundedText } from "../core/diagnostics/diagnostic-text.mjs";
 import { terminalTable } from "../core/diagnostics/terminal-table.js";
 import { runCommand } from "../core/execution/checks/check-command.js";
 import { chooseItems, terminalAvailable } from "./terminal/terminal-choice.js";
+import { artifactSourceRevision } from "../core/artifacts/artifact-files.js";
+import { hasPublisherSigningPolicy, publisherSigningPolicy } from "../core/artifacts/publisher-signatures.mts";
+
+function checkImagePublicationSource(root: string): void {
+  if (!hasPublisherSigningPolicy(root)) return;
+  if (!artifactSourceRevision(root))
+    throw new UserFacingError(
+      "Sign a prepared image from a clean source revision. Prepare locally, then publish from the matching clean checkout.",
+    );
+  publisherSigningPolicy(root);
+}
 
 export interface ImageOptions {
   explain?: boolean;
@@ -29,10 +40,12 @@ export function runOfflineOperation(
     refreshBootstrap?: boolean;
     architecture?: string;
     assembleOnly?: boolean;
+    replace?: string;
     allowHostedBuild?: boolean;
     json?: boolean;
   } = {},
 ): void {
+  if (operation === "publish") checkImagePublicationSource(root);
   runCommand(
     root,
     `development ${operation}`,
@@ -43,6 +56,7 @@ export function runOfflineOperation(
       operation,
       profile,
       ...(options.image ? [options.image] : []),
+      ...(options.replace !== undefined ? ["--replace", options.replace] : []),
       ...(options.build ? ["--build"] : []),
       ...(options.pullOnly ? ["--pull-only"] : []),
       ...(options.fresh ? ["--fresh"] : []),
@@ -69,6 +83,8 @@ function present(rows: ImageState): void {
     values.push([row.profile, row.local, row.registry, row.reference]);
     if (row.verificationMethod === ImageExecution.Binfmt)
       values.push(["", "", "", `Verification: binfmt on ${row.verificationHost ?? "unknown host"}`]);
+    if (row.publication)
+      values.push(["", "", "", `Publish with ${row.publication.codec}:${String(row.publication.level)}`]);
     if (row.detail) values.push(["", "", "", `Registry: ${row.detail}`]);
     for (const issue of row.local_issues ?? []) values.push(["", "", "", `Local image inspection: ${issue}`]);
     separators.push({ after: values.length - 1 });
@@ -171,6 +187,10 @@ export async function developmentImages(root: string, profiles: string[], option
           ![RegistryAvailability.Available, RegistryAvailability.NotConfigured].some((state) => state === row.registry),
     );
     if (!candidates.length) continue;
+    if (hasPublisherSigningPolicy(root) && !artifactSourceRevision(root)) {
+      if (operation === "publish") break;
+      console.log("These images can be prepared here. Sign and publish them from the matching clean checkout.");
+    }
     const selected = await chooseItems(
       operation === "prepare" ? "Prepare selected development images" : "Publish selected development images",
       candidates.map((row) => ({

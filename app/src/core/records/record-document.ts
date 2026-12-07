@@ -127,7 +127,30 @@ export function recordDocument<K extends ProseKind>(
   contents: string,
   path: string,
 ): { metadata: MetadataByKind[K]; body: string } {
+  return validateProseMetadata(kind, parseProseRecord(contents, path), path);
+}
+
+/** A migrated parent is comparison evidence. Preserve its exact bytes for the review digest. */
+export function baselineTaskDocument(contents: string, path: string) {
   const { metadata, body } = parseProseRecord(contents, path);
+  if (!Object.hasOwn(metadata, "review_records")) return validateProseMetadata("TSK", { metadata, body }, path);
+  const { review_records: links, ...fields } = metadata;
+  if (
+    !Array.isArray(links) ||
+    !links.every(
+      (link: unknown) =>
+        typeof link === "string" && /^[a-z][a-z0-9_-]*:(?:CHARTER|(?:ADR|ENV|EXP)-[0-9A-Z]+)$/.test(link),
+    )
+  )
+    throw new Error(path + ": invalid historical review_records");
+  return validateProseMetadata("TSK", { metadata: fields, body }, path);
+}
+
+function validateProseMetadata<K extends ProseKind>(
+  kind: K,
+  { metadata, body }: ReturnType<typeof parseProseRecord>,
+  path: string,
+): { metadata: MetadataByKind[K]; body: string } {
   const schema: Record<string, Field> = {
     ...fields[kind],
     extensions: { valid: isRecord, description: "a mapping of project-specific metadata" },

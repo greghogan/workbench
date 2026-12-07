@@ -267,7 +267,12 @@ test("a real npm package serves a pinned project twice without another acquisiti
     const output = captureBrowserService(service);
     const running = runOwnedChild(process.execPath, [launcher, "serve", "--port", "0"], {
       cwd: project,
-      env: execution,
+      // A forced Windows exit can leave an unconfirmed owner. Each start uses the
+      // same installation, project and pin, with isolated service ownership.
+      env:
+        process.platform === "win32"
+          ? { ...execution, WORKBENCH_STATE_HOME: join(root, "instance-" + String(attempt)) }
+          : execution,
       signal: service.signal,
       output: output.capture,
     });

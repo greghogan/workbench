@@ -35,11 +35,9 @@ export interface CacheSize {
 const discovery = new AsyncLocalStorage<Map<string, CacheSize>>();
 /** Serialize measurement writes with deletion, without owning the directory walk or recreating missing groups. */
 export function withCacheMeasurementLocks<T>(directories: string[], action: () => T): T {
-  const locks = [...new Set(directories.map((directory) => resolve(directory)))]
-    .sort()
-    .map((directory) =>
-      join(userDirectory("cache"), "measurement-locks", createHash("sha256").update(directory).digest("hex")),
-    );
+  const locks = [...new Set(directories.map((directory) => resolve(directory)))].map((directory) =>
+    join(userDirectory("cache"), "measurement-locks", createHash("sha256").update(directory).digest("hex")),
+  );
   for (const directory of locks) {
     const previous = inspectCacheMetadataLock(directory);
     if (previous.state === CacheLockState.Uncertain)

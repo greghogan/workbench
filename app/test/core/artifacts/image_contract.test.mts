@@ -1,3 +1,4 @@
+import { layerCompression } from "../../../src/core/artifacts/profile-schema.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -53,4 +54,15 @@ test("accepted platform receipts and operation locks are independent", () => {
   expect(imageProfileLock("/checkout", "guix", native)).not.toBe(imageProfileLock("/checkout", "guix", foreign));
   expect(imageProfileReceipt("/checkout", "guix", foreign)).not.toBe(imageProfileReceipt("/checkout", "guix", native));
   expect(() => imageProfileReceipt("/checkout", "guix", "invalid")).toThrow(/architecture/);
+});
+
+test("layer encoding settings are validated independently of prepared identities", () => {
+  expect(layerCompression()).toEqual({ codec: "zstd", level: 3 });
+  expect(layerCompression("zstd:0")).toEqual(layerCompression());
+  for (const setting of ["zstd:-131072", "zstd:22", "gzip:9", "gzip:1"]) {
+    const { codec, level } = layerCompression(setting);
+    expect(codec + ":" + String(level)).toBe(setting);
+  }
+  for (const setting of ["gzip:0", "gzip:10", "zstd:23", "zstd:-131073", "zstd:01", "zstd:3:1", "lz4:1", 3])
+    expect(() => layerCompression(setting)).toThrow(/layer_compression/);
 });

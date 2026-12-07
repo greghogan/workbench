@@ -69,6 +69,9 @@ export function readMaintenancePlan(root: string, value: unknown) {
         release: {
           version: string(release.version, "Missing selected version"),
           reference: string(release.reference, "Missing release reference"),
+          ...(release.signerEvidence !== undefined
+            ? { signerEvidence: string(release.signerEvidence, "Missing publisher evidence") }
+            : {}),
           ...(release.integrity !== undefined
             ? { integrity: string(release.integrity, "Invalid release integrity") }
             : {}),

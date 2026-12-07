@@ -360,6 +360,7 @@ destination = "releases"
     needs: ["prepare-branch-images"],
     permissions: { packages: "write", contents: "read" },
     env: { GH_TOKEN: "" },
+    environment: "workbench-publication-images",
   });
   const branchPreparation = record(jobs["prepare-branch-images"], "branch image preparation");
   expect(branchPreparation).toMatchObject({
@@ -383,6 +384,11 @@ destination = "releases"
   const branchReports = ".workbench-ci/reports/branch-publication";
   const branchSteps = records(branch.steps, "Branch publication steps");
   expect(branchSteps).toContainEqual(expect.objectContaining({ with: transfer }));
+  expect(JSON.stringify(preparationSteps)).not.toContain("WORKBENCH_IMAGE_SIGNING_SUBKEYS");
+  const signedPublication = branchSteps.find(({ run }) => String(run).includes("gpg --batch"));
+  expect(signedPublication?.env).toMatchObject({
+    WORKBENCH_IMAGE_SIGNING_SUBKEYS: "${{ secrets.WORKBENCH_IMAGE_SIGNING_SUBKEYS }}",
+  });
   const work = branchSteps.flatMap(
     ({ run }) => /artifact (build|import|publish)|docker login/.exec(String(run))?.[0] ?? [],
   );

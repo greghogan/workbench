@@ -1,5 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { importManagedImage } from "../../../../scripts/managed-image-import.mjs";
@@ -34,7 +36,7 @@ function fixture() {
         return "";
       }),
   };
-  return { state, scope, calls };
+  return { root, state, scope, calls };
 }
 test.each([false, true])(
   "new managed source tags are released only after immutable staging succeeds (container=%s)",
@@ -78,6 +80,20 @@ test("a bare immutable import identity is staged without tag cleanup", async () 
   f.state.loaded = `Loaded image ID: ${f.state.id}`;
   await importManagedImage(f.scope, "/archive", "workbench:operation");
   expect(f.calls.at(-1)?.args).toEqual(["tag", f.state.id, "workbench:operation"]);
+});
+
+test("image imports reclaim an abandoned lock for the selected engine", async () => {
+  const f = fixture();
+  const child = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  expect(child.status).toBe(0);
+  const engine = createHash("sha256").update("engine").digest("hex");
+  const lock = join(f.root, "cache", "image-imports", `${engine}.lock`);
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, "owner.json"), JSON.stringify({ pid: child.pid, host: hostname(), token: randomUUID() }));
+
+  await importManagedImage(f.scope, "/archive", "workbench:operation");
+  expect(existsSync(lock)).toBe(false);
+  expect(f.calls.some((call) => call.args[0] === "tag")).toBe(true);
 });
 
 test("a temporary source cleanup failure preserves successful staging", async () => {
