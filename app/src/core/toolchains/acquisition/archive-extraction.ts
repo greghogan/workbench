@@ -76,6 +76,7 @@ export async function extractZipArchive(
   links: Readonly<Record<string, string>> | "contained" = {},
   fileDigests?: Map<string, string>,
   parent?: AbortSignal,
+  account?: (bytes: number) => void,
 ): Promise<string> {
   if (limits.milliseconds <= 0) throw new Error("tool extraction exceeded its deadline");
   parent?.throwIfAborted();
@@ -135,6 +136,7 @@ export async function extractZipArchive(
       bytes += size;
       if (bytes > limits.retained || bytes > limits.decompressed)
         throw new Error("archive exceeds its retained byte limit");
+      account?.(size);
       const output = join(destination, name);
       if (link) {
         if (process.platform === "win32") throw new Error("ZIP symbolic links require a POSIX host");

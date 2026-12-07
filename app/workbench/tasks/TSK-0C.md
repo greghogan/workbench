@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 depends_on:
   - workbench-app:TSK-9
 ---
@@ -124,7 +124,7 @@ an adjacent `.sig`. This abbreviated example describes an installed Go SDK.
 
 - [x] Verify archive compression variants and add the publisher trust and signature capabilities.
 - [x] Configure independent publisher subkeys for releases and host-import manifests.
-- [ ] Deliver signed release archives, signed native component imports, and configurable Dev Container cache access.
+- [x] Deliver signed release archives, signed native component imports, and configurable Dev Container cache access.
 
 ## Implementing-agent detail
 
@@ -173,13 +173,17 @@ an adjacent `.sig`. This abbreviated example describes an installed Go SDK.
 
 ## Implementation account
 
-Compression selection and publisher trust are in place. The release rehearsal uses disposable OpenPGP keys and exercises
-archive selection, signature checks, draft recovery, and release record creation. The extended Linux check retrieves
-signed manifest attachments from a disposable OCI registry and verifies toolchain and development imports after shutting
-down the registry. Native macOS and Windows CI cover both ZIP modes.
+Release publication verifies the signature for each selected archive variant. Nix and Guix package jobs use matching
+verified toolchain images, including when a tag requires new package bytes. The target runners verify each package.
+Release rehearsal uses disposable OpenPGP keys to exercise archive selection, signature checks, draft recovery, and
+release record creation. Native macOS and Windows CI exercise both ZIP modes.
 
-Workbench now pins its publisher certificate and authorizes separate signing subkeys for release artifacts and
-host-import manifests.
+A toolchain Dev Container can mount the matching host dependency cache read-only or read-write. Cache readiness is bound
+to the prepared image and dependency inputs. Successful preparation enables read-only reuse. A writable session
+invalidates readiness and must release its container before another preparation re-enables read-only use.
 
-Nix and Guix release jobs use matching verified toolchain images. Tagged builds use the same images when they need to
-build new packages. Each package is verified independently on its target runner.
+Native archives and OCI images share the signed component inventory. Pre-push and hosted acquisition verify the
+published OCI digest. The publisher reuses a valid signature attachment on retry and can attach proof to an existing
+digest. A prepared registry tag keeps its digest until explicitly removed. The extended Linux check retrieves proof from
+a disposable OCI registry and verifies offline import. Docker loads the verified OCI layout from a stream. Host import
+checks the full file inventory of existing installations and preserves unrelated shared cache entries.

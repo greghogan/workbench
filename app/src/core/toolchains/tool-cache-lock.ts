@@ -4,22 +4,45 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { userDirectory } from "../storage/storage.js";
-import { withCacheLock, withCacheLockSync, releaseAfterFailure } from "../storage/cache-lock.js";
+import {
+  recoverAbandonedCacheLock,
+  withCacheLock,
+  withCacheLockSync,
+  releaseAfterFailure,
+} from "../storage/cache-lock.js";
 import { inspectProcessLock } from "../storage/process-lock.js";
 import { ownedPath } from "../runtime/paths.js";
 import { isToolRequirement, type ToolRequirement } from "./tool-requirements.js";
 
+const toolMaintenance = () => join(userDirectory("cache"), "tool-maintenance");
+
+/** Only the callback holding the maintenance lock can authorize nested acquisitions. */
+const admission: unique symbol = Symbol("tool admission");
+export type ToolAdmission = typeof admission;
+
 /** Serialize work admission and result-reference updates against shared-tool deletion. */
-export function withToolCacheAdmission<T>(action: () => T): T {
-  return withCacheLockSync(join(userDirectory("cache"), "tool-maintenance"), action);
-}
-export async function withToolCacheAdmissionAsync<T>(action: () => T, signal: AbortSignal): Promise<T> {
-  return withCacheLock(
-    join(userDirectory("cache"), "tool-maintenance"),
-    () => Promise.resolve(action()),
+export function withToolCacheAdmission<T>(action: (lease: ToolAdmission) => T): T {
+  const directory = toolMaintenance();
+  return withCacheLockSync(
+    directory,
+    () => action(admission),
     undefined,
-    signal,
+    (digest) => {
+      recoverAbandonedCacheLock(directory, digest);
+    },
   );
+}
+export async function withToolCacheAdmissionAsync<T>(
+  action: () => T,
+  signal?: AbortSignal,
+  waitMs?: number,
+): Promise<T> {
+  const directory = toolMaintenance();
+  return withCacheLock(directory, () => Promise.resolve(action()), waitMs, signal, {
+    onAbandoned: (digest) => {
+      recoverAbandonedCacheLock(directory, digest);
+    },
+  });
 }
 interface ToolUse {
   directory: string;
@@ -102,7 +125,7 @@ export function toolCacheBlocker(): string | undefined {
   return inspectToolCacheActivity().blockedBy;
 }
 
-function enterToolCache(tools?: ToolRequirement[]): () => void {
+function registerToolUse(tools?: ToolRequirement[]): () => void {
   const token = randomUUID(),
     parent = join(userDirectory("cache"), "tool-users"),
     path = ownedPath(parent, token);
@@ -113,16 +136,14 @@ function enterToolCache(tools?: ToolRequirement[]): () => void {
     executable: process.execPath,
     ...(tools ? { tools } : {}),
   });
-  withToolCacheAdmission(() => {
-    mkdirSync(parent, { recursive: true, mode: 0o700 });
-    mkdirSync(path, { mode: 0o700 });
-    try {
-      writeFileSync(join(path, "owner.json"), owner, { flag: "wx", mode: 0o600 });
-    } catch (error) {
-      rmSync(path, { recursive: true });
-      throw error;
-    }
-  });
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  mkdirSync(path, { mode: 0o700 });
+  try {
+    writeFileSync(join(path, "owner.json"), owner, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    rmSync(path, { recursive: true });
+    throw error;
+  }
   const identity = lstatSync(path);
   return () => {
     if (
@@ -136,7 +157,7 @@ function enterToolCache(tools?: ToolRequirement[]): () => void {
 
 /** Leases cover probes, execution and shutdown, including interactive sessions. */
 export function withToolCacheUse<T>(action: () => T, tools?: ToolRequirement[]): T {
-  const release = enterToolCache(tools);
+  const release = withToolCacheAdmission(() => registerToolUse(tools));
   let result: T;
   try {
     result = action();
@@ -146,8 +167,12 @@ export function withToolCacheUse<T>(action: () => T, tools?: ToolRequirement[]):
   release();
   return result;
 }
-export async function withToolCacheUseAsync<T>(action: () => Promise<T>, tools?: ToolRequirement[]): Promise<T> {
-  const release = enterToolCache(tools);
+export async function withToolCacheUseAsync<T>(
+  action: () => Promise<T>,
+  tools?: ToolRequirement[],
+  waitMs?: number,
+): Promise<T> {
+  const release = await withToolCacheAdmissionAsync(() => registerToolUse(tools), undefined, waitMs);
   let result: T;
   try {
     result = await action();
@@ -157,10 +182,10 @@ export async function withToolCacheUseAsync<T>(action: () => Promise<T>, tools?:
   release();
   return result;
 }
-export function withToolCacheMaintenance<T>(action: () => T): T {
-  return withToolCacheAdmission(() => {
+export function withToolCacheMaintenance<T>(action: (lease: ToolAdmission) => T): T {
+  return withToolCacheAdmission((lease) => {
     const { blockedBy } = inspectToolCacheActivity(true);
     if (blockedBy) throw new Error(`${blockedBy}: a Workbench command or unresolved lock may be active`);
-    return action();
+    return action(lease);
   });
 }

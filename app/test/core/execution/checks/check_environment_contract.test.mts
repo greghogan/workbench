@@ -94,6 +94,7 @@ test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
     writeFileSync(profile, "prepared");
     const invocation = command();
     expect(invocation).toContain(manager === "guix" ? `--profile=${profile}` : profile);
+    if (manager === "guix") expect(invocation).not.toContain("--emulate-fhs");
     expect(invocation.slice(-3)).toEqual([manager === "guix" ? "--" : "--command", "node", "--version"]);
   },
 );

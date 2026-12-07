@@ -90,6 +90,8 @@ export function managedStoreDirectory(cacheRoot: string, builder: string): strin
 export const managedReleaseActivity = (cacheRoot: string, builder: StoreManager) =>
   `${managedStoreDirectory(cacheRoot, builder)}.release`;
 export const managedStoreCleanupLabel = "org.workbench.store-cleanup";
+export const imageOperationLabel = "org.workbench.preparation-operation";
+export const imageFinalizationPrefix = (operation: string) => `workbench-finalize-${operation}-`;
 export const managedStoreCleanupActivity = (cacheRoot: string, builder: StoreManager) =>
   `${managedStoreDirectory(cacheRoot, builder)}.cleanup`;
 /** Nested package builds start a store daemon and use its native build isolation. */

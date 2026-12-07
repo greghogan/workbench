@@ -7,6 +7,7 @@ import { readLanguageRoots } from "../projects/project-configuration.js";
 import { buildPaths, prepareBuildDependencies } from "./builds.js";
 import { managedProfilePath, prepareManagedProfile } from "./managed-profiles.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
+import { recoverCacheAssetLock } from "../storage/cache-operations.js";
 import { CheckCancellation } from "../execution/checks/check-cancellation.js";
 
 export function imageRoots(root: string, selection?: unknown): string[] {
@@ -102,7 +103,9 @@ export async function prepareHostManagedImage(
     );
   };
   try {
-    await withCacheLocksSync(paths.map((path) => path.dependencies).sort(), assemble);
+    const dependencies = [...new Set(paths.map((path) => path.dependencies))].sort();
+    for (const directory of dependencies) recoverCacheAssetLock(directory);
+    await withCacheLocksSync(dependencies, assemble);
   } finally {
     cancellation.close();
   }

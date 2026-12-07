@@ -1,8 +1,10 @@
+import { withTransferProgress } from "./artifact-transfer-progress.js";
 import { constants, createWriteStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
@@ -107,8 +109,16 @@ function retainedImageExport(receipt: string, key: string): string | undefined {
       "Invalid image export receipt",
     );
     if (selection === key && typeof manifest === "string" && sha256.test(manifest)) return manifest;
-  } catch {
-    // The transfer can be created afresh when its local receipt is unavailable.
+  } catch (error) {
+    // Missing receipts are normal on the first export. Other failures explain why we must export again.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      diagnostic(
+        LogLevel.Debug,
+        DiagnosticOperation.ArtifactConnection,
+        DiagnosticOutcome.Failed,
+        { action: "read image export receipt" },
+        error,
+      );
   }
   return undefined;
 }
@@ -165,7 +175,9 @@ export async function exportPreparedImage(
       try {
         mkdirSync(stage, { mode: 0o700 });
         const archive = join(stage, archiveName);
-        await dockerQuery(["image", "save", "--output", archive, selected.image], cancellation.signal, scratch.owner);
+        await withTransferProgress("save image", undefined, () =>
+          dockerQuery(["image", "save", "--output", archive, selected.image], cancellation.signal, scratch.owner),
+        );
         const size = lstatSync(archive);
         if (!size.isFile()) throw new InvalidInput("Docker did not save a regular image archive");
         const digest = await checkImageTransferArchive(archive, selected.image, size.size, cancellation.signal);
@@ -233,11 +245,16 @@ export async function importPreparedImage(
       const opened = await source.stat();
       if (!opened.isFile() || opened.size !== manifest.bytes)
         throw new StateConflict("Image archive does not match the authenticated manifest size");
-      await pipeline(
-        source.createReadStream({ end: manifest.bytes - 1 }),
-        createWriteStream(archive, { flags: "wx", mode: 0o600 }),
-        { signal: cancellation.signal },
-      );
+      await withTransferProgress("stage image", manifest.bytes, async (progress) => {
+        const stream = source.createReadStream({ end: manifest.bytes - 1 });
+        const copying = pipeline(stream, createWriteStream(archive, { flags: "wx", mode: 0o600 }), {
+          signal: cancellation.signal,
+        });
+        stream.on("data", () => {
+          progress(stream.bytesRead);
+        });
+        await copying;
+      });
     } finally {
       await source.close();
     }
@@ -249,7 +266,9 @@ export async function importPreparedImage(
       load: async () => {
         const present = await dockerQuery(["image", "ls", "--all", "--quiet", "--no-trunc"], cancellation.signal);
         if (present.split("\n").includes(manifest.image)) return;
-        await dockerQuery(["image", "load", "--input", archive], cancellation.signal, scratch.owner);
+        await withTransferProgress("load image", manifest.bytes, () =>
+          dockerQuery(["image", "load", "--input", archive], cancellation.signal, scratch.owner),
+        );
         const loaded = await dockerQuery(
           ["image", "inspect", "--format", "{{.Id}}", manifest.image],
           cancellation.signal,

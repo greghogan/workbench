@@ -27,8 +27,8 @@ COPY . .
 ARG TARGETARCH
 RUN --mount=type=secret,id=github_token,env=GH_TOKEN \
     --mount=type=cache,id=workbench-native-v2-${TARGETARCH},target=/opt/workbench,sharing=locked \
-    node scripts/prepare-image-tools.mjs \
-    && node scripts/split-prepared-inputs.mjs --tools-only /opt/workbench /prepared-tools
+    node scripts/prepare-image-tools.mjs /prepared-installations.json \
+    && node scripts/split-prepared-inputs.mjs --tools-only /opt/workbench /prepared-tools /prepared-installations.json
 
 FROM base AS toolchain
 COPY --from=acquisition --chown=ubuntu:ubuntu /prepared-tools /opt/workbench
@@ -42,7 +42,7 @@ RUN --mount=type=secret,id=github_token,env=GH_TOKEN \
     --mount=type=cache,id=workbench-native-v2-${TARGETARCH},target=/opt/workbench,sharing=locked \
     cp -a /prepared-tools/. /opt/workbench/ \
     && node scripts/prepare-development.mjs native --dependencies-only \
-    && node scripts/split-prepared-inputs.mjs /opt/workbench /retained-tools /prepared-dependencies
+    && node scripts/split-prepared-inputs.mjs --dependencies-only /opt/workbench /prepared-dependencies
 
 FROM toolchain AS development
 COPY --from=preparation --chown=ubuntu:ubuntu /prepared-dependencies /opt/workbench

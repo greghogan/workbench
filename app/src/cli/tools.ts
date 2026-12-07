@@ -39,6 +39,7 @@ export function registerToolCommands(program: Command, root: string): void {
     .option("--toolchain <name>", "Install a named native compiler/runtime profile")
     .option("--tool <name>", "Install only one declared native tool in the selected roots")
     .option("--exclude-tool <name>", "Skip installing a tool; existing toolchain checks still apply", collect, [])
+    .addOption(new Option("--image-installations <path>").hideHelp())
     .addOption(new Option("--compiler <family>", "Select a supported C/C++ compiler").choices(compilerFamilies))
     .option("--compiler-version <version>", "Install an exact compiler compatibility target")
     .option("--devcontainer", "Install only the host Node runtime and locked Dev Container CLI")
@@ -54,6 +55,7 @@ export function registerToolCommands(program: Command, root: string): void {
           tool?: string;
           devcontainer?: boolean;
           environment?: "native" | "devcontainer";
+          imageInstallations?: string;
         },
       ) => {
         if ((options.compiler || options.compilerVersion) && (options.path === undefined || options.devcontainer))
@@ -81,6 +83,7 @@ export function registerToolCommands(program: Command, root: string): void {
             ...(options.compilerVersion ? ["--compiler-version", options.compilerVersion] : []),
             ...(options.toolchain ? ["--toolchain", options.toolchain] : []),
             ...(options.tool ? ["--tool", options.tool] : []),
+            ...(options.imageInstallations ? ["--image-installations", options.imageInstallations] : []),
             ...(options.excludeTool ?? []).flatMap((tool) => ["--exclude-tool", tool]),
           ],
           options.environment ?? "native",

@@ -1,6 +1,17 @@
 import { isMainScript } from "./script-entry.mjs";
-import { cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { strings } from "../app/src/core/runtime/values.mjs";
 
 const toolLocations = ["cache/uv-python", "cache/container-tools", "cache/ci/rustup", "cache/ci/cargo/bin"];
 
@@ -18,14 +29,31 @@ function toolEntries(source: string): string[] {
   ];
 }
 
-export function copyPreparedTools(source: string, output: string) {
-  if (existsSync(output)) throw new Error("Prepared tool output already exists");
+export function copyPreparedTools(source: string, output: string, installations: readonly string[]) {
+  [source, output] = layerPaths(source, output);
+  const selected = new Set<string>();
+  for (const installation of installations) {
+    const path = relative(source, installation).split(sep).join("/");
+    if (
+      !/^(?:cache\/toolchains\/[^/]+\/[^/]+(?:\/[^/]+)*|cache\/uv-python\/[^/]+(?:\/[^/]+)*|cache\/ci\/rustup\/toolchains\/[^/]+)$/.test(
+        path,
+      )
+    )
+      throw new Error(`Prepared installation is outside the tool layer: ${installation}`);
+    if (/^cache\/toolchains\/(?:vcpkg|xdebug)\//.test(path)) continue;
+    if (
+      !lstatSync(installation).isDirectory() ||
+      relative(realpathSync(source), realpathSync(installation)).split(sep).join("/") !== path
+    )
+      throw new Error(`Invalid prepared installation: ${installation}`);
+    selected.add(path);
+    if (path.startsWith("cache/ci/rustup/toolchains/")) {
+      for (const support of ["cache/ci/rustup/settings.toml", "cache/ci/cargo/bin"])
+        if (existsSync(join(source, support))) selected.add(support);
+    }
+  }
   mkdirSync(output, { recursive: true });
-  copyPreparedPaths(
-    toolEntries(source)
-      .filter((location) => existsSync(join(source, location)))
-      .map((location) => [join(source, location), join(output, location)]),
-  );
+  copyPreparedPaths([...selected].map((location) => [join(source, location), join(output, location)]));
 }
 
 function copyPreparedPaths(paths: [string, string][], omitted: ReadonlySet<string> = new Set()) {
@@ -56,41 +84,32 @@ function copyPreparedPaths(paths: [string, string][], omitted: ReadonlySet<strin
   }
 }
 
-/** Copy retained inputs into disjoint layer trees without copying disposable build and dependency caches. */
-export function splitPreparedInputs(source: string, tools: string, dependencies: string) {
+function layerPaths(source: string, output: string): [string, string] {
   source = resolve(source);
-  tools = resolve(tools);
-  dependencies = resolve(dependencies);
-  const paths = [source, tools, dependencies];
-  if (
-    paths.some((path, index) =>
-      paths.some(
-        (other, otherIndex) =>
-          index !== otherIndex &&
-          (relative(path, other) === "" ||
-            (!isAbsolute(relative(path, other)) &&
-              relative(path, other) !== ".." &&
-              !relative(path, other).startsWith(`..${sep}`))),
-      ),
-    )
-  )
+  output = resolve(output);
+  const within = (root: string, path: string) => {
+    const name = relative(root, path);
+    return !isAbsolute(name) && name !== ".." && !name.startsWith(`..${sep}`);
+  };
+  if (within(source, output) || within(output, source))
     throw new Error("Prepared layer directories must be distinct and must not contain one another");
-  if (existsSync(tools) || existsSync(dependencies)) throw new Error("Prepared layer output already exists");
+  if (existsSync(output)) throw new Error("Prepared layer output already exists");
   if (!lstatSync(source).isDirectory()) throw new Error("Prepared inputs must be a directory, not a file or link");
-  const omitted = new Set([join(source, "cache/builds"), join(source, "cache/dependencies")]);
-  copyPreparedPaths([[source, dependencies]], omitted);
-  mkdirSync(tools, { recursive: true });
-  for (const name of toolEntries(dependencies)) {
-    const path = join(dependencies, name);
-    if (!existsSync(path)) continue;
-    const destination = join(tools, name);
-    mkdirSync(dirname(destination), { recursive: true });
-    renameSync(path, destination);
-  }
+  return [source, output];
+}
+
+export function copyPreparedDependencies(source: string, output: string) {
+  [source, output] = layerPaths(source, output);
+  const omitted = new Set(
+    ["cache/builds", "cache/dependencies", ...toolEntries(source)].map((path) => join(source, path)),
+  );
+  copyPreparedPaths([[source, output]], omitted);
 }
 if (isMainScript(import.meta.url)) {
-  const [source, tools, dependencies] = process.argv.slice(2);
-  if (!source || !tools || !dependencies) throw new Error("Supply source, tools, and dependency layer directories");
-  if (source === "--tools-only") copyPreparedTools(tools, dependencies);
-  else splitPreparedInputs(source, tools, dependencies);
+  const [mode, source, output, receipt] = process.argv.slice(2);
+  if (mode === "--tools-only" && source && output && receipt) {
+    const selected = strings(JSON.parse(readFileSync(receipt, "utf8")), "Invalid prepared installation list");
+    copyPreparedTools(source, output, selected);
+  } else if (mode === "--dependencies-only" && source && output && !receipt) copyPreparedDependencies(source, output);
+  else throw new Error("Supply --tools-only SOURCE OUTPUT RECEIPT or --dependencies-only SOURCE OUTPUT");
 }
