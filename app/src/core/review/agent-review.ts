@@ -456,7 +456,7 @@ function loadReviewPolicies(root: string, trees: Iterable<string>, cache: Map<st
     cache.set(tree, policy);
   }
 }
-export function checkAgentCommit(root: string, tree?: string): void {
+export function checkAgentCommit(root: string, tree?: string, provisional = false): void {
   withRepositoryReads(() => {
     const selected = tree ?? stagedReviewTree(root);
     const head = reviewHead(root);
@@ -487,6 +487,7 @@ export function checkAgentCommit(root: string, tree?: string): void {
         tasks: tasksAt(selected),
         previous: tasksAt(context.base),
         associated: new Set(associated),
+        provisional,
       });
       if (issues.length) throw new InvalidInput(issues.join("\n"));
     }
@@ -519,12 +520,14 @@ function taskDecisionIssues(
     associated,
     publishing,
     only,
+    provisional,
   }: {
     tasks: ReturnType<typeof treeTasks>;
     previous: ReturnType<typeof treeTasks>;
     associated: ReadonlySet<string>;
     publishing?: boolean;
     only?: ReadonlySet<string> | undefined;
+    provisional?: boolean;
   },
 ): string[] {
   const decisions = taskDecisionsByReference(readTaskDecisions(root));
@@ -560,6 +563,8 @@ function taskDecisionIssues(
     }
     const authorized = latest?.status === "Accepted" ? retainedAcceptancePlan(root, latest) : approvedPlan;
     const samePriorPlan = prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === plan;
+    const renewedPlan =
+      provisional && prior?.status === "Accepted" && latest === approval && taskPlanMatches(plan, approvedPlan);
     if (
       !latestAccepted &&
       (authorized ? !taskPlanMatches(plan, authorized) : !samePriorPlan && approval?.digest !== task.digest)
@@ -569,7 +574,7 @@ function taskDecisionIssues(
       );
     } else if (publishing && task.status !== "Accepted") {
       issues.push(`${reference}: human acceptance is required before publishing implementation.`);
-    } else if (task.status === "Accepted" && !accepted) {
+    } else if (task.status === "Accepted" && !accepted && !renewedPlan) {
       issues.push(
         acceptanceUnavailable
           ? `${reference}: previous human acceptance evidence is unavailable. Review the current outcome.`
@@ -673,8 +678,8 @@ export function checkAgentPublication(
       ? taskDecisionIssues(root, {
           tasks: selectedTasks,
           previous: tasksAt(base),
-          publishing: true,
           associated,
+          publishing: true,
           only: finalizingTasks,
         })
       : [];

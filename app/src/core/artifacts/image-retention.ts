@@ -1,9 +1,9 @@
 import { projectPaths } from "../projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readBoundedFile } from "../runtime/file-reads.js";
 import { userDirectory } from "../storage/storage.js";
-import { imageAcceptanceReceipt, imageHash, imageDigest, type LocalImageReport } from "./image-contract.js";
+import { imageAcceptanceReceipt, imageHash, type LocalImageReport } from "./image-contract.js";
+import { readPreparedImageReceipt } from "./prepared-image-receipt.js";
 import { inspectPreparedImages, prunePreparedImages } from "./prepared-images.js";
 import { localImageReferences, preparedImageEvidence } from "./local-images.js";
 import { projectRegistrySnapshot, keptCacheAssets } from "../projects/project-registry.js";
@@ -32,28 +32,7 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
       complete = false;
       continue;
     }
-    const value = JSON.parse(readBoundedFile(path, 64 * 1024, "prepared profile").toString("utf8")) as {
-      image?: string;
-      inputs?: string;
-      platform?: string;
-      verified?: string;
-      version?: number;
-      profile?: string;
-      builderCaches?: unknown;
-    } | null;
-    if (
-      value?.version !== 1 ||
-      value.profile !== entry.profile ||
-      typeof value.image !== "string" ||
-      !imageDigest.test(value.image) ||
-      typeof value.inputs !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.inputs) ||
-      typeof value.platform !== "string" ||
-      !["linux-x64", "linux-arm64"].includes(value.platform) ||
-      value.platform !== entry.platform ||
-      !Number.isFinite(Date.parse(value.verified ?? ""))
-    )
-      throw new Error(`${path}: current prepared image requirements are unavailable`);
+    const value = readPreparedImageReceipt(path, entry.profile, entry.platform ?? "");
     required.add(value.image);
     inputs.set(`${entry.profile}/${value.platform}`, value.inputs);
     found = true;
@@ -63,7 +42,7 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
         (key: unknown) => typeof key === "string" && /^workbench-buildkit-[a-f0-9]{24}$/.test(key),
       )
     ) {
-      for (const key of value.builderCaches as string[]) builders.add(key);
+      for (const key of value.builderCaches) builders.add(key);
     } else complete = false;
   }
   return { images: required, inputs, builders: complete && found ? builders : undefined };
@@ -203,6 +182,20 @@ export function supersededImages(
         timestamp(entry) <= Date.parse(working.verified ?? ""),
     );
   });
+}
+
+export function defaultImagePruneSelection(report: LocalImageReport): Set<string> {
+  const checkouts = new Set(report.entries.map(({ checkout }) => checkout));
+  try {
+    const { images } = acceptedProfiles(report, checkouts);
+    return new Set(
+      [...checkouts].flatMap((checkout) =>
+        supersededImages(report, checkout, images, 1).map(({ reference }) => reference),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
 }
 
 /** Local Docker cache maintenance never deletes registry artifacts or changes a successful preparation outcome. */

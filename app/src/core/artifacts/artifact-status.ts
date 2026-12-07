@@ -1,7 +1,13 @@
 import type { ArtifactPlanEntry } from "./artifact-catalog.js";
 import { inspectFileArtifactStates, type FileArtifactState } from "./artifact-files.js";
-import { offlineCandidateReference, offlineImageReference, offlineProfile } from "./offline-profiles.js";
-import { parsePreparedTag, RegistryAvailability, type LocalImageEntry } from "./image-contract.js";
+import {
+  imageDirectoryInventory,
+  imageReferenceForInputs,
+  offlineCandidateReference,
+  offlineInputs,
+  offlineProfile,
+} from "./offline-inputs.js";
+import { RegistryAvailability, type LocalImageEntry } from "./image-contract.js";
 import { inspectPreparedImages, registryImageStatus } from "./prepared-images.js";
 import { localImageReferences } from "./local-images.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
@@ -26,6 +32,7 @@ export async function inspectArtifactStates(
       options.toolchain,
     ),
   );
+  const inventory = imageDirectoryInventory();
   const selections = rows.flatMap((row) => {
     if (!("offlineProfile" in row.definition)) return [];
     try {
@@ -33,10 +40,9 @@ export async function inspectArtifactStates(
       if (options.toolchain && options.toolchain !== profile.toolchain)
         throw new Error(`Select a recipe configured for toolchain '${options.toolchain}'`);
       const architecture = row.platform === "linux-arm64" ? "arm64" : "x64";
-      const reference = offlineImageReference(root, profile.name, architecture);
-      const parsed = parsePreparedTag(reference.slice(reference.lastIndexOf(":") + 1));
-      if (!parsed) throw new Error("Invalid prepared image identity");
-      const candidate = offlineCandidateReference(root, profile.name, parsed.inputs, architecture);
+      const inputs = offlineInputs(root, profile, architecture, inventory);
+      const reference = imageReferenceForInputs(root, profile, inputs, architecture);
+      const candidate = offlineCandidateReference(root, profile.name, inputs, architecture);
       return [{ row, profile, reference, candidate }];
     } catch (error) {
       states.set(row, { state: "unavailable", detail: error instanceof Error ? error.message : String(error) });

@@ -18,6 +18,7 @@ import { recoverCacheAssetLock, recoverCacheDestination, withCacheInstallation }
 import { recordResultTools } from "../toolchains/tool-references.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath } from "../runtime/paths.js";
+import { preparedDependencyPaths } from "./dependency-inventory.js";
 
 export function nativeCISeed(checkout: string, root: string, image: string, fingerprint: string) {
   const storageRoot = buildStorageSettings(checkout).root;
@@ -40,29 +41,32 @@ export interface NativeDependencyMount {
 }
 
 const vcpkgToolchainPath = "toolchains/vcpkg";
-const nativeDependencyPaths = [
-  "authentication",
-  "downloads",
-  "package-managers",
-  vcpkgToolchainPath,
-  "toolchains/xdebug",
-  "vcpkg",
-  "uv",
-  "go-mod",
-  "npm",
-  "pip",
-  "xdg",
-  "ci/cargo/registry",
-  "ci/cargo/git",
-];
+const nativeDependencyPaths = preparedDependencyPaths(false);
 
 function bindNativeDependencies(directory: string, retained?: string): NativeDependencyMount[] {
-  return nativeDependencyPaths.map((path) => {
-    const readOnly = retained !== undefined && path === vcpkgToolchainPath;
-    const source = ownedPath(readOnly ? retained : directory, path);
+  return dependencyMounts(directory, nativeDependencyPaths, (path) =>
+    retained !== undefined && path === vcpkgToolchainPath ? retained : undefined,
+  );
+}
+
+function dependencyMounts(
+  directory: string,
+  paths: readonly string[],
+  readOnlyDirectory: (path: string) => string | undefined,
+): NativeDependencyMount[] {
+  return paths.map((path) => {
+    const sourceRoot = readOnlyDirectory(path);
+    const source = ownedPath(sourceRoot ?? directory, path);
+    const readOnly = sourceRoot !== undefined;
     if (!readOnly) mkdirSync(source, { recursive: true });
+    else if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory())
+      throw new InvalidInput(`Host dependency cache is missing ${path}; run workbench prepare for this profile`);
     return { type: "bind", source, guest: `/opt/workbench/cache/${path}`, ...(readOnly ? { readOnly: true } : {}) };
   });
+}
+
+export function devcontainerDependencyMounts(directory: string, readOnly: boolean, managed: boolean) {
+  return dependencyMounts(directory, preparedDependencyPaths(managed), () => (readOnly ? directory : undefined));
 }
 
 /** Share the verified vcpkg checkout and give each consumer private writable package caches. */
