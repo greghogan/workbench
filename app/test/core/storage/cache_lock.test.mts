@@ -3,11 +3,35 @@ import { required } from "../../../src/core/runtime/invariants.ts";
 import type { ChildProcess } from "child_process";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { withCacheLock, inspectCacheMetadataLock, CacheLockState } from "../../../src/core/storage/cache-lock.ts";
+
+test("cancelling a nested lock wait releases the outer lock and leaves the active owner intact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-nested-cache-lock-"));
+  const builder = join(root, "builder");
+  const profile = join(root, "profile");
+  const cancellation = new AbortController();
+  const release = Promise.withResolvers<undefined>();
+  const builderOwner = withCacheLock(builder, () => release.promise);
+  try {
+    const waiting = withCacheLock(profile, () =>
+      withCacheLock(builder, () => Promise.resolve("unexpected acquisition"), undefined, cancellation.signal),
+    );
+    expect(existsSync(`${profile}.lock`)).toBe(true);
+    cancellation.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(existsSync(`${profile}.lock`)).toBe(false);
+    expect(existsSync(`${builder}.lock`)).toBe(true);
+  } finally {
+    release.resolve(undefined);
+    await builderOwner;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("separate synchronous and asynchronous cache installers exclude each other and reuse the accepted result", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-cache-processes-"));
@@ -133,5 +157,24 @@ process.disconnect();
     for (const worker of workers) if (worker.child.exitCode === null) worker.child.kill();
     await Promise.allSettled(workers.map((worker) => worker.outcome));
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unverifiable cache owners remain protected and explain which inspection failed", () => {
+  const root = mkdtempSync(join(tmpdir(), "owner-")),
+    target = join(root, "dependency"),
+    lock = target + ".lock";
+  try {
+    mkdirSync(lock);
+    const file = join(lock, "owner.json");
+    expect(inspectCacheMetadataLock(target).state).toBe(CacheLockState.Uncertain);
+    expect(inspectCacheMetadataLock(target).reason).toContain("metadata");
+    const receipt = JSON.stringify({ pid: process.pid, host: "another-host", token: "a".repeat(36) });
+    writeFileSync(file, receipt);
+    expect(inspectCacheMetadataLock(target).state).toBe(CacheLockState.Uncertain);
+    expect(inspectCacheMetadataLock(target).reason).toContain("another host");
+    expect(readFileSync(file, "utf8")).toBe(receipt);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
   }
 });

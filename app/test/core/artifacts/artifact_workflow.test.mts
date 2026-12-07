@@ -12,6 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { hostedReleaseVersions } from "../../../src/core/artifacts/release-version.mts";
+import { publishGitLabFiles } from "../../../src/core/artifacts/gitlab-release.ts";
 import { stringify } from "smol-toml";
 import { Command } from "commander";
 import { registerArtifactCommands } from "../../../src/cli/artifacts.ts";
@@ -55,6 +57,7 @@ import { createGzip } from "node:zlib";
 import { waitForCondition } from "../../fixtures/coordination.mjs";
 import tar from "tar-stream";
 import { publisherSigningFixture } from "../../fixtures/publisher-signing.mts";
+import { publisherSigningPolicy, checkPublisherKeys } from "../../../src/core/artifacts/publisher-signatures.mts";
 
 const scratch: string[] = [];
 const cleanup: (() => void)[] = [];
@@ -249,20 +252,36 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   const destination = { kind: "gitlab" as const, host: "https://gitlab.example.test", project: "team/demo" };
   const bytes = new Map<string, ArrayBuffer>();
   let release: unknown;
+  const reset = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(Object.assign(new Error("transport reset"), { code: "ECONNRESET" }));
+        },
+      }),
+    );
+  let interruptDownload = true;
+  let uploads = 0,
+    creations = 0;
   let tagReads = 0;
   const fetch = vi.fn(async (url: string | URL, options?: RequestInit): Promise<Response> => {
     const request = new URL(url);
     if (request.pathname.includes("/repository/tags/")) {
-      if (++tagReads === 1) return new Response(null, { status: 503 });
+      if (++tagReads === 1) return reset();
       return Response.json({ commit: { id: revision } });
     }
     if (request.pathname.includes("/packages/generic/")) {
       if (options?.method === "PUT") {
         if (!(options.body instanceof Blob)) throw new Error("Expected streamed artifact");
         bytes.set(request.pathname, await options.body.arrayBuffer());
+        if (++uploads === 1) throw Object.assign(new Error("lost upload acknowledgement"), { code: "ECONNRESET" });
         return new Response(null, { status: 201 });
       }
       const content = bytes.get(request.pathname);
+      if (content && interruptDownload) {
+        interruptDownload = false;
+        return reset();
+      }
       return content === undefined ? new Response(null, { status: 404 }) : new Response(content);
     }
     if (request.pathname.endsWith("/releases") && options?.method === "GET")
@@ -270,6 +289,7 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
     if (options?.method === "POST") {
       if (typeof options.body !== "string") throw new Error("Expected release declaration");
       release = JSON.parse(options.body) as unknown;
+      if (++creations === 1) throw Object.assign(new Error("lost create acknowledgement"), { code: "ECONNRESET" });
       return new Response(null, { status: 201 });
     }
     return release ? Response.json(release) : new Response(null, { status: 404 });
@@ -326,6 +346,8 @@ test("GitLab publishes authenticated imports and distinct profile builds in one 
   release = recordedLinks;
   const recorded = await run(true);
   expect(recorded.artifacts).toEqual(first.artifacts);
+  expect(uploads).toBe(bytes.size);
+  expect(creations).toBe(1);
   const path = required(recorded.release, "Written release record");
   expect(parseRelease(readFileSync(path, "utf8"), path)).toMatchObject({
     version,
@@ -930,6 +952,17 @@ test.skipIf(!archivePlatform)(
       const archive = join(root, identity.platform.startsWith("linux-") ? `${kind}.tar.gz` : `${kind}.zip`);
       const target = join(root, `${kind}-cache`);
       await writeNativeArchive(cache, archive, identity);
+      await expect(
+        restoreNativeArchive(
+          archive,
+          target,
+          identity,
+          hashFile(archive),
+          undefined,
+          AbortSignal.abort(new Error("cancelled import")),
+        ),
+      ).rejects.toThrow(/cancelled import/);
+      expect(existsSync(target)).toBe(false);
       await expect(restoreNativeArchive(archive, target, identity, "0".repeat(64))).rejects.toThrow(/SHA-256/);
       expect(existsSync(target)).toBe(false);
       const digest = hashFile(archive);
@@ -963,6 +996,39 @@ test("native archive restore refuses link entries even inside an allowed cache d
     restoreNativeArchive(archive, target, archiveIdentity("toolchain", "linux-x64"), hashFile(archive)),
   ).rejects.toThrow(/native archive entry/);
   expect(readdirSync(join(target, "downloads"))).toEqual([]);
+});
+
+test.skipIf(!archivePlatform)("native input archives carry a signed index and per-component inventories", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-signed-inputs-"));
+  scratch.push(root);
+  const publisher = publisherSigningFixture(root);
+  cleanup.push(publisher.finish);
+  vi.stubEnv("GNUPGHOME", publisher.home);
+  const cache = join(root, "source-cache");
+  const identity = archiveIdentity("toolchain");
+  const archive = join(root, identity.platform.startsWith("linux-") ? "toolchain.tar.gz" : "toolchain.zip");
+  const source = "original distribution";
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const download = join("downloads", `${sha256}-test-tool.tar.gz`);
+  mkdirSync(join(cache, "downloads"), { recursive: true });
+  writeFileSync(join(cache, download), source);
+  const policy = publisherSigningPolicy(root);
+  await writeNativeArchive(cache, archive, identity, {
+    signer: await checkPublisherKeys(policy, ["toolchain"], new AbortController().signal),
+    revision: "a".repeat(40),
+    downloads: [{ tool: "test-tool", version: "1.0.0", url: "https://example.invalid/test-tool.tar.gz", sha256 }],
+  });
+  const digest = hashFile(archive);
+  const restored = join(root, "restored");
+  await restoreNativeArchive(archive, restored, identity, digest, policy);
+  expect(readdirSync(restored)).toEqual(["downloads"]);
+  expect(readFileSync(join(restored, download), "utf8")).toBe(source);
+  await expect(
+    restoreNativeArchive(archive, join(root, "wrong-signer"), identity, digest, {
+      ...policy,
+      toolchain: policy.release,
+    }),
+  ).rejects.toThrow(/signature|fingerprint/);
 });
 
 test("an authenticated native archive rejects a file that differs from the embedded inventory", async () => {
@@ -1319,7 +1385,9 @@ test("a changed verifier cannot inherit verification or approve a modified paylo
   expect(inspectFileArtifactStates(root, [revised]).get(revised)?.state).toBe("unverified");
   expect(inspectFileArtifact(root, row)?.manifest.verification).toEqual(initial.manifest.verification);
   writeFileSync(join(root, "fixture.txt"), "updated inputs");
-  expect(inspectFileArtifactStates(root, [row]).get(row)).toMatchObject({ state: "outdated", artifact: initial });
+  const outdated = inspectFileArtifactStates(root, [row]).get(row);
+  expect(outdated?.state).toBe("outdated");
+  expect(outdated?.artifact?.manifest.verification).toBeUndefined();
 });
 
 test("a changed verifier script requires fresh verification of the same release bytes", async () => {
@@ -1377,4 +1445,35 @@ test("a changed verifier script requires fresh verification of the same release 
   expect(revised.manifest.sha256).toBe(initial.manifest.sha256);
   expect(revised.manifest.verification?.verifier).not.toBe(verifier);
   expect(readFileSync(buildLog, "utf8")).toBe("build\n");
+  writeFileSync(join(root, "fixture.txt"), "new build input");
+  const outdated = inspectFileArtifactStates(root, [row]).get(row);
+  expect(outdated?.state).toBe("outdated");
+  expect(outdated?.artifact?.manifest.verification).toEqual(revised.manifest.verification);
+});
+
+test("GitLab rejects non-portable names before contacting the registry", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  for (const names of [["a.zip", "A.zip"], ["nul.zip"], ["a".repeat(252) + ".sig"]]) {
+    await expect(
+      publishGitLabFiles(
+        { kind: "gitlab", host: "https://service.example", project: "demo" },
+        "v1.0.0",
+        "revision",
+        "description",
+        names.map((path) => ({ path, bytes: 0, sha256: "" })),
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/portable|ignoring case/);
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("release pagination refuses drift and reads the last partial page", async () => {
+  const page = Array.from({ length: 100 }, (_, i) => ({ tag: String(i) }));
+  await expect(hostedReleaseVersions("GitHub", () => Promise.resolve(page))).rejects.toThrow(/page 2/);
+  const result = await hostedReleaseVersions("GitLab", (path) =>
+    Promise.resolve(path.endsWith("page=1") ? page : [{ tag: "final" }]),
+  );
+  expect(result).toEqual([...page, { tag: "final" }]);
 });

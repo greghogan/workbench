@@ -315,7 +315,10 @@ test("same-version LLVM artifacts are checked and verified alongside other nativ
     sha256: "e".repeat(64),
     attestation: `example/llvm@refs/tags/llvmorg-${llvmVersion}`,
   };
-  f.write("scripts/llvm-assets.json", JSON.stringify({ [llvmVersion]: { "linux-x64": recipe } }));
+  f.write(
+    "scripts/llvm-assets.json",
+    JSON.stringify({ [llvmVersion]: { "linux-x64": { ...recipe, runtimeLibraries: ["llvm-runtime"] } } }),
+  );
   const php = metadata();
   const sources = new MaintenanceSources((url) => {
     if (url.startsWith("https://api.github.com/repos/llvm/llvm-project/releases?"))

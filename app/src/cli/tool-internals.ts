@@ -1,7 +1,7 @@
 import { Argument, Command, Option } from "commander";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { buildProjectImage } from "../core/artifacts/buildkit.js";
+import { buildProjectImage, prepareVerifierImage } from "../core/artifacts/buildkit.js";
 import { buildPaths, prepareBuild } from "../core/artifacts/builds.js";
 import { executeDevcontainer } from "../core/artifacts/devcontainers.js";
 import { finalizeImage } from "../core/artifacts/image-finalization.js";
@@ -47,9 +47,22 @@ export function registerToolInternals(program: Command, root: string): void {
     .option("--compiler-version <version>")
     .option("--toolchain <name>")
     .option("--tool <name>")
+    .option("--image-installations <path>")
     .option("--exclude-tool <name>", "", collect, [])
-    .action((path: string | undefined, options: NativeToolSelection & { devcontainer?: boolean; tool?: string }) =>
-      options.devcontainer ? installContainerTools(root) : installNativeTools(root, path, options, options.tool),
+    .action(
+      async (
+        path: string | undefined,
+        options: NativeToolSelection & {
+          devcontainer?: boolean;
+          tool?: string;
+          imageInstallations?: string;
+        },
+      ) => {
+        if (options.devcontainer) return installContainerTools(root);
+        const installed = await installNativeTools(root, path, options, options.tool);
+        if (options.imageInstallations)
+          writeFileSync(options.imageInstallations, JSON.stringify(installed), { flag: "wx", mode: 0o600 });
+      },
     );
   registerCommand(program, "image-roots", { hidden: true })
     .option("--path <path>", "Select registered language roots", collect, [])
@@ -102,6 +115,13 @@ export function registerToolInternals(program: Command, root: string): void {
     .allowUnknownOption()
     .argument("<arguments...>")
     .action((args: string[]) => buildProjectImage(root, args));
+  registerCommand(program, "buildkit-verifier-image", { hidden: true })
+    .argument("<context>")
+    .argument("<image>")
+    .argument("<resources>")
+    .action(async (context: string, image: string, resources: string) => {
+      console.log(await prepareVerifierImage(root, context, image, resources));
+    });
   registerCommand(program, "managed-image-prepare", { hidden: true })
     .argument("<builder>")
     .argument("<image>")

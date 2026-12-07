@@ -24,6 +24,7 @@ import { ownedPath } from "../runtime/paths.js";
 import {
   CacheBusy,
   CacheLockState,
+  recoverAbandonedCacheLock,
   inspectCacheMetadataLock,
   recoverCacheMetadataLock,
   withCacheLocksSync,
@@ -212,7 +213,7 @@ export function inspectUnownedCache(directory: string, problem: string, measure 
     location: "unowned",
     action: "unknown",
     state: lock.state === CacheLockState.Active ? "active" : "uncertain",
-    problem,
+    problem: lock.reason ? problem + " " + lock.reason : problem,
     ...(measure && ordinary ? cachedAmount(directory) : { bytes: stat.size }),
     digest: createHash("sha256")
       .update(
@@ -291,6 +292,17 @@ function cacheOperations(parent: string, measure: boolean): CacheOperation[] {
   return [...candidates].map((name) => inspectCacheOperation(join(root, name), measure).entry);
 }
 
+/** Empty scratch is disposable only if even the owner metadata is conclusive. */
+function operationState(lock: ReturnType<typeof inspectCacheMetadataLock>, empty: boolean, issue?: string) {
+  if (lock.state === CacheLockState.Active) return { state: "active" as const };
+  if (lock.state === CacheLockState.Uncertain)
+    return {
+      state: "uncertain" as const,
+      problem: lock.reason ?? "Cache operation lock ownership is uncertain: " + lock.path,
+    };
+  if (!empty && issue) return { state: "uncertain" as const, problem: issue };
+  return { state: "pending" as const };
+}
 function inspectCacheOperation(directory: string, measure = false): { entry: CacheOperation; receipt?: Receipt } {
   const name = basename(directory);
   const parent = dirname(dirname(directory));
@@ -309,24 +321,21 @@ function inspectCacheOperation(directory: string, measure = false): { entry: Cac
   } catch (error) {
     problem = error instanceof Error ? error.message : String(error);
   }
-  if (lock.state === CacheLockState.Uncertain) problem = `Cache operation lock ownership is uncertain: ${lock.path}`;
   const empty = uuid.test(name) && (!stat || (ordinary && operationNames(directory).length === 0));
-  if (empty && lock.state !== CacheLockState.Uncertain) problem = undefined;
-  if (lock.state === CacheLockState.Active) problem = undefined;
+  const state = operationState(lock, Boolean(empty), problem);
   const payload = ordinary ? lstatSync(join(directory, "payload"), { throwIfNoEntry: false }) : undefined;
   const entry: CacheOperation = {
     directory,
     location: "operation",
     ...(receipt ? { target: join(parent, receipt.target) } : {}),
     action: receipt?.action ?? "unknown",
-    state: lock.state === CacheLockState.Active ? "active" : problem ? "uncertain" : "pending",
+    ...state,
     digest: createHash("sha256")
       .update(JSON.stringify([stat?.dev, stat?.ino, stat?.birthtimeMs, stat?.mtimeMs, body, lockVersion(lock)]))
       .digest("hex"),
     ...(measure && payload?.isDirectory() && !payload.isSymbolicLink()
       ? cachedAmount(join(directory, "payload"))
       : { bytes: payload?.size ?? (stat?.isFile() || stat?.isSymbolicLink() ? stat.size : 0) }),
-    ...(problem ? { problem } : {}),
   };
   return { entry, ...(receipt ? { receipt } : {}) };
 }
@@ -468,20 +477,6 @@ export function recoverCacheAssetLock(directory: string): void {
   if (lock.state === CacheLockState.Abandoned && lock.digest) recoverAbandonedCacheLock(directory, lock.digest);
 }
 
-function recoverAbandonedCacheLock(directory: string, expected: string): void {
-  try {
-    recoverCacheMetadataLock(directory, { expected });
-  } catch (error) {
-    if (!(error instanceof CacheBusy) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    const current = inspectCacheMetadataLock(directory);
-    if (current.state === CacheLockState.Uncertain) throw error;
-    if (
-      current.digest === expected &&
-      inspectCacheMetadataLock(`${directory}.recovery`).state !== CacheLockState.Active
-    )
-      throw error;
-  }
-}
 function reportRecovery(entry: CacheOperation, confirmed: boolean): void {
   diagnostic(LogLevel.Info, DiagnosticOperation.CacheRecovery, DiagnosticOutcome.Recovered, {
     directory: entry.directory,
@@ -576,27 +571,27 @@ export async function removeOwnedCache(directory: string): Promise<void> {
   await retireOwnedCache(directory);
 }
 
-async function retireOwnedCache(directory: string): Promise<void> {
+/** Only payload removal differs. Receipt publication and lock ordering are identical.
+ * A failed removal leaves the journal in place for the next inspection. */
+function retireTree(directory: string, remove: (payload: string) => void | Promise<void>) {
   const operation = begin(directory);
-  await operationLock(operation, async () => {
-    await withCacheMeasurementLocks([join(operation, "payload")], async () => {
+  const payload = join(operation, "payload");
+  return operationLock(operation, () =>
+    withCacheMeasurementLocks([payload], () => {
       retire(operation, directory);
-      await removeOwnedTreeAsync(join(operation, "payload"));
-      complete(operation);
-    });
-  });
+      const removed = remove(payload);
+      return removed ? removed.then(() => complete(operation)) : complete(operation);
+    }),
+  );
+}
+async function retireOwnedCache(directory: string): Promise<void> {
+  await retireTree(directory, removeOwnedTreeAsync);
 }
 export function removeOwnedCacheSync(directory: string): void {
   recoverCacheDestinationSync(directory);
-  const operation = begin(directory);
-  operationLock(operation, () => {
-    withCacheMeasurementLocks([join(operation, "payload")], () => {
-      retire(operation, directory);
-      removeOwnedTree(join(operation, "payload"));
-      complete(operation);
-    });
-  });
+  retireTree(directory, removeOwnedTree);
 }
+
 /** The installer verifies staging and owns the destination lock through activation. */
 async function withRecoveredCacheInstallation(
   directory: string,
@@ -647,6 +642,9 @@ export function withCacheWriter<T>(
     signal,
     {
       ...(mutable === undefined ? {} : { mutable }),
+      onAbandoned: (expected) => {
+        recoverAbandonedCacheLock(directory, expected);
+      },
     },
   );
 }

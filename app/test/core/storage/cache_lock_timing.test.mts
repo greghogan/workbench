@@ -1,10 +1,16 @@
 import { promised } from "../../fixtures/promised.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { withCacheLock, withCacheLockSync } from "../../../src/core/storage/cache-lock.ts";
+import {
+  inspectCacheMetadataLock,
+  withCacheLock,
+  withCacheLocksSync,
+  withCacheLockSync,
+} from "../../../src/core/storage/cache-lock.ts";
 
 const clock = vi.hoisted(() => ({ elapsed: 0 }));
 vi.mock("node:perf_hooks", () => ({ performance: { now: () => clock.elapsed } }));
@@ -63,18 +69,35 @@ test("a released lock can be acquired before its deadline", async () => {
   expect(existsSync(`${target}.lock`)).toBe(false);
 });
 
+test("abandoned lock policy may recover immediately without a retry timer", async () => {
+  const target = fixture();
+  writeFileSync(`${target}.lock/owner.json`, JSON.stringify({ pid: 12345, host: hostname(), token: randomUUID() }));
+  vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("gone"), { code: "ESRCH" });
+  });
+  const recover = vi.fn(() => {
+    rmSync(`${target}.lock`, { recursive: true });
+  });
+  await expect(
+    withCacheLock(target, () => Promise.resolve("acquired"), 200, undefined, { onAbandoned: recover }),
+  ).resolves.toBe("acquired");
+  expect(recover).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("sync lock expiration advances a controlled clock instead of sleeping", () => {
   const target = fixture();
   const action = vi.fn<() => undefined>();
-  const sleep = vi.spyOn(Atomics, "wait").mockImplementation(() => {
-    clock.elapsed += 100;
-    vi.advanceTimersByTime(100);
+  const sleep = vi.spyOn(Atomics, "wait").mockImplementation((_array, _index, _value, ms = 0) => {
+    clock.elapsed += ms;
+    vi.advanceTimersByTime(ms);
     return "timed-out";
   });
   expect(() => {
     withCacheLockSync(target, action, 200);
   }).toThrow(/needs recovery/);
-  expect(sleep).toHaveBeenCalledTimes(2);
+  expect(clock.elapsed).toBe(200);
+  expect(sleep.mock.calls.at(0)?.[3]).toBeLessThan(100);
   expect(action).not.toHaveBeenCalled();
   expect(readFileSync(`${target}.lock/owner.json`, "utf8")).toBe("another owner");
 });
@@ -159,4 +182,66 @@ test("uncertain owned work preserves admission metadata and both the operation a
     ),
   ).rejects.toThrow(/preparation failed.*child scope has not drained/);
   expect(existsSync(`${target}.lock/owner.json`)).toBe(true);
+});
+
+test("builder admission waits past the installation deadline only for an identifiable live process", async () => {
+  const directory = fixture();
+  const owner = join(directory + ".lock", "owner.json");
+  writeFileSync(owner, JSON.stringify({ pid: process.pid, host: hostname(), token: randomUUID() }));
+  const action = vi.fn(() => Promise.resolve("active"));
+  const pending = withCacheLock(directory, action, 200, undefined, { waitForLiveOwner: true });
+  await vi.advanceTimersByTimeAsync(400);
+  expect(action).not.toHaveBeenCalled();
+  rmSync(directory + ".lock", { recursive: true });
+  await vi.advanceTimersToNextTimerAsync();
+  await expect(pending).resolves.toBe("active");
+  expect(action).toHaveBeenCalledOnce();
+});
+
+test.skipIf(process.platform !== "linux")("a reused owner PID cannot extend the live lock timeout", () => {
+  const directory = mkdtempSync(join(tmpdir(), "wb-cache-pid-"));
+  try {
+    const target = join(directory, "entry");
+    withCacheLockSync(target, () => {
+      const receipt = join(target + ".lock", "owner.json");
+      const original = readFileSync(receipt, "utf8");
+      const owner = JSON.parse(original) as { instance?: string };
+      if (!owner.instance) {
+        expect(inspectCacheMetadataLock(target).state).toBe("active");
+        return;
+      }
+      expect(inspectCacheMetadataLock(target).state).toBe("active");
+      try {
+        writeFileSync(receipt, JSON.stringify({ ...owner, instance: "previous-boot:1" }));
+        const status = inspectCacheMetadataLock(target);
+        expect(status.state).toBe("uncertain");
+        expect(status.reason).toContain("different process");
+      } finally {
+        writeFileSync(receipt, original);
+      }
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("overlapping cache groups acquire a stable set and unwind the prefix when the last lock is busy", () => {
+  const root = mkdtempSync(join(tmpdir(), "wb-admission-"));
+  temporary.push(root);
+  const first = join(root, "a"),
+    last = join(root, "z");
+  withCacheLocksSync([last, first, last], () => {
+    expect(existsSync(first + ".lock")).toBe(true);
+    expect(existsSync(last + ".lock")).toBe(true);
+  });
+  withCacheLockSync(last, () => {
+    expect(() =>
+      withCacheLocksSync([last, first], () => {
+        throw new Error("entered busy section");
+      }),
+    ).toThrow(/busy/i);
+    expect(existsSync(first + ".lock")).toBe(false);
+    expect(existsSync(last + ".lock")).toBe(true);
+  });
+  expect(existsSync(last + ".lock")).toBe(false);
 });

@@ -1,4 +1,4 @@
-import { processCancellation } from "../runtime/owned-child.mjs";
+import { withProcessCancellation } from "../runtime/owned-child.mjs";
 import { workQueue } from "../execution/checks/work-admission.mjs";
 import { executeCI, withCIProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { withPreparationActivity } from "./preparation-store.js";
@@ -91,25 +91,22 @@ export async function prunePreparedImages(
           progress,
         );
     } else {
-      const owner = processCancellation();
-      try {
-        await workQueue(report.entries, { capacity: 4, signal: owner.signal }, (entry) =>
-          revalidateRegistryImage(entry, owner.signal),
+      await withProcessCancellation(async (signal) => {
+        await workQueue(report.entries, { capacity: 4, signal: signal }, (entry) =>
+          revalidateRegistryImage(entry, signal),
         );
-        owner.signal.throwIfAborted();
+        signal.throwIfAborted();
         validate?.();
         for (const entry of report.entries)
           await pruneItem(
             `Registry images / ${entry.profile} / ${entry.reference}`,
             async () => {
-              owner.signal.throwIfAborted();
-              await deleteRegistryImage(entry, owner.signal);
+              signal.throwIfAborted();
+              await deleteRegistryImage(entry, signal);
             },
             progress,
           );
-      } finally {
-        owner.close();
-      }
+      });
     }
   };
   const first = locks[0];
@@ -118,8 +115,7 @@ export async function prunePreparedImages(
       first,
       `${first}.activity`,
       (owner) => withCIProcessOwner(owner, () => withCacheLocksSync(locks.slice(1), remove)),
-      undefined,
-      0,
+      { timeout: 0 },
     );
   } else {
     await withCacheLocksSync(locks, remove);

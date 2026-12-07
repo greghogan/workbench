@@ -1,20 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { projectPaths } from "../projects/project-paths.ts";
 import { verifiedSignatureStatus } from "../review/signature-status.ts";
 import { readBoundedFile } from "../runtime/file-reads.ts";
+import { userDirectory } from "../storage/storage.ts";
 import { captureOwnedChild, runOwnedChild } from "../runtime/owned-child.mts";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { record } from "../runtime/values.mjs";
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { openVerificationKeyring } from "../toolchains/acquisition/openpgp-keyring.ts";
 import { releaseSignatureName } from "./release-assets.mts";
 
 type ArtifactSigner = "release" | "toolchain";
 
-interface PublisherSigningPolicy {
+export interface PublisherSigningPolicy {
   certificate: Buffer;
   primary: string;
   release: string;
@@ -36,10 +38,20 @@ export function hasPublisherSigningPolicy(root: string): boolean {
 export function publisherSigningPolicy(root: string): PublisherSigningPolicy {
   const settings = join(root, projectPaths.artifactSigning);
   if (!existsSync(settings)) throw new Error(`Configure publisher trust in ${projectPaths.artifactSigning}`);
-  const data = record(
+  return readPublisherSigningPolicy(
     parse(readBoundedFile(settings, 8192, "artifact signing configuration").toString("utf8")),
-    projectPaths.artifactSigning,
+    root,
   );
+}
+
+export function readPublisherSigningPolicy(value: unknown, root: string): PublisherSigningPolicy {
+  const { certificate: path, ...keys } = publisherSettings(value);
+  const certificate = readBoundedFile(resolve(root, path), 1024 * 1024, "publisher certificate");
+  return { certificate, ...keys };
+}
+
+function publisherSettings(value: unknown) {
+  const data = record(value, "Invalid artifact signing configuration");
   if (Object.keys(data).some((key) => !["certificate", "primary", "release", "toolchain"].includes(key)))
     throw new Error("Unknown artifact signing setting");
   const fingerprint = (value: unknown) => {
@@ -54,33 +66,107 @@ export function publisherSigningPolicy(root: string): PublisherSigningPolicy {
     throw new Error("Configure a certification key and two distinct signing subkeys");
   if (typeof data.certificate !== "string" || !data.certificate.trim())
     throw new Error("Specify the trusted publisher certificate");
-  const certificate = readBoundedFile(resolve(root, data.certificate), 1024 * 1024, "publisher certificate");
-  return { certificate, primary, release, toolchain };
+  return { certificate: data.certificate, primary, release, toolchain };
 }
 
-/** The signing key is selected in the maintainer's configured GnuPG keyring. */
-export async function signPublisherFile(
-  policy: PublisherSigningPolicy,
-  role: ArtifactSigner,
-  file: string,
-  signature: string,
-  signal: AbortSignal,
-) {
-  const outcome = await runOwnedChild(
-    "gpg",
-    ["--local-user", `${policy[role]}!`, "--output", resolve(signature), "--detach-sign", "--", resolve(file)],
-    {
-      cwd: process.cwd(),
-      env: process.env,
-      inheritInput: true,
-      inheritOutput: true,
-      stopDescendantsOnExit: false,
-      signal,
+// Only a matching local enrollment selects the dedicated keyring. CI supplies its own isolated GNUPGHOME.
+function publisherEnvironment(policy: PublisherSigningPolicy) {
+  if (process.env.GNUPGHOME) return process.env;
+  const directory = join(userDirectory("state"), "publisher-signing");
+  const settings = join(directory, "artifact-signing.toml");
+  if (!existsSync(settings)) return process.env;
+  const local = publisherSettings(parse(readBoundedFile(settings, 8192, "local publisher settings").toString("utf8")));
+  if (local.primary !== policy.primary || local.release !== policy.release || local.toolchain !== policy.toolchain)
+    return process.env;
+  return { ...process.env, GNUPGHOME: join(directory, "gnupg") };
+}
+
+/** GnuPG may successfully list a certificate even when the requested
+ * signing subkey is a stub. Only a signing operation can establish card access. */
+export function usableSigningSubkey(listing: string, primary: string, subkey: string, now = Date.now()) {
+  let certificate = false;
+  let pending: "sec" | "ssb" | undefined;
+  for (const line of listing.split(/\r?\n/)) {
+    const fields = line.split(":");
+    const type = fields[0];
+    if (type === "sec" || type === "ssb") {
+      if (type === "sec") certificate = false;
+      const expiry = Number(fields[6]);
+      const valid =
+        !["r", "e", "d", "i"].includes(fields[1] ?? "") &&
+        !fields[11]?.includes("D") &&
+        (expiry === 0 || expiry * 1000 > now);
+      const secret = fields[14];
+      const signing = fields[11]?.includes("s") && secret && secret !== "#";
+      pending = valid && (type === "sec" || signing) ? type : undefined;
+    } else if (type === "fpr") {
+      if (pending === "sec") certificate = fields[9] === primary;
+      if (pending === "ssb" && certificate && fields[9] === subkey) return true;
+      pending = undefined;
+    }
+  }
+  return false;
+}
+
+export type PublisherSigner = Awaited<ReturnType<typeof checkPublisherKeys>>;
+
+/** Preflight once. Every signature for this operation uses the same keyring and authorized roles. */
+export async function checkPublisherKeys(policy: PublisherSigningPolicy, roles: ArtifactSigner[], signal: AbortSignal) {
+  const env = { ...publisherEnvironment(policy) };
+  if (env.GNUPGHOME && !statSync(env.GNUPGHOME, { throwIfNoEntry: false })?.isDirectory())
+    throw new Error(
+      `Publisher keyring directory is missing: ${env.GNUPGHOME}. Check GNUPGHOME and the local publisher enrollment.`,
+    );
+  const authorized = new Set(roles);
+  for (const role of authorized) {
+    signal.throwIfAborted();
+    const result = await captureOwnedChild(
+      "gpg",
+      ["--batch", "--with-colons", "--fingerprint", "--fingerprint", "--list-secret-keys", "--", policy[role] + "!"],
+      {
+        cwd: process.cwd(),
+        env,
+        signal,
+      },
+    );
+    signal.throwIfAborted();
+    if (result.error)
+      throw new Error("Cannot start GnuPG for publisher signing. Check that gpg is installed and executable.", {
+        cause: result.error,
+      });
+    const failure = processFailure("Check publisher keyring", result);
+    if (failure || !usableSigningSubkey(result.stdout, policy.primary, policy[role]))
+      throw new Error(
+        `Cannot access the ${role} signing subkey ${policy[role]} in ${env.GNUPGHOME ?? "the default GnuPG home"}. Set GNUPGHOME to the publisher keyring.`,
+        { cause: failure },
+      );
+  }
+  return {
+    policy,
+    sign: async (role: ArtifactSigner, file: string, signature: string, signal: AbortSignal) => {
+      if (!authorized.has(role)) throw new Error(`The ${role} signing key was not checked for this operation`);
+      signal.throwIfAborted();
+      const outcome = await runOwnedChild(
+        "gpg",
+        ["--local-user", `${policy[role]}!`, "--output", resolve(signature), "--detach-sign", "--", resolve(file)],
+        {
+          cwd: process.cwd(),
+          env,
+          inheritInput: true,
+          inheritOutput: true,
+          stopDescendantsOnExit: false,
+          signal,
+        },
+      );
+      signal.throwIfAborted();
+      const failure = processFailure("Sign artifact", outcome);
+      if (failure)
+        throw new Error(
+          `GnuPG failed to sign ${basename(file)} with the ${role} subkey ${policy[role]}. Check signing agent access and key validity.`,
+          { cause: failure },
+        );
     },
-  );
-  const failure = processFailure("Sign artifact", outcome);
-  if (failure) throw failure;
-  signal.throwIfAborted();
+  };
 }
 
 type VerifyPublisherFiles = (role: ArtifactSigner, files: readonly SignedFile[]) => Promise<void>;
@@ -91,34 +177,18 @@ export async function withPublisherVerification<T>(
   signal: AbortSignal,
   action: (verify: VerifyPublisherFiles) => Promise<T>,
 ): Promise<T> {
-  const home = await mkdtemp(join(tmpdir(), "workbench-publisher-"));
-  const options = { cwd: home, env: process.env, stopDescendantsOnExit: true, signal };
-  const base = ["--batch", "--no-tty", "--no-options", "--homedir", ".", "--no-autostart", "--no-auto-key-retrieve"];
+  const home = await openVerificationKeyring(policy.certificate, signal, { name: "publisher" });
+  let failure: unknown;
   try {
-    await writeFile(join(home, "publisher.asc"), policy.certificate, { flag: "wx", mode: 0o600 });
-    const imported = await captureOwnedChild(
-      "gpg",
-      [...base, "--dearmor", "--output", "publisher.gpg", "publisher.asc"],
-      options,
-      signatureLimit,
-    );
-    const importFailure = processFailure("Read publisher certificate", imported, imported);
-    if (importFailure) throw importFailure;
-    const verify = ["--no-default-keyring", "--keyring", "./publisher.gpg", "--status-fd", "1"];
     return await action(async (role, files) => {
       for (const { file, signature } of files) {
         signal.throwIfAborted();
         const proof = readBoundedFile(signature, signatureLimit, "artifact signature");
         const name = randomUUID() + ".sig";
-        await writeFile(join(home, name), proof, { flag: "wx", mode: 0o600 });
+        await writeFile(join(home.directory, name), proof, { flag: "wx", mode: 0o600 });
         const input = createReadStream(file);
         try {
-          const outcome = await captureOwnedChild(
-            "gpg",
-            [...base, ...verify, "--verify", name, "-"],
-            { ...options, input },
-            signatureLimit,
-          );
+          const outcome = await home.capture(["--status-fd", "1", "--verify", name, "-"], signatureLimit, { input });
           const failure = processFailure(`Verify signature for ${basename(file)}`, outcome, outcome);
           if (failure) throw failure;
           const evidence = verifiedSignatureStatus(outcome.stdout, [policy[role]]);
@@ -131,12 +201,15 @@ export async function withPublisherVerification<T>(
             throw new Error(`${basename(file)}: signature is outside the configured ${role} signing authority`);
         } finally {
           input.destroy();
-          await rm(join(home, name), { force: true });
+          home.remove(name);
         }
       }
     });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await settleCleanup([home.release], failure);
   }
 }
 

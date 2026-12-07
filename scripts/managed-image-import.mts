@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { withCacheLock } from "../app/src/core/storage/cache-lock.ts";
+import { recoverAbandonedCacheLock, withCacheLock } from "../app/src/core/storage/cache-lock.ts";
 import { userDirectory } from "../app/src/core/storage/storage.ts";
 import type { ManagedProcessScope } from "./managed-process.mjs";
 import {
@@ -21,7 +21,7 @@ export async function importManagedImage(
   const engine = await docker(["info", "--format", "{{.ID}}"]);
   if (!engine) throw new Error("Cannot identify the Docker engine for image import");
   const lock = join(userDirectory("cache"), "image-imports", createHash("sha256").update(engine).digest("hex"));
-  await withCacheLock(lock, async () => {
+  const importArchive = async () => {
     const existing = new Set((await docker(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"])).split("\n"));
     const loaded = await scope.run(
       "bash",
@@ -68,5 +68,10 @@ export async function importManagedImage(
         }
       }
     }
+  };
+  await withCacheLock(lock, importArchive, undefined, undefined, {
+    onAbandoned: (digest) => {
+      recoverAbandonedCacheLock(lock, digest);
+    },
   });
 }

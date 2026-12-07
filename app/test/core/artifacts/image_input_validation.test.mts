@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "smol-toml";
 import { expect, test } from "vitest";
-import { validateManagedImageInputs } from "../../../src/core/artifacts/image-input-validation.ts";
+import { validateImageInputs } from "../../../src/core/artifacts/image-input-validation.ts";
 
 test("managed image input validation covers declarations, selected roots, and directory inputs", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-image-validation-"));
@@ -36,29 +36,34 @@ test("managed image input validation covers declarations, selected roots, and di
     };
     save();
     expect(() => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     }).toThrow(/guix.*app\/go.sum/);
     profile.offline.inputs.push("app/go.sum");
     save();
     expect(() => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     }).not.toThrow();
     profile.offline.paths.push("other");
     save();
     expect(() => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     }).toThrow(/other\/managed-check-inputs/);
     profile.offline.inputs.push("other");
     save();
     expect(() => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     }).not.toThrow();
     profile.builder = "native";
     profile.offline.inputs = ["irrelevant"];
     save();
     expect(() => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     }).not.toThrow();
+    profile.offline.paths.push("record-scope-only");
+    save();
+    expect(() => {
+      validateImageInputs(root);
+    }).toThrow(/guix.*offline\.paths.*'record-scope-only'.*unregistered/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -102,8 +102,13 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
   };
 }
 
-export function selectedCompiler(directory: string, selection: CompilerSelection = {}) {
-  const profile = selectedToolProfile(directory, selection.toolchain);
+export function selectedCompiler(
+  directory: string,
+  selection: CompilerSelection = {},
+  platform = process.platform,
+  architecture?: string,
+) {
+  const profile = selectedToolProfile(directory, selection.toolchain, platform, architecture);
   const policy = compilerPolicy(directory);
   if (!policy) {
     if (selection.compiler !== undefined || selection.compilerVersion !== undefined || profile?.compiler !== undefined)

@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { constants, cpSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { clearCIDependencies, markCIDependencies } from "../execution/ci/ci-workspace.js";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
-import { removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
-import { withCacheLock } from "../storage/cache-lock.js";
 import { recordCIPhase, type CIPhaseTiming } from "../execution/ci/support/ci-results.mjs";
 import {
   buildStorageRoots,
@@ -14,10 +12,11 @@ import {
   withBuildUse,
   type BuildIdentity,
 } from "./builds.js";
-import { recoverCacheAssetLock, recoverCacheDestination, withCacheInstallation } from "../storage/cache-operations.js";
+import { withCacheWriter } from "../storage/cache-operations.js";
 import { recordResultTools } from "../toolchains/tool-references.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath } from "../runtime/paths.js";
+import { preparedDependencyPaths } from "./dependency-inventory.js";
 
 export function nativeCISeed(checkout: string, root: string, image: string, fingerprint: string) {
   const storageRoot = buildStorageSettings(checkout).root;
@@ -40,29 +39,32 @@ export interface NativeDependencyMount {
 }
 
 const vcpkgToolchainPath = "toolchains/vcpkg";
-const nativeDependencyPaths = [
-  "authentication",
-  "downloads",
-  "package-managers",
-  vcpkgToolchainPath,
-  "toolchains/xdebug",
-  "vcpkg",
-  "uv",
-  "go-mod",
-  "npm",
-  "pip",
-  "xdg",
-  "ci/cargo/registry",
-  "ci/cargo/git",
-];
+const nativeDependencyPaths = preparedDependencyPaths(false);
 
 function bindNativeDependencies(directory: string, retained?: string): NativeDependencyMount[] {
-  return nativeDependencyPaths.map((path) => {
-    const readOnly = retained !== undefined && path === vcpkgToolchainPath;
-    const source = ownedPath(readOnly ? retained : directory, path);
+  return dependencyMounts(directory, nativeDependencyPaths, (path) =>
+    retained !== undefined && path === vcpkgToolchainPath ? retained : undefined,
+  );
+}
+
+function dependencyMounts(
+  directory: string,
+  paths: readonly string[],
+  readOnlyDirectory: (path: string) => string | undefined,
+): NativeDependencyMount[] {
+  return paths.map((path) => {
+    const sourceRoot = readOnlyDirectory(path);
+    const source = ownedPath(sourceRoot ?? directory, path);
+    const readOnly = sourceRoot !== undefined;
     if (!readOnly) mkdirSync(source, { recursive: true });
+    else if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory())
+      throw new InvalidInput(`Host dependency cache is missing ${path}; run workbench prepare for this profile`);
     return { type: "bind", source, guest: `/opt/workbench/cache/${path}`, ...(readOnly ? { readOnly: true } : {}) };
   });
+}
+
+export function devcontainerDependencyMounts(directory: string, readOnly: boolean, managed: boolean) {
+  return dependencyMounts(directory, preparedDependencyPaths(managed), () => (readOnly ? directory : undefined));
 }
 
 /** Share the verified vcpkg checkout and give each consumer private writable package caches. */
@@ -98,18 +100,18 @@ export async function withNativeCIInputs(
     await withBuildUse(retained, async () => {
       const { dependencies, identity, storageRoot } = retained;
       const prepared = join(dependencies, "inputs");
-      recoverCacheAssetLock(dependencies);
-      await withCacheLock(dependencies, async () => {
-        prepareBuildDependencies(retained);
-        await recoverCacheDestination(prepared);
-        const entry = lstatSync(prepared, { throwIfNoEntry: false });
-        if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");
-        if (!entry) {
-          await withCacheInstallation(prepared, true, async (staging) => {
-            await acquire(bindNativeDependencies(staging));
-            renameSync(staging, prepared);
-          });
-        }
+      await withCacheWriter(dependencies, async () => {
+        prepareBuildDependencies(retained, { recovered: true });
+        await withCacheWriter(prepared, async (publish) => {
+          const entry = lstatSync(prepared, { throwIfNoEntry: false });
+          if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");
+          if (!entry) {
+            await publish((staging) => acquire(bindNativeDependencies(staging)), {
+              mode: "create",
+              externalWriters: true,
+            });
+          }
+        });
         materialize(prepared, join(prepared, vcpkgToolchainPath));
         recordResultTools({
           directory: dependencies,
@@ -128,15 +130,9 @@ export async function withNativeCIInputs(
   if (seed) {
     const parent = dirname(seed);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
-    await withCacheLock(seed, async () => {
+    await withCacheWriter(seed, async (publish) => {
       if (existsSync(seed)) return;
-      const stage = mkdtempSync(join(parent, "inputs-"));
-      try {
-        await acquire(bindNativeDependencies(stage));
-        renameSync(stage, seed);
-      } finally {
-        await removeOwnedTreeAsync(stage);
-      }
+      await publish((stage) => acquire(bindNativeDependencies(stage)), { mode: "create", externalWriters: true });
     });
     materialize(seed);
     await use(bindNativeDependencies(privateInputs));

@@ -65,30 +65,45 @@ target, profile inputs, prerequisites, and a SHA-256 inventory of the payload. I
 before extraction and verifies the inventory in private staging. The regular native installer authenticates the original
 distributions again and runs the profile verifier from a separate checkout.
 
-For signed native toolchain and development transfers, provision the publisher certificate and fingerprints as described
-in [publisher trust](#publisher-trust). Sign the verified archive's exact bytes with the toolchain-import subkey and
-deliver its adjacent `.sig` file. Workbench verifies that signature before extracting the archive. A digest-based
-transfer uses the standalone archive's SHA-256 or the full export directory's manifest SHA-256, as applicable.
+For signed native toolchain and development transfers, configure [publisher trust](#publisher-trust). Export the
+verified archive with `--sign` while the publisher's signing subkeys are available. Deliver the archive and its
+adjacent `.sig` file together. The release signature covers the complete archive. Inside, the toolchain-import
+signature covers the inventory of inputs to install. Workbench checks both before installing the inputs.
 
 ```sh
-workbench artifact import portable-go /path/to/artifact.zip --kind toolchain --format archive --sha256 EXPECTED_SHA256
+workbench artifact export portable-go DIRECTORY --kind toolchain --format archive --sign
+workbench artifact import portable-go DIRECTORY/artifact.zip --kind toolchain --format archive
 ```
 
-Export a verified native OCI image with `artifact export PROFILE DIRECTORY --kind toolchain --format oci --host-import`.
-Use the same command with `--kind development` for a development image. The export contains the OCI layout packaged as
-`image.oci.tar`, a signed host-import manifest, and its detached signature. An OCI variant can configure gzip, bzip2,
-zstd, or no compression for host export. The default is uncompressed TAR, and the OCI content digests are independent
-of that outer compression. Retry the same export to reuse completed variants after verifying their contents.
+For a publisher-signed OCI transfer, export a verified image with `--sign`. Native images carry signed component
+metadata at `/opt/workbench/cache/workbench-components.json` and under `/opt/workbench/cache/components/`. The manifests
+describe eligible installed files and the original download digests. The original archives are optional. Use a standalone
+native archive for tools that need a local source build or depend on the receiving host's runtime manager.
 
-An image recipe intended for host import must retain the original downloads and acquisition proofs under
-`/opt/workbench/cache`. Development images can also include their supported dependency caches there. Use the
-standalone native archive to transfer these inputs from a preparation that keeps only the installed tool files.
+The transfer includes an OCI TAR and its signed `image-digest.json` descriptor and `.sig`. OCI TAR supports the same
+codecs as other TAR archives and defaults to uncompressed. All compressions carry the same signed platform manifest
+digest. A registry stores the descriptor and signature as an attachment to that digest. Use `--from-registry` to export
+the existing signed digest, or `--signatures DIRECTORY` to publish a locally signed export. Workbench uses its
+authenticated ORAS installation and Docker registry credentials for these operations.
 
-To install the toolchain on a compatible offline Linux host, import the resulting directory using the matching native
-**archive** profile, kind, and target. Workbench verifies the signature, image manifest, blobs, and selected files, then
-qualifies those inputs through the native archive installer. For a registry referrer, use `--from-registry` during host
-export and then `artifact publish PROFILE --kind toolchain --format oci --host-import DIRECTORY`. Both registry operations
-require a verified ORAS installation and use the configured registry credentials.
+A prepared image tag identifies one set of image inputs. Repeating signed publication reuses a matching, valid digest.
+To change the bytes behind a prepared tag, remove the old registry tag explicitly before publishing the replacement.
+
+To attach a proof to an image already published under the configured tag, pass `--digest sha256:…` and
+`--signatures DIRECTORY`. The directory must contain `image-digest.json` and `image-digest.json.sig` for that
+exact digest. The command verifies the signature and current tag without transferring image layers.
+
+```sh
+workbench artifact export native DIRECTORY --kind development --format oci --sign
+workbench artifact publish native --kind development --format oci --signatures SIGNED_EXPORT
+workbench artifact import native SIGNED_EXPORT --kind development --format oci
+workbench artifact import native SIGNED_EXPORT --kind development --format oci --host-import
+```
+
+The third command loads and qualifies the image for running checks. On a compatible Linux host, the fourth command
+installs the advertised components of a native image directly into its Workbench cache. Pass repeatable
+`--component ID` options to install only the indicated components and their requirements. Use `--list-components`
+to read the authenticated component IDs before installing.
 
 ### Publisher trust
 
@@ -113,10 +128,22 @@ gpg --list-keys --with-subkey-fingerprint "$PRIMARY_FINGERPRINT"
 gpg --armor --export "$PRIMARY_FINGERPRINT" >workbench/publisher.asc
 ```
 
+For signing, an explicit `GNUPGHOME` takes precedence. To keep publisher keys separate from personal keys, place a
+copy of the trusted `artifact-signing.toml` in `publisher-signing/` under the Workbench state directory and provision
+its `gnupg/` directory as the publisher's GnuPG home. Workbench selects this keyring only when all three fingerprints
+match the project's settings. Otherwise GnuPG uses its ordinary home. Unlock signing keys through the GnuPG agent.
+Image publication checks key availability before exporting the image. The agent may still prompt when signing.
+
 Set `PRIMARY_FINGERPRINT` from the first command's output. Record which subkey will sign releases and which will
 sign toolchain imports. Retain the primary key, encrypted backups, and revocation material offline. Provision each
 signing machine with only its own secret subkey. When rotating or revoking a subkey, publish the updated certificate,
 update the authorized fingerprints, and refresh trust on offline systems before verifying new imports.
+
+Once publisher trust is configured, registry acquisition requires an image signature. Sign and publish the image
+variants that your runners use before enabling that configuration for hosted checks. Keep verification on
+ordinary CI runners and signing on a publishing host. Set `WORKBENCH_IMAGE_SIGNING_SUBKEYS` in the destination's
+protected publication environment if the runner may sign unattended. Workbench's own manual image workflow uses
+`workbench-image-publication`.
 
 Release filenames use `{app}-{version}-{os}-{arch}{archive-suffix}`. An alternate build can set
 `filename_qualifier = "static"` on its profile to insert `-static` before the archive suffix. Stored ZIP ends in
@@ -157,7 +184,8 @@ In the catalog, `targets` declare platforms and optional runtime, ABI, and CPU r
 projects, builder, workspace, and supported target, kind, format, and recipe combinations. File recipes declare inputs
 and literal build and verification arguments. The build writes `{artifact}`; the verifier receives a copy in its own
 working directory. Use `verify_inputs` for project-relative scripts, fixtures, or other files used by the verifier.
-Changes to those files invalidate verification. Files that also affect the build belong in `inputs` as well.
+Changes to those files invalidate verification. Without `verify_inputs`, a command verifier uses the recipe's `inputs`.
+Files that also affect the build belong in `inputs` as well.
 Use `{tag}` in release recipe arguments when the version affects the build or verification. Untagged builds supply
 an empty argument. Pass `--tag TAG` to build, verify, or transfer the tagged variant. Its tag becomes part of its
 artifact identity.
@@ -192,7 +220,10 @@ record entries identify the profile, target, and format so multiple builds for t
 Set the repository's release naming policy in `workbench/config.toml`. SemVer is the default. `sequential` accepts positive integers.
 For CalVer, declare a pattern composed of a year (`YYYY`, `YY`, `0Y`), optional month (`M`, `0M`), optional day (`D`,
 `0D`), and optional counters (`MINOR`, `MICRO`) in that order. Use dots or hyphens between fields. The fixed-width
-`YYYY`, `0M`, and `0D` fields can be joined. A final `[.MICRO]` makes that counter optional.
+`YYYY`, `0M`, and `0D` fields can be joined. With a final `[.MICRO]`, omit the counter for the first release, such as `2026.12.19`.
+Use `2026.12.19.1` for the next. An explicit zero is valid only for a required counter. Retrying the same tag verifies
+the existing release. A calendar backfill remains eligible without replacing the latest version. SemVer build metadata
+can distinguish tags with equal precedence.
 
 ```toml
 [release.versioning]
@@ -214,7 +245,8 @@ verified registry digest, including successful deliveries when a later image fai
 exports verified images. The publishing job authenticates and imports them before logging into the delivery registry.
 The runner and repository need space for the image exports.
 
-On GitLab, use a delivery registry outside the source project's registry, with no write access for the source
+Branch publication uses the `workbench-publication-<destination>` environment. On GitLab, use a delivery registry
+outside the source project's registry, with no write access for the source
 pipeline's job token. Scope `WORKBENCH_PUBLISH_REGISTRY_USER` and `WORKBENCH_PUBLISH_REGISTRY_PASSWORD` to the
 `workbench-publication-<destination>` environment and restrict that environment to authorized publishers. The
 server's job artifact limit must accommodate the compressed image handoff. Use explicit `artifact publish` for images
@@ -254,6 +286,11 @@ Managed shells remain bound to their builder and language root; leave the shell 
 | `guix`   | Authenticated channels and manifests | Guix                    | Docker and the locked Dev Container CLI |
 
 Container startup reuses a prepared image, acquiring and verifying it when needed. Its host needs neither Nix nor Guix.
+On a toolchain profile, set `dependency_cache = "read-only"` or `dependency_cache = "read-write"` to share the
+matching Workbench dependency cache with the host. Run `workbench prepare` to populate a read-only cache before use.
+In read-write mode, checks can populate the cache when acquisition is available. Run preparation again before returning
+to read-only use. Workbench removes temporary containers that have writable dependency mounts when their commands end.
+A development image already supplies its locked dependencies.
 Each profile owns one standard `devcontainer.json`; the native configuration is `.devcontainer/devcontainer.json`.
 Editors and the upstream Dev Container CLI can also open these checked-in definitions directly.
 
@@ -352,7 +389,7 @@ platform. The provided reference recipes are:
 
 | Builder | Formats                                                                                                  | Verification                                                               |
 | ------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Native  | Go, Java, and Rust musl archives                                       | Copied executable; musl linkage checks and offline Ubuntu/Alpine execution |
+| Native  | Go, Java, and Rust musl archives                                                                         | Copied executable; musl linkage checks and offline Ubuntu/Alpine execution |
 | Nix     | Exported closure, portable static tarball, Docker archive                                                | Fresh store import or offline container execution                          |
 | Guix    | Relocatable (`-R`) and really relocatable (`-RR`) tarballs, Docker archive, Squashfs, Apptainer workflow | Offline container execution without the application's builder store        |
 
@@ -680,10 +717,10 @@ Authenticate with Docker's normal credential lookup, then explicitly select the 
 workbench development publish native --image ghcr.io/OWNER/PROJECT-dev:TAG
 ```
 
-Use lowercase owner and repository names. The command first establishes local offline verification (or reuses matching
-evidence from the last 30 minutes), pushes the selected image, and resolves the tag at the registry. It pulls that
-digest and checks the image identity against the verified local image. An existing input-derived tag is reused if it
-serves the verified image. Conflicting bytes are preserved and reported. Workbench records the immutable
+Use lowercase owner and repository names. With publisher trust configured, Workbench qualifies new image bytes, signs
+the image digest, and verifies the registry attachment before publishing the tag. An existing input-derived tag with
+a valid signature for the selected image inputs is reused. With unsigned publication, Workbench pulls the published
+digest and compares the image ID against the verified local image. The command reports the immutable
 `ghcr.io/...@sha256:...` reference after verification.
 Authentication is external; Workbench neither stores nor prints registry tokens. A local destination tag pointing to
 another image blocks the upload. A failed post-push verification cannot retract a registry upload; the command

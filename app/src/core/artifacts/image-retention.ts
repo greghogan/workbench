@@ -1,9 +1,9 @@
 import { projectPaths } from "../projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { readBoundedFile } from "../runtime/file-reads.js";
 import { userDirectory } from "../storage/storage.js";
-import { imageAcceptanceReceipt, imageHash, imageDigest, type LocalImageReport } from "./image-contract.js";
+import { imageAcceptanceReceipt, imageHash, type LocalImageReport } from "./image-contract.js";
+import { readPreparedImageReceipt } from "./prepared-image-receipt.js";
 import { inspectPreparedImages, prunePreparedImages } from "./prepared-images.js";
 import { localImageReferences, preparedImageEvidence } from "./local-images.js";
 import { projectRegistrySnapshot, keptCacheAssets } from "../projects/project-registry.js";
@@ -32,28 +32,7 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
       complete = false;
       continue;
     }
-    const value = JSON.parse(readBoundedFile(path, 64 * 1024, "prepared profile").toString("utf8")) as {
-      image?: string;
-      inputs?: string;
-      platform?: string;
-      verified?: string;
-      version?: number;
-      profile?: string;
-      builderCaches?: unknown;
-    } | null;
-    if (
-      value?.version !== 1 ||
-      value.profile !== entry.profile ||
-      typeof value.image !== "string" ||
-      !imageDigest.test(value.image) ||
-      typeof value.inputs !== "string" ||
-      !/^[a-f0-9]{64}$/.test(value.inputs) ||
-      typeof value.platform !== "string" ||
-      !["linux-x64", "linux-arm64"].includes(value.platform) ||
-      value.platform !== entry.platform ||
-      !Number.isFinite(Date.parse(value.verified ?? ""))
-    )
-      throw new Error(`${path}: current prepared image requirements are unavailable`);
+    const value = readPreparedImageReceipt(path, entry.profile, entry.platform ?? "");
     required.add(value.image);
     inputs.set(`${entry.profile}/${value.platform}`, value.inputs);
     found = true;
@@ -63,7 +42,7 @@ function acceptedProfiles(report: LocalImageReport, owners: Set<string>, selecte
         (key: unknown) => typeof key === "string" && /^workbench-buildkit-[a-f0-9]{24}$/.test(key),
       )
     ) {
-      for (const key of value.builderCaches as string[]) builders.add(key);
+      for (const key of value.builderCaches) builders.add(key);
     } else complete = false;
   }
   return { images: required, inputs, builders: complete && found ? builders : undefined };
@@ -173,7 +152,13 @@ export function supersededImages(
   if (report.issues.length || limit === 0) return [];
   const blocked = (entry: LocalImageReport["entries"][number]) =>
     !!entry.blockedBy && !(entry.checkout === root && entry.blockedReason === "locked" && held.has(entry.lock));
-  const protectedImages = new Set(report.entries.filter(blocked).map((entry) => entry.image));
+  const protectedImages = new Set(
+    report.entries
+      .filter(
+        (entry) => blocked(entry) || entry.checkout !== root || entry.owners?.some((owner) => owner.checkout !== root),
+      )
+      .map((entry) => entry.image),
+  );
   const groups = new Map<string, LocalImageReport["entries"]>();
   for (const entry of report.entries) {
     if (entry.checkout !== root || !entry.platform) continue;
@@ -205,6 +190,20 @@ export function supersededImages(
   });
 }
 
+export function defaultImagePruneSelection(report: LocalImageReport): Set<string> {
+  const checkouts = new Set(report.entries.map(({ checkout }) => checkout));
+  try {
+    const { images } = acceptedProfiles(report, checkouts);
+    return new Set(
+      [...checkouts].flatMap((checkout) =>
+        supersededImages(report, checkout, images, 1).map(({ reference }) => reference),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 /** Local Docker cache maintenance never deletes registry artifacts or changes a successful preparation outcome. */
 export async function autoPrunePreparedImages(
   root: string,
@@ -220,7 +219,17 @@ export async function autoPrunePreparedImages(
     )
       return;
     const projects = projectRegistrySnapshot().projects;
-    if (projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))) return;
+    const missing = projects.filter((project) => !existsSync(join(project.path, projectPaths.projects)));
+    if (missing.length) {
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.Command,
+        DiagnosticOutcome.Unavailable,
+        { command: "automatic prepared image pruning", projects: missing.length },
+        undefined,
+        "Kept shared image and builder data because the registered project configuration is unavailable. Inspect workbench project status --all before relocating or retiring its registration.",
+      );
+    }
     const owners = new Set([root, ...projects.map((project) => project.path)]);
     const limit = config["cache.max_image_generations"] as number;
     const report = definitions ? inspectPreparedImages() : imagePruneInventory(root, limit);
@@ -230,8 +239,8 @@ export async function autoPrunePreparedImages(
         const fresh = inspectPreparedImages();
         const preferences = userConfigValues();
         const currentProjects = projectRegistrySnapshot().projects;
-        if (currentProjects.some((project) => !existsSync(join(project.path, projectPaths.projects))))
-          throw new Error("Registered image requirements are unavailable; automatic cleanup deferred");
+        // Local catalog entries and accepted receipts survive an unavailable
+        // checkout. Never retire a tag or image shared with another checkout.
         const currentOwners = new Set([root, ...currentProjects.map((project) => project.path)]);
         const eligible =
           preferences["cache.auto_prune"] === false
@@ -252,12 +261,22 @@ export async function autoPrunePreparedImages(
         images: entries.length,
       });
     signal?.throwIfAborted();
-    if (definitions && userConfigValues()["cache.auto_prune"] !== false)
+    // A verified image owns its staging archive. Retiring a whole generation
+    // additionally requires a complete view of other projects' inputs.
+    const completeOwners = !(
+      missing.length ||
+      projectRegistrySnapshot().projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))
+    );
+    if (completeOwners && definitions && userConfigValues()["cache.auto_prune"] !== false)
       await retireBuildkitGenerations(root, report, definitions);
     if (userConfigValues()["cache.auto_prune"] !== false) {
       const pins = await inspectManagedStorePins(root);
       signal?.throwIfAborted();
-      const ready = pins.entries.filter((entry) => !entry.blockedBy && entry.cleanup?.release !== "partial");
+      const ready = pins.entries.filter(
+        (entry) =>
+          !entry.blockedBy &&
+          (entry.cleanup?.release === "archive" || (completeOwners && entry.cleanup?.release === "generation")),
+      );
       if (pins.issues.length) throw new Error(`Managed store inspection failed: ${pins.issues.join("; ")}`);
       await pruneBuilderCache({ ...pins, entries: ready }, undefined, () => {
         if (userConfigValues()["cache.auto_prune"] === false) throw new Error("Automatic store cleanup was disabled");

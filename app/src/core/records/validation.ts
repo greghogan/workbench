@@ -2,7 +2,7 @@ import { readToolPin } from "../distribution/launcher-identity.js";
 import { archivedScopeRecords } from "./archive-store.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { writeDiagnosticText } from "../diagnostics/diagnostics.mjs";
-import { validateManagedImageInputs } from "../artifacts/image-input-validation.js";
+import { validateImageInputs } from "../artifacts/image-input-validation.js";
 import { validateCollectionSubmodules } from "../collections/collection-git.js";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -87,7 +87,7 @@ async function inspectValidation(
       if (existsSync(join(root, projectPaths.profiles))) readArtifactCatalog(root);
     },
     () => {
-      validateManagedImageInputs(root);
+      validateImageInputs(root);
     },
     () => {
       validateCollectionSubmodules(
