@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { expect, test } from "vitest";
-import { copyPreparedTools, splitPreparedInputs } from "../../../../scripts/split-prepared-inputs.mjs";
+import { copyPreparedDependencies, copyPreparedTools } from "../../../../scripts/split-prepared-inputs.mjs";
 
 test("native layer partition preserves the complete layout and isolates tool bytes from download changes", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-prepared-layers-"));
@@ -49,7 +49,17 @@ test("native layer partition preserves the complete layout and isolates tool byt
       }
       linkSync(join(source, "cache/ci/cargo/bin/cargo"), join(source, "cache/ci/cargo/bin/rustc"));
       const suppliedPath = iteration === 1 ? (path: string) => path : (path: string) => relative(process.cwd(), path);
-      splitPreparedInputs(suppliedPath(source), suppliedPath(tools), suppliedPath(dependencies));
+      const selected = [join(source, "cache/toolchains/node"), join(source, "cache/ci/rustup/toolchains/rust")];
+      mkdirSync(join(source, "cache/toolchains/node/selected"));
+      writeFileSync(join(source, "cache/toolchains/node/selected/receipt"), "selected");
+      selected[0] = join(source, "cache/toolchains/node/selected");
+      mkdirSync(join(source, "cache/toolchains/node/obsolete"));
+      writeFileSync(join(source, "cache/toolchains/node/obsolete/receipt"), "obsolete");
+      copyPreparedTools(suppliedPath(source), suppliedPath(tools), [
+        join(source, "cache/toolchains/node/bin"),
+        ...selected,
+      ]);
+      copyPreparedDependencies(suppliedPath(source), suppliedPath(dependencies));
       for (const [file, data] of Object.entries(files))
         expect(readFileSync(join(source, file), "utf8")).toBe(
           file.includes("archive.zip") ? `archive ${String(iteration)}` : data,
@@ -59,18 +69,13 @@ test("native layer partition preserves the complete layout and isolates tool byt
         expect(existsSync(join(dependencies, directory))).toBe(false);
       }
       expect(existsSync(join(dependencies, "cache/toolchains/node"))).toBe(false);
-      const toolchain = join(root, `toolchain-${String(iteration)}`);
-      copyPreparedTools(source, toolchain);
-      expect(statSync(join(toolchain, "cache/ci/cargo/bin/cargo"), { bigint: true }).ino).toBe(
-        statSync(join(toolchain, "cache/ci/cargo/bin/rustc"), { bigint: true }).ino,
-      );
+      expect(existsSync(join(tools, "cache/toolchains/node/obsolete"))).toBe(false);
       for (const path of [
         "cache/package-managers/pnpm/version/.workbench-bootstrap",
         "cache/toolchains/vcpkg/checkout/vcpkg",
         "cache/toolchains/xdebug/version/xdebug.so",
       ] as const) {
         expect(existsSync(join(tools, path))).toBe(false);
-        expect(existsSync(join(toolchain, path))).toBe(false);
         expect(readFileSync(join(dependencies, path), "utf8")).toBe(files[path]);
       }
       expect(existsSync(join(tools, "cache/downloads"))).toBe(false);
@@ -97,23 +102,23 @@ test("native layer partition preserves the complete layout and isolates tool byt
       readFileSync(join(root, "tools-2/cache/toolchains/node/bin/node")),
     );
     expect(() => {
-      splitPreparedInputs(root, join(root, "nested"), join(root, "more"));
+      copyPreparedTools(root, join(root, "nested"), []);
     }).toThrow(/distinct/);
     expect(() => {
-      splitPreparedInputs(join(root, "missing"), join(root, "tools-1"), join(root, "new"));
+      copyPreparedDependencies(join(root, "missing"), join(root, "tools-1"));
     }).toThrow(/already exists/);
     const file = join(root, "file"),
       newTools = join(root, "new-tools"),
       newDependencies = join(root, "new-dependencies");
     writeFileSync(file, "not a directory");
     expect(() => {
-      splitPreparedInputs(file, newTools, newDependencies);
+      copyPreparedTools(file, newTools, []);
     }).toThrow(/directory/);
     if (process.platform !== "win32") {
       const alias = join(root, "source-link");
       symlinkSync(join(root, "source-1"), alias);
       expect(() => {
-        splitPreparedInputs(alias, newTools, newDependencies);
+        copyPreparedDependencies(alias, newDependencies);
       }).toThrow(/directory/);
     }
     expect(existsSync(newTools)).toBe(false);

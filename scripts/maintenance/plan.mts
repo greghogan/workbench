@@ -399,6 +399,7 @@ export async function discoverMaintenance(
         const changedArtifacts = publicationChanged(catalogs, bound);
         const changed = selected.version !== current || changedImage || changedAction || changedArtifacts;
         const reasons = [
+          ...(bound.signerEvidence ? [bound.signerEvidence] : []),
           ...(changedArtifacts && selected.version === current
             ? ["Published native artifacts changed; the runtime version is unchanged"]
             : []),

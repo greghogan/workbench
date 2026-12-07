@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { PassThrough, type Readable, type Transform, type Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -48,6 +49,38 @@ export function archiveDecoder(path: string, signal: AbortSignal, windowLog: num
     return streamFilter(createZstdDecompress({ params: { [constants.ZSTD_d_windowLogMax]: windowLog } }));
   if (path.endsWith(".gz") || path.endsWith(".tgz") || path.endsWith(".crate")) return streamFilter(createGunzip());
   return streamFilter(new PassThrough());
+}
+
+/** Node's threaded zstd stream can emit buffered data after EOF on multi-GiB inputs.
+ * Use the Linux parallel compressor where installed, retaining the built-in single-worker codec elsewhere. */
+export function layerEncoder(
+  codec: "gzip" | "zstd",
+  level: number,
+  threads: number,
+  signal: AbortSignal,
+): ArchiveFilter {
+  if (codec === "gzip") return streamFilter(createGzip({ level }));
+  const executable =
+    process.platform === "linux" && threads > 1
+      ? ["/usr/bin/zstd", "/bin/zstd"].find((program) => existsSync(program))
+      : undefined;
+  if (executable)
+    return externalFilter(
+      executable,
+      [
+        "--quiet",
+        "--stdout",
+        "--no-check",
+        "-T" + String(threads),
+        ...(level < 0
+          ? ["--fast=" + String(-level)]
+          : level >= 20
+            ? ["--ultra", "-" + String(level)]
+            : ["-" + String(level)]),
+      ],
+      signal,
+    );
+  return streamFilter(createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: level } }));
 }
 
 export function archiveEncoder(path: string, signal: AbortSignal, gzipLevel?: number): ArchiveFilter {

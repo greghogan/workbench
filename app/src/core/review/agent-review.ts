@@ -25,7 +25,7 @@ import {
   taskDecisionsByReference,
   taskPlanMatches,
 } from "../tasks/task-approvals.js";
-import { treeTasks } from "../tasks/task-snapshot.js";
+import { baselineTasks, treeTasks } from "../tasks/task-snapshot.js";
 
 export enum AgentReviewKind {
   Changes = "changes",
@@ -118,11 +118,12 @@ interface AgentReviewSelection {
  * Keep parsed task records only for the lifetime of this review operation. */
 function reviewTasks(root: string) {
   const snapshots = new Map<string, ReturnType<typeof treeTasks>>();
-  return (tree: string) => {
-    let tasks = snapshots.get(tree);
+  return (tree: string, baseline = false) => {
+    const key = (baseline ? "before:" : "current:") + tree;
+    let tasks = snapshots.get(key);
     if (!tasks) {
-      tasks = treeTasks(root, tree);
-      snapshots.set(tree, tasks);
+      tasks = baseline ? baselineTasks(root, tree) : treeTasks(root, tree);
+      snapshots.set(key, tasks);
     }
     return tasks;
   };
@@ -153,7 +154,7 @@ function captureAgentReview(root: string, kind: AgentReviewKind, options: AgentR
   const associated = [...(options.tasks ?? [])];
   if (kind !== AgentReviewKind.Task || !associated.length) {
     const tasks = readTasks(),
-      previous = tasksAt(base);
+      previous = tasksAt(base, true);
     for (const [reference, task] of tasks) {
       const prior = previous.get(reference);
       if (
@@ -412,7 +413,7 @@ export function finishAgentCommit(root: string): void {
       published && tasks.length
         ? gitAncestor(root, tip, published.upstream)
           ? []
-          : unpublishedTasks(tasks, treeTasks(root, published.upstream), treeTasks(root, committed))
+          : unpublishedTasks(tasks, baselineTasks(root, published.upstream), treeTasks(root, committed))
         : tasks;
     if (pending.length) state.pending.push({ scope, tip, tasks: pending });
     state.reviews = state.reviews.filter((entry) =>
@@ -456,7 +457,7 @@ function loadReviewPolicies(root: string, trees: Iterable<string>, cache: Map<st
     cache.set(tree, policy);
   }
 }
-export function checkAgentCommit(root: string, tree?: string): void {
+export function checkAgentCommit(root: string, tree?: string, provisional = false): void {
   withRepositoryReads(() => {
     const selected = tree ?? stagedReviewTree(root);
     const head = reviewHead(root);
@@ -485,8 +486,9 @@ export function checkAgentCommit(root: string, tree?: string): void {
       const tasksAt = reviewTasks(root);
       const issues = taskDecisionIssues(root, {
         tasks: tasksAt(selected),
-        previous: tasksAt(context.base),
+        previous: tasksAt(context.base, true),
         associated: new Set(associated),
+        provisional,
       });
       if (issues.length) throw new InvalidInput(issues.join("\n"));
     }
@@ -519,12 +521,14 @@ function taskDecisionIssues(
     associated,
     publishing,
     only,
+    provisional,
   }: {
     tasks: ReturnType<typeof treeTasks>;
     previous: ReturnType<typeof treeTasks>;
     associated: ReadonlySet<string>;
     publishing?: boolean;
     only?: ReadonlySet<string> | undefined;
+    provisional?: boolean;
   },
 ): string[] {
   const decisions = taskDecisionsByReference(readTaskDecisions(root));
@@ -560,6 +564,8 @@ function taskDecisionIssues(
     }
     const authorized = latest?.status === "Accepted" ? retainedAcceptancePlan(root, latest) : approvedPlan;
     const samePriorPlan = prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === plan;
+    const renewedPlan =
+      provisional && prior?.status === "Accepted" && latest === approval && taskPlanMatches(plan, approvedPlan);
     if (
       !latestAccepted &&
       (authorized ? !taskPlanMatches(plan, authorized) : !samePriorPlan && approval?.digest !== task.digest)
@@ -569,7 +575,7 @@ function taskDecisionIssues(
       );
     } else if (publishing && task.status !== "Accepted") {
       issues.push(`${reference}: human acceptance is required before publishing implementation.`);
-    } else if (task.status === "Accepted" && !accepted) {
+    } else if (task.status === "Accepted" && !accepted && !renewedPlan) {
       issues.push(
         acceptanceUnavailable
           ? `${reference}: previous human acceptance evidence is unavailable. Review the current outcome.`
@@ -644,7 +650,9 @@ export function checkAgentPublication(
     aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
     ancestors = new Set(knownTrees.values()),
     selectedTasks = tasksAt(tree),
-    associated = new Set(finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), tasksAt(base), selectedTasks));
+    associated = new Set(
+      finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), tasksAt(base, true), selectedTasks),
+    );
   if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
   const applicable = taskReviews.filter((entry) => entry.tasks.some((task) => associated.has(task)));
   const requiredTrees = new Set(applicable.flatMap(({ tree, base }) => [tree, base]));
@@ -672,9 +680,9 @@ export function checkAgentPublication(
     policy.task_approvals || finalizingTasks?.size
       ? taskDecisionIssues(root, {
           tasks: selectedTasks,
-          previous: tasksAt(base),
-          publishing: true,
+          previous: tasksAt(base, true),
           associated,
+          publishing: true,
           only: finalizingTasks,
         })
       : [];

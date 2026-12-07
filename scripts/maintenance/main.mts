@@ -16,6 +16,7 @@ import { replaceManagedFiles } from "../managed-files.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publisherInventory } from "./authorities.mjs";
 import { Command } from "commander";
 import { MaintenanceSources, metadataRequests, configureMetadataProxy } from "./sources.mjs";
 import { applyMaintenance, readMaintenancePlan } from "./apply.mjs";
@@ -34,7 +35,7 @@ export async function maintenanceMain(
   run: MaintenanceRunner,
   signal?: AbortSignal,
 ): Promise<void> {
-  const sources = new MaintenanceSources(metadataRequests(fetch, signal));
+  const sources = new MaintenanceSources(metadataRequests(fetch, signal), root);
   const cancellation = signal ? { signal } : {};
   const program = new Command()
     .name("maintenance")
@@ -65,6 +66,12 @@ export async function maintenanceMain(
         },
         signal,
       );
+    });
+  program
+    .command("publishers")
+    .description("Compare upstream signing rosters with the vendored certificates without changing trust")
+    .action(async () => {
+      for (const report of await publisherInventory(sources)) console.log(report);
     });
   program
     .command("plan")

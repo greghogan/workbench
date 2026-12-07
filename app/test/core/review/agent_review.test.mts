@@ -360,6 +360,34 @@ test("disabling review requirements is itself reviewed under the previous policy
   f.review(AgentReviewKind.Task, { base: f.base });
   checkAgentPush(f.root, "HEAD", f.base);
 });
+test("a provisional migration may remove retired review links only from the parent", () => {
+  const f = fixture();
+  const path = join(f.root, "workbench/tasks/TSK-00.md");
+  const current = "---\nstatus: Approved\n---\n\n# TSK-0: Preserve the plan\n";
+  const previous = current.replace("status: Approved", "status: Approved\nreview_records: [demo:ADR-0]");
+  writeFileSync(path, previous);
+  f.git(["add", "."]);
+  f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Earlier decision"]);
+  writeFileSync(path, current);
+  f.git(["add", "."]);
+  f.review();
+  checkAgentCommit(f.root, undefined, true);
+  expect(f.git(["show", "HEAD:workbench/tasks/TSK-00.md"])).toContain("review_records");
+  f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Migrate the plan"]);
+  expect(() => {
+    checkAgentPush(f.root, "HEAD", f.base);
+  }).toThrow(/Accumulated work review/);
+  writeFileSync(path, current.replace("Preserve the plan", "Replace the plan"));
+  f.git(["add", "."]);
+  f.review();
+  expect(() => {
+    checkAgentCommit(f.root, undefined, true);
+  }).toThrow(/approval/i);
+  writeFileSync(path, previous);
+  f.git(["add", "."]);
+  expect(() => f.review()).toThrow(/review_records/);
+});
+
 test("human task decisions gate publication while allowing implementation commits before acceptance", () => {
   const f = fixture();
   const path = join(f.root, "workbench/tasks/TSK-00.md");
@@ -478,6 +506,42 @@ test("a squash preserves reviewed outcomes and requires fresh agent review of th
   expect(() => {
     checkAgentPush(f.root, "HEAD", f.base);
   }).toThrow(/human plan approval is required/);
+});
+
+test("a renewed plan for accepted work allows only provisional commits before outcome acceptance", () => {
+  const f = fixture(),
+    path = "workbench/tasks/TSK-00.md",
+    record = join(f.root, path);
+  writeFileSync(record, "---\nstatus: Planned\n---\n\n# TSK-0: Install tools\n");
+  changeTaskStatus(f.root, "TSK-0", "Approved", undefined, true);
+  changeTaskQueue(f.root, { action: "start", reference: "TSK-0" });
+  changeTaskQueue(f.root, { action: "implemented", reference: "TSK-0", detail: "Verified installation." });
+  changeTaskStatus(f.root, "TSK-0", "Accepted", undefined, true);
+  f.git(["add", "."]);
+  f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Accept tools"]);
+
+  writeFileSync(record, readFileSync(record, "utf8") + "\nVerify the signed installation.\n");
+  f.git(["add", path]);
+  f.review();
+  expect(() => {
+    checkAgentCommit(f.root, undefined, true);
+  }).toThrow(/human plan approval is required/);
+
+  changeTaskStatus(f.root, "TSK-0", "Approved", undefined, true);
+  writeFileSync(record, readFileSync(record, "utf8") + "\n## Implementation account\n\nVerified signatures.\n");
+  f.git(["add", path]);
+  f.review();
+  expect(() => {
+    checkAgentCommit(f.root);
+  }).toThrow(/acceptance does not cover/);
+  expect(() => {
+    checkAgentCommit(f.root, undefined, true);
+  }).not.toThrow();
+  const delivery = f.git(["commit-tree", f.git(["write-tree"]), "-p", "HEAD", "-m", "Verify signatures"]);
+  f.review(AgentReviewKind.Task, { base: f.base });
+  expect(() => {
+    checkAgentPush(f.root, delivery, f.base);
+  }).toThrow(/acceptance does not cover/);
 });
 
 test("a developer-requested review can be committed within its scope before the developer accepts its outcome", () => {

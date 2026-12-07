@@ -22,6 +22,7 @@ const commands: Record<string, Admission> = {
   "build-clean": { internal: true },
 
   "buildkit-build": { internal: true, policy: true },
+  "buildkit-verifier-image": { internal: true, policy: true },
 
   cache: { explicitRoot: true },
   "cache-auto-prune": { internal: true, explicitRoot: true },
