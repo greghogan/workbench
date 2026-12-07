@@ -151,8 +151,11 @@
   provenance.
 - `src/core/execution/checks/compatibility-checks.ts`: selects and describes project-owned compatibility commands from
   the selected language definition.
-- `src/core/artifacts/offline-profiles.ts`: prepares and verifies offline development images and
-  tracks input identities in user-cache receipts.
+- `src/core/artifacts/offline-profiles.ts`: coordinates preparation, verification and publication of offline images.
+- `src/core/artifacts/offline-inputs.ts`, `src/core/artifacts/offline-qualification.ts` track recipe identity, cache
+  receipts and verification evidence.
+- `src/core/artifacts/offline-container.ts`, `src/core/artifacts/prepared-workspace.ts` run containers and manage
+  isolated source and dependency mounts for CI jobs.
 - `src/core/artifacts/image-publication.ts`: adopts verified local tags and verifies published registry digests.
 - `src/core/artifacts/native-archive.ts`: transfers native tool downloads and package caches, then verifies
   restoration and installation with fresh paths and no network access.

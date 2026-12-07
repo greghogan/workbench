@@ -7,6 +7,7 @@ import { processFailure } from "../runtime/process-outcome.mjs";
 import { ciProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { download } from "../toolchains/tool-downloads.js";
 import { prepareMavenRepository } from "../execution/environments/managed-input-environment.js";
+import { managedInputRepository } from "../execution/environments/managed-inputs.js";
 import { required } from "../runtime/invariants.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { readBoundedFileAsync } from "../runtime/file-reads.js";
@@ -31,7 +32,22 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
     if (existsSync(join(directory, "pnpm-lock.yaml")))
       await retainPnpmMetadata(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "Cargo.lock"))) await run("cargo", ["fetch", "--locked"]);
-    if (existsSync(join(directory, "go.mod"))) await run("go", ["mod", "download", "all"]);
+    if (existsSync(join(directory, "go.mod"))) {
+      const sums = join(directory, "go.sum");
+      // The pruned build graph can omit test dependencies needed by offline go mod tidy.
+      const modules = existsSync(sums)
+        ? (await readBoundedFileAsync(sums, artifactLimits.file, "Go module checksums"))
+            .toString("utf8")
+            .split(/\r?\n/)
+            .flatMap((line) => {
+              const [name, version] = line.split(" ");
+              return name && version && !version.endsWith("/go.mod") ? [`${name}@${version}`] : [];
+            })
+        : [];
+      if (!modules.length) await run("go", ["mod", "download"]);
+      for (let offset = 0; offset < modules.length; offset += 100)
+        await run("go", ["mod", "download", ...modules.slice(offset, offset + 100)]);
+    }
     if (existsSync(join(directory, ".mvn/checksums/checksums.sha256"))) {
       const sources = mavenCheckInputs(directory);
       const repository = process.env.WORKBENCH_MAVEN_REPOSITORY;
@@ -57,7 +73,12 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
       cancellation.signal.throwIfAborted();
       prepareMavenRepository(sources, (source) => required(files.get(source.url), "Missing acquired Maven input"));
     }
-    if (process.platform === "linux" && existsSync(join(directory, ".xdebug-version")))
+    // PHP coverage uses the pinned extension in the native Linux lane.
+    if (
+      process.platform === "linux" &&
+      existsSync(join(directory, ".xdebug-version")) &&
+      !managedInputRepository(directory)
+    )
       await run(process.execPath, [
         join(distribution, "bin/workbench.mjs"),
         "php-coverage-exec",

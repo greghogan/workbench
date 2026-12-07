@@ -14,7 +14,7 @@ import { releaseSignatureName } from "./release-assets.mts";
 
 type ArtifactSigner = "release" | "toolchain";
 
-interface PublisherSigningPolicy {
+export interface PublisherSigningPolicy {
   certificate: Buffer;
   primary: string;
   release: string;

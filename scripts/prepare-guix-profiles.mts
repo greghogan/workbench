@@ -1,7 +1,7 @@
 import { isMainScript } from "./script-entry.mjs";
 import { required, strings } from "../app/src/core/runtime/values.mjs";
 import { type ManagedProcessScope, withManagedProcesses } from "./managed-process.mjs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -10,6 +10,10 @@ import {
 } from "../app/src/core/execution/environments/managed/managed-contract.mjs";
 import { managedSystem, writeGuixSystemFile } from "../app/src/core/execution/environments/managed/managed-system.mjs";
 import { exportManagedProfiles } from "../app/src/core/execution/environments/managed/profile-transfer.mjs";
+import {
+  guixChannelDigest,
+  recordGuixManager,
+} from "../app/src/core/execution/environments/managed/guix-manager-cache.mjs";
 
 function link(target: string, path: string) {
   const temporary = `${path}.${randomUUID()}.partial`;
@@ -42,14 +46,16 @@ export async function prepareGuixProfiles(
     const results = await Promise.allSettled(
       groups.slice(offset, offset + plan.maxJobs).map(async (group, position: number) => {
         const index = offset + position;
+        const channelDigest = guixChannelDigest(group.channels);
         const manager =
-          bootstrapManager?.channels &&
-          createHash("sha256").update(readFileSync(group.channels)).digest("hex") === bootstrapManager.channels
+          channelDigest === bootstrapManager?.channels
             ? bootstrapManager.profile
             : await scope.run("guix", ["time-machine", "-C", group.channels, ...options], { capture: true });
         link(manager, group.manager);
         const guix = join(group.manager, "bin/guix");
         await scope.run(guix, ["repl", bootstrap, "register-roots", group.manager]);
+        if (!process.env.WORKBENCH_PRIVATE_BUILDER && process.platform === "linux")
+          recordGuixManager(group.channels, channelDigest, group.manager);
         const runtime =
           plan.system === managedSystem(process.arch)
             ? manager

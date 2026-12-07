@@ -160,6 +160,28 @@ test("tar extended metadata and overridden entry sizes remain bounded before pla
   }
 });
 
+test("a PAX size supplies the file length when the TAR size field is zero", async () => {
+  const pack = tar.pack();
+  const content = Buffer.alloc(1_300, 0xff);
+  const header: Partial<tar.Header> & Pick<tar.Header, "name"> & { pax: Record<string, string> } = {
+    name: "layer",
+    pax: { size: String(content.length) },
+  };
+  pack.entry(header, content);
+  pack.finalize();
+  const chunks: Buffer[] = [];
+  for await (const chunk of pack as AsyncIterable<Buffer>) chunks.push(chunk);
+  const archiveBytes = Buffer.concat(chunks);
+  // The short PAX header and its padded body occupy the first two blocks.
+  const fileHeader = archiveBytes.subarray(1024, 1536);
+  fileHeader.write("00000000000\0", 124, "ascii");
+  fileHeader.fill(32, 148, 156);
+  const checksum = fileHeader.reduce((sum, byte) => sum + byte, 0);
+  fileHeader.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, "ascii");
+  const { archive } = fixture(archiveBytes, ".tar");
+  await expect(boundTarArchive(archive, { ...artifactLimits, entries: 2 })).resolves.toBeUndefined();
+});
+
 test("PECL .tgz sources receive bounded gzip decoding", async () => {
   const { archive } = fixture(gzipSync(await tarBytes()), ".tgz");
   await expect(boundTarArchive(archive, artifactLimits)).resolves.toBeUndefined();

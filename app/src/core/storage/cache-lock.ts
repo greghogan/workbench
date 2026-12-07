@@ -287,9 +287,10 @@ export async function withCacheLock<T>(
   action: () => Promise<T>,
   timeout = deadlineMilliseconds,
   signal?: AbortSignal,
-  options: { mutable?: boolean; beforeRelease?: () => void } = {},
+  options: { mutable?: boolean; beforeRelease?: () => void; onAbandoned?: (digest: string) => void } = {},
 ): Promise<T> {
   const observation = new LockWait(directory, timeout);
+  let nextInspection = 0;
   for (;;) {
     observation.attempt();
     if (signal?.aborted) {
@@ -306,6 +307,14 @@ export async function withCacheLock<T>(
         releaseAfterFailure(release, failure);
       }
       return releaseWhenSettled(result, release);
+    }
+    if (options.onAbandoned && performance.now() >= nextInspection) {
+      nextInspection = performance.now() + 1000;
+      const lock = inspectCacheMetadataLock(directory);
+      if (lock.state === CacheLockState.Abandoned && lock.digest) {
+        options.onAbandoned(lock.digest);
+        continue;
+      }
     }
     observation.blocked();
     try {

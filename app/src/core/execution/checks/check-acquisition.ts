@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { buildStorageSettings } from "../../artifacts/builds.js";
+import { finishDependencyPreparation } from "../../artifacts/devcontainer-cache.js";
 import { cacheScratchRoot } from "../../storage/storage.js";
 import { materializeGitTree, readGitTree, stagedReviewTree, workingReviewTree } from "../../git/git-snapshot.js";
 import { distributionRoot } from "../../projects/project-context.js";
@@ -238,6 +239,17 @@ export async function acquireCheckInputs(root: string, { staged, ...selection }:
   const configuredRoles = new Set(readChecks(root).map(({ role }) => role));
   const role = acquisitionRoles.filter((name) => configuredRoles.has(name));
   const options = { ...selection, role, cache: false };
-  if (role.length && inspectChecks(root, options).selected.length) await runChecks(root, options);
-  else console.log("No dependency preparation is configured for the selected roots.");
+  if (!role.length || !inspectChecks(root, options).selected.length) {
+    console.log("No dependency preparation is configured for the selected roots.");
+    return;
+  }
+  const preparation = createOwnedScratch(cacheScratchRoot(), "devcontainer-preparation");
+  try {
+    await withExecutionEnvironment({ ...environment, WORKBENCH_PREPARE_HOST_CACHE: preparation.directory }, () =>
+      runChecks(root, options),
+    );
+    await finishDependencyPreparation(buildStorageSettings(root).root, preparation.directory);
+  } finally {
+    preparation.release();
+  }
 }

@@ -200,6 +200,8 @@ export class TarGuard extends Transform {
   private remaining = 0;
   private total = 0;
   private entries = 0;
+  private pax: { body: Buffer; offset: number; global: boolean } | undefined;
+  private paxSize: number | undefined;
   constructor(private readonly limits: ArtifactLimits) {
     super();
   }
@@ -211,8 +213,20 @@ export class TarGuard extends Transform {
       while (offset < chunk.length) {
         if (this.remaining) {
           const length = Math.min(this.remaining, chunk.length - offset);
+          if (this.pax) {
+            const { body } = this.pax;
+            const written = Math.min(length, body.length - this.pax.offset);
+            chunk.copy(body, this.pax.offset, offset, offset + written);
+            this.pax.offset += written;
+          }
           offset += length;
           this.remaining -= length;
+          if (!this.remaining && this.pax) {
+            const size = paxSizeOverride(this.pax.body, this.limits.file);
+            if (this.pax.global && size !== undefined) throw new Error("archive has a global PAX size override");
+            if (!this.pax.global) this.paxSize = size;
+            this.pax = undefined;
+          }
           continue;
         }
         const length = Math.min(512 - this.header.length, chunk.length - offset);
@@ -223,11 +237,23 @@ export class TarGuard extends Transform {
           if (++this.entries > this.limits.entries) throw new Error("archive exceeds its entry limit");
           const sizeText = this.header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim();
           if (!/^[0-7]+$/.test(sizeText)) throw new Error("archive has an unsupported entry size encoding");
-          const size = Number.parseInt(sizeText, 8);
-          if (!Number.isSafeInteger(size) || size > this.limits.file)
+          const headerSize = Number.parseInt(sizeText, 8);
+          if (!Number.isSafeInteger(headerSize) || headerSize > this.limits.file)
             throw new Error("archive entry exceeds its size limit");
-          if ("xgLK".includes(String.fromCharCode(this.header[156] ?? 0)) && size > this.limits.metadata)
-            throw new Error("archive metadata exceeds its size limit");
+          const type = String.fromCharCode(this.header[156] ?? 0);
+          const metadata = "xgLK".includes(type);
+          let size = headerSize;
+          if (metadata) {
+            if (size > this.limits.metadata) throw new Error("archive metadata exceeds its size limit");
+            if (type === "x" || type === "g") {
+              if (size) this.pax = { body: Buffer.alloc(size), offset: 0, global: type === "g" };
+              else if (type === "x") this.paxSize = undefined;
+            }
+          } else {
+            size = this.paxSize ?? headerSize;
+            this.paxSize = undefined;
+            if (type === "5" && size !== 0) throw new Error("archive directory contains data");
+          }
           this.remaining = Math.ceil(size / 512) * 512;
         }
         this.header = Buffer.alloc(0);
@@ -238,6 +264,29 @@ export class TarGuard extends Transform {
     }
   }
   override _flush(callback: TransformCallback): void {
-    callback(this.remaining || this.header.length ? new Error("truncated tool archive") : null);
+    callback(
+      this.remaining || this.header.length || this.paxSize !== undefined ? new Error("truncated tool archive") : null,
+    );
   }
+}
+
+/** POSIX TAR stores large file lengths in a per-entry PAX record instead of the octal size field. */
+function paxSizeOverride(body: Buffer, limit: number): number | undefined {
+  let size: number | undefined;
+  for (let offset = 0; offset < body.length;) {
+    const separator = body.indexOf(32, offset);
+    const lengthText = body.toString("utf8", offset, separator);
+    const end = offset + Number(lengthText);
+    if (separator < 0 || !/^\d+$/.test(lengthText) || end <= separator + 1 || end > body.length || body[end - 1] !== 10)
+      throw new Error("invalid archive PAX record");
+    const field = body.toString("utf8", separator + 1, end - 1);
+    if (field.startsWith("size=")) {
+      const value = field.slice(5);
+      size = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(size) || size > limit)
+        throw new Error("archive entry exceeds its size limit");
+    }
+    offset = end;
+  }
+  return size;
 }
