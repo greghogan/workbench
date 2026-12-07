@@ -387,7 +387,7 @@ export function buildPaths(
         environment === "devcontainer"
           ? containerInputs.map((file) => [file, existsSync(join(root, file)) ? readText(join(root, file)) : null])
           : null,
-      profile,
+      profile: profile && { ...profile, dependency_cache: undefined },
       flags: Object.fromEntries(
         [
           "CC",

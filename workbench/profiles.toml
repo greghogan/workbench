@@ -542,6 +542,9 @@ inputs = [
   "scripts/llvm-assets.json",
   "scripts/native-assets.json",
   "scripts/package-manager",
+  "scripts/prepare-development.mjs",
+  "scripts/prepare-image-tools.mjs",
+  "scripts/split-prepared-inputs.mjs",
 ]
 verify = ["node", "{workbench}/scripts/prepare-development.mjs", "native", "--verify"]
 
@@ -556,7 +559,6 @@ inputs = [
   ".devcontainer/nix/image.nix",
   ".tool-versions",
   "browser.nix",
-  "scripts/native-assets.json",
   ".pnpmfile.cjs",
   ".npmrc",
   "check-inputs.nix",
@@ -682,7 +684,6 @@ inputs = [
   ".devcontainer/guix/image.scm",
   ".tool-versions",
   "browser.scm",
-  "scripts/native-assets.json",
   ".pnpmfile.cjs",
   ".npmrc",
   "channels.scm",
@@ -792,7 +793,7 @@ verify = ["node", "{workbench}/scripts/prepare-development.mjs", "guix", "--veri
 name = "native-toolchain"
 builder = "native"
 workspace = "host"
-container_config = ".devcontainer/toolchain.json"
+container_config = ".devcontainer/toolchain/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-native"
@@ -807,9 +808,11 @@ inputs = [
   ".node-version",
   ".tool-versions",
   "examples/frameworks/react/.node-version",
+  "examples/languages/c/.gcc-version",
   "examples/languages/c/.llvm-version",
   "examples/languages/c/.tool-versions",
   "examples/languages/c/.vcpkg-version",
+  "examples/languages/cpp/.gcc-version",
   "examples/languages/cpp/.llvm-version",
   "examples/languages/cpp/.tool-versions",
   "examples/languages/cpp/.vcpkg-version",
@@ -831,6 +834,8 @@ inputs = [
   "scripts/native-assets.json",
   "scripts/prepare-image-tools.mjs",
   "scripts/split-prepared-inputs.mjs",
+  "languages/c/llvm-filter.json",
+  "languages/cpp/llvm-filter.json",
 ]
 [[development.profiles]]
 name = "nix-toolchain"
@@ -868,7 +873,6 @@ inputs = [
   "examples/languages/typescript/flake.nix",
   "flake.lock",
   "flake.nix",
-  "scripts/native-assets.json",
   "scripts/prepare-nix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "nix", "{image}"]
@@ -903,7 +907,6 @@ inputs = [
   "examples/languages/typescript/manifest.scm",
   "manifest.scm",
   "scripts/ci-guix-bootstrap.scm",
-  "scripts/native-assets.json",
   "scripts/prepare-guix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]

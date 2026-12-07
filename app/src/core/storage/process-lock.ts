@@ -11,10 +11,12 @@ interface ProcessOwner {
   token: string;
   launching: boolean;
   uncertain?: true;
+  dockerPreparation?: true;
   children: { pid: number; group: boolean; confirmation?: true }[];
 }
 
 export interface ProcessLock {
+  readonly resourceToken?: string;
   /** Persist uncertainty before spawning: a crash in the registration gap must not release active work. */
   beforeSpawn(): void;
   /** Return a completion receipt to call after this child closes and its owned group drains. */
@@ -39,11 +41,15 @@ interface ProcessLockStatus {
   pid?: number;
   abandoned: boolean;
   requiresRecovery?: true;
+  resourceToken?: string;
 }
 
 export function inspectProcessOwner(value: unknown): (ProcessLockStatus & { pid: number; token: string }) | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const owner = value as Partial<Omit<ProcessOwner, "uncertain">> & { uncertain?: unknown };
+  const owner = value as Partial<Omit<ProcessOwner, "uncertain" | "dockerPreparation">> & {
+    uncertain?: unknown;
+    dockerPreparation?: unknown;
+  };
   if (
     owner.version !== 1 ||
     owner.host !== hostname() ||
@@ -52,6 +58,7 @@ export function inspectProcessOwner(value: unknown): (ProcessLockStatus & { pid:
     !owner.token ||
     typeof owner.launching !== "boolean" ||
     (owner.uncertain !== undefined && owner.uncertain !== true) ||
+    (owner.dockerPreparation !== undefined && owner.dockerPreparation !== true) ||
     !Array.isArray(owner.children) ||
     owner.children.length > 4096 ||
     !owner.children.every(
@@ -73,6 +80,7 @@ export function inspectProcessOwner(value: unknown): (ProcessLockStatus & { pid:
     ...(dead && missingProof ? { requiresRecovery: true as const } : {}),
     pid: owner.pid,
     token: owner.token,
+    ...(owner.dockerPreparation && /^[0-9a-f-]{36}$/.test(owner.token) ? { resourceToken: owner.token } : {}),
     abandoned:
       dead &&
       !missingProof &&
@@ -99,6 +107,7 @@ export function inspectProcessLock(directory: string): ProcessLockStatus {
       pid: owner.pid,
       abandoned: owner.abandoned,
       ...(owner.requiresRecovery ? { requiresRecovery: true } : {}),
+      ...(owner.resourceToken ? { resourceToken: owner.resourceToken } : {}),
     };
   } catch {
     return { abandoned: false };
@@ -106,7 +115,11 @@ export function inspectProcessLock(directory: string): ProcessLockStatus {
 }
 
 /** Caller serializes acquisition/recovery with tool-cache admission; active or uncertain owners are never stolen. */
-export function acquireProcessLock(directory: string, tracking = false): ProcessLock | undefined {
+export function acquireProcessLock(
+  directory: string,
+  tracking = false,
+  dockerPreparation = false,
+): ProcessLock | undefined {
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
   try {
     mkdirSync(directory, { mode: 0o700 });
@@ -125,6 +138,7 @@ export function acquireProcessLock(directory: string, tracking = false): Process
     token: randomUUID(),
     launching: !tracking,
     children: [],
+    ...(dockerPreparation ? { dockerPreparation: true } : {}),
   };
   let body = JSON.stringify(owner);
   try {
@@ -169,6 +183,7 @@ export function acquireProcessLock(directory: string, tracking = false): Process
       throw new Error(`Owned processes may still be active; preserving ${directory}`);
   };
   return {
+    ...(dockerPreparation ? { resourceToken: owner.token } : {}),
     assertIdle,
     markUncertain() {
       owner.uncertain = true;

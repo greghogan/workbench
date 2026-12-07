@@ -1,4 +1,4 @@
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import {
   artifactHost,
   artifactKinds,
@@ -14,6 +14,7 @@ import {
   artifactFileName,
   FileArtifactBuilds,
   exportFileArtifact,
+  exportSignedNativeArchive,
   importFileArtifact,
   inspectFileArtifact,
   verifyFileArtifact,
@@ -38,7 +39,16 @@ import { prompt } from "./terminal/project-prompt.js";
 import { inspectArtifactStates } from "../core/artifacts/artifact-status.js";
 import { formatBytes } from "../core/runtime/byte-size.js";
 import { CheckCancellation } from "../core/execution/checks/check-cancellation.js";
-import { exportOciHostImport, publishOciHostImport } from "../core/artifacts/oci-host-import.js";
+import {
+  exportPublishedOciImage,
+  exportSignedOciImage,
+  installSignedOciImage,
+  isSignedOciImage,
+  loadSignedOciImage,
+  publishSignedOciImage,
+  signAndPublishOciImage,
+} from "../core/artifacts/signed-oci-image.js";
+import { hasPublisherSigningPolicy } from "../core/artifacts/publisher-signatures.mts";
 
 interface Options extends ArtifactSelection {
   kind?: string[];
@@ -53,7 +63,10 @@ interface Options extends ArtifactSelection {
   verifiedOnTarget?: boolean;
   sha256?: string;
   signatures?: string;
-  hostImport?: true | string;
+  sign?: boolean;
+  hostImport?: boolean;
+  listComponents?: boolean;
+  component?: string[];
   fromRegistry?: boolean;
   generation?: string;
   registry?: boolean;
@@ -136,7 +149,12 @@ function imageDestination(image: ImageOperation, configured?: ArtifactDestinatio
   return image.reference;
 }
 
-function publishImage(root: string, image: ImageOperation, destination: string, json?: boolean) {
+async function publishImage(root: string, image: ImageOperation, destination: string, json?: boolean) {
+  if (hasPublisherSigningPolicy(root)) {
+    const published = await signAndPublishOciImage(root, image.profile.name, image.architecture, destination);
+    if (!json) console.log(`Published and verified ${published}`);
+    return { published };
+  }
   runOfflineOperation(root, "publish", image.profile.name, {
     image: destination,
     architecture: image.architecture,
@@ -145,22 +163,17 @@ function publishImage(root: string, image: ImageOperation, destination: string, 
   return preparedOfflineProfile(root, image.profile, image.architecture);
 }
 
-function exportHostInputs(
+function exportImageWithProof(
   root: string,
   row: ArtifactPlanEntry,
   image: ImageOperation,
   directory: string,
-  options: Options,
+  fromRegistry: boolean,
 ) {
-  if (options.unverified) throw new InvalidInput("Verify the image before exporting signed host inputs");
-  return exportOciHostImport(
-    root,
-    image.profile.name,
-    image.architecture,
-    directory,
-    row.exportCompressions ?? ["none"],
-    options.fromRegistry ? imageDestination(image) : undefined,
-  );
+  const formats = row.exportCompressions ?? ["none"];
+  return fromRegistry
+    ? exportPublishedOciImage(root, image.profile.name, image.architecture, imageDestination(image), directory, formats)
+    : exportSignedOciImage(root, image.profile.name, image.architecture, directory, formats);
 }
 
 async function build(root: string, rows: ArtifactPlanEntry[], selected: Options) {
@@ -181,11 +194,6 @@ async function build(root: string, rows: ArtifactPlanEntry[], selected: Options)
   }
   if (selected.unverified && !selected.export)
     throw new InvalidInput("Use --unverified with an explicit --export directory");
-  if (
-    (selected.hostImport || selected.fromRegistry) &&
-    (!selected.export || rows.some(({ format }) => format !== "oci"))
-  )
-    throw new InvalidInput("Use --host-import with OCI outputs and an export directory");
   // Resolve all host and packaging prerequisites before any recipe runs.
   const resolved = rows.map((row) => {
     const image = imageOperation(root, row, selected.toolchain);
@@ -224,28 +232,20 @@ async function build(root: string, rows: ArtifactPlanEntry[], selected: Options)
             ...(selected.force ? { build: true } : {}),
             ...(selected.unverified ? { assembleOnly: true } : {}),
           });
-          const hostInputs =
-            selected.export && (selected.hostImport || selected.fromRegistry)
-              ? await exportHostInputs(root, row, image, selected.export, selected)
-              : undefined;
-          const delivered =
-            selected.export && !hostInputs
-              ? await exportPreparedImage(
-                  root,
-                  image.profile.name,
-                  image.architecture,
-                  selected.export,
-                  selected.unverified,
-                )
-              : undefined;
+          const delivered = selected.export
+            ? await exportPreparedImage(
+                root,
+                image.profile.name,
+                image.architecture,
+                selected.export,
+                selected.unverified,
+              )
+            : undefined;
           const receipt = selected.unverified
             ? undefined
             : preparedOfflineProfile(root, image.profile, image.architecture);
-          outcomes.push({ ...selection, reference: image.reference, receipt, delivered: hostInputs ?? delivered });
-          if (!selected.json && hostInputs)
-            for (const exported of hostInputs)
-              console.log(`Export ${exported.directory}\nImage digest ${exported.imageDigest}`);
-          else if (!selected.json)
+          outcomes.push({ ...selection, reference: image.reference, receipt, delivered });
+          if (!selected.json)
             console.log(
               delivered
                 ? `Export ${delivered.directory}\nManifest SHA-256 ${delivered.manifestSha256}`
@@ -288,7 +288,7 @@ async function build(root: string, rows: ArtifactPlanEntry[], selected: Options)
           if (!(await cancellation.ready())) break;
           if (!image || !registry) continue;
           try {
-            const receipt = publishImage(root, image, registry, selected.json);
+            const receipt = await publishImage(root, image, registry, selected.json);
             publications.push({ profile: row.profile, target: row.target, receipt });
           } catch (error) {
             failures.push(new Error(`Publish ${row.profile} ${row.target} ${row.kind}`, { cause: error }));
@@ -310,14 +310,19 @@ async function build(root: string, rows: ArtifactPlanEntry[], selected: Options)
   }
 }
 
-async function publish(root: string, name: string, selected: Options & { destination?: string; tag?: string }) {
+async function publish(
+  root: string,
+  name: string,
+  selected: Options & { destination?: string; tag?: string; digest?: string },
+) {
   const row = one(root, name, selected);
   const image = imageOperation(root, row, selected.toolchain, selected.generation);
   const configured = selected.destination
     ? artifactDestination(root, selected.destination, selected.profilesFile)
     : undefined;
+  if (selected.digest && (!image || !selected.signatures))
+    throw new InvalidInput("--digest requires an OCI image and --signatures");
   if (!image) {
-    if (selected.hostImport) throw new InvalidInput("Host-import referrers require OCI image publication");
     if (!configured || !selected.tag) throw new InvalidInput("Supply the publication destination and version tag");
     const result = await publishArtifactFiles(root, [row], {
       destination: configured,
@@ -329,11 +334,21 @@ async function publish(root: string, name: string, selected: Options & { destina
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  requireImageHost(image.architecture);
   const destination = imageDestination(image, configured);
-  const receipt = publishImage(root, image, destination, selected.json);
-  if (typeof selected.hostImport === "string")
-    await publishOciHostImport(root, selected.hostImport, destination.slice(0, destination.lastIndexOf(":")));
+  if (selected.signatures) {
+    const reference = await publishSignedOciImage(
+      root,
+      image.profile.name,
+      image.architecture,
+      selected.signatures,
+      destination,
+      selected.digest,
+    );
+    console.log(selected.json ? JSON.stringify({ published: reference }) : `Published and verified ${reference}`);
+    return;
+  }
+  requireImageHost(image.architecture);
+  const receipt = await publishImage(root, image, destination, selected.json);
   if (selected.json) console.log(JSON.stringify(receipt, null, 2));
 }
 
@@ -733,8 +748,6 @@ export function registerArtifactCommands(program: Command, root: string): void {
     .option("--plan", "Show selections without acquiring tools")
     .option("--force", "Assemble and verify new OCI images")
     .option("--export <directory>", "Deliver the built artifacts to a directory")
-    .option("--host-import", "Export an OCI image with signed native host-installation metadata")
-    .option("--from-registry", "Use the immutable registry image bytes for signed host export")
     .option("--publish [destination]", "Publish verified outputs to a configured destination")
     .option("--signatures <directory>", "Read detached release signatures from a directory")
     .option("--unverified", "Explicitly export candidates before target verification")
@@ -798,14 +811,27 @@ export function registerArtifactCommands(program: Command, root: string): void {
     ),
   )
     .option("--unverified", "Explicitly transfer a candidate before target verification")
-    .option("--host-import", "Export an OCI image with signed native host-installation metadata")
-    .option("--from-registry", "Use the immutable registry image bytes for signed host export")
+    .addOption(
+      new Option("--sign", "Sign a verified native input archive or OCI image for export").conflicts([
+        "unverified",
+        "fromRegistry",
+      ]),
+    )
+    .addOption(
+      new Option("--from-registry", "Use the immutable registry image bytes for signed host export").conflicts([
+        "unverified",
+        "generation",
+      ]),
+    )
     .action(async (profile: string, directory: string, selected: Options) => {
       const row = one(root, profile, selected);
       const image = imageOperation(root, row, selected.toolchain, selected.generation);
+      if (!image && selected.fromRegistry) throw new InvalidInput("Select an OCI image to export from the registry");
+      if (!image && selected.sign && (row.builder !== "native" || row.kind === "release" || row.format !== "archive"))
+        throw new InvalidInput("Select a native toolchain or development archive to sign");
       let delivery;
-      if (image && (selected.hostImport || selected.fromRegistry)) {
-        const imports = await exportHostInputs(root, row, image, directory, selected);
+      if (image && (selected.sign || selected.fromRegistry)) {
+        const imports = await exportImageWithProof(root, row, image, directory, selected.fromRegistry === true);
         if (selected.json) console.log(JSON.stringify(imports, null, 2));
         else for (const item of imports) console.log(`Export ${item.directory}\nImage digest ${item.imageDigest}`);
         return;
@@ -818,11 +844,11 @@ export function registerArtifactCommands(program: Command, root: string): void {
           selected.unverified,
         );
       else {
-        if (selected.hostImport || selected.fromRegistry)
-          throw new InvalidInput("Select an OCI image to export signed host inputs");
         const result = inspectFileArtifact(root, row, selected.toolchain, selected.generation);
         if (!result) throw new InvalidInput("Build or import the selected artifact before exporting it");
-        delivery = await exportFileArtifact(result, directory, selected.unverified);
+        delivery = selected.sign
+          ? await exportSignedNativeArchive(root, row, result, directory, selected.toolchain)
+          : await exportFileArtifact(result, directory, selected.unverified);
       }
       console.log(
         selected.json
@@ -837,12 +863,61 @@ export function registerArtifactCommands(program: Command, root: string): void {
       .argument("<profile>")
       .argument("<source>", "Transfer directory or standalone native input archive"),
   )
-    .option("--sha256 <sha256>", "Trusted transfer digest for imports without a configured signature policy")
+    .option("--sha256 <sha256>", "Authenticate a digest-based transfer before target verification")
     .option("--verified-on-target", "Use release verification from the authenticated export")
+    .addOption(
+      new Option("--host-import", "Install the signed image's components into the host cache").conflicts([
+        "sha256",
+        "verifiedOnTarget",
+      ]),
+    )
+    .addOption(
+      new Option("--list-components", "List the authenticated components available for host installation").conflicts([
+        "hostImport",
+        "component",
+        "sha256",
+        "verifiedOnTarget",
+      ]),
+    )
+    .addOption(
+      new Option("--component <id>", "Select an installed component; repeat to select several")
+        .argParser((id: string, entries: string[]) => [...entries, id])
+        .default([])
+        .conflicts(["sha256", "verifiedOnTarget"]),
+    )
     .action(async (profile: string, directory: string, selected: Options) => {
       const row = one(root, profile, selected);
       const expected = selected.sha256;
       const image = imageOperation(root, row, selected.toolchain);
+      const hostImport = selected.hostImport === true || !!selected.component?.length || selected.listComponents;
+      const signedImage = isSignedOciImage(directory);
+      if (hostImport && (!image || !signedImage))
+        throw new InvalidInput("Host component selection requires a signed OCI image export");
+      if (signedImage) {
+        if (!image || expected || selected.verifiedOnTarget)
+          throw new InvalidInput("Select the matching OCI profile to import a publisher-signed image");
+        if (hostImport) {
+          const components = await installSignedOciImage(
+            root,
+            image.profile.name,
+            image.architecture,
+            directory,
+            selected.component?.length ? selected.component : undefined,
+            selected.listComponents,
+          );
+          console.log(
+            selected.json
+              ? JSON.stringify({ components })
+              : selected.listComponents
+                ? components.join("\n")
+                : `Installed ${components.join(", ")}`,
+          );
+        } else {
+          const receipt = await loadSignedOciImage(root, image.profile.name, image.architecture, directory);
+          console.log(selected.json ? JSON.stringify(receipt, null, 2) : `Verified ${receipt.image}`);
+        }
+        return;
+      }
       if (image) {
         requireImageHost(image.architecture);
         if (selected.verifiedOnTarget)
@@ -874,9 +949,9 @@ export function registerArtifactCommands(program: Command, root: string): void {
     ),
   )
     .option("--destination <name>", "Select a configured destination")
-    .option("--host-import <directory>", "Attach this signed host-import manifest to the image digest")
-    .option("--signatures <directory>", "Read detached release signatures from a directory")
-    .action((profile: string, selected: Options & { destination?: string; tag?: string }) =>
+    .option("--signatures <directory>", "Read detached release signatures or a signed OCI export")
+    .option("--digest <sha256:digest>", "Attach the supplied proof to an image already at the configured registry tag")
+    .action((profile: string, selected: Options & { destination?: string; tag?: string; digest?: string }) =>
       publish(root, profile, selected),
     );
 

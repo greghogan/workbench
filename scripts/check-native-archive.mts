@@ -37,7 +37,7 @@ const example = join(distribution, "examples/languages/go/.go-version");
 const version = readFileSync(example, "utf8").trim();
 const cli = join(distribution, "bin/workbench.mjs");
 
-function run(project: string, args: string[], offline = false): string {
+function run(project: string, args: string[], offline = false, signingHome?: string): string {
   const storage = `${project}-cache`;
   return execFileSync(process.execPath, [cli, "--plain", ...args], {
     cwd: project,
@@ -54,6 +54,7 @@ function run(project: string, args: string[], offline = false): string {
       WORKBENCH_STATE_HOME: `${project}-state`,
       WORKBENCH_DATA_HOME: `${project}-data`,
       WORKBENCH_OFFLINE: offline ? "1" : "0",
+      ...(signingHome ? { GNUPGHOME: signingHome } : {}),
     },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
@@ -102,9 +103,7 @@ inputs = [".go-version"]
 `,
   );
   writeFileSync(join(builder, "container.json"), "{}\n");
-  const publisher = publisherSigningFixture(builder, (reason) => {
-    throw new Error(reason);
-  });
+  const publisher = publisherSigningFixture(builder);
   signing = publisher;
   const receivers = formats.map(({ compression }) => {
     const receiver = join(temporary, `receiver-${compression}`);
@@ -141,7 +140,8 @@ inputs = [".go-version"]
     const transfers = join(temporary, `transfers-${compression}`);
     const selection = ["--kind", "toolchain", "--format", "archive", "--compression", compression];
     console.log(`Build and sign the ${compression} Go toolchain archive.`);
-    run(builder, ["artifact", "build", "portable-go", ...selection, "--export", transfers]);
+    run(builder, ["artifact", "build", "portable-go", ...selection]);
+    run(builder, ["artifact", "export", "portable-go", transfers, ...selection, "--sign"], false, publisher.home);
     const [generation] = readdirSync(transfers);
     assert(generation, "Missing exported native archive");
     const archive = join(transfers, generation, `artifact.${suffix}`);
@@ -157,7 +157,6 @@ inputs = [".go-version"]
       );
       assert.equal(Number(observed.trim()), method);
     }
-    publisher.sign(archive, `${archive}.sig`, "toolchain");
     const imported = JSON.parse(
       run(receiver, ["artifact", "import", "portable-go", archive, ...selection, "--json"], true),
     ) as { generation: string };

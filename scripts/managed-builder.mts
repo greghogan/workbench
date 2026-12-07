@@ -5,6 +5,7 @@ import { guixBootstrapContract, guixBootstrapDockerfile, guixBootstrapProgram } 
 import { record, records } from "../app/src/core/runtime/values.mjs";
 import {
   managedBuilderPermissions,
+  imageOperationLabel,
   mountFields,
   type StoreManager,
 } from "../app/src/core/execution/environments/managed/managed-contract.mjs";
@@ -135,6 +136,9 @@ export async function managedBuilder(
         platform,
         "--name",
         container,
+        ...(process.env.WORKBENCH_PREPARATION_OPERATION
+          ? ["--label", `${imageOperationLabel}=${process.env.WORKBENCH_PREPARATION_OPERATION}`]
+          : []),
         ...managedBuilderPermissions(builder),
         ...mounts,
         ...args,

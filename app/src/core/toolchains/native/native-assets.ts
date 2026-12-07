@@ -11,7 +11,7 @@ import { exactVersion, standaloneTools, quote } from "../toolchains.js";
 import type { ToolAsset } from "../tool-downloads.js";
 import { userDirectory } from "../../storage/storage.js";
 import { miriToolchain, miriToolchainFile } from "../miri.js";
-import { selectedCompiler, type CompilerSelection } from "../compilers.js";
+import { compilerPolicy, selectedCompiler, type CompilerSelection } from "../compilers.js";
 import { catalog } from "../../configuration/language-config.js";
 import { ownedPath } from "../../runtime/paths.js";
 import { acquisitionIdentity, filterIdentity, type ArchiveFilter } from "../acquisition/artifact-policy.js";
@@ -22,12 +22,14 @@ import { selectedToolProfile } from "../tool-profiles.js";
 import { readLanguageRoots } from "../../projects/project-configuration.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { NativeToolUnavailable } from "../tool-probes.js";
+import { readBoundedFile } from "../../runtime/file-reads.js";
 
 export interface Tool {
   name: string;
   version: string;
   source: string;
 }
+
 const files = {
   node: ".node-version",
   python: ".python-version",
@@ -73,6 +75,7 @@ export function nativeTools(
   distribution?: string,
   selection: CompilerSelection = {},
   platform: NodeJS.Platform = process.platform,
+  architecture: string = process.arch,
 ): Tool[] {
   const environment = currentExecutionEnvironment();
   return configurationValue(
@@ -82,6 +85,7 @@ export function nativeTools(
       distribution,
       selection,
       platform,
+      architecture,
       environment.WORKBENCH_TOOLCHAIN_ROOT,
       environment.WORKBENCH_TOOLCHAIN,
     ]),
@@ -97,7 +101,7 @@ export function nativeTools(
           });
       }
       const llvm = tools.find((tool) => tool.name === "llvm");
-      const compiler = selectedCompiler(directory, selection);
+      const compiler = selectedCompiler(directory, selection, platform, architecture);
       const clangVersion = compiler?.family === "clang" ? compiler.version : llvm?.version;
       const needsXML = clangVersion !== undefined && /^(21|22)\./.test(clangVersion);
       if (platform === "linux" && (llvm?.version.startsWith("23.") || needsXML))
@@ -142,7 +146,7 @@ export function nativeTools(
           source: "Workbench .node-version",
         });
       }
-      const profile = selectedToolProfile(directory, selection.toolchain);
+      const profile = selectedToolProfile(directory, selection.toolchain, platform, architecture);
       if (!profile) return tools;
       for (const name of Object.keys(profile.tools ?? {}))
         if (!isCompilerFamily(name) && !tools.some((tool) => tool.name === name))
@@ -155,13 +159,59 @@ export function nativeTools(
   );
 }
 
-function assetCatalog(distribution: string, name: string): unknown {
+type AssetCatalogName = "native-assets" | "llvm-assets";
+const llvmTools = new Set(["llvm", "clang"]);
+
+function assetCatalog(distribution: string, name: AssetCatalogName): unknown {
   const path = join(distribution, `scripts/${name}.json`);
-  return configurationValue(`asset-catalog:${path}`, () => JSON.parse(readText(path)) as unknown);
+  return configurationValue(
+    `asset-catalog:${path}`,
+    () => JSON.parse(readBoundedFile(path, 64 * 1024 * 1024, "native catalog").toString()) as unknown,
+  );
 }
 
 function nativeAssetCatalog(distribution: string) {
   return assetCatalog(distribution, "native-assets") as Record<string, Record<string, Record<string, ToolAsset>>>;
+}
+
+function llvmAssetCatalog(distribution: string) {
+  return assetCatalog(distribution, "llvm-assets") as Record<
+    string,
+    Record<
+      string,
+      { name: string; sha256: string; signers?: string[]; attestation?: string; zstdWindowLogMax?: number }
+    >
+  >;
+}
+
+function pinnedAsset(
+  catalog: ReturnType<typeof nativeAssetCatalog>,
+  tool: Pick<Tool, "name" | "version">,
+  platform: string,
+) {
+  const platforms = catalog[tool.name]?.[tool.version];
+  return platforms?.[platform] ?? platforms?.any;
+}
+
+/** Image identities bind the selected catalog metadata before hydration with local key and filter files. */
+export function selectedNativeCatalogEntries(
+  distribution: string,
+  catalog: AssetCatalogName,
+  tools: readonly Pick<Tool, "name" | "version">[],
+  platform: string,
+) {
+  const native = catalog === "native-assets" ? nativeAssetCatalog(distribution) : undefined;
+  const llvm = catalog === "llvm-assets" ? llvmAssetCatalog(distribution) : undefined;
+  return Object.fromEntries(
+    tools.flatMap((tool) => {
+      const asset = native
+        ? pinnedAsset(native, tool, platform)
+        : llvmTools.has(tool.name)
+          ? llvm?.[tool.version]?.[platform]
+          : undefined;
+      return asset === undefined ? [] : [[`${tool.name}/${tool.version}`, asset] as const];
+    }),
+  );
 }
 
 export function availableNativeAssetVersions(distribution: string, name: string): string[] {
@@ -180,17 +230,10 @@ export function assetFor(
   return configurationValue(
     JSON.stringify(["native-asset", distribution, tool.name, tool.version, directory, platform]),
     () => {
-      if (tool.name === "llvm" || tool.name === "clang") {
-        const assets = assetCatalog(distribution, "llvm-assets") as Record<
-          string,
-          Record<
-            string,
-            { name: string; sha256: string; signers?: string[]; attestation?: string; zstdWindowLogMax?: number }
-          >
-        >;
-        const asset = assets[tool.version]?.[platform];
+      if (llvmTools.has(tool.name)) {
+        const asset = llvmAssetCatalog(distribution)[tool.version]?.[platform];
         if (!asset) return undefined;
-        const policy = directory ? selectedCompiler(directory) : undefined;
+        const policy = directory ? compilerPolicy(directory) : undefined;
         const language = policy && Object.hasOwn(policy.standards, "cpp") ? "cpp" : "c";
         let projectRoot = directory ? resolve(directory) : distribution;
         while (!existsSync(join(projectRoot, projectPaths.projects)) && dirname(projectRoot) !== projectRoot)
@@ -202,7 +245,7 @@ export function assetFor(
         );
         const filterPath = ownedPath(definition.directory, "llvm-filter.json");
         const filter = JSON.parse(readText(filterPath)) as ArchiveFilter;
-        if (process.platform === "win32") filter.required = filter.required.map((path) => `${path}.exe`);
+        if (platform.startsWith("win32-")) filter.required = filter.required.map((path) => `${path}.exe`);
         return {
           url: `https://github.com/llvm/llvm-project/releases/download/llvmorg-${tool.version}/${asset.name}`,
           sha256: asset.sha256,
@@ -232,9 +275,7 @@ export function assetFor(
             : {}),
         };
       }
-      const assets = nativeAssetCatalog(distribution);
-      const platforms = assets[tool.name]?.[tool.version];
-      const selected = platforms?.[platform] ?? platforms?.any;
+      const selected = pinnedAsset(nativeAssetCatalog(distribution), tool, platform);
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
       if (
@@ -262,7 +303,7 @@ export function assetFor(
   );
 }
 
-export function toolDirectory(tool: Tool, asset: ToolAsset): string {
+export function toolDirectory(tool: Tool, asset: ToolAsset, platform = `${process.platform}-${process.arch}`): string {
   // Source builds bind to the host SDK/libc; Linux containers share a kernel but not a userspace ABI.
   const sourceBuild = asset.build !== undefined;
   const host = sourceBuild
@@ -276,7 +317,7 @@ export function toolDirectory(tool: Tool, asset: ToolAsset): string {
     "toolchains",
     tool.name,
     tool.version,
-    `${process.platform}-${process.arch}`,
+    platform,
     `${asset.sha256.slice(0, 16)}${sourceBuild ? `-${acquisitionIdentity(asset).slice(0, 16)}-${required(host, "source build host identity")}` : ""}${asset.filter ? `-${filterIdentity(asset.filter).slice(0, 16)}-${acquisitionIdentity(asset).slice(0, 16)}` : ""}`,
   );
 }

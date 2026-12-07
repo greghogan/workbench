@@ -1,22 +1,161 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { stageOciLayout, writeOciArchive } from "../../../src/core/artifacts/oci-archive-layout.ts";
-import { stageOciHostInputs } from "../../../src/core/artifacts/oci-host-inputs.ts";
-import { withOciHostInputs } from "../../../src/core/artifacts/oci-host-import.ts";
+import tar from "tar-stream";
+import {
+  appendOciMetadataLayer,
+  stageOciLayout,
+  writeOciArchive,
+} from "../../../src/core/artifacts/oci-archive-layout.ts";
+import { stageOciCache } from "../../../src/core/artifacts/oci-host-inputs.ts";
 import * as offlineProfiles from "../../../src/core/artifacts/offline-profiles.ts";
-import { artifactPlan, decodeArtifactCatalog } from "../../../src/core/artifacts/artifact-catalog.ts";
-import { importFileArtifact } from "../../../src/core/artifacts/artifact-files.ts";
-import * as nativeArchive from "../../../src/core/artifacts/native-archive.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { webServers } from "../../fixtures/web.mjs";
-import { distribution } from "../../fixtures/adoption.mjs";
 import { publisherSigningFixture } from "../../fixtures/publisher-signing.mts";
+import { publisherSigningPolicy } from "../../../src/core/artifacts/publisher-signatures.mts";
+import { canonicalJson } from "../../../src/core/artifacts/component-manifests.ts";
+import { signOciComponents } from "../../../src/core/artifacts/oci-image-components.ts";
+import { installSignedOciImage } from "../../../src/core/artifacts/signed-oci-image.ts";
+import * as nativeTools from "../../../src/core/toolchains/native/native-tools.ts";
 
-import { jsonBytes as encoded, ociImage, sha256 as digest, tarBytes } from "../../fixtures/oci-image.mts";
+import { ociImage, sha256 as digest, tarBytes } from "../../fixtures/oci-image.mts";
 
 const fixtures = webServers();
+
+test.skipIf(process.platform !== "linux")(
+  "a signed OCI image installs selected or complete tool components without their original downloads",
+  async () => {
+    const transfer = await mkdtemp(join(tmpdir(), "workbench-oci-components-"));
+    const root = fixtures.project();
+    const publisher = publisherSigningFixture(root);
+    try {
+      vi.stubEnv("GNUPGHOME", publisher.home);
+      const cache = join(transfer, "cache");
+      vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
+      const signal = AbortSignal.timeout(20_000);
+      const platform = `linux-${process.arch}`;
+      const architecture = process.arch === "x64" ? "amd64" : process.arch;
+      const profile = {
+        name: "fixture",
+        builder: "native",
+        workspace: "devcontainer",
+        offline: { inputs: [] },
+      } as const;
+      const configured = { ...profile, offline: { ...profile.offline, inputs: [], verify: ["verify"] } };
+      const identity = {
+        kind: "development",
+        target: platform,
+        profile: profile.name,
+        inputs: "a".repeat(64),
+      } as const;
+      vi.spyOn(offlineProfiles, "offlineProfile").mockReturnValue(configured);
+      vi.spyOn(offlineProfiles, "offlineInputs").mockReturnValue(identity.inputs);
+      const tools = ["sdk", "linter"].map((tool) => {
+        const sha256 = digest(`download of ${tool}`);
+        const version = "1.0";
+        const url = `https://example.invalid/${tool}.tar.gz`;
+        const location = `toolchains/${tool}/${version}/${platform}/${sha256.slice(0, 16)}`;
+        const asset = { url, sha256, format: "tar", strip: 0, bin: "bin" } as const;
+        return {
+          id: `${tool}-${sha256.slice(0, 16)}`,
+          tool,
+          version,
+          url,
+          sha256,
+          location,
+          destination: join(cache, location),
+          asset,
+          dependencies: tool === "linter" ? ["sdk"] : [],
+        };
+      });
+      vi.spyOn(nativeTools, "nativeArtifactDownloads").mockReturnValue(tools);
+      const cacheDirectories = [
+        { name: "opt/workbench", mode: 0o750, uid: 1244, gid: 1245 },
+        { name: "opt/workbench/cache", mode: 0o2770, uid: 1244, gid: 1245 },
+      ];
+      const payload = await tarBytes(
+        [
+          ...tools.flatMap(({ location, tool, sha256 }) => [
+            [`opt/workbench/cache/${location}/.workbench-artifact`, sha256] as const,
+            [`opt/workbench/cache/${location}/bin/tool`, `#!/bin/sh\nprintf '%s' '${tool}'\n`, 0o755] as const,
+          ]),
+          ["opt/workbench/cache/downloads/project-input", "locked dependency"],
+        ],
+        cacheDirectories,
+      );
+      const original = join(transfer, "unsigned.tar");
+      await writeFile(original, await tarBytes([...ociImage([payload], architecture).files]));
+      const layout = await stageOciLayout(original, join(transfer, "original-layout"), signal);
+      const metadata = join(transfer, "metadata");
+      const parents = await signOciComponents(
+        root,
+        configured,
+        identity,
+        "b".repeat(40),
+        layout,
+        join(transfer, "payload"),
+        metadata,
+        publisherSigningPolicy(root),
+        signal,
+      );
+      const image = await appendOciMetadataLayer(layout, join(transfer, "original-layout"), metadata, parents, signal);
+      expect(image.layers.slice(0, -1)).toEqual(layout.layers);
+      const componentLayer = required(image.layers.at(-1), "Missing OCI metadata layer");
+      const headers = new Map<string, tar.Header>();
+      for await (const entry of createReadStream(componentLayer.path).pipe(tar.extract())) {
+        headers.set(entry.header.name, entry.header);
+        entry.resume();
+      }
+      for (const directory of cacheDirectories)
+        expect(headers.get(directory.name)).toMatchObject({ ...directory, type: "directory" });
+      await writeOciArchive(image, join(transfer, "image.oci.tar"), join(transfer, "image.partial"), signal);
+      const proof = join(transfer, "image-digest.json");
+      await writeFile(proof, canonicalJson({ schema_version: 1, ...identity, digest: image.digest }));
+      publisher.sign(proof, proof + ".sig");
+      const [sdk, linter] = tools;
+      const first = required(sdk, "test SDK");
+      const other = required(linter, "test linter");
+      const install = (selected?: string[]) =>
+        installSignedOciImage(root, profile.name, process.arch, transfer, selected);
+      const componentIds = [...tools.map(({ id }) => id), "project-dependencies"].sort();
+      await expect(installSignedOciImage(root, profile.name, process.arch, transfer, undefined, true)).resolves.toEqual(
+        componentIds,
+      );
+      await expect(install([first.id])).resolves.toEqual([first.id]);
+      expect(execFileSync(join(first.destination, "bin/tool"), { encoding: "utf8" })).toBe("sdk");
+      await expect(readFile(join(other.destination, "bin/tool"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await mkdir(join(cache, "downloads"));
+      await writeFile(join(cache, "downloads/unrelated"), "other project");
+      await expect(install()).resolves.toEqual(componentIds);
+      expect(await readFile(join(cache, "downloads/unrelated"), "utf8")).toBe("other project");
+      expect(await readFile(join(cache, "downloads/project-input"), "utf8")).toBe("locked dependency");
+      expect(execFileSync(join(other.destination, "bin/tool"), { encoding: "utf8" })).toBe("linter");
+      await expect(install()).resolves.toEqual(componentIds);
+      const extra = join(first.destination, "bin/extra");
+      await writeFile(extra, "unexpected tool file");
+      await expect(install([first.id])).rejects.toThrow(/different installation.*extra/);
+      await rm(extra);
+      await rm(other.destination, { recursive: true });
+      await rm(first.destination, { recursive: true });
+      await mkdir(first.destination, { recursive: true });
+      await expect(install()).rejects.toThrow(/different installation/);
+      await expect(readFile(join(other.destination, "bin/tool"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      await rm(first.destination, { recursive: true });
+      await expect(install([other.id])).resolves.toEqual(tools.map(({ id }) => id).sort());
+      expect(execFileSync(join(first.destination, "bin/tool"), { encoding: "utf8" })).toBe("sdk");
+      await writeFile(proof, "tampered proof");
+      await expect(install()).rejects.toThrow(/signature/);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      publisher.finish();
+      await rm(transfer, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(process.platform !== "linux")(
   "OCI host import verifies the platform manifest and layer bytes across compressed export variants",
@@ -42,26 +181,27 @@ test.skipIf(process.platform !== "linux")(
       const staged = await stageOciLayout(source, join(root, "original"), signal);
       expect(staged.digest).toBe(manifest.digest);
       const inputs = join(root, "toolchain-inputs");
+      const archives = ["authentication", "downloads"];
       const expected = [
-        { path: `${base}/authentication/proof`, mode: 0o600, size: 14, sha256: digest("upstream proof") },
-        { path: `${base}/downloads/tool`, mode: 0o600, size: 24, sha256: digest("current original archive") },
+        { path: "authentication/proof", type: "file", mode: 0o600, bytes: 14, sha256: digest("upstream proof") },
+        { path: "downloads/tool", type: "file", mode: 0o600, bytes: 24, sha256: digest("current original archive") },
       ];
-      expect(await stageOciHostInputs(staged, inputs, "toolchain", signal)).toEqual(expected);
+      expect(await stageOciCache(staged, inputs, archives, signal)).toEqual(expected);
       expect(await readFile(join(inputs, "downloads/tool"), "utf8")).toBe("current original archive");
       for (const codec of ["gz", "bz2", "zst"]) {
         const destination = join(root, `image.oci.tar.${codec}`);
         await writeOciArchive(staged, destination, join(root, "packing"), signal);
         const exported = await stageOciLayout(destination, join(root, codec), signal);
         expect(exported.digest).toBe(manifest.digest);
-        const development = await stageOciHostInputs(
+        const development = await stageOciCache(
           exported,
           join(root, `development-${codec}`),
-          "development",
+          [...archives, "go-mod"],
           signal,
         );
         expect(development).toEqual([
           ...expected,
-          { path: `${base}/go-mod/dependency.zip`, mode: 0o600, size: 12, sha256: digest("locked input") },
+          { path: "go-mod/dependency.zip", type: "file", mode: 0o600, bytes: 12, sha256: digest("locked input") },
         ]);
       }
       artifacts.set(`blobs/sha256/${digest(first)}`, Buffer.from("altered layer"));
@@ -69,109 +209,6 @@ test.skipIf(process.platform !== "linux")(
       await expect(stageOciLayout(source, join(root, "altered"), signal)).rejects.toThrow(/OCI blob does not match/);
     } finally {
       await rm(root, { force: true, recursive: true });
-    }
-  },
-);
-
-test.skipIf(process.platform !== "linux")(
-  "signed OCI inputs reach the installer only with the matching publisher, image, and project inputs",
-  async (context) => {
-    const root = fixtures.project();
-    const transfer = await mkdtemp(join(tmpdir(), "workbench-oci-signed-import-"));
-    let signing: ReturnType<typeof publisherSigningFixture> | undefined;
-    try {
-      signing = publisherSigningFixture(root, (reason) => context.skip(reason));
-      vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
-      vi.stubEnv("WORKBENCH_CACHE_HOME", join(transfer, "cache"));
-      vi.stubEnv("WORKBENCH_STORAGE_ROOT", join(transfer, "cache"));
-      const inputs = "a".repeat(64);
-      vi.spyOn(offlineProfiles, "offlineProfile").mockReturnValue({
-        name: "fixture",
-        builder: "native",
-        workspace: "devcontainer",
-        container_config: "devcontainer.json",
-        offline: { kind: "toolchain", inputs: [], verify: ["verify"] },
-      });
-      const currentInputs = vi.spyOn(offlineProfiles, "offlineInputs").mockReturnValue(inputs);
-      const source = "opt/workbench/cache/downloads/tool.tar";
-      const contents = "original tool bytes";
-      const filesystem = await tarBytes([[source, contents]]);
-      const architecture = process.arch === "arm64" ? "arm64" : "x64";
-      const platform = `linux-${architecture}` as const;
-      const { files, manifest: image } = ociImage([filesystem], architecture === "x64" ? "amd64" : architecture);
-      await writeFile(join(transfer, "image.oci.tar"), await tarBytes([...files]));
-      const manifest = join(transfer, "host-import.json");
-      const signature = manifest + ".sig";
-      const proof = encoded({
-        files: [{ mode: 0o600, path: source, sha256: digest(contents), size: contents.length }],
-        imageDigest: image.digest,
-        inputs,
-        kind: "toolchain",
-        target: platform,
-        version: 1,
-      });
-      await writeFile(manifest, proof);
-      signing.sign(manifest, signature, "toolchain");
-      const installer = vi.fn((cache: string) => readFile(join(cache, "downloads/tool.tar"), "utf8"));
-      const install = () => withOciHostInputs(root, transfer, "fixture", architecture, "toolchain", installer);
-      await expect(install()).resolves.toBe(contents);
-      const catalog = decodeArtifactCatalog(
-        {
-          schema_version: 1,
-          targets: { local: { platform } },
-          recipes: {
-            inputs: { owner: "demo", native_profile: "fixture", bootstrap_image: "sha256:" + "a".repeat(64) },
-          },
-          profiles: {
-            local: {
-              builder: "native",
-              projects: ["demo"],
-              variants: [{ target: "local", kind: "toolchain", recipe: "inputs", formats: ["archive"] }],
-            },
-          },
-        },
-        new Set(["demo"]),
-      );
-      const [variant] = artifactPlan(catalog, { profiles: ["local"], kinds: ["toolchain"] });
-      const row = required(variant, "Native archive fixture");
-      const qualifier = vi
-        .spyOn(nativeArchive, "runNativeArchivePreparation")
-        .mockImplementation(async (_root, _source, cache, _profile, _bootstrap, kind, phase) => {
-          expect([kind, phase]).toEqual(["toolchain", "verify"]);
-          expect(await readFile(join(cache, "downloads/tool.tar"), "utf8")).toBe(contents);
-          await writeFile(join(cache, "downloads/generated"), "qualification output");
-        });
-      const imported = await importFileArtifact(root, row, transfer, undefined);
-      expect(qualifier).toHaveBeenCalledOnce();
-      expect(imported.manifest.verification?.sha256).toBe(imported.manifest.sha256);
-      const restored = join(transfer, "restored");
-      await nativeArchive.restoreNativeArchive(
-        join(imported.directory, imported.manifest.file),
-        restored,
-        {
-          platform,
-          kind: "toolchain",
-          profile: "fixture",
-          inputs: imported.manifest.inputs,
-          requirements: row.requirements,
-          bootstrapImage: "sha256:" + "a".repeat(64),
-        },
-        imported.manifest.sha256,
-      );
-      expect(await readFile(join(restored, "downloads/tool.tar"), "utf8")).toBe(contents);
-      await expect(readFile(join(restored, "downloads/generated"))).rejects.toMatchObject({ code: "ENOENT" });
-
-      currentInputs.mockReturnValue("b".repeat(64));
-      await expect(install()).rejects.toThrow(/selected native profile/);
-      currentInputs.mockReturnValue(inputs);
-      await writeFile(manifest, Buffer.concat([proof, Buffer.from("\n")]));
-      await expect(install()).rejects.toThrow(/signature/);
-      expect(installer).toHaveBeenCalledOnce();
-    } finally {
-      vi.unstubAllEnvs();
-      vi.restoreAllMocks();
-      signing?.finish();
-      await rm(transfer, { force: true, recursive: true });
     }
   },
 );

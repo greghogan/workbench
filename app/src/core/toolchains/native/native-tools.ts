@@ -181,6 +181,7 @@ function resolveNativeInstallation(
   selected?: string,
   selection: NativeToolSelection = {},
   onlyTool?: string,
+  target?: { platform: NodeJS.Platform; architecture: string },
 ) {
   if (onlyTool !== undefined && selection.excludeTool?.length) throw new Error("select --tool or --exclude-tool");
   const distribution = distributionRoot(root);
@@ -191,7 +192,7 @@ function resolveNativeInstallation(
     .filter((path) => !profile || profile.paths.includes(path))
     .map((path) => {
       const directory = resolve(root, path);
-      const declared = nativeTools(directory, distribution, selection);
+      const declared = nativeTools(directory, distribution, selection, target?.platform, target?.architecture);
       if (onlyTool !== undefined && !declared.some((tool) => tool.name === onlyTool))
         throw new Error(`${path}: no declared native tool '${onlyTool}'`);
       const dependencies =
@@ -201,7 +202,9 @@ function resolveNativeInstallation(
       const tools = declared
         .filter((tool) => !selection.excludeTool?.includes(tool.name))
         .filter((tool) => onlyTool === undefined || tool.name === onlyTool || dependencies.includes(tool.name))
-        .map((tool) => resolveNativeTool(distribution, directory, tool));
+        .map((tool) =>
+          resolveNativeTool(distribution, directory, tool, target && `${target.platform}-${target.architecture}`),
+        );
       return { path, directory, declared, tools };
     });
 }
@@ -209,6 +212,37 @@ function resolveNativeInstallation(
 export function nativeInstallationPlan(root: string, selected?: string, selection: NativeToolSelection = {}) {
   return resolveNativeInstallation(root, selected, selection).flatMap(({ path, tools }) =>
     tools.map((installation) => installationPlan(path, installation)),
+  );
+}
+
+export function nativeArtifactDownloads(
+  root: string,
+  paths: readonly string[],
+  toolchain?: string,
+  linuxTarget?: string,
+) {
+  const architecture = linuxTarget?.match(/^linux-(x64|arm64)$/)?.[1];
+  if (linuxTarget && !architecture) throw new Error(`Unsupported Linux artifact target: ${linuxTarget}`);
+  const target = architecture ? { platform: "linux" as const, architecture } : undefined;
+  const selection: NativeToolSelection = target ? { toolchain: toolchain ?? false } : toolchain ? { toolchain } : {};
+  return paths.flatMap((path) =>
+    resolveNativeInstallation(root, path, selection, undefined, target).flatMap(({ tools }) =>
+      tools.flatMap((installation) => {
+        if (installation.provider !== "artifact") return [];
+        const { tool, asset, destination } = installation;
+        return [
+          {
+            tool: tool.name,
+            version: tool.version,
+            url: asset.url,
+            sha256: asset.sha256,
+            destination,
+            asset,
+            dependencies: toolAdapter(tool).dependencies,
+          },
+        ];
+      }),
+    ),
   );
 }
 
@@ -311,15 +345,15 @@ export async function installNativeTools(
   selected?: string,
   selection: NativeToolSelection = {},
   onlyTool?: string,
-): Promise<void> {
-  await withConfigurationSnapshot(async () => {
+): Promise<string[]> {
+  return withConfigurationSnapshot(async () => {
     if ((selection.compiler !== undefined || selection.compilerVersion !== undefined) && selected === undefined)
       throw new Error("compiler overrides require --path");
     const plan = resolveNativeInstallation(root, selected, selection, onlyTool);
     const tools = plan.flatMap((entry) =>
       entry.tools.map(({ tool, destination }) => toolRequirement(tool, destination)),
     );
-    await withToolCacheUseAsync(() => installDeclaredTools(root, plan, selection, onlyTool === undefined), tools);
+    return withToolCacheUseAsync(() => installDeclaredTools(root, plan, selection, onlyTool === undefined), tools);
   });
 }
 
@@ -328,7 +362,7 @@ async function installDeclaredTools(
   plan: ReturnType<typeof resolveNativeInstallation>,
   selection: NativeToolSelection,
   verifyAll: boolean,
-): Promise<void> {
+): Promise<string[]> {
   const distribution = distributionRoot(root);
   const resolver = new MicrosoftSDKResolver();
   const sdks = new Map<string, ResolvedMicrosoftSDK>();
@@ -345,6 +379,7 @@ async function installDeclaredTools(
       if (tool.name === "python" && !declared.some((entry) => entry.name === "uv"))
         throw new Error("Python installation requires an exact uv pin in .tool-versions");
     }
+  const installed = new Set<string>();
   for (const { directory, tools } of plan) {
     console.log(`Installing declared native tools for ${directory}`);
     for (const installation of tools) {
@@ -409,20 +444,25 @@ async function installDeclaredTools(
     );
     for (const { tool, asset, destination } of tools) {
       verifyInstalledTool(directory, tool, asset, destination, env);
-      if (asset) recordNativeArtifact(tool, asset);
+      if (asset && destination) {
+        recordNativeArtifact(tool, asset);
+        installed.add(destination);
+      }
     }
     for (const [provider, before] of previous)
-      recordManagerInstallations(
+      for (const path of recordManagerInstallations(
         provider,
         before,
         env,
         tools.filter((entry) => entry.provider === provider).map((entry) => entry.tool.version),
-      );
+      ))
+        installed.add(path);
     if (verifyAll) {
       const command = guardToolchains(directory, ["true"], false, selection);
       execute(required(command[0], "expected command[0]"), command.slice(1), { cwd: directory, env });
     }
   }
+  return [...installed].sort();
 }
 
 /** Probe the selected installation directly, even when a different tool is earlier on the host PATH. */

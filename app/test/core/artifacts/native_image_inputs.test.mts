@@ -40,10 +40,14 @@ test("roots without additional acquisition inputs do not start tools or download
 
 test("locked source acquisition includes dev dependencies and loads the pinned Linux coverage extension", async () => {
   for (const file of ["Cargo.lock", "go.mod", ".xdebug-version"]) writeFileSync(join(directory, file), "locked");
+  writeFileSync(
+    join(directory, "go.sum"),
+    "example.com/tool v1.0.0 h1:tool\nexample.com/tool-tests v1.0.0 h1:tests\nexample.com/metadata v1.0.0/go.mod h1:metadata\n",
+  );
   await prepareNativeImageInputs(directory, directory);
   expect(vi.mocked(runOwnedChild).mock.calls.map(([command, args]) => [command, args])).toEqual([
     ["cargo", ["fetch", "--locked"]],
-    ["go", ["mod", "download", "all"]],
+    ["go", ["mod", "download", "example.com/tool@v1.0.0", "example.com/tool-tests@v1.0.0"]],
     ...(process.platform === "linux"
       ? [
           [
@@ -62,6 +66,16 @@ test("locked source acquisition includes dev dependencies and loads the pinned L
   for (const [, , options] of vi.mocked(runOwnedChild).mock.calls) expect(options.cwd).toBe(directory);
   for (const file of ["Cargo.lock", "go.mod", ".xdebug-version"])
     expect(readFileSync(join(directory, file), "utf8")).toBe("locked");
+});
+
+test("locked managed PHP inputs leave Xdebug compilation to native Linux coverage", async () => {
+  writeFileSync(join(directory, ".xdebug-version"), "3.5.3\n");
+  const inputs = join(directory, "managed-inputs");
+  mkdirSync(inputs);
+  writeFileSync(join(inputs, "manifest.json"), JSON.stringify({ schema_version: 1, source_hashes: {}, inputs: [] }));
+  vi.stubEnv("WORKBENCH_CHECK_INPUTS", inputs);
+  await prepareNativeImageInputs(directory, directory);
+  expect(runOwnedChild).not.toHaveBeenCalled();
 });
 
 test("every pinned Maven artifact is verified before populating its canonical local repository", async () => {
