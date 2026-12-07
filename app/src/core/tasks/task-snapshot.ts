@@ -6,7 +6,7 @@ import { gitAncestor, gitRevision } from "../git/refs.js";
 import { recordProjectsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { logicalRecordEntries } from "../records/archive-store.js";
-import { recordDocument } from "../records/record-document.js";
+import { baselineTaskDocument, recordDocument } from "../records/record-document.js";
 import { normalizedNumber, relativeRecordPath } from "../records/record-identity.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { retainedBytes } from "../runtime/retained-bytes.js";
@@ -60,6 +60,19 @@ interface SnapshotTask {
 const snapshotScopes = new WeightedCache<ReturnType<typeof recordProjectsFromData>>(2 * 1024 * 1024);
 
 export function treeTasks(root: string, tree: string, reference?: string): Map<string, SnapshotTask> {
+  return readTreeTasks(root, tree, reference, false);
+}
+
+export function baselineTasks(root: string, tree: string) {
+  return readTreeTasks(root, tree, undefined, true);
+}
+
+function readTreeTasks(
+  root: string,
+  tree: string,
+  reference: string | undefined,
+  baseline: boolean,
+): Map<string, SnapshotTask> {
   const source = reference
     ? readGitPaths(root, tree, [projectPaths.projects, projectPaths.state])
     : readGitTree(root, tree);
@@ -123,7 +136,7 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
   for (const [path, id] of scoped) {
     const contents = blobs.get(entries.get(path)?.oid ?? "")?.toString();
     if (contents === undefined) throw new InvalidInput(`Missing task: ${path}`);
-    const parsed = recordDocument("TSK", contents, path),
+    const parsed = baseline ? baselineTaskDocument(contents, path) : recordDocument("TSK", contents, path),
       prefix = path.slice(0, -3) + "/",
       files = attachments.get(path) ?? [],
       workDigest = taskDigest(

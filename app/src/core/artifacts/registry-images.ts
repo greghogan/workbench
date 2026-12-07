@@ -43,9 +43,23 @@ export async function registryImageStatus(
         ...(signal ? { signal } : {}),
         ...(owner ? { owner } : {}),
       }),
-    ) as { schemaVersion?: unknown };
+    ) as { schemaVersion?: unknown; layers?: { mediaType?: string }[] };
     if (manifest.schemaVersion !== 2) throw new Error("Registry returned an unsupported image manifest");
-    return { state: RegistryAvailability.Available };
+    const encodings = new Set(
+      manifest.layers?.map(({ mediaType }) =>
+        mediaType?.endsWith("+zstd")
+          ? "zstd"
+          : mediaType?.endsWith("+gzip") || mediaType?.endsWith(".gzip")
+            ? "gzip"
+            : mediaType?.endsWith(".tar")
+              ? "raw"
+              : "unknown",
+      ),
+    );
+    return {
+      state: RegistryAvailability.Available,
+      ...(encodings.size ? { detail: "Layers: " + [...encodings].join(", ") } : {}),
+    };
   } catch (error) {
     signal?.throwIfAborted();
     const detail = describeError(error);

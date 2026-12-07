@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CILifecycle, executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
+import { CILifecycle, ciProcessOwner, executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
+import { imageFinalizationPrefix } from "../execution/environments/managed/managed-contract.mjs";
 
 /** Label imported images and materialize declared files without rebuilding their closure or populating shared BuildKit cache. */
 export async function finalizeImage(
@@ -16,7 +17,8 @@ export async function finalizeImage(
     throw new Error("Only declared container account files may be materialized");
   if (Object.keys(labels).some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)))
     throw new Error("Invalid image label name");
-  const container = `workbench-finalize-${randomUUID()}`;
+  const operation = ciProcessOwner()?.resourceToken ?? process.env.WORKBENCH_PREPARATION_OPERATION;
+  const container = `${operation ? imageFinalizationPrefix(operation) : "workbench-finalize-"}${randomUUID()}`;
   const temporary = mkdtempSync(join(tmpdir(), "workbench-image-finalize-"));
   const lifecycle = new CILifecycle();
   let created = false;

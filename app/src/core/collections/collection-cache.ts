@@ -1,4 +1,3 @@
-import { recoverCacheMetadataLock } from "../storage/cache-lock.js";
 import { existsSync, readdirSync, rmSync, lstatSync, renameSync } from "node:fs";
 import { ownedPath } from "../runtime/paths.js";
 import { userDirectory } from "../storage/storage.js";
@@ -101,10 +100,17 @@ export function collectionCache(root?: string, prune = false, apply = false, ver
     const path = ownedPath(cache, entry.name);
     const lock = inspectCacheMetadataLock(path);
     if (lock.state !== CacheLockState.Abandoned || !lock.digest) continue;
-    if (apply && prune) {
-      recoverCacheMetadataLock(path, { expected: lock.digest });
-      withCacheLockSync(path, () => rmSync(path, { recursive: true, force: true }));
-    }
+    if (apply && prune)
+      withCacheLockSync(
+        path,
+        () => {
+          rmSync(path, { recursive: true, force: true });
+        },
+        1000,
+        (digest) => {
+          if (digest !== lock.digest) throw new Error("Snapshot acquisition changed");
+        },
+      );
     report.push({
       sha256: "",
       path,

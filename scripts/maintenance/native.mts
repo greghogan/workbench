@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { basename, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import { nodePublication } from "./authorities.mjs";
 import { MaintenanceSources } from "./sources.mjs";
 import { type Release, NativeCatalog, MaintenanceProvider, type MaintenanceEntry } from "./contract.mjs";
 import { phpWindowsArchive } from "./php.mjs";
@@ -117,14 +118,42 @@ export async function resolveNativeArtifacts(
     const previous = record(versions[entry.current], "Missing old native installation recipes");
     const replacements = platformRecipes(previous, entry.current, release.version);
     let sums: string | undefined;
-    if (entry.name === "node")
-      sums = await sources.request(`https://nodejs.org/dist/v${release.version}/SHASUMS256.txt`, "text/plain");
+    let publisher: string | undefined;
+    if (entry.name === "node") {
+      const recipes = Object.values(previous);
+      const usesNodeAuthority = recipes.some(
+        (value) =>
+          isRecord(value) &&
+          isRecord(value.checksums) &&
+          isRecord(value.checksums.signature) &&
+          value.checksums.signature.keys === "scripts/keys/node.asc",
+      );
+      if (usesNodeAuthority) {
+        const result = await nodePublication(
+          sources,
+          release.version,
+          readFileSync(join(sources.project, "scripts/keys/node.asc")),
+        );
+        publisher = result.signer;
+        sums = result.checksums;
+        release.signerEvidence =
+          result.authority + "; signer " + publisher + "; signed checksums SHA-256 " + result.fingerprint;
+      } else {
+        sums = await sources.request(`https://nodejs.org/dist/v${release.version}/SHASUMS256.txt`, "text/plain");
+      }
+    }
     for (const [platform, value] of Object.entries(replacements)) {
       const recipe = record(value, "Invalid native installation recipe");
       const before = record(previous[platform], "Missing prior platform recipe");
       let checksum: string;
       let reviewedAuthenticationSource: string | undefined;
       if (entry.name === "node") {
+        if (publisher) {
+          const checksums = record(recipe.checksums, "Missing signed Node checksums");
+          const proof = record(checksums.signature, "Missing Node signature");
+          if (proof.keys !== "scripts/keys/node.asc") throw new Error("Inconsistent Node publisher policies");
+          proof.signers = [publisher];
+        }
         const filename = basename(new URL(string(recipe.url, "Missing Node archive URL")).pathname);
         checksum =
           uniqueAsset(

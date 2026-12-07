@@ -91,6 +91,7 @@ export function publicationIdentity(release: Release): unknown {
   return {
     version: release.version,
     reference: release.reference,
+    signerEvidence: release.signerEvidence ?? null,
     revision: release.revision ?? null,
     integrity: release.integrity ?? null,
     assets: release.artifacts?.length ? [] : [...(release.assets ?? [])].sort((a, b) => a.name.localeCompare(b.name)),

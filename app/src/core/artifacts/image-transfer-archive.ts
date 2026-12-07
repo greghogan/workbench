@@ -1,3 +1,4 @@
+import { withTransferProgress } from "./artifact-transfer-progress.js";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { Writable } from "node:stream";
@@ -18,7 +19,13 @@ export async function checkImageTransferArchive(path: string, image: string, max
   if (!imageDigest.test(image)) throw new InvalidInput("Invalid prepared image ID");
   const parser = tar.extract();
   const digest = new DigestStream(maximum, "prepared image archive");
-  const reading = pipeline(createReadStream(path), digest, parser, { signal });
+  const reading = withTransferProgress("verify image archive", maximum, (progress) => {
+    const result = pipeline(createReadStream(path), digest, parser, { signal });
+    digest.on("data", () => {
+      progress(digest.bytes);
+    });
+    return result;
+  });
   void reading.catch(() => undefined);
   const seen = new Set<string>();
   const files = new Set<string>();

@@ -9,7 +9,7 @@ import { sameToolPin, toolSpecification } from "../../../src/core/toolchains/too
 import { distribution, consumer } from "../../fixtures/adoption.mjs";
 import { installationFixtures, pin } from "../../fixtures/installations.mjs";
 import { captureBrowserService } from "../../integration/browser/service-output.mts";
-import { registerProject } from "../../../src/core/projects/project-registry.ts";
+import { projectRegistryPath, registerProject } from "../../../src/core/projects/project-registry.ts";
 import { npmCommand } from "../../../src/core/toolchains/npm-command.ts";
 import { captureOwnedChild, runOwnedChild } from "../../../src/core/runtime/owned-child.mjs";
 
@@ -265,9 +265,17 @@ test("a real npm package serves a pinned project twice without another acquisiti
   for (let attempt = 0; attempt < 2; attempt++) {
     const service = new AbortController();
     const output = captureBrowserService(service);
+    const state = join(root, "instance-" + String(attempt));
+    if (process.platform === "win32") {
+      // Each isolated service must see the same registration as the launcher.
+      mkdirSync(state);
+      cpSync(projectRegistryPath(), join(state, "projects.json"));
+    }
     const running = runOwnedChild(process.execPath, [launcher, "serve", "--port", "0"], {
       cwd: project,
-      env: execution,
+      // A forced Windows exit can leave an unconfirmed owner. Each start uses the
+      // same installation, project and pin, with isolated service ownership.
+      env: process.platform === "win32" ? { ...execution, WORKBENCH_STATE_HOME: state } : execution,
       signal: service.signal,
       output: output.capture,
     });

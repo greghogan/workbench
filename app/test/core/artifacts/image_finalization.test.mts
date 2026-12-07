@@ -9,6 +9,7 @@ const state = vi.hoisted((): { calls: string[][]; fail: string | string[]; confi
   config: { Cmd: ["original", "argument"] },
 }));
 vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", () => ({
+  ciProcessOwner: () => undefined,
   CILifecycle: class {
     checkpoint() {
       return Promise.resolve();

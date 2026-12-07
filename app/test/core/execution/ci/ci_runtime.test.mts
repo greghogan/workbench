@@ -37,7 +37,7 @@ beforeEach(() => {
     },
   });
   vi.spyOn(assets, "assetFor").mockImplementation((_root, tool) => fixtureToolAsset(tool.name, tool.version));
-  vi.spyOn(native, "installNativeTools").mockResolvedValue(undefined);
+  vi.spyOn(native, "installNativeTools").mockResolvedValue([]);
   vi.spyOn(builds, "prepareBuild").mockImplementation(() => undefined);
   vi.spyOn(builds, "withBuildLock").mockImplementation((_paths, action) => action(lockOwner));
   vi.spyOn(native, "verifyInstalledTool").mockImplementation(() => undefined);

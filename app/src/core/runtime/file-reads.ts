@@ -130,6 +130,22 @@ export function copyFileToDescriptor(path: string, output: number, observe?: (by
   });
 }
 
+/** Read only the final bytes, even when the log exceeds the diagnostic budget. */
+export function readFileTail(path: string, maximum: number): Buffer {
+  validateLimit(maximum);
+  return withStableFile(path, (descriptor, stat) => {
+    const size = Math.min(maximum, stat.size);
+    const bytes = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const n = readSync(descriptor, bytes, offset, size - offset, stat.size - size + offset);
+      if (!n) throw new FileChanged(path + ": truncated while reading log tail");
+      offset += n;
+    }
+    return bytes;
+  });
+}
+
 /** Inspect a bounded regular-file prefix, optionally stopping at a discovered boundary. */
 export function readFilePrefix(path: string, maximum: number, stopAt?: (prefix: Buffer) => number | undefined): Buffer {
   validateLimit(maximum);
@@ -181,8 +197,14 @@ export async function readBoundedFileAsync(path: string, maximum: number, kind =
 }
 
 /** Stream one verified file without following a replacement symlink. */
-export function hashFileAsync(path: string, signal?: AbortSignal): Promise<string> {
-  return streamFileDigest(path, undefined, undefined, signal).then(({ digest }) => digest);
+export function hashFileAsync(
+  path: string,
+  signal?: AbortSignal,
+  maximum?: number,
+  progress?: (bytes: number) => void,
+): Promise<string> {
+  if (maximum !== undefined) validateLimit(maximum);
+  return streamFileDigest(path, undefined, maximum, signal, progress).then(({ digest }) => digest);
 }
 
 /** Copy into an exclusive candidate while checking the source and hashing the copied bytes. */
@@ -191,13 +213,14 @@ export async function copyFileDigest(
   target: string,
   maximum = Number.MAX_SAFE_INTEGER,
   signal?: AbortSignal,
-): Promise<{ digest: string; mode: number }> {
+  progress?: (bytes: number) => void,
+): Promise<{ digest: string; mode: number; bytes: number }> {
   validateLimit(maximum);
   signal?.throwIfAborted();
   const output = await open(target, "wx", 0o600);
   try {
     try {
-      return await streamFileDigest(path, output, maximum, signal);
+      return await streamFileDigest(path, output, maximum, signal, progress);
     } finally {
       await output.close();
     }
@@ -211,7 +234,13 @@ export async function copyFileDigest(
   }
 }
 
-function streamFileDigest(path: string, output?: FileHandle, maximum = Number.MAX_SAFE_INTEGER, signal?: AbortSignal) {
+function streamFileDigest(
+  path: string,
+  output?: FileHandle,
+  maximum = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
+  progress?: (bytes: number) => void,
+) {
   signal?.throwIfAborted();
   return withReadFile(path, async (file, leaf) => {
     const before = await file.stat();
@@ -224,6 +253,7 @@ function streamFileDigest(path: string, output?: FileHandle, maximum = Number.MA
       const { bytesRead } = await file.read(block, 0, block.length, null);
       if (!bytesRead) break;
       length += bytesRead;
+      progress?.(length);
       if (length > before.size) throw new FileChanged(`${path}: file grew during verification`);
       const bytes = block.subarray(0, bytesRead);
       if (output) await output.writeFile(bytes);
@@ -231,7 +261,7 @@ function streamFileDigest(path: string, output?: FileHandle, maximum = Number.MA
     }
     validateRead(path, "file", before, await file.stat(), length);
     signal?.throwIfAborted();
-    return { digest: hash.digest("hex"), mode: before.mode };
+    return { digest: hash.digest("hex"), mode: before.mode, bytes: length };
   });
 }
 

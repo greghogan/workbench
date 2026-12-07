@@ -21,6 +21,7 @@ export interface Release {
   revision?: string;
   integrity?: string;
   artifacts?: NativeArtifactIdentity[];
+  signerEvidence?: string;
 }
 
 export class ReleaseConstraint extends Error {}

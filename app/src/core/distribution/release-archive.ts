@@ -1,3 +1,4 @@
+import { withTransferProgress } from "../artifacts/artifact-transfer-progress.js";
 import { releaseArchiveByteLimit } from "./bundle-layout.mts";
 import { mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -21,7 +22,9 @@ export function readReleaseChecksum(artifacts: string): string {
 export async function stageReleaseArchive(source: string, sha256: string, scratch: string, signal?: AbortSignal) {
   if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error("A Workbench release requires its expected SHA-256 checksum");
   const archive = join(scratch, releaseArchiveName);
-  const { digest } = await copyFileDigest(source, archive, releaseArchiveByteLimit, signal);
+  const { digest } = await withTransferProgress("stage release archive", undefined, (progress) =>
+    copyFileDigest(source, archive, releaseArchiveByteLimit, signal, progress),
+  );
   if (digest !== sha256) {
     await rm(archive);
     throw new Error("Workbench release archive checksum mismatch");

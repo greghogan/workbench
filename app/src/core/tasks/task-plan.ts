@@ -73,7 +73,9 @@ function planParts(contents: string) {
     .replace(/^# TSK-[0-9A-Za-z]+: /m, "# ")
     .trim();
   return {
-    metadata: Object.fromEntries(Object.entries(metadata).filter(([key]) => !["status", "added_at"].includes(key))),
+    metadata: Object.fromEntries(
+      Object.entries(metadata).filter(([key]) => !["status", "added_at", "review_records"].includes(key)),
+    ),
     plan,
   };
 }

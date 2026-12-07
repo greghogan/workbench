@@ -3,6 +3,7 @@ import { terminal } from "../../fixtures/terminal.mjs";
 import { completedProcess } from "../../fixtures/process.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -26,7 +27,7 @@ import {
   withToolCacheUseAsync,
   toolCacheBlocker,
 } from "../../../src/core/toolchains/tool-cache-lock.ts";
-import { withCacheLockSync } from "../../../src/core/storage/cache-lock.ts";
+import { CacheBusy, withCacheLockSync } from "../../../src/core/storage/cache-lock.ts";
 import {
   recordResultTools,
   refreshToolReferences,
@@ -493,6 +494,30 @@ test("native command leases protect SDKs through asynchronous work and release o
   finish.resolve(undefined);
   await work;
   expect(await pruneToolCache(inspectToolCache(), undefined, true)).toHaveLength(1);
+});
+
+test.each(["sync", "async"])("tool admission recovers a proven-dead maintenance owner (%s)", async (mode) => {
+  const f = fixture();
+  const child = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  expect(child.status).toBe(0);
+  const lock = join(f.cache, "tool-maintenance.lock");
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, "owner.json"), JSON.stringify({ pid: child.pid, host: hostname(), token: randomUUID() }));
+
+  const result = mode === "sync" ? withToolCacheUse(() => 42) : await withToolCacheUseAsync(() => Promise.resolve(42));
+  expect(result).toBe(42);
+  expect(existsSync(lock)).toBe(false);
+});
+
+test("tool admission can time out without clearing a maintenance lock with no owner record", async () => {
+  const f = fixture();
+  const lock = join(f.cache, "tool-maintenance.lock");
+  mkdirSync(lock, { recursive: true });
+
+  const action = vi.fn(() => Promise.resolve());
+  await expect(withToolCacheUseAsync(action, undefined, 20)).rejects.toThrow(CacheBusy);
+  expect(action).not.toHaveBeenCalled();
+  expect(existsSync(lock)).toBe(true);
 });
 
 test("cache retain and forget are absent from the public command interface", () => {

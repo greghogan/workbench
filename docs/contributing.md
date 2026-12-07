@@ -333,6 +333,18 @@ Use `--nix-docker` to qualify Maven's Nix environment with the configured pinned
 on the host; checkpoints retain that choice. If frozen qualification reveals an additional dynamic input, extend
 preparation and review it before execution rather than enabling checksum recording.
 
+Run `node scripts/maintenance/main.mjs publishers` to compare the Node, Google (Go), and Apache Maven release-key
+directories with the vendored primary fingerprints. The report includes the source and both sets of identities.
+A broader publisher roster can include maintainers of unrelated releases. Review the specific artifact signer and
+scope before adding any certificate or updating an acquisition rule. A matching fingerprint alone does not qualify a
+release or establish that a signing subkey is current.
+
+During Node discovery, the planner reads the complete active signing roster and certificates at one revision of
+Node’s release-key repository. It verifies the signed checksum list, reports the signer and roster differences, then
+requires the same publication to verify with a locally approved certificate. A newly listed signer requires review of
+the public key and its source in `scripts/keys`. Rerun planning after review. Discovery never adds trust. Apply repeats
+verification and checks the signer evidence against the reviewed plan.
+
 Plans use schema version 3 and record structured target locations and available immutable publication identities. Apply
 reacquires the selected release and rejects changed action commits, distribution integrity, image digests, or native
 acquisition evidence. Discovery chooses the newest eligible stable release, reporting any newer blocked line separately.
@@ -620,8 +632,7 @@ Development image publication uses the separate image workflow.
 The normal application suite rehearses the release handoff with a test GitHub client and disposable signing keys.
 Install GnuPG with `gpg`, `gpgconf`, and `gpg-agent` on PATH before running the signing tests.
 Native macOS and Windows CI verify both signed ZIP modes by importing the pinned Go toolchain into fresh caches.
-On Linux, run `workbench check --extended --role oci-host-import` with Docker, verified ORAS 1.3 or newer, GnuPG, and
-bzip2 available. Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if the tools are installed outside standard
-system locations. The check starts a digest-pinned registry on loopback using the local Docker socket, retrieves
-signed manifest attachments, and verifies the transferred toolchain and development inputs. The live GitHub upload
-path is exercised by an authorized release.
+On Linux, run `workbench check --extended --role oci-host-import` with Docker, GnuPG, and bzip2 available.
+Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if those programs are outside standard locations.
+The check uses Workbench's pinned ORAS and a digest-pinned registry listening on loopback. It verifies the signed image
+digest after mirroring and across export compressions, and tests loading an untagged image.

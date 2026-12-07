@@ -17,12 +17,25 @@ export interface ToolProfile {
   compiler?: CompilerFamily;
   platforms?: string[];
 }
+export function layerCompression(setting: unknown = "zstd:3") {
+  if (typeof setting === "string") {
+    const [codec = "", value] = setting.split(":");
+    const level = Number(value);
+    if (setting === codec + ":" + String(level) && Number.isInteger(level)) {
+      if (codec === "zstd" && level >= -131072 && level <= 22) return { codec, level: level || 3 } as const;
+      if (codec === "gzip" && level >= 1 && level <= 9) return { codec, level } as const;
+    }
+  }
+  throw new InvalidInput("offline.layer_compression requires zstd:-131072 through zstd:22 or gzip:1 through gzip:9");
+}
+
 export interface DevelopmentProfile {
   name: string;
   builder: Builder;
   workspace: Workspace;
   container_config?: string;
   toolchain?: string;
+  dependency_cache?: "read-only" | "read-write";
   offline?: {
     kind?: "toolchain";
     paths?: string[];
@@ -32,7 +45,23 @@ export interface DevelopmentProfile {
     verify_inputs?: string[];
     prepare?: string[];
     registry?: string;
+    layer_compression?: string;
   };
+}
+
+export function validateOfflineRoots(profile: DevelopmentProfile, registered: readonly string[]): void {
+  const { offline } = profile;
+  if (!offline) return;
+  const missing = offline.paths?.find((path) => !registered.includes(path));
+  if (missing !== undefined)
+    throw new InvalidInput(
+      `${profile.name}: offline.paths must name registered language roots; '${missing}' is unregistered`,
+    );
+  const uncovered = offline.managed_profiles?.find((path) => !(offline.paths ?? registered).includes(path));
+  if (uncovered !== undefined)
+    throw new InvalidInput(
+      `${profile.name}: offline.managed_profiles includes '${uncovered}' outside the toolchain image roots`,
+    );
 }
 
 export function validateToolProfiles(value: unknown, context: string): void {
@@ -126,7 +155,17 @@ function fields(profile: Record<string, unknown>, allowed: string[], context: st
 
 export function validateDevelopmentProfiles(value: unknown, context: string): void {
   for (const profile of profiles(value, context)) {
-    fields(profile, ["name", "builder", "workspace", "container_config", "offline", "toolchain"], context);
+    fields(
+      profile,
+      ["name", "builder", "workspace", "container_config", "offline", "toolchain", "dependency_cache"],
+      context,
+    );
+    if (
+      profile.dependency_cache !== undefined &&
+      profile.dependency_cache !== "read-only" &&
+      profile.dependency_cache !== "read-write"
+    )
+      throw new InvalidInput(`${context}: dependency_cache must be read-only or read-write`);
     if (profile.toolchain !== undefined && (profile.builder !== "native" || typeof profile.toolchain !== "string"))
       throw new InvalidInput(`${context}: toolchain selects a named profile under the native builder`);
     if (profile.workspace !== "host" && profile.workspace !== "devcontainer")
@@ -147,11 +186,24 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
       const offline = profile.offline as Record<string, unknown>;
       fields(
         offline,
-        ["kind", "paths", "managed_profiles", "inputs", "verify", "verify_inputs", "prepare", "registry"],
+        [
+          "kind",
+          "paths",
+          "managed_profiles",
+          "inputs",
+          "verify",
+          "verify_inputs",
+          "prepare",
+          "registry",
+          "layer_compression",
+        ],
         context,
       );
+      layerCompression(offline.layer_compression);
       if (offline.kind !== undefined && offline.kind !== "toolchain")
         throw new InvalidInput(`${context}: offline.kind must be toolchain when specified`);
+      if (profile.dependency_cache !== undefined && offline.kind !== "toolchain")
+        throw new InvalidInput(`${context}: dependency_cache requires a prepared toolchain image`);
       if (offline.managed_profiles !== undefined && (profile.builder === "native" || offline.kind !== "toolchain"))
         throw new InvalidInput(`${context}: offline.managed_profiles requires a Nix or Guix toolchain image`);
       for (const key of ["paths", "managed_profiles"] as const) {
@@ -181,7 +233,8 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
           throw new InvalidInput(`${context}: offline.${key} needs a nonempty string array`);
       for (const path of [...(offline.inputs as string[]), ...((offline.verify_inputs as string[] | undefined) ?? [])])
         relativePath(path, context);
-    }
+    } else if (profile.dependency_cache !== undefined)
+      throw new InvalidInput(`${context}: dependency_cache requires a prepared toolchain image`);
   }
 }
 

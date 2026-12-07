@@ -27,6 +27,10 @@ persistent builder stores in cache reporting and protect active preparation duri
 Reuse a matching local image, otherwise try the configured project registry. Report retrieval failures before building
 locally from the same pinned recipe.
 
+Compress OCI layers for registry and offline delivery. Retain the recipe tag across encoding changes and verify the
+replacement image and signature before moving the tag. Keep the previous image available until the replacement is
+verified. Bound both compressed and expanded sizes to limit transfer and extraction costs.
+
 Images are internal project artifacts selected by checked-out configuration, without promotion. Apply configured
 retention only to owned local cached images, protecting active use and images explicitly selected for retention.
 Preserve existing images when ownership or replacement evidence is uncertain. Deletion of published registry images
