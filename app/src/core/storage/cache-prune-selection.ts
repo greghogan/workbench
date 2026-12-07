@@ -7,6 +7,7 @@ import {
 } from "../artifacts/image-contract.js";
 import type { CacheReport, CacheProject, CacheEntry } from "./build-cache.js";
 import { prunableTools, toolCacheGroup } from "../toolchains/tool-cache.js";
+import { defaultImagePruneSelection } from "../artifacts/image-retention.js";
 
 /** Image tags select deletion work, not an additive estimate of reclaimable disk space. */
 export function cachePruneSummary(report: CacheReport): { description: string; details: string[] } {
@@ -47,7 +48,7 @@ export function cachePruneSummary(report: CacheReport): { description: string; d
   return { description: `${String(count)} cache ${count === 1 ? "item" : "items"}`, details };
 }
 
-/** Pure selection: the menu and confirmation describe exactly the same deletion set. */
+/** The menu and confirmation describe exactly the same deletion set. */
 export function cachePruneSelection(report: CacheReport, candidates: CacheReport, projects: CacheProject[]) {
   const imageKeys = new Map<string, string>();
   if (report.images?.location === "local") {
@@ -177,16 +178,26 @@ export function cachePruneSelection(report: CacheReport, candidates: CacheReport
     };
   });
   const selectedReport = (names: string[]) => selection(new Set(names));
+  const defaultImages =
+    report.checkout === "images" && report.images?.location === "local"
+      ? [...defaultImagePruneSelection(report.images)].flatMap((tag) => {
+          const key = imageKeys.get(tag);
+          return key ? [`image:${key}`] : [];
+        })
+      : [];
   return {
     items,
-    initial: projects
-      .filter(
-        (project) =>
-          (project.checkout !== "Tools" || report.checkout === "tools") &&
-          (project.checkout !== "Builders" || report.checkout === "builders") &&
-          (project.checkout !== "Images" || (report.checkout === "images" && report.images?.location !== "registry")),
-      )
-      .map((project) => project.checkout),
+    initial: [
+      ...projects
+        .filter(
+          (project) =>
+            (project.checkout !== "Tools" || report.checkout === "tools") &&
+            project.checkout !== "Builders" &&
+            project.checkout !== "Images",
+        )
+        .map((project) => project.checkout),
+      ...defaultImages,
+    ],
     report: selectedReport,
     confirmation: (names: string[]) => {
       const chosen = selectedReport(names);
