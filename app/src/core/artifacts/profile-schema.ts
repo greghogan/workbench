@@ -23,6 +23,7 @@ export interface DevelopmentProfile {
   workspace: Workspace;
   container_config?: string;
   toolchain?: string;
+  dependency_cache?: "read-only" | "read-write";
   offline?: {
     kind?: "toolchain";
     paths?: string[];
@@ -126,7 +127,17 @@ function fields(profile: Record<string, unknown>, allowed: string[], context: st
 
 export function validateDevelopmentProfiles(value: unknown, context: string): void {
   for (const profile of profiles(value, context)) {
-    fields(profile, ["name", "builder", "workspace", "container_config", "offline", "toolchain"], context);
+    fields(
+      profile,
+      ["name", "builder", "workspace", "container_config", "offline", "toolchain", "dependency_cache"],
+      context,
+    );
+    if (
+      profile.dependency_cache !== undefined &&
+      profile.dependency_cache !== "read-only" &&
+      profile.dependency_cache !== "read-write"
+    )
+      throw new InvalidInput(`${context}: dependency_cache must be read-only or read-write`);
     if (profile.toolchain !== undefined && (profile.builder !== "native" || typeof profile.toolchain !== "string"))
       throw new InvalidInput(`${context}: toolchain selects a named profile under the native builder`);
     if (profile.workspace !== "host" && profile.workspace !== "devcontainer")
@@ -152,6 +163,8 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
       );
       if (offline.kind !== undefined && offline.kind !== "toolchain")
         throw new InvalidInput(`${context}: offline.kind must be toolchain when specified`);
+      if (profile.dependency_cache !== undefined && offline.kind !== "toolchain")
+        throw new InvalidInput(`${context}: dependency_cache requires a prepared toolchain image`);
       if (offline.managed_profiles !== undefined && (profile.builder === "native" || offline.kind !== "toolchain"))
         throw new InvalidInput(`${context}: offline.managed_profiles requires a Nix or Guix toolchain image`);
       for (const key of ["paths", "managed_profiles"] as const) {
@@ -181,7 +194,8 @@ export function validateDevelopmentProfiles(value: unknown, context: string): vo
           throw new InvalidInput(`${context}: offline.${key} needs a nonempty string array`);
       for (const path of [...(offline.inputs as string[]), ...((offline.verify_inputs as string[] | undefined) ?? [])])
         relativePath(path, context);
-    }
+    } else if (profile.dependency_cache !== undefined)
+      throw new InvalidInput(`${context}: dependency_cache requires a prepared toolchain image`);
   }
 }
 

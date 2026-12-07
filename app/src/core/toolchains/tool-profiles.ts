@@ -27,7 +27,12 @@ export function toolProfile(root: string, explicit?: string | false): ToolProfil
   return profile;
 }
 
-export function selectedToolProfile(directory: string, explicit?: string | false): ToolProfile | undefined {
+export function selectedToolProfile(
+  directory: string,
+  explicit?: string | false,
+  platform = process.platform,
+  architecture: string = process.arch,
+): ToolProfile | undefined {
   directory = realpathSync(directory);
   let root = directory;
   while (!existsSync(join(root, projectPaths.projects))) {
@@ -43,9 +48,9 @@ export function selectedToolProfile(directory: string, explicit?: string | false
   const name = profile.name;
   const path = relative(root, directory).replaceAll("\\", "/") || ".";
   if (!profile.paths.includes(path)) throw new Error(`tool profile '${name}' does not select '${path}'`);
-  const platform = `${process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
-  if (profile.platforms && !profile.platforms.includes(platform))
-    throw new Error(`tool profile '${name}' is not configured for ${platform}`);
+  const target = `${platform === "darwin" ? "macos" : platform === "win32" ? "windows" : platform}-${architecture}`;
+  if (profile.platforms && !profile.platforms.includes(target))
+    throw new Error(`tool profile '${name}' is not configured for ${target}`);
   return profile;
 }
 

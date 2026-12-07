@@ -1,25 +1,18 @@
 import { createHash } from "node:crypto";
-import { readdirSync, lstatSync } from "node:fs";
+import { regularTree } from "../runtime/tree-inventory.js";
 import { hashFileAsync } from "../runtime/file-reads.js";
-import { join } from "node:path";
 
 /** External distributions live outside the snapshot's Git tree; bind their actual frozen bytes too. */
-export async function frozenDistributionTree(directory: string): Promise<string> {
+export async function frozenDistributionTree(directory: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  async function walk(path: string, relative: string): Promise<void> {
-    for (const name of readdirSync(path).sort()) {
-      const child = join(path, name),
-        key = `${relative}/${name}`,
-        metadata = lstatSync(child);
-      if (metadata.isDirectory()) {
-        hash.update(JSON.stringify([key, "directory"]));
-        await walk(child, key);
-      } else if (metadata.isFile()) {
-        hash.update(JSON.stringify([key, metadata.mode & 0o111, await hashFileAsync(child)]));
-      } else throw new Error("External distribution contains an uncertain file type; fresh verification required");
-    }
+  for await (const { path, name, file } of regularTree(directory, signal)) {
+    const key = "/" + name;
+    hash.update(
+      JSON.stringify(
+        file ? [key, file.mode & 0o111, await hashFileAsync(path, signal, file.size)] : [key, "directory"],
+      ),
+    );
   }
-  await walk(directory, "");
   return hash.digest("hex");
 }
 

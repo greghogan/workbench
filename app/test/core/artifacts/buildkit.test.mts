@@ -5,7 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test as baseTest, vi } from "vitest";
-import { withProjectBuilder, inspectBuildkitCache, buildProjectImage } from "../../../src/core/artifacts/buildkit.ts";
+import {
+  withProjectBuilder,
+  inspectBuildkitCache,
+  buildProjectImage,
+  prepareVerifierImage,
+} from "../../../src/core/artifacts/buildkit.ts";
 import { inspectBuilderCache, pruneBuilderCache } from "../../../src/core/storage/builder-cache.ts";
 import { keepCacheAsset } from "../../../src/core/projects/project-registry.ts";
 
@@ -29,6 +34,9 @@ const state = vi.hoisted(() => ({
   engine: "engine-one",
   fail: false,
   failRemove: false,
+  verifierImages: new Map<string, string>(),
+  verifierBuilds: 0,
+  verifierFailure: false,
   usageScans: 0,
 }));
 vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", () => ({
@@ -36,6 +44,11 @@ vi.mock("../../../src/core/execution/ci/support/ci-lifecycle.mjs", () => ({
     (command, args, options) => {
       return promised(() => {
         state.calls.push({ command, args, options });
+        if (args[0] === "build" && args.includes("--tag")) {
+          if (state.verifierFailure) throw new Error("verifier build failed");
+          const tag = required(args[args.indexOf("--tag") + 1], "Missing verifier tag");
+          state.verifierImages.set(tag, `sha256:${String(++state.verifierBuilds).padStart(64, "0")}`);
+        }
         if (args[0] === "buildx" && args[1] === "create") {
           state.name = required(args[args.indexOf("--node") + 1], "Builder node name");
           state.image = required(
@@ -93,6 +106,9 @@ vi.mock("node:child_process", async (original) => ({
     if (command === "sh") result = "/usr/bin/docker";
     else if (args[0] === "info") result = state.engine;
     else if (args[0] === "buildx" && args[1] === "version") result = "github.com/docker/buildx v0.12.2";
+    else if (args[0] === "image" && args[1] === "ls")
+      result = state.verifierImages.get(args.at(-1)?.replace(/^reference=/, "") ?? "") ?? "";
+    else if (args[0] === "image" && args[1] === "inspect") result = state.verifierImages.get(args.at(-1) ?? "") ?? "";
     else if (args[0] === "system") {
       state.usageScans++;
       result = state.volumes.map(({ Name }) => ({ Name, Size: "1.5GB", Links: 0 }));
@@ -133,6 +149,9 @@ afterEach(() => {
   state.engine = "engine-one";
   state.fail = false;
   state.failRemove = false;
+  state.verifierImages.clear();
+  state.verifierBuilds = 0;
+  state.verifierFailure = false;
   state.usageScans = 0;
   for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -148,6 +167,30 @@ function fixture() {
   vi.stubEnv("WORKBENCH_CONTAINER_CHECKOUT", root);
   return root;
 }
+
+test("verifier cache binds the lockfile and does not trust a replaced local tag after a failed rebuild", async () => {
+  const root = fixture();
+  for (const name of ["Dockerfile", "flake.nix", "flake.lock"]) writeFileSync(join(root, name), name);
+  const base = "example.invalid/nix@sha256:" + "f".repeat(64);
+  const prepare = (resources: string) => prepareVerifierImage(root, root, base, resources);
+  const initial = await prepare("first-resources");
+  expect(await prepare("first-resources")).toBe(initial);
+  expect(state.verifierBuilds).toBe(1);
+
+  const tag = required(state.verifierImages.keys().next().value, "Missing verifier tag");
+  state.verifierImages.set(tag, "sha256:" + "c".repeat(64));
+  state.verifierFailure = true;
+  await expect(prepare("first-resources")).rejects.toThrow(/verifier build failed/);
+  state.verifierFailure = false;
+  const recovered = await prepare("first-resources");
+  expect(recovered).not.toBe(initial);
+  expect(await prepare("second-resources")).toBe(recovered);
+  writeFileSync(join(root, "flake.lock"), "new lock");
+  const revised = await prepare("first-resources");
+  expect(revised).not.toBe(recovered);
+  expect(await prepare("first-resources")).toBe(revised);
+  expect(state.verifierBuilds).toBe(3);
+});
 
 test("builder inventory measures BuildKit separately from shared stores without Docker volume registrations", async () => {
   const root = fixture();
