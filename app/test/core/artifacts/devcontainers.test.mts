@@ -4,7 +4,48 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { containerStartup, validateContainerOwnership } from "../../../src/core/artifacts/container-startup.ts";
 import { containerToolsDirectory } from "../../../src/core/artifacts/container-tools.ts";
+import { devcontainerDependencyMounts } from "../../../src/core/artifacts/prepared-ci-inputs.ts";
+import { validateDevelopmentProfiles } from "../../../src/core/artifacts/profile-schema.ts";
 import { waitForCondition } from "../../fixtures/coordination.mjs";
+
+test("read-only toolchain dependency mounts reuse prepared entries without creating missing caches", () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-container-dependencies-"));
+  try {
+    expect(() => devcontainerDependencyMounts(root, true, false)).toThrow(/workbench prepare/);
+    const writable = devcontainerDependencyMounts(root, false, false);
+    const go = writable.find(({ guest }) => guest.endsWith("/go-mod"));
+    expect(go?.source).toBe(join(root, "go-mod"));
+    writeFileSync(join(root, "go-mod", "dependency"), "prepared");
+    expect(devcontainerDependencyMounts(root, true, false)).toEqual(
+      writable.map((mount) => ({ ...mount, readOnly: true })),
+    );
+    expect(readFileSync(join(root, "go-mod", "dependency"), "utf8")).toBe("prepared");
+    expect(writable.some(({ guest }) => guest === "/opt/workbench/cache/toolchains")).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("mounted dependency caches require a prepared toolchain profile", () => {
+  const profile = {
+    name: "tools",
+    builder: "native",
+    workspace: "devcontainer",
+    container_config: "container.json",
+    dependency_cache: "read-only",
+    offline: { inputs: ["Dockerfile"] },
+  };
+  expect(() => {
+    validateDevelopmentProfiles([profile], "development.profiles");
+  }).toThrow(/prepared toolchain/);
+  const toolchain = { ...profile, offline: { ...profile.offline, kind: "toolchain" } };
+  expect(() => {
+    validateDevelopmentProfiles([toolchain], "development.profiles");
+  }).not.toThrow();
+  expect(() => {
+    validateDevelopmentProfiles([{ ...toolchain, dependency_cache: "host" }], "development.profiles");
+  }).toThrow(/read-only or read-write/);
+});
 
 test("host container CLI selection follows locked inputs independently of workspace package links", () => {
   const temporary = mkdtempSync(join(tmpdir(), "workbench-container-tools-"));

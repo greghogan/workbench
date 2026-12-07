@@ -431,7 +431,7 @@ function loadReviewPolicies(root: string, trees: Iterable<string>, cache: Map<st
     cache.set(tree, policy);
   }
 }
-export function checkAgentCommit(root: string, tree?: string): void {
+export function checkAgentCommit(root: string, tree?: string, provisional = false): void {
   withRepositoryReads(() => {
     const selected = tree ?? stagedReviewTree(root);
     const head = reviewHead(root);
@@ -457,7 +457,15 @@ export function checkAgentCommit(root: string, tree?: string): void {
       associated = [...new Set(matched.flatMap((entry) => entry.tasks))];
     }
     if (policy.task_approvals) {
-      const issues = taskDecisionIssues(root, selected, false, new Set(associated), context.base);
+      const issues = taskDecisionIssues(
+        root,
+        selected,
+        false,
+        new Set(associated),
+        context.base,
+        undefined,
+        provisional,
+      );
       if (issues.length) throw new InvalidInput(issues.join("\n"));
     }
   });
@@ -488,6 +496,7 @@ function taskDecisionIssues(
   associated: ReadonlySet<string>,
   baseline?: string,
   only?: ReadonlySet<string>,
+  provisional = false,
 ): string[] {
   const [previous, tasks] = withRepositoryReads(
       () => [baseline ? treeTasks(root, baseline) : undefined, treeTasks(root, tree)] as const,
@@ -525,6 +534,8 @@ function taskDecisionIssues(
     }
     const authorized = latest?.status === "Accepted" ? retainedAcceptancePlan(root, latest) : approvedPlan;
     const samePriorPlan = prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === plan;
+    const renewedPlan =
+      provisional && prior?.status === "Accepted" && latest === approval && taskPlanMatches(plan, approvedPlan);
     if (
       !latestAccepted &&
       (authorized ? !taskPlanMatches(plan, authorized) : !samePriorPlan && approval?.digest !== task.digest)
@@ -534,7 +545,7 @@ function taskDecisionIssues(
       );
     } else if (publishing && task.status !== "Accepted") {
       issues.push(`${reference}: human acceptance is required before publishing implementation.`);
-    } else if (task.status === "Accepted" && !accepted) {
+    } else if (task.status === "Accepted" && !accepted && !renewedPlan) {
       issues.push(
         acceptanceUnavailable
           ? `${reference}: previous human acceptance evidence is unavailable. Review the current outcome.`

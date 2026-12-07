@@ -126,11 +126,11 @@ also has an adjacent `.sig`. This abbreviated example describes an installed Go 
 - [x] Add compression selection and verify the resulting archive variants.
 - [x] Share publisher trust across artifact types and document local key generation, certificate distribution, signing
       subkey rotation, and revocation.
-- [ ] Verify detached release signatures during promotion and pinned Workbench acquisition. Deliver signed component
+- [x] Verify detached release signatures during promotion and pinned Workbench acquisition. Deliver signed component
       indexes and manifests in native toolchain and development archives.
-- [ ] Embed signed component metadata in native OCI images, qualify and sign the final image, and support host
+- [x] Embed signed component metadata in native OCI images, qualify and sign the final image, and support host
       installation of selected components or the complete import payload.
-- [ ] Support read-only and read-write host dependency caches for toolchain Dev Containers.
+- [x] Support read-only and read-write host dependency caches for toolchain Dev Containers.
 
 ## Implementing-agent detail
 
@@ -182,8 +182,18 @@ also has an adjacent `.sig`. This abbreviated example describes an installed Go 
 
 Compression selection and publisher trust are in place. The release rehearsal uses disposable OpenPGP keys and exercises
 archive selection, signature checks, draft recovery, and release record creation. The extended Linux check retrieves
-signed manifest attachments from a disposable OCI registry and verifies toolchain and development imports after shutting
-down the registry. Native macOS and Windows CI cover both ZIP modes.
+publisher proofs from a disposable OCI registry and verifies offline import. Native macOS and Windows CI cover both ZIP
+modes.
 
 Nix and Guix release jobs use matching verified toolchain images. Tagged builds use the same images when they need to
 build new packages. Each package is verified independently on its target runner.
+
+Native archives and OCI images share the signed component inventory. Pre-push and hosted acquisition verify the exact
+published OCI digest. The publisher reuses a valid signature attachment on retry and can attach a proof to an existing
+digest. Prepared registry tags retain their original digest until explicitly removed. Host import checks the full file
+inventory of existing tool installations and preserves unrelated entries in shared caches. Docker loads the verified
+layout directly from a stream.
+
+Toolchain Dev Containers can mount the matching host dependency cache read-only or read-write. The cache is tied to the
+prepared image and dependency inputs. Successful preparation makes it available for subsequent read-only use. A writable
+session invalidates readiness and releases its container before another preparation can make the cache read-only.

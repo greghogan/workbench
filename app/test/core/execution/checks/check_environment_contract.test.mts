@@ -94,6 +94,7 @@ test.runIf(process.platform === "linux").each(["nix", "guix"] as const)(
     writeFileSync(profile, "prepared");
     const invocation = command();
     expect(invocation).toContain(manager === "guix" ? `--profile=${profile}` : profile);
+    if (manager === "guix") expect(invocation).not.toContain("--emulate-fhs");
     expect(invocation.slice(-3)).toEqual([manager === "guix" ? "--" : "--command", "node", "--version"]);
   },
 );
@@ -117,6 +118,24 @@ test.runIf(process.platform === "linux")(
       expect.arrayContaining(["WORKBENCH_EPHEMERAL_CHECKOUT=1", "WORKBENCH_SELF_HOSTED_SOURCE=/work"]),
     );
     expect(command.join(" ")).toContain("--keep WORKBENCH_EPHEMERAL_CHECKOUT --keep WORKBENCH_SELF_HOSTED_SOURCE");
+  },
+);
+
+test.runIf(process.platform === "linux").each(["guix", "nix", "nix-docker"] as const)(
+  "%s preserves the launcher identity only for the matching self-hosted snapshot",
+  (manager) => {
+    const { root } = fixture();
+    for (const file of ["channels.scm", "manifest.scm", "flake.nix", "flake.lock"]) writeFileSync(join(root, file), "");
+    vi.stubEnv("WORKBENCH_OFFLINE", undefined);
+    vi.stubEnv("WORKBENCH_PREPARED", undefined);
+    vi.stubEnv("WORKBENCH_ENVIRONMENTS", undefined);
+    vi.stubEnv("WORKBENCH_EPHEMERAL_CHECKOUT", "1");
+    const invocation = () =>
+      checkInvocation(root, manager, ["node", "--version"], root, `nixos/nix@sha256:${"0".repeat(64)}`).join(" ");
+    vi.stubEnv("WORKBENCH_SELF_HOSTED_SOURCE", distribution);
+    expect(invocation()).not.toContain("WORKBENCH_SELF_HOSTED_SOURCE");
+    vi.stubEnv("WORKBENCH_SELF_HOSTED_SOURCE", root);
+    expect(invocation()).toContain("WORKBENCH_SELF_HOSTED_SOURCE");
   },
 );
 

@@ -625,8 +625,7 @@ Development image publication uses the separate image workflow.
 The normal application suite rehearses the release handoff with a test GitHub client and disposable signing keys.
 Install GnuPG with `gpg`, `gpgconf`, and `gpg-agent` on PATH before running the signing tests.
 Native macOS and Windows CI verify both signed ZIP modes by importing the pinned Go toolchain into fresh caches.
-On Linux, run `workbench check --extended --role oci-host-import` with Docker, verified ORAS 1.3 or newer, GnuPG, and
-bzip2 available. Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if the tools are installed outside standard
-system locations. The check starts a digest-pinned registry on loopback using the local Docker socket, retrieves
-signed manifest attachments, and verifies the transferred toolchain and development inputs. The live GitHub upload
-path is exercised by an authorized release.
+On Linux, run `workbench check --extended --role oci-host-import` with Docker, GnuPG, and bzip2 available.
+Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if those programs are outside standard locations.
+The check uses Workbench's pinned ORAS and a digest-pinned registry listening on loopback. It verifies the signed image
+digest after mirroring and across export compressions, and tests loading an untagged image.

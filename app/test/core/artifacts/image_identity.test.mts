@@ -130,10 +130,7 @@ test.each(["nix", "guix"])(
     expect(offlineInputs(root, execution)).toBe(before);
     expect(
       offlineInputManifest(root, profile).files.some(
-        ([name]) =>
-          (name.startsWith("scripts/") && name !== "scripts/native-assets.json") ||
-          name.endsWith("/Dockerfile") ||
-          name.endsWith("/prepare.sh"),
+        ([name]) => name.startsWith("scripts/") || name.endsWith("/Dockerfile") || name.endsWith("/prepare.sh"),
       ),
     ).toBe(false);
   },
@@ -153,12 +150,7 @@ test.each(["nix", "guix"])(
             "examples/languages/cpp/package.scm",
             "channels.scm",
           ];
-    for (const path of [
-      ...files,
-      `browser.${builder === "nix" ? "nix" : "scm"}`,
-      ".tool-versions",
-      "scripts/native-assets.json",
-    ]) {
+    for (const path of [...files, `browser.${builder === "nix" ? "nix" : "scm"}`, ".tool-versions"]) {
       const before = offlineInputs(root, profile);
       const original = readFileSync(join(root, path));
       writeFileSync(join(root, path), Buffer.concat([original, Buffer.from("\nchanged image input\n")]));

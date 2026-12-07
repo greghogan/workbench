@@ -2,6 +2,8 @@ import { record, string, strings } from "../app/src/core/runtime/values.mjs";
 import { runOwnedChild, captureOwnedChild, processCancellation } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { join, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isMainScript } from "./script-entry.mjs";
 import { imageToolMarker, imageToolReader } from "../app/src/core/artifacts/image-tool-progress.mjs";
 
@@ -72,26 +74,50 @@ export async function installImageTools(
   paths: string[],
   toolchain?: string,
   skipCIToolchains = false,
+  output?: string,
 ): Promise<void> {
-  const toolchainArgs = toolchain ? ["--toolchain", toolchain] : [];
-  for (const path of paths) await run(["tools", "install", "--path", path, ...toolchainArgs, "--exclude-tool", "miri"]);
-  // Optional CI tool variants contribute SDKs, but CI does not select image roots or verification suites.
-  if (!toolchain && !skipCIToolchains) {
-    const matrix = record(JSON.parse(await query(["check", "matrix"])), "Invalid check matrix");
-    const include = record(matrix.native, "Missing native matrix").include;
-    if (!Array.isArray(include)) throw new Error("Missing native matrix entries");
-    const operatingSystem =
-      process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
-    const entries = include
-      .map((value: unknown) => record(value, "Invalid matrix entry"))
-      .filter(
-        (entry) =>
-          entry.os === operatingSystem && entry.architecture === process.arch && paths.includes(String(entry.path)),
-      );
-    for (const name of [
-      ...new Set(entries.flatMap((entry) => (entry.toolchain ? [string(entry.toolchain, "Invalid toolchain")] : []))),
-    ])
-      await run(["tools", "install", "--toolchain", name, "--exclude-tool", "miri"]);
+  const scratch = output ? mkdtempSync(join(tmpdir(), "workbench-image-installations-")) : undefined;
+  const installed = new Set<string>();
+  const install = async (args: string[]) => {
+    const receipt = scratch && join(scratch, "installed.json");
+    await run([
+      "tools",
+      "install",
+      ...args,
+      "--exclude-tool",
+      "miri",
+      ...(receipt ? ["--image-installations", receipt] : []),
+    ]);
+    if (receipt) {
+      for (const path of strings(JSON.parse(readFileSync(receipt, "utf8")), "Invalid prepared installations"))
+        installed.add(path);
+      rmSync(receipt);
+    }
+  };
+  try {
+    const toolchainArgs = toolchain ? ["--toolchain", toolchain] : [];
+    for (const path of paths) await install(["--path", path, ...toolchainArgs]);
+    // Optional CI tool variants contribute SDKs, but CI does not select image roots or verification suites.
+    if (!toolchain && !skipCIToolchains) {
+      const matrix = record(JSON.parse(await query(["check", "matrix"])), "Invalid check matrix");
+      const include = record(matrix.native, "Missing native matrix").include;
+      if (!Array.isArray(include)) throw new Error("Missing native matrix entries");
+      const operatingSystem =
+        process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
+      const entries = include
+        .map((value: unknown) => record(value, "Invalid matrix entry"))
+        .filter(
+          (entry) =>
+            entry.os === operatingSystem && entry.architecture === process.arch && paths.includes(String(entry.path)),
+        );
+      for (const name of [
+        ...new Set(entries.flatMap((entry) => (entry.toolchain ? [string(entry.toolchain, "Invalid toolchain")] : []))),
+      ])
+        await install(["--toolchain", name]);
+    }
+    if (output) writeFileSync(output, JSON.stringify([...installed].sort()), { flag: "wx", mode: 0o600 });
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true });
   }
 }
 
@@ -99,7 +125,7 @@ if (isMainScript(import.meta.url)) {
   const preparation = openImagePreparation(true);
   try {
     await preparation.run(["project", "add", preparation.root]);
-    await installImageTools(preparation, await preparation.paths([]));
+    await installImageTools(preparation, await preparation.paths([]), undefined, false, process.argv[2]);
   } finally {
     preparation.cancellation.close();
   }

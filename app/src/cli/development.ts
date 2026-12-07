@@ -12,6 +12,8 @@ import {
   publishOfflineProfile,
   verifyOfflineProfile,
 } from "../core/artifacts/offline-profiles.js";
+import { hasPublisherSigningPolicy } from "../core/artifacts/publisher-signatures.mts";
+import { signAndPublishOciImage } from "../core/artifacts/signed-oci-image.js";
 import { configurePresentation } from "../core/diagnostics/presentation.js";
 import { ciDestination } from "../core/execution/ci/ci-destinations.js";
 import { ciImageReference } from "../core/execution/ci/ci-images.js";
@@ -172,14 +174,14 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
         }
         if (operation === "prepare") await prepareOfflineProfile(root, profile, options);
         else if (operation === "verify") await verifyOfflineProfile(root, profile, image, options.architecture);
-        else if (operation === "publish")
-          await publishOfflineProfile(
-            root,
-            profile,
-            image ?? offlineImageReference(root, profile, options.architecture),
-            options.architecture,
-          );
-        else throw new Error("Unknown offline image operation");
+        else if (operation === "publish") {
+          const architecture = options.architecture ?? process.arch;
+          const reference = image ?? offlineImageReference(root, profile, architecture);
+          if (hasPublisherSigningPolicy(root)) {
+            const digest = await signAndPublishOciImage(root, profile, architecture, reference);
+            console.log(`Published and verified ${digest}`);
+          } else await publishOfflineProfile(root, profile, reference, architecture);
+        } else throw new Error("Unknown offline image operation");
       },
     );
   development

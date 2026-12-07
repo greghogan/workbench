@@ -17,7 +17,8 @@ import { builderOwner } from "../execution/environments/managed/managed-contract
 import { buildCheckout } from "./builds.js";
 import { distributionRoot } from "../projects/project-context.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
-import { withCacheLock } from "../storage/cache-lock.js";
+import { CacheBusy, withCacheLock } from "../storage/cache-lock.js";
+import { processCancellation } from "../runtime/owned-child.mjs";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
 import { userDirectory } from "../storage/storage.js";
 import { withToolCacheAdmission } from "../toolchains/tool-cache-lock.js";
@@ -57,8 +58,8 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const base = () => join(userDirectory("cache"), "docker-builders");
 const receiptPath = (value: Receipt) => join(base(), `${value.name}.json`);
 const lockPath = (value: Pick<Receipt, "name">) => join(base(), value.name);
-const nodeName = (value: Receipt) => `${value.name}0`;
-const containerName = (value: Receipt) => `buildx_buildkit_${nodeName(value)}`;
+const nodeName = (value: Pick<Receipt, "name">) => `${value.name}0`;
+const containerName = (value: Pick<Receipt, "name">) => `buildx_buildkit_${nodeName(value)}`;
 const volumeName = (value: Receipt) => `${containerName(value)}_state`;
 async function volume(value: Receipt, signal?: AbortSignal): Promise<Volume | undefined> {
   const query = (args: string[]) => dockerQuery(args, signal);
@@ -175,18 +176,24 @@ function projectBuilderIdentity(root: string, engine: string) {
 }
 
 /** Inspection and acquisition derive the exact same current engine/pin-bound metadata lock. */
-export function projectBuildkitLock(root: string, engine: string): string {
-  return lockPath(projectBuilderIdentity(root, engine));
+export function projectBuildkitResources(root: string, engine: string) {
+  const identity = projectBuilderIdentity(root, engine);
+  return { lock: lockPath(identity), container: containerName(identity) };
 }
 
 /** Serialize only Docker builds; Nix/Guix closure preparation keeps its own concurrency. */
-export async function withProjectBuilder<T>(root: string, action: (client: BuilderClient) => Promise<T>): Promise<T> {
+export async function withProjectBuilder<T>(
+  root: string,
+  action: (client: BuilderClient) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   if (process.platform === "win32")
     throw new Error("Docker image preparation requires a POSIX host; use WSL on Windows");
-  const engine = await dockerQuery(["info", "--format", "{{.ID}}"]);
+  const engine = await dockerQuery(["info", "--format", "{{.ID}}"], signal);
   try {
-    await dockerQuery(["buildx", "version"]);
+    await dockerQuery(["buildx", "version"], signal);
   } catch (error) {
+    signal?.throwIfAborted();
     throw new Error(
       "Docker image builds require the Docker Buildx plugin. Install it and run 'docker buildx version'.",
       {
@@ -199,87 +206,99 @@ export async function withProjectBuilder<T>(root: string, action: (client: Build
     token: randomUUID(),
   };
   const { checkout, image, name } = initial;
-  return withCacheLock(lockPath(initial), async () => {
-    const value = existsSync(receiptPath(initial)) ? readReceipt(receiptPath(initial)) : initial;
-    const temporary = mkdtempSync(join(tmpdir(), "workbench-buildkit-"));
-    const env = { ...process.env, BUILDX_CONFIG: temporary, BUILDX_BUILDER: name };
-    try {
-      await withToolCacheAdmission(async () => {
-        const actual = await verify(value);
-        save(value); // Durable intent allows recovery if creation is interrupted.
-        if (!actual.volume) {
-          await dockerQuery([
-            "volume",
-            "create",
-            "--label",
-            `org.workbench.owner=${builderOwner(checkout)}`,
-            "--label",
-            `org.workbench.token=${value.token}`,
-            volumeName(value),
-          ]);
-          const created = (await verify(value)).volume;
-          if (!created) throw new Error("Docker did not create the BuildKit volume");
-          value.volume = created;
-          delete value.container;
-          save(value);
-        }
-        if (!actual.container) delete value.container;
-        await executeCI(
-          "docker",
+  return withCacheLock(
+    lockPath(initial),
+    async () => {
+      const value = existsSync(receiptPath(initial)) ? readReceipt(receiptPath(initial)) : initial;
+      const temporary = mkdtempSync(join(tmpdir(), "workbench-buildkit-"));
+      const env = { ...process.env, BUILDX_CONFIG: temporary, BUILDX_BUILDER: name };
+      try {
+        await withToolCacheAdmission(async () => {
+          const actual = await verify(value);
+          save(value); // Durable intent allows recovery if creation is interrupted.
+          if (!actual.volume) {
+            await dockerQuery([
+              "volume",
+              "create",
+              "--label",
+              `org.workbench.owner=${builderOwner(checkout)}`,
+              "--label",
+              `org.workbench.token=${value.token}`,
+              volumeName(value),
+            ]);
+            const created = (await verify(value)).volume;
+            if (!created) throw new Error("Docker did not create the BuildKit volume");
+            value.volume = created;
+            delete value.container;
+            save(value);
+          }
+          if (!actual.container) delete value.container;
+          await executeCI(
+            "docker",
+            [
+              "buildx",
+              "create",
+              "--name",
+              name,
+              "--node",
+              nodeName(value),
+              "--driver",
+              "docker-container",
+              "--driver-opt",
+              `image=${image}`,
+              "--driver-opt",
+              "network=host",
+              "--driver-opt",
+              `env.WORKBENCH_BUILDER_TOKEN=${value.token}`,
+              "--buildkitd-flags",
+              "--allow-insecure-entitlement network.host",
+            ],
+            { env, capture: true },
+          );
+          // Bootstrap may create a container even on failure; preserve its identity for safe recovery.
+          try {
+            await executeCI("docker", ["buildx", "inspect", "--bootstrap", name], { env, capture: true });
+          } finally {
+            const current = await verify(value);
+            if (current.container) value.container = { Id: current.container.Id, Created: current.container.Created };
+            if (current.volume) value.volume = current.volume;
+            save(value);
+          }
+        });
+        const client = process.env.WORKBENCH_CI_DOCKER ?? dockerClient();
+        const wrapper = join(temporary, "docker");
+        writeFileSync(
+          wrapper,
           [
-            "buildx",
-            "create",
-            "--name",
-            name,
-            "--node",
-            nodeName(value),
-            "--driver",
-            "docker-container",
-            "--driver-opt",
-            `image=${image}`,
-            "--driver-opt",
-            "network=host",
-            "--driver-opt",
-            `env.WORKBENCH_BUILDER_TOKEN=${value.token}`,
-            "--buildkitd-flags",
-            "--allow-insecure-entitlement network.host",
-          ],
-          { env, capture: true },
+            "#!/bin/sh",
+            "set -eu",
+            "operation=$1; shift",
+            'case "$operation" in',
+            `build) exec ${quote(client)} buildx build --builder ${quote(name)} --load --allow=network.host "$@";;`,
+            `buildx) if [ "\${1:-}" = build ]; then shift; exec ${quote(client)} buildx build --builder ${quote(name)} --load --allow=network.host "$@"; fi;;`,
+            "esac",
+            `exec ${quote(client)} "$operation" "$@"`,
+            "",
+          ].join("\n"),
+          { mode: 0o700 },
         );
-        // Bootstrap may create a container even on failure; preserve its identity for safe recovery.
-        try {
-          await executeCI("docker", ["buildx", "inspect", "--bootstrap", name], { env, capture: true });
-        } finally {
-          const current = await verify(value);
-          if (current.container) value.container = { Id: current.container.Id, Created: current.container.Created };
-          if (current.volume) value.volume = current.volume;
-          save(value);
-        }
-      });
-      const client = process.env.WORKBENCH_CI_DOCKER ?? dockerClient();
-      const wrapper = join(temporary, "docker");
-      writeFileSync(
-        wrapper,
-        [
-          "#!/bin/sh",
-          "set -eu",
-          "operation=$1; shift",
-          'case "$operation" in',
-          `build) exec ${quote(client)} buildx build --builder ${quote(name)} --load --allow=network.host "$@";;`,
-          `buildx) if [ "\${1:-}" = build ]; then shift; exec ${quote(client)} buildx build --builder ${quote(name)} --load --allow=network.host "$@"; fi;;`,
-          "esac",
-          `exec ${quote(client)} "$operation" "$@"`,
-          "",
-        ].join("\n"),
-        { mode: 0o700 },
-      );
-      const result = await action({ name, docker: wrapper, env: { BUILDX_CONFIG: temporary, BUILDX_BUILDER: name } });
-      await collectBuildkitCache(value, client, env);
-      return result;
-    } finally {
-      rmSync(temporary, { recursive: true, force: true });
-    }
-  });
+        const result = await action({ name, docker: wrapper, env: { BUILDX_CONFIG: temporary, BUILDX_BUILDER: name } });
+        await collectBuildkitCache(value, client, env);
+        return result;
+      } finally {
+        rmSync(temporary, { recursive: true, force: true });
+      }
+    },
+    undefined,
+    signal,
+    {
+      onAbandoned() {
+        throw new CacheBusy(
+          `Abandoned BuildKit lock: ${lockPath(initial)}.lock. Inspect it with 'workbench development locks'.`,
+        );
+      },
+    },
+  );
 }
 function dockerClient(): string {
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
@@ -294,9 +313,18 @@ function dockerClient(): string {
   throw new Error("Cannot locate the Docker client");
 }
 export async function buildProjectImage(root: string, args: string[]): Promise<void> {
-  await withProjectBuilder(root, async (client) => {
-    await executeCI(client.docker, ["build", ...args], { env: { ...process.env, ...client.env } });
-  });
+  const cancellation = processCancellation();
+  try {
+    await withProjectBuilder(
+      root,
+      async (client) => {
+        await executeCI(client.docker, ["build", ...args], { env: { ...process.env, ...client.env } });
+      },
+      cancellation.signal,
+    );
+  } finally {
+    cancellation.close();
+  }
 }
 
 /** Only receipt-owned builders enter the cache selector; discovery never creates or starts one. */

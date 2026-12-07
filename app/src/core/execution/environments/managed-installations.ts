@@ -64,23 +64,23 @@ export function recordManagerInstallations(
   previous: Set<string>,
   env: NodeJS.ProcessEnv,
   versions: string[],
-): void {
+): string[] {
   const current = managerInstallations(provider, env);
   for (const directory of current) invalidateCacheSize(directory);
-  const added = [...current].filter(
-    (directory) =>
-      !previous.has(directory) &&
-      versions.some((version) =>
-        provider === "rustup"
-          ? basename(directory).startsWith(`${version}-`)
-          : basename(directory).includes(`-${version}-`),
-      ),
+  const selected = [...current].filter((directory) =>
+    versions.some((version) =>
+      provider === "rustup"
+        ? basename(directory).startsWith(`${version}-`)
+        : basename(directory).includes(`-${version}-`),
+    ),
   );
-  if (!added.length) return;
-  withCacheLockSync(ledger(), () => {
-    const entries = read().filter((entry) => existsSync(entry.directory));
-    store.write([...entries, ...added.map((directory) => ({ provider, directory, stamp: stamp(directory) }))]);
-  });
+  const added = selected.filter((directory) => !previous.has(directory));
+  if (added.length)
+    withCacheLockSync(ledger(), () => {
+      const entries = read().filter((entry) => existsSync(entry.directory));
+      store.write([...entries, ...added.map((directory) => ({ provider, directory, stamp: stamp(directory) }))]);
+    });
+  return selected;
 }
 export function managerOwnershipSnapshot(): (entry: { provider: string; directory: string }) => boolean {
   const snapshot = read();

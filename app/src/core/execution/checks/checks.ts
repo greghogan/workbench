@@ -661,7 +661,9 @@ async function runConfiguredChecks(
       : command;
   // Authenticate on the host, then run each admitted command with its requested network isolation.
   const checkCommand = (command: string[], worker?: Parameters<typeof admitted>[2]) =>
-    environment === "native" && projectKey && !admitSession ? admitted(launcher, [...offline, ...command], worker) : command;
+    environment === "native" && projectKey && !admitSession
+      ? admitted(launcher, [...offline, ...command], worker)
+      : command;
   const script = (
     checkEnv: NodeJS.ProcessEnv,
     wrap: (name: string, command: string[], workerPipe?: true | string) => string[] = (_name, command) => command,

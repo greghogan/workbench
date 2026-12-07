@@ -23,6 +23,7 @@ export async function withCIScratch<T>(
   const owner: ProcessLock = outer
     ? {
         ...local,
+        ...(outer.resourceToken ? { resourceToken: outer.resourceToken } : {}),
         beforeSpawn() {
           outer.beforeSpawn();
           local.beforeSpawn();

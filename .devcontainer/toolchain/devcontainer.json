@@ -1,8 +1,8 @@
 {
   "name": "Workbench native toolchain",
   "build": {
-    "dockerfile": "Dockerfile",
-    "context": "..",
+    "dockerfile": "../Dockerfile",
+    "context": "../..",
     "options": [
       "--target=toolchain",
       "--network=host",

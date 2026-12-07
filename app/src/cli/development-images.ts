@@ -5,6 +5,17 @@ import { boundedText } from "../core/diagnostics/diagnostic-text.mjs";
 import { terminalTable } from "../core/diagnostics/terminal-table.js";
 import { runCommand } from "../core/execution/checks/check-command.js";
 import { chooseItems, terminalAvailable } from "./terminal/terminal-choice.js";
+import { artifactSourceRevision } from "../core/artifacts/artifact-files.js";
+import { hasPublisherSigningPolicy, publisherSigningPolicy } from "../core/artifacts/publisher-signatures.mts";
+
+function checkImagePublicationSource(root: string): void {
+  if (!hasPublisherSigningPolicy(root)) return;
+  if (!artifactSourceRevision(root))
+    throw new UserFacingError(
+      "Sign a prepared image from a clean source revision. Prepare locally, then publish from the matching clean checkout.",
+    );
+  publisherSigningPolicy(root);
+}
 
 export interface ImageOptions {
   explain?: boolean;
@@ -33,6 +44,7 @@ export function runOfflineOperation(
     json?: boolean;
   } = {},
 ): void {
+  if (operation === "publish") checkImagePublicationSource(root);
   runCommand(
     root,
     `development ${operation}`,
@@ -171,6 +183,10 @@ export async function developmentImages(root: string, profiles: string[], option
           ![RegistryAvailability.Available, RegistryAvailability.NotConfigured].some((state) => state === row.registry),
     );
     if (!candidates.length) continue;
+    if (hasPublisherSigningPolicy(root) && !artifactSourceRevision(root)) {
+      if (operation === "publish") break;
+      console.log("These images can be prepared here. Sign and publish them from the matching clean checkout.");
+    }
     const selected = await chooseItems(
       operation === "prepare" ? "Prepare selected development images" : "Publish selected development images",
       candidates.map((row) => ({

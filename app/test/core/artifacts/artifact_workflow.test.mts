@@ -55,6 +55,7 @@ import { createGzip } from "node:zlib";
 import { waitForCondition } from "../../fixtures/coordination.mjs";
 import tar from "tar-stream";
 import { publisherSigningFixture } from "../../fixtures/publisher-signing.mts";
+import { publisherSigningPolicy } from "../../../src/core/artifacts/publisher-signatures.mts";
 
 const scratch: string[] = [];
 const cleanup: (() => void)[] = [];
@@ -963,6 +964,39 @@ test("native archive restore refuses link entries even inside an allowed cache d
     restoreNativeArchive(archive, target, archiveIdentity("toolchain", "linux-x64"), hashFile(archive)),
   ).rejects.toThrow(/native archive entry/);
   expect(readdirSync(join(target, "downloads"))).toEqual([]);
+});
+
+test.skipIf(!archivePlatform)("native input archives carry a signed index and per-component inventories", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-signed-inputs-"));
+  scratch.push(root);
+  const publisher = publisherSigningFixture(root);
+  cleanup.push(publisher.finish);
+  vi.stubEnv("GNUPGHOME", publisher.home);
+  const cache = join(root, "source-cache");
+  const identity = archiveIdentity("toolchain");
+  const archive = join(root, identity.platform.startsWith("linux-") ? "toolchain.tar.gz" : "toolchain.zip");
+  const source = "original distribution";
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const download = join("downloads", `${sha256}-test-tool.tar.gz`);
+  mkdirSync(join(cache, "downloads"), { recursive: true });
+  writeFileSync(join(cache, download), source);
+  const policy = publisherSigningPolicy(root);
+  await writeNativeArchive(cache, archive, identity, {
+    policy,
+    revision: "a".repeat(40),
+    downloads: [{ tool: "test-tool", version: "1.0.0", url: "https://example.invalid/test-tool.tar.gz", sha256 }],
+  });
+  const digest = hashFile(archive);
+  const restored = join(root, "restored");
+  await restoreNativeArchive(archive, restored, identity, digest, policy);
+  expect(readdirSync(restored)).toEqual(["downloads"]);
+  expect(readFileSync(join(restored, download), "utf8")).toBe(source);
+  await expect(
+    restoreNativeArchive(archive, join(root, "wrong-signer"), identity, digest, {
+      ...policy,
+      toolchain: policy.release,
+    }),
+  ).rejects.toThrow(/signature|fingerprint/);
 });
 
 test("an authenticated native archive rejects a file that differs from the embedded inventory", async () => {
