@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { statfsSync } from "node:fs";
 import { imageDisplayTag, imageHolders } from "../core/artifacts/image-contract.js";
 import { hasCollectionProject } from "../core/collections/collections.js";
 import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
@@ -33,6 +34,15 @@ interface CacheSelectionOptions {
   registry?: boolean;
   path?: string;
   fresh?: boolean;
+}
+
+function availableCacheBytes(path: string): number | undefined {
+  try {
+    const { bavail, bsize } = statfsSync(path);
+    return bavail * bsize;
+  } catch {
+    return undefined;
+  }
 }
 
 export function printCacheReport(report: CacheReport): void {
@@ -413,6 +423,7 @@ export function registerCacheCommands(program: Command, root: string): void {
           report = chosen;
         }
         const applied = interactive || (options.apply ?? false);
+        const freeBefore = applied && !options.registry ? availableCacheBytes(report.storageRoot) : undefined;
         const progress = applied && !options.json ? new CachePruneProgress() : undefined;
         const cancellation = applied ? new CheckCancellation("Cache pruning") : undefined;
         const observer: CachePruneObserver | undefined = cancellation
@@ -448,9 +459,17 @@ export function registerCacheCommands(program: Command, root: string): void {
           cancellation?.close();
         }
         progress?.close(true);
-        if (options.json) console.log(JSON.stringify({ schema_version: 2, ...result }, null, 2));
-        else if (applied) printCacheNotices(result);
-        else {
+        const freeAfter = freeBefore === undefined ? undefined : availableCacheBytes(report.storageRoot);
+        const observedFreeBytes =
+          freeBefore === undefined || freeAfter === undefined ? undefined : freeAfter - freeBefore;
+        if (options.json) console.log(JSON.stringify({ schema_version: 2, ...result, observedFreeBytes }, null, 2));
+        else if (applied) {
+          printCacheNotices(result);
+          if (observedFreeBytes !== undefined)
+            console.log(
+              `Observed free space at ${report.storageRoot}: ${formatBytes(Math.abs(observedFreeBytes))} ${observedFreeBytes < 0 ? "less" : "more"}.`,
+            );
+        } else {
           printCacheReport(result);
           const { description, details } = cachePruneSummary(result);
           console.log(

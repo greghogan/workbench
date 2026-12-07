@@ -103,6 +103,7 @@ __pycache__/
 !/scripts/java-sources.mjs
 !/app/src/core/execution/environments/managed/managed-check-inputs.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
+!/app/src/core/execution/environments/managed/guix-manager-cache.mjs
 !/scripts/managed-files.mjs
 !/scripts/managed-image-import.mjs
 !/scripts/managed-input-recipes.mjs

@@ -2,7 +2,7 @@ import { executingToolPin, selfHostedCheckout } from "../distribution/launcher-i
 import { toolSpecification } from "../toolchains/tool-pin.js";
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { basename, join, posix } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
@@ -24,12 +24,20 @@ import { StateConflict } from "../runtime/input-errors.js";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import type { ArtifactPlanEntry } from "./artifact-catalog.js";
-
-const sdkInputs = ["authentication", "downloads"];
-const dependencyInputs = ["go-mod", "npm", "pip", "uv", "xdg"];
+import {
+  canonicalJson,
+  componentDirectory,
+  componentIndexName,
+  signComponentIndex,
+  verifyComponentIndex,
+  type ComponentManifest,
+} from "./component-manifests.js";
+import type { PublisherSigningPolicy } from "./publisher-signatures.mts";
+import { portableNativeRoots } from "./dependency-inventory.js";
 
 export const nativeArchiveVersion = 1;
 const installationManifest = "workbench-installation.json";
+const componentMetadata = [componentIndexName, componentIndexName + ".sig", componentDirectory] as const;
 const manifestLimit = 64 * 1024 ** 2;
 export interface NativeArchiveIdentity {
   platform: ArtifactPlanEntry["platform"];
@@ -38,10 +46,6 @@ export interface NativeArchiveIdentity {
   inputs: string;
   requirements: ArtifactPlanEntry["requirements"];
   bootstrapImage?: string;
-}
-
-export function nativeArchiveRoots(kind: NativeArchiveIdentity["kind"]) {
-  return kind === "toolchain" ? sdkInputs : [...sdkInputs, ...dependencyInputs];
 }
 
 const limits = {
@@ -60,6 +64,54 @@ type NativeArchiveEntry =
   | { path: string; type: "directory"; mode: number }
   | { path: string; type: "file"; mode: number; size: number; sha256?: string };
 
+interface NativeArchiveSigning {
+  policy: PublisherSigningPolicy;
+  revision: string | null;
+  downloads: readonly { tool: string; version: string; url: string; sha256: string }[];
+}
+
+function componentIdentity(identity: NativeArchiveIdentity) {
+  return { kind: identity.kind, target: identity.platform, profile: identity.profile, inputs: identity.inputs };
+}
+
+function componentEntry(entry: NativeArchiveEntry) {
+  return entry.type === "directory"
+    ? entry
+    : {
+        path: entry.path,
+        type: entry.type,
+        mode: entry.mode,
+        bytes: entry.size,
+        sha256: required(entry.sha256, "Missing native archive component digest"),
+      };
+}
+
+function nativeComponents(entries: readonly NativeArchiveEntry[], inputs: NativeArchiveSigning): ComponentManifest[] {
+  const downloads = new Map(
+    inputs.downloads.map((asset) => [`downloads/${asset.sha256}-${basename(new URL(asset.url).pathname)}`, asset]),
+  );
+  const components = new Map<string, ComponentManifest>();
+  const signedProofs = entries.some(({ path }) => path === "authentication");
+  for (const entry of entries) {
+    const download = downloads.get(entry.path);
+    const root = entry.path.split("/")[0] ?? "";
+    const id = download ? `${download.tool}-${download.sha256.slice(0, 16)}` : `inputs-${root}`;
+    const previous = components.get(id);
+    const component = previous ?? {
+      id,
+      payload: "inputs",
+      ...(download ? { version: download.version } : {}),
+      downloads: [],
+      files: [],
+      requires: download ? ["inputs-downloads", ...(signedProofs ? ["inputs-authentication"] : [])] : [],
+    };
+    if (!previous) components.set(id, component);
+    if (download) component.downloads.push({ name: basename(new URL(download.url).pathname), sha256: download.sha256 });
+    component.files.push(componentEntry(entry));
+  }
+  return [...components.values()];
+}
+
 async function inventory(
   cache: string,
   roots: readonly string[],
@@ -77,7 +129,7 @@ async function inventory(
     if (stat.isDirectory()) {
       entries.push({ path, type: "directory", mode: 0o700 });
       for (const child of (await readdir(name)).sort()) await inspect(`${path}/${child}`);
-    } else if (stat.isFile() && path.includes("/")) {
+    } else if (stat.isFile() && (path.includes("/") || componentMetadata.some((name) => name === path))) {
       bytes += stat.size;
       if (stat.size > limits.file || bytes > limits.retained - manifestLimit)
         throw new Error("Native archive exceeds its retained byte limit");
@@ -114,12 +166,28 @@ function settle(promise: Promise<void>) {
 }
 
 /** Keep original distributions and upstream proof files from the private acquisition cache. */
-export async function writeNativeArchive(cache: string, archive: string, identity: NativeArchiveIdentity) {
+export async function writeNativeArchive(
+  cache: string,
+  archive: string,
+  identity: NativeArchiveIdentity,
+  signing?: NativeArchiveSigning,
+) {
   const signal = AbortSignal.timeout(limits.milliseconds);
-  const allowed = new Set(nativeArchiveRoots(identity.kind));
+  const allowed = new Set(portableNativeRoots(identity.kind));
   const roots = (await readdir(cache)).filter((name) => allowed.has(name)).sort();
   const linux = identity.platform.startsWith("linux-");
-  const entries = await inventory(cache, roots, signal, linux ? () => undefined : undefined);
+  const entries = await inventory(cache, roots, signal, linux && !signing ? () => undefined : undefined);
+  if (signing) {
+    await signComponentIndex(
+      cache,
+      componentIdentity(identity),
+      signing.revision,
+      nativeComponents(entries, signing),
+      signing.policy,
+      signal,
+    );
+  }
+  const signedEntries = signing ? await inventory(cache, componentMetadata, signal) : [];
   const document = () => {
     const text = JSON.stringify(manifest(identity, entries)) + "\n";
     if (Buffer.byteLength(text) > manifestLimit) throw new Error("Native installation manifest exceeds its byte limit");
@@ -132,7 +200,7 @@ export async function writeNativeArchive(cache: string, archive: string, identit
       await packZipPaths(
         cache,
         archive,
-        [...roots, installationManifest],
+        [...roots, ...(signing ? componentMetadata : []), installationManifest],
         archive.endsWith(".uncompressed.zip") ? "uncompressed.zip" : "zip",
         signal,
         ciProcessOwner(),
@@ -156,7 +224,7 @@ export async function writeNativeArchive(cache: string, archive: string, identit
     ),
   );
   try {
-    for (const entry of entries) {
+    for (const entry of [...entries, ...signedEntries]) {
       const header = { name: entry.path, mode: entry.mode, mtime: new Date(0) };
       if (entry.type === "directory")
         await new Promise<void>((done, fail) => {
@@ -174,7 +242,10 @@ export async function writeNativeArchive(cache: string, archive: string, identit
           { signal },
         );
         if (measured.bytes !== entry.size) throw new StateConflict("Native archive input changed during packing");
-        entry.sha256 = measured.hash.digest("hex");
+        const digest = measured.hash.digest("hex");
+        if (entry.sha256 !== undefined && entry.sha256 !== digest)
+          throw new StateConflict("Native archive input changed during packing");
+        entry.sha256 = digest;
       }
     }
     pack.entry({ name: installationManifest, mode: 0o600, mtime: new Date(0) }, document());
@@ -212,7 +283,8 @@ async function extractNativeTar(
       const name = archivePath(entry.header.name);
       const { size, type } = entry.header;
       const parent = posix.dirname(name);
-      const descriptor = name === installationManifest;
+      const descriptor =
+        name === installationManifest || name === componentIndexName || name === componentIndexName + ".sig";
       if (
         paths.has(name) ||
         (type !== "file" && type !== "directory") ||
@@ -263,22 +335,41 @@ export async function restoreNativeArchive(
   cache: string,
   identity: NativeArchiveIdentity,
   sha256: string,
+  signing?: PublisherSigningPolicy,
 ) {
   if (nativeArchiveDigest(archive) !== sha256)
     throw new StateConflict("Native archive does not match the supplied SHA-256");
   const signal = AbortSignal.timeout(limits.milliseconds);
-  const allowed = new Set(nativeArchiveRoots(identity.kind));
+  const allowed = new Set(portableNativeRoots(identity.kind));
   await mkdir(cache, { mode: 0o700 });
   const fileDigests = new Map<string, string>();
-  if (identity.platform.startsWith("linux-")) await extractNativeTar(archive, cache, allowed, signal, fileDigests);
+  if (identity.platform.startsWith("linux-"))
+    await extractNativeTar(
+      archive,
+      cache,
+      new Set([...allowed, ...(signing ? [componentDirectory] : [])]),
+      signal,
+      fileDigests,
+    );
   else await extractZipArchive(archive, cache, 0, limits, undefined, fileDigests);
   const path = join(cache, installationManifest);
   const stored: unknown = JSON.parse(readBoundedFile(path, manifestLimit, "native installation manifest").toString());
-  const roots = (await readdir(cache)).filter((name) => name !== installationManifest).sort();
+  const roots = (await readdir(cache))
+    .filter((name) => name !== installationManifest && !(signing && componentMetadata.some((file) => file === name)))
+    .sort();
   if (roots.some((name) => !allowed.has(name))) throw new Error("Unexpected native archive input directory");
   const entries = await inventory(cache, roots, signal, (_absolute, file) => fileDigests.get(file));
   if (JSON.stringify(stored) !== JSON.stringify(manifest(identity, entries)))
     throw new StateConflict("Native installation manifest does not match the selected profile or extracted files");
+  if (signing) {
+    const { files } = await verifyComponentIndex(cache, componentIdentity(identity), signing, signal);
+    if (
+      files.size !== entries.length ||
+      entries.some((entry) => canonicalJson(files.get(entry.path) ?? null) !== canonicalJson(componentEntry(entry)))
+    )
+      throw new StateConflict("Signed native archive components do not match the extracted files");
+    for (const file of componentMetadata) await rm(join(cache, file), { recursive: true });
+  }
   await rm(path);
 }
 

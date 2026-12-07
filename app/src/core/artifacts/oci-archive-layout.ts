@@ -1,5 +1,6 @@
 import { createReadStream, createWriteStream, lstatSync } from "node:fs";
-import { mkdir, rename } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -57,18 +58,21 @@ function descriptor(input: unknown): Descriptor {
 }
 
 /** Retain verified content-addressed blobs without treating the archive as a filesystem image. */
-export async function stageOciLayout(archive: string, directory: string, signal: AbortSignal) {
-  const source = lstatSync(archive);
-  if (!source.isFile() || source.size > imageLimits.compressed)
-    throw new InvalidInput("Expected one regular OCI archive within the byte limit");
-  const parser = tar.extract();
+export async function stageOciLayout(archive: string | Readable, directory: string, signal: AbortSignal) {
+  if (typeof archive === "string") {
+    const source = lstatSync(archive);
+    if (!source.isFile() || source.size > imageLimits.compressed)
+      throw new InvalidInput("Expected one regular OCI archive within the byte limit");
+  }
   const namespace = join(directory, "blobs", "sha256");
   await mkdir(namespace, { recursive: true, mode: 0o700 });
+  const parser = tar.extract();
+  const path = typeof archive === "string" ? archive : undefined;
   const compressed = new ByteLimit(imageLimits.compressed, "OCI archive");
   const transfer = transferArchive(
-    createReadStream(archive),
+    typeof archive === "string" ? createReadStream(archive) : archive,
     parser,
-    (operation) => archiveDecoder(archive, operation, imageLimits.windowLog),
+    (operation) => archiveDecoder(path ?? "docker-save.tar", operation, imageLimits.windowLog),
     signal,
     [compressed],
     [new TarGuard(imageLimits)],
@@ -186,10 +190,174 @@ export async function inspectOciLayout(
     [`blobs/sha256/${configuration.digest.slice(7)}`, configPath],
     ...layers.map(({ path }) => [`blobs/sha256/${path.slice(-64)}`, path] as const),
   ] as const;
-  return { digest: image.digest, configDigest: configuration.digest, config, layers, files: new Map(files) };
+  return {
+    digest: image.digest,
+    descriptor: image,
+    configDigest: configuration.digest,
+    config,
+    manifest,
+    blobs: new Map([image, configuration, ...descriptors.map(descriptor)].map(({ digest, size }) => [digest, size])),
+    layers,
+    files: new Map(files),
+  };
 }
 
 export type StagedOciLayout = Awaited<ReturnType<typeof stageOciLayout>>;
+
+export const ociCacheRoot = "opt/workbench/cache";
+export const ociMetadataParents = ["opt", "opt/workbench", ociCacheRoot] as const;
+export interface OciDirectoryMetadata {
+  mode: number;
+  uid: number;
+  gid: number;
+}
+const defaultDirectory: OciDirectoryMetadata = { mode: 0o755, uid: 0, gid: 0 };
+
+/** Append only the signed metadata. The already verified filesystem layers stay in place. */
+export async function appendOciMetadataLayer(
+  layout: StagedOciLayout,
+  directory: string,
+  metadata: string,
+  parents: ReadonlyMap<string, OciDirectoryMetadata>,
+  signal: AbortSignal,
+) {
+  const namespace = join(directory, "blobs", "sha256");
+  const temporary = join(directory, "component-layer.tar");
+  const pack = tar.pack();
+  const digest = new DigestStream(imageLimits.file, "OCI metadata layer");
+  const transfer = pipeline(pack, digest, createWriteStream(temporary, { flags: "wx", mode: 0o600 }), { signal });
+  void transfer.catch(() => undefined);
+  const directoryEntry = (name: string, permissions: OciDirectoryMetadata = defaultDirectory) =>
+    new Promise<void>((resolve, reject) => {
+      pack.entry({ name, type: "directory", mtime: new Date(0), ...permissions }, (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  const add = async (relative: string): Promise<void> => {
+    const path = join(metadata, relative);
+    for (const entry of (await readdir(path)).sort()) {
+      const name = relative ? `${relative}/${entry}` : entry;
+      archivePath(name);
+      const file = join(metadata, name);
+      const stat = await lstat(file);
+      const target = `${ociCacheRoot}/${name}`;
+      if (stat.isDirectory()) {
+        await directoryEntry(target);
+        await add(name);
+      } else {
+        if (!stat.isFile()) throw new InvalidInput("OCI metadata must be regular files and directories");
+        await pipeline(
+          createReadStream(file),
+          pack.entry({ name: target, size: stat.size, mode: 0o644, mtime: new Date(0), uid: 0, gid: 0 }),
+          { signal },
+        );
+      }
+    }
+  };
+  try {
+    // Docker creates implicit parents as root when unpacking a layer. Keep the existing permissions.
+    for (const name of ociMetadataParents) await directoryEntry(name, parents.get(name));
+    await add("");
+    pack.finalize();
+    await transfer;
+  } catch (error) {
+    pack.destroy(error instanceof Error ? error : new Error(String(error)));
+    await transfer.catch(() => undefined);
+    throw error;
+  }
+  const layerHash = digest.hash.digest("hex");
+  const layer = {
+    digest: `sha256:${layerHash}`,
+    mediaType: "application/vnd.oci.image.layer.v1.tar",
+    size: digest.bytes,
+  };
+  await rename(temporary, join(namespace, layerHash));
+  const verified = new Map(layout.blobs).set(layer.digest, layer.size);
+  const put = async (value: unknown, mediaType: string) => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    await writeFile(join(namespace, hash), bytes, { flag: "wx", mode: 0o600 });
+    const digest = `sha256:${hash}`;
+    verified.set(digest, bytes.length);
+    return { mediaType, digest, size: bytes.length };
+  };
+  const rootfs = record(layout.config.rootfs, "Invalid OCI filesystem configuration");
+  const layers = records(layout.manifest.layers, "Invalid OCI image layers");
+  const history: readonly unknown[] | undefined = Array.isArray(layout.config.history)
+    ? layout.config.history
+    : undefined;
+  const config = await put(
+    {
+      ...layout.config,
+      rootfs: { ...rootfs, diff_ids: [...layout.layers.map(({ diffID }) => diffID), layer.digest] },
+      ...(history ? { history: [...history, { created_by: "Workbench signed component inventory" }] } : {}),
+    },
+    "application/vnd.oci.image.config.v1+json",
+  );
+  const image = await put(
+    {
+      ...layout.manifest,
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      config,
+      layers: [...layers, layer],
+    },
+    "application/vnd.oci.image.manifest.v1+json",
+  );
+  await writeFile(join(directory, "index.json"), JSON.stringify({ schemaVersion: 2, manifests: [image] }));
+  return inspectOciLayout(directory, signal, verified);
+}
+
+function streamOciArchive(layout: StagedOciLayout, signal: AbortSignal, dockerCompatible: boolean): Readable {
+  const pack = tar.pack();
+  const fill = async () => {
+    if (dockerCompatible) {
+      // The classic image store requires load metadata without transport tags.
+      const entries = {
+        "manifest.json": [
+          {
+            Config: `blobs/sha256/${layout.configDigest.slice(7)}`,
+            RepoTags: null,
+            Layers: layout.layers.map(({ path }) => `blobs/sha256/${path.slice(-64)}`),
+          },
+        ],
+        "index.json": { schemaVersion: 2, manifests: [layout.descriptor] },
+      };
+      for (const [name, value] of Object.entries(entries)) {
+        const bytes = Buffer.from(JSON.stringify(value));
+        await pipeline(Readable.from([bytes]), pack.entry({ name, size: bytes.length, mode: 0o644 }), { signal });
+      }
+    }
+    for (const [name, file] of layout.files) {
+      if (dockerCompatible && name === "index.json") continue;
+      const size = lstatSync(file).size;
+      await pipeline(createReadStream(file), pack.entry({ name, size, mtime: new Date(0), mode: 0o644 }), { signal });
+    }
+    pack.finalize();
+  };
+  return Readable.from(
+    (async function* () {
+      const filling = fill().catch((error: unknown) => {
+        pack.destroy(error instanceof Error ? error : new Error(String(error)));
+      });
+      try {
+        let bytes = 0;
+        for await (const chunk of pack as AsyncIterable<Buffer>) {
+          bytes += chunk.length;
+          if (bytes > imageLimits.decompressed) throw new InvalidInput("OCI TAR exceeds its byte limit");
+          yield chunk;
+        }
+      } finally {
+        pack.destroy();
+        await filling;
+      }
+    })(),
+  );
+}
+
+export function streamDockerArchive(layout: StagedOciLayout, signal: AbortSignal) {
+  return streamOciArchive(layout, signal, true);
+}
 
 export async function writeOciArchive(
   layout: StagedOciLayout,
@@ -197,27 +365,13 @@ export async function writeOciArchive(
   scratch: string,
   signal: AbortSignal,
 ) {
-  const pack = tar.pack();
-  const transfer = transferArchive(
-    Readable.from(pack),
+  await transferArchive(
+    streamOciArchive(layout, signal, false),
     createWriteStream(scratch, { flags: "wx", mode: 0o600 }),
     (operation) => archiveEncoder(destination, operation),
     signal,
-    [new ByteLimit(imageLimits.decompressed, "OCI TAR")],
+    [],
     [new ByteLimit(imageLimits.compressed, "OCI export")],
   );
-  void transfer.catch(() => undefined);
-  try {
-    for (const [name, file] of layout.files) {
-      const size = lstatSync(file).size;
-      await pipeline(createReadStream(file), pack.entry({ name, size, mtime: new Date(0), mode: 0o644 }), { signal });
-    }
-    pack.finalize();
-    await transfer;
-    await rename(scratch, destination);
-  } catch (error) {
-    pack.destroy(error as Error);
-    await transfer.catch(() => undefined);
-    throw error;
-  }
+  await rename(scratch, destination);
 }

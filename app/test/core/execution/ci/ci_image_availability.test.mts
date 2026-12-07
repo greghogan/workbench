@@ -19,6 +19,8 @@ import {
 import { registryImageDigest, registryImageStatus } from "../../../../src/core/artifacts/registry-images.ts";
 import * as artifactCatalog from "../../../../src/core/artifacts/artifact-catalog.ts";
 import { executeCI } from "../../../../src/core/execution/ci/support/ci-lifecycle.mjs";
+import { ImageSignatureError, verifyPublishedImage } from "../../../../src/core/artifacts/oci-signatures.ts";
+import { hasPublisherSigningPolicy } from "../../../../src/core/artifacts/publisher-signatures.mts";
 
 vi.mock("../../../../src/core/toolchains/acquisition/network-command.mts", () => ({ acquireCommand: vi.fn() }));
 vi.mock("../../../../src/core/projects/project-configuration.ts", () => ({ readConfig: vi.fn() }));
@@ -31,6 +33,21 @@ vi.mock("../../../../src/core/artifacts/offline-profiles.ts", () => ({
 vi.mock("../../../../src/core/artifacts/registry-images.ts", () => ({
   registryImageStatus: vi.fn(),
   registryImageDigest: vi.fn(),
+}));
+vi.mock("../../../../src/core/artifacts/oci-signatures.ts", async (original) => ({
+  ...(await original<typeof import("../../../../src/core/artifacts/oci-signatures.ts")>()),
+  verifyPublishedImage: vi.fn(),
+  withPublishedImageVerification: (
+    root: string,
+    signal: AbortSignal,
+    action: (
+      verify: (reference: string, identity: Parameters<typeof verifyPublishedImage>[2]) => Promise<void>,
+    ) => Promise<unknown>,
+  ) => action((reference, identity) => verifyPublishedImage(root, reference, identity, signal)),
+}));
+vi.mock("../../../../src/core/artifacts/publisher-signatures.mts", async (original) => ({
+  ...(await original<typeof import("../../../../src/core/artifacts/publisher-signatures.mts")>()),
+  hasPublisherSigningPolicy: vi.fn(),
 }));
 vi.mock("../../../../src/core/execution/ci/support/ci-lifecycle.mjs", async (original) => ({
   ...(await original<typeof import("../../../../src/core/execution/ci/support/ci-lifecycle.mjs")>()),
@@ -51,6 +68,7 @@ beforeEach(() => {
     (_root, { name }, _inputs, architecture = process.arch) => `ghcr.io/fixture/${name}:linux-${architecture}-inputs`,
   );
   vi.mocked(registryImageStatus).mockResolvedValue({ state: "available" });
+  vi.mocked(hasPublisherSigningPolicy).mockReturnValue(false);
   const target = (
     architecture: string,
     environment = "native",
@@ -155,6 +173,30 @@ test("a registry outage does not misreport images as missing or recommend rebuil
   expect(details.summary).not.toContain("Not published");
   expect(details.summary).not.toContain("Prepare");
   expect(details.causes?.[0]?.causes).toHaveLength(3);
+  expect(executeCI).not.toHaveBeenCalled();
+});
+
+test("signed preflight distinguishes missing images and proofs and checks the exact digest without pulling", async () => {
+  vi.mocked(hasPublisherSigningPolicy).mockReturnValue(true);
+  const digest = `sha256:${"b".repeat(64)}`;
+  vi.mocked(registryImageDigest).mockImplementation((tag) =>
+    Promise.resolve(tag.includes("linux-arm64") ? undefined : `${tag.slice(0, tag.lastIndexOf(":"))}@${digest}`),
+  );
+  vi.mocked(verifyPublishedImage).mockImplementation((_root, _reference, { profile }) =>
+    Promise.reject(new ImageSignatureError(profile === "native" ? "missing" : "invalid", "signature unavailable")),
+  );
+  const error: unknown = await verifyCIImages("/fixture").catch((error: unknown) => error);
+  const details = diagnosticError(error);
+  expect(details.summary).toContain("Not published:\n  - native (linux-arm64)");
+  expect(details.summary).toContain("Publisher signature missing:\n  - native (linux-x64)");
+  expect(details.summary).toContain("Publisher signature invalid:\n  - nix (linux-x64)");
+  expect(verifyPublishedImage).toHaveBeenCalledWith(
+    "/fixture",
+    `ghcr.io/fixture/native@${digest}`,
+    { profile: "native", inputs: "a".repeat(64), target: "linux-x64", kind: "development" },
+    expect.anything(),
+  );
+  expect(registryImageStatus).not.toHaveBeenCalled();
   expect(executeCI).not.toHaveBeenCalled();
 });
 

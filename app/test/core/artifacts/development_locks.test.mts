@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   inspectDevelopmentLocks,
+  recoverAbandonedPreparation,
   recoverDevelopmentLock,
   DevelopmentLock,
 } from "../../../src/core/artifacts/development-locks.ts";
@@ -15,9 +16,9 @@ import {
   managedStoreDirectory,
 } from "../../../src/core/execution/environments/managed/managed-contract.mjs";
 import { prepareManagedBuilderStore } from "../../../src/core/storage/managed-builder-store.ts";
-const state = vi.hoisted(() => ({ directory: "", containers: "", builder: "native", mounts: "" }));
+const state = vi.hoisted(() => ({ directory: "", containers: "", ownedContainers: "", builder: "native", mounts: "" }));
 vi.mock("../../../src/core/artifacts/buildkit.js", () => ({
-  projectBuildkitLock: () => join(state.directory, "buildkit"),
+  projectBuildkitResources: () => ({ lock: join(state.directory, "buildkit"), container: "buildx_buildkit_fixture" }),
 }));
 vi.mock("../../../src/core/artifacts/offline-profiles.js", () => ({
   offlineProfile: () => ({ builder: state.builder }),
@@ -30,6 +31,13 @@ vi.mock("../../../src/core/artifacts/image-process.js", () => ({
     if (args[0] === "info") return "fixture-docker";
     if (args[0] === "container") return state.mounts;
     if (args.includes("--no-trunc")) return state.mounts ? "a".repeat(64) : "";
+    if (
+      args.some(
+        (arg) =>
+          arg.startsWith("label=org.workbench.preparation-operation=") || arg.startsWith("name=^/workbench-finalize-"),
+      )
+    )
+      return state.ownedContainers;
     return state.containers;
   },
 }));
@@ -41,6 +49,7 @@ afterEach(() => {
 function fixture(architecture: string = process.arch) {
   state.directory = mkdtempSync(join(tmpdir(), "workbench-lock-recovery-"));
   state.containers = "";
+  state.ownedContainers = "";
   state.builder = "native";
   state.mounts = "";
   vi.stubEnv("WORKBENCH_CACHE_HOME", state.directory);
@@ -97,6 +106,33 @@ test("an emulated build is recovered through its own operation lock", () => {
   recoverDevelopmentLock("/fixture", "native", DevelopmentLock.Profile, lock.digest, architecture);
   expect(inspectCacheMetadataLock(f.target).state).toBe(CacheLockState.Unlocked);
 });
+
+test("a drained labeled preparation can recover while another checkout has running containers", () => {
+  const { activity, owner } = fixture();
+  mkdirSync(activity);
+  writeFileSync(
+    join(activity, "owner.json"),
+    JSON.stringify({
+      version: 1,
+      pid: 12345,
+      host: hostname(),
+      token: randomUUID(),
+      launching: false,
+      children: [],
+      dockerPreparation: true,
+    }),
+  );
+  state.containers = "workbench-builder-for-another-checkout";
+  state.ownedContainers = "the-interrupted-build";
+  expect(inspectDevelopmentLocks("/fixture", "native")[0]?.recoverable).toBe(false);
+  state.ownedContainers = "";
+  const buildkit = join(state.directory, "buildkit.lock");
+  mkdirSync(buildkit);
+  writeFileSync(join(buildkit, "owner.json"), JSON.stringify(owner));
+  expect(inspectDevelopmentLocks("/fixture", "native")[0]?.reason).toMatch(/BuildKit is still locked/);
+  rmSync(buildkit, { recursive: true });
+  expect(inspectDevelopmentLocks("/fixture", "native")[0]?.recoverable).toBe(true);
+});
 test("surviving children, containers, foreign hosts and incomplete ownership prevent recovery", () => {
   const f = fixture();
   const check = () => {
@@ -131,6 +167,27 @@ test("surviving children, containers, foreign hosts and incomplete ownership pre
   writeFileSync(join(f.lock, "owner.json"), JSON.stringify({ ...f.owner, activity: undefined }));
   check();
   expect(readFileSync(join(f.lock, "owner.json"), "utf8")).not.toContain("activity");
+});
+
+test("an unlabeled dead preparation stops automatic recovery and permits inspected recovery once containers drain", () => {
+  const f = fixture();
+  mkdirSync(f.activity);
+  writeFileSync(
+    join(f.activity, "owner.json"),
+    JSON.stringify({ ...f.owner, version: 1, launching: false, children: [] }),
+  );
+  state.containers = "workbench-offline-interrupted";
+  expect(inspectDevelopmentLocks("/fixture", "native")[0]?.recoverable).toBe(false);
+  state.containers = "";
+  const inspected = inspectDevelopmentLocks("/fixture", "native")[0];
+  expect(inspected?.recoverable).toBe(true);
+  if (!inspected?.digest) throw new Error("Missing lock digest");
+  const digest = inspected.digest;
+  expect(() => {
+    recoverAbandonedPreparation("/fixture", "native", process.arch, digest);
+  }).toThrow(/inspect 'workbench development locks/);
+  recoverDevelopmentLock("/fixture", "native", DevelopmentLock.Profile, digest);
+  expect(existsSync(f.lock)).toBe(false);
 });
 
 test("BuildKit recovery resolves its engine-bound lock without touching the managed-builder lock", () => {

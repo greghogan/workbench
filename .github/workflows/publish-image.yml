@@ -70,6 +70,7 @@ jobs:
     needs: prepare
     runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 45
+    environment: workbench-image-publication
     permissions:
       contents: read
       packages: write
@@ -105,9 +106,16 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
+          IMAGE_SIGNING_SUBKEYS: ${{ secrets.WORKBENCH_IMAGE_SIGNING_SUBKEYS }}
         run: |
           DOCKER_CONFIG=$(mktemp -d) && export DOCKER_CONFIG
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          GNUPGHOME=$(mktemp -d) && export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "$DOCKER_CONFIG" "$GNUPGHOME"' EXIT
+          if test -f workbench/artifact-signing.toml; then
+            : "${IMAGE_SIGNING_SUBKEYS:?Provide the image signing subkeys in the publication environment}"
+            printf '%s' "$IMAGE_SIGNING_SUBKEYS" | gpg --batch --quiet --import
+            unset IMAGE_SIGNING_SUBKEYS
+          fi
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
           unset REGISTRY_TOKEN
           mkdir "$RUNNER_TEMP/publication-evidence"

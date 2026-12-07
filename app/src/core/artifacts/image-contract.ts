@@ -5,6 +5,7 @@ import type { RegistryManagement } from "./registry-management.js";
 
 export const imageHash = (value: string) => createHash("sha256").update(value).digest("hex");
 export const imageDigest = /^sha256:[a-f0-9]{64}$/;
+export { imageOperationLabel } from "../execution/environments/managed/managed-contract.mjs";
 export const imageTagLockDirectory = () => join(userDirectory("cache"), "prepared-images", "tag-locks");
 /** Checkout/profile locks protect receipts. A Docker tag can also be shared by unrelated checkouts. */
 export function imageTagLock(reference: string): string {

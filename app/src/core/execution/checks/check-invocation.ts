@@ -8,7 +8,9 @@ import { quote } from "../../toolchains/toolchains.js";
 import { devcontainerCommand } from "../../artifacts/devcontainers.js";
 import { type CheckEnvironment } from "../environments/environments.js";
 import { type BuildPaths } from "../../artifacts/builds.js";
-import { selfHostedCheckout } from "../../distribution/launcher-identity.js";
+import { selfHostedCheckSource } from "../../distribution/launcher-identity.js";
+import { cachedGuixManager } from "../environments/managed/guix-manager-cache.mjs";
+import { projectRegistryPath } from "../../projects/project-registry.js";
 
 export function checkInvocation(
   directory: string,
@@ -30,6 +32,9 @@ export function checkInvocation(
   if (process.platform === "win32")
     throw new Error("managed check environments require a POSIX host; use Linux CI from Windows");
   const sharedDistribution = repositoryRoot ? distributionRoot(repositoryRoot) : undefined;
+  const source = resolve(repositoryRoot ?? directory);
+  const selfHosted = selfHostedCheckSource(source, sharedDistribution);
+  const identity = selfHosted ? ["WORKBENCH_EPHEMERAL_CHECKOUT", "WORKBENCH_SELF_HOSTED_SOURCE"] : [];
   const environments = process.env.WORKBENCH_ENVIRONMENTS;
   if (environments && (selected === "nix" || selected === "guix")) {
     if (process.env.WORKBENCH_DEVCONTAINER !== "1")
@@ -77,12 +82,17 @@ export function checkInvocation(
     for (const file of [channels, join(directory, "manifest.scm")]) {
       if (!existsSync(file)) throw new Error(`${file}: Guix check environment needs this input`);
     }
+    const registrations = projectRegistryPath();
     const shellOptions = [
       ...builderArguments("guix"),
       "--container",
       "--emulate-fhs",
       "--network",
       "--preserve=^WORKBENCH_PROJECT_ROOT$",
+      ...identity.map((name) => `--preserve=^${name}$`),
+      ...(selfHosted && existsSync(registrations)
+        ? [`--expose=${registrations}`, "--preserve=^WORKBENCH_STATE_HOME$", "--preserve=^XDG_STATE_HOME$"]
+        : []),
       ...(sharedDistribution
         ? [
             ...(externalRuntime ? [`--expose=${sharedDistribution}`] : []),
@@ -100,7 +110,15 @@ export function checkInvocation(
       if (process.env.WORKBENCH_DEVCONTAINER !== "1") {
         if (!profile || !existsSync(profile))
           throw new Error("The Guix profile is missing. Run 'workbench prepare --environment guix' for this checkout.");
-        return ["guix", "shell", `--profile=${profile}`, ...shellOptions, "--", ...command];
+        // FHS setup adds a package and Guix rejects package options alongside an existing profile.
+        return [
+          "guix",
+          "shell",
+          `--profile=${profile}`,
+          ...shellOptions.filter((option) => option !== "--emulate-fhs"),
+          "--",
+          ...command,
+        ];
       }
       const timeMachine = required(
         process.env.WORKBENCH_GUIX_TIME_MACHINE_PROFILE,
@@ -117,6 +135,7 @@ export function checkInvocation(
         ...command,
       ];
     }
+    const manager = cachedGuixManager(channels);
     return [
       ...(sharedDistribution ? ["env", "WORKBENCH_DISTRIBUTION_MATERIALIZED=1"] : []),
       ...(profile
@@ -126,12 +145,7 @@ export function checkInvocation(
             profile,
           ]
         : []),
-      "guix",
-      "time-machine",
-      "-C",
-      channels,
-      ...builderArguments("guix"),
-      "--",
+      ...(manager ? [manager] : ["guix", "time-machine", "-C", channels, ...builderArguments("guix"), "--"]),
       "shell",
       // Guix's manifest cache does not observe changes to imported package definitions.
       "--rebuild-cache",
@@ -148,7 +162,6 @@ export function checkInvocation(
   }
   if (selected === "nix-docker") {
     if (!dockerImage) throw new Error("nix-docker requires checks.nix_docker_image");
-    const source = resolve(repositoryRoot ?? directory);
     const subdirectory = relative(source, resolve(directory));
     if (subdirectory === ".." || subdirectory.startsWith(`..${sep}`) || isAbsolute(subdirectory))
       throw new Error(`${directory}: check root is outside the project tree`);
@@ -157,9 +170,7 @@ export function checkInvocation(
     if (lstatSync(reports).isSymbolicLink()) throw new Error(`${reports}: report output must be a real directory`);
     const owner = `${String(required(process.getuid, "expected process.getuid")())}:${String(required(process.getgid, "expected process.getgid")())}`;
     const digest = required(dockerImage.split("@sha256:")[1], 'expected dockerImage.split("@sha256:")[1]');
-    const selfHosted = selfHostedCheckout(source, sharedDistribution);
-    const keptEnvironment = ["HOME", "WORKBENCH_PROJECT_ROOT", "WORKBENCH_DISTRIBUTION_MATERIALIZED"];
-    if (selfHosted) keptEnvironment.push("WORKBENCH_EPHEMERAL_CHECKOUT", "WORKBENCH_SELF_HOSTED_SOURCE");
+    const keptEnvironment = ["HOME", "WORKBENCH_PROJECT_ROOT", "WORKBENCH_DISTRIBUTION_MATERIALIZED", ...identity];
     return [
       process.env.WORKBENCH_CI_DOCKER ?? "docker",
       "run",
@@ -251,7 +262,10 @@ export function checkInvocation(
     ...(profile && !offline ? ["--profile", profile] : []),
     ...(process.env.WORKBENCH_OFFLINE === "1" || process.env.WORKBENCH_PREPARED === "1"
       ? []
-      : ["--ignore-environment", "--keep", "HOME", "--keep", "WORKBENCH_PROJECT_ROOT"]),
+      : [
+          "--ignore-environment",
+          ...["HOME", "WORKBENCH_PROJECT_ROOT", ...identity].flatMap((name) => ["--keep", name]),
+        ]),
     "--command",
     ...command,
   ];

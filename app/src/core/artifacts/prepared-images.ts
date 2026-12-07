@@ -123,8 +123,7 @@ export async function prunePreparedImages(
       first,
       `${first}.activity`,
       (owner) => withCIProcessOwner(owner, () => withCacheLocksSync(locks.slice(1), remove)),
-      undefined,
-      0,
+      { timeout: 0 },
     );
   } else {
     await withCacheLocksSync(locks, remove);

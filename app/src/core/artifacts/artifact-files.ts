@@ -87,8 +87,14 @@ import { required } from "../runtime/invariants.js";
 import { ciCacheEnvironment } from "../execution/ci/support/ci-layout.mjs";
 import { userDirectory } from "../storage/storage.js";
 import { packReleaseDirectory, unpackReleaseDirectory } from "./release-directory.js";
-import { hasPublisherSigningPolicy, publisherSigningPolicy, verifyPublisherFiles } from "./publisher-signatures.mts";
-import { isOciHostImport, withOciHostInputs } from "./oci-host-import.js";
+import {
+  hasPublisherSigningPolicy,
+  publisherSigningPolicy,
+  signPublisherFile,
+  verifyPublisherFiles,
+  type PublisherSigningPolicy,
+} from "./publisher-signatures.mts";
+import { nativeArtifactDownloads } from "../toolchains/native/native-tools.js";
 import { withExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { executionEnvironment } from "../execution/environments/execution-resources.js";
 import type { PreparedCIImage } from "../execution/ci/support/ci-image-contract.mjs";
@@ -363,12 +369,12 @@ async function runRecipe(
     toolchain?: string | undefined;
     expectedInputs?: string;
     verifiedSha256?: string;
-    preparedCache?: string | undefined;
+    archiveSigning?: PublisherSigningPolicy;
     sharedPackage?: string | undefined;
     preparedImage?: PreparedCIImage | undefined;
   },
 ) {
-  const { toolchain, expectedInputs, verifiedSha256, preparedCache, sharedPackage } = options;
+  const { toolchain, expectedInputs, verifiedSha256, sharedPackage } = options;
   const recipe = fileRecipe(row);
   const artifact = join(output, artifactFileName(row));
   if ("nativeProfile" in recipe) {
@@ -383,17 +389,16 @@ async function runRecipe(
         if (inputKey(source, row, toolchain) !== inputs)
           throw new StateConflict("Native profile inputs changed while preparing the checkout");
         const identity = nativeArchiveIdentity(row, recipe, kind, inputs);
-        const cache = preparedCache ?? join(temporary.directory, "cache");
-        if (preparedCache === undefined) {
-          if (phase === "verify")
-            await restoreNativeArchive(
-              artifact,
-              cache,
-              identity,
-              required(verifiedSha256, "Native archive verification needs its authenticated digest"),
-            );
-          else mkdirSync(cache, { mode: 0o700 });
-        }
+        const cache = join(temporary.directory, "cache");
+        if (phase === "verify")
+          await restoreNativeArchive(
+            artifact,
+            cache,
+            identity,
+            required(verifiedSha256, "Native archive verification needs its authenticated digest"),
+            options.archiveSigning,
+          );
+        else mkdirSync(cache, { mode: 0o700 });
         await lifecycle.checkpoint();
         await runNativeArchivePreparation(root, source, cache, profile, recipe.bootstrapImage, kind, phase);
         await lifecycle.checkpoint();
@@ -563,7 +568,7 @@ async function runRecipe(
                 true,
                 owner,
               ),
-            cancellation.signal,
+            { signal: cancellation.signal },
           );
         } else {
           if (row.builder === "nix") env.NIX_REMOTE = "daemon";
@@ -666,7 +671,7 @@ async function verifyPayload(
   directory: string,
   data: FileArtifactManifest,
   toolchain?: string,
-  preparedCache?: string,
+  archiveSigning?: PublisherSigningPolicy,
 ) {
   requireLocalHost(row);
   if (preparedInputArchive(row) && inputKey(root, row, toolchain) !== data.inputs)
@@ -675,20 +680,22 @@ async function verifyPayload(
   if (!native) validatePayload(directory, data);
   const revision = artifactSourceRevision(root);
   const verifier = verifierKey(root, row);
-  const nativeScratch = native && !preparedCache ? nativeArchiveScratch(root, "verify") : undefined;
-  const scratch = preparedCache ? directory : (nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-")));
+  const nativeScratch = native ? nativeArchiveScratch(root, "verify") : undefined;
+  const scratch = nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-"));
   try {
     // Give the verifier its own path, outside the checkout and separate from the retained candidate.
     // Native restore authenticates this private copy before extraction and checks its complete inventory.
-    if (!preparedCache) {
-      if (native) copyArtifactPayload(directory, data, scratch);
-      else stageArtifactPayload(directory, data, scratch);
-    }
+    if (native) copyArtifactPayload(directory, data, scratch);
+    else stageArtifactPayload(directory, data, scratch);
     await runRecipe(root, row, "verify", scratch, {
       toolchain,
       expectedInputs: data.inputs,
       verifiedSha256: data.sha256,
-      preparedCache,
+      ...(archiveSigning
+        ? { archiveSigning }
+        : native && existsSync(join(directory, data.file + ".sig"))
+          ? { archiveSigning: publisherSigningPolicy(root) }
+          : {}),
     });
     if (artifactSourceRevision(root) !== revision) throw new StateConflict("Artifact verification source changed");
     if (verifierKey(root, row) !== verifier)
@@ -711,7 +718,7 @@ async function verifyPayload(
     return verified;
   } finally {
     if (nativeScratch) nativeScratch.release();
-    else if (!preparedCache) rmSync(scratch, { recursive: true, force: true });
+    else rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -1078,7 +1085,10 @@ export async function useDevelopmentArchive(
             // Stage a private copy so the bytes authenticated here are the bytes restored below.
             const archive = copyArtifactPayload(artifact.directory, artifact.manifest, stage);
             const seed = join(stage, "cache");
-            await restoreNativeArchive(archive, seed, identity, artifact.manifest.sha256);
+            const signing = existsSync(join(artifact.directory, artifact.manifest.file + ".sig"))
+              ? publisherSigningPolicy(root)
+              : undefined;
+            await restoreNativeArchive(archive, seed, identity, artifact.manifest.sha256, signing);
             cancellation.signal.throwIfAborted();
             writeAtomic(join(seed, nativeArchiveSeed), artifact.manifest.sha256);
             renameSync(seed, cache);
@@ -1391,6 +1401,11 @@ export async function exportFileArtifact(artifact: FileArtifact, destination: st
               constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
             );
             validatePayload(stage, artifact.manifest);
+            if (existsSync(file + ".sig"))
+              writeAtomic(
+                join(stage, artifact.manifest.file + ".sig"),
+                readBoundedFile(file + ".sig", 64 * 1024, "artifact signature"),
+              );
             writeAtomic(join(stage, manifestName), contents);
             renameSync(stage, directory);
             return delivery;
@@ -1408,39 +1423,72 @@ export async function exportFileArtifact(artifact: FileArtifact, destination: st
   );
 }
 
+/** Package signed metadata around previously qualified inputs and qualify the resulting archive before delivery. */
+export async function exportSignedNativeArchive(
+  root: string,
+  row: ArtifactPlanEntry,
+  artifact: FileArtifact,
+  destination: string,
+  toolchain?: string,
+) {
+  const recipe = fileRecipe(row);
+  if (!("nativeProfile" in recipe) || !artifact.manifest.verification)
+    throw new InvalidInput("Select a verified native toolchain or development archive to sign");
+  const { kind, profile } = nativeSelection(root, row, recipe);
+  const identity = nativeArchiveIdentity(row, recipe, kind, artifact.manifest.inputs);
+  const policy = publisherSigningPolicy(root);
+  const scratch = nativeArchiveScratch(root, "inputs");
+  const cancellation = processCancellation();
+  try {
+    const archive = join(scratch.directory, artifact.manifest.file);
+    const cache = join(scratch.directory, "cache");
+    const signed = await withCacheLock(
+      artifact.directory,
+      async () => {
+        const source = validatePayload(artifact.directory, artifact.manifest);
+        if (existsSync(source + ".sig")) {
+          await verifyPublisherFiles(
+            policy,
+            "release",
+            [{ file: source, signature: source + ".sig" }],
+            cancellation.signal,
+          );
+          return true;
+        }
+        await restoreNativeArchive(source, cache, identity, artifact.manifest.sha256);
+        return false;
+      },
+      undefined,
+      undefined,
+      { mutable: false },
+    );
+    let verified = artifact;
+    if (!signed) {
+      const paths = profile.offline.paths ?? readLanguageRoots(root).map(({ path }) => path);
+      await writeNativeArchive(cache, archive, identity, {
+        policy,
+        revision: artifact.manifest.revision,
+        downloads: nativeArtifactDownloads(root, paths, toolchain ?? profile.toolchain),
+      });
+      await signPublisherFile(policy, "release", archive, archive + ".sig", cancellation.signal);
+      verified = await importFileArtifact(root, row, archive, undefined, toolchain ? { toolchain } : {});
+    }
+    const delivery = await exportFileArtifact(verified, destination);
+    const file = ownedPath(delivery.directory, verified.manifest.file);
+    await verifyPublisherFiles(policy, "release", [{ file, signature: file + ".sig" }], cancellation.signal);
+    return delivery;
+  } finally {
+    scratch.release();
+    cancellation.close();
+  }
+}
+
 export async function importFileArtifact(
   root: string,
   row: ArtifactPlanEntry,
   source: string,
   expected: string | undefined,
   options: { toolchain?: string; verifiedOnTarget?: boolean } = {},
-) {
-  if (isOciHostImport(source)) {
-    requireLocalHost(row);
-    if (!("nativeProfile" in row.definition) || !row.platform.startsWith("linux-") || options.verifiedOnTarget)
-      throw new InvalidInput("Select a native Linux input archive profile for OCI host import");
-    if (expected !== undefined) throw new InvalidInput("OCI host import uses the publisher signature");
-    const recipe = row.definition;
-    const { profile, kind, architecture } = nativeSelection(root, row, recipe);
-    return withOciHostInputs(root, source, profile.name, architecture, kind, async (cache) => {
-      const inputs = inputKey(root, row, options.toolchain);
-      const identity = nativeArchiveIdentity(row, recipe, kind, inputs);
-      const archive = join(dirname(cache), artifactFileName(row));
-      // Retain the authenticated bytes before qualification can add files to the private cache.
-      await writeNativeArchive(cache, archive, identity);
-      return retainImportedFileArtifact(root, row, archive, nativeArchiveDigest(archive), options, cache);
-    });
-  }
-  return retainImportedFileArtifact(root, row, source, expected, options);
-}
-
-async function retainImportedFileArtifact(
-  root: string,
-  row: ArtifactPlanEntry,
-  source: string,
-  expected: string | undefined,
-  options: { toolchain?: string; verifiedOnTarget?: boolean } = {},
-  preparedCache?: string,
 ) {
   const { toolchain, verifiedOnTarget = false } = options;
   if (!verifiedOnTarget) requireLocalHost(row);
@@ -1450,9 +1498,7 @@ async function retainImportedFileArtifact(
   const native = "nativeProfile" in row.definition;
   const signaturePath = `${standalone ? from : ownedPath(from, artifactFileName(row))}.sig`;
   const signing =
-    native && !preparedCache && (hasPublisherSigningPolicy(root) || existsSync(signaturePath))
-      ? publisherSigningPolicy(root)
-      : undefined;
+    native && (hasPublisherSigningPolicy(root) || existsSync(signaturePath)) ? publisherSigningPolicy(root) : undefined;
   if (expected !== undefined || !signing) digest(expected, "transfer SHA-256");
   let manifest: FileArtifactManifest;
   if (standalone) {
@@ -1495,13 +1541,21 @@ async function retainImportedFileArtifact(
     if (signing) {
       const file = validatePayload(directory, candidate);
       const cancellation = processCancellation();
+      const temporary = nativeArchiveScratch(root, "verify");
       try {
-        await verifyPublisherFiles(signing, "toolchain", [{ file, signature: signaturePath }], cancellation.signal);
+        const signature = join(temporary.directory, "archive.sig");
+        const proof = readBoundedFile(signaturePath, 64 * 1024, "artifact signature");
+        writeAtomic(signature, proof);
+        await verifyPublisherFiles(signing, "release", [{ file, signature }], cancellation.signal);
+        const verified = await verifyPayload(root, row, directory, candidate, toolchain, signing);
+        writeAtomic(file + ".sig", proof);
+        return verified;
       } finally {
+        temporary.release();
         cancellation.close();
       }
     }
-    if (!verifiedOnTarget || !proof) return verifyPayload(root, row, directory, candidate, toolchain, preparedCache);
+    if (!verifiedOnTarget || !proof) return verifyPayload(root, row, directory, candidate, toolchain);
     validatePayload(directory, candidate);
     if (artifactSourceRevision(root) !== revision) throw new StateConflict("Artifact import source changed");
     const verified: FileArtifactManifest = { ...candidate, verification: { ...proof, source: "transfer" } };

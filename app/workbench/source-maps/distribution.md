@@ -63,9 +63,11 @@
 - `src/core/artifacts/image-transfer.ts`, `src/core/artifacts/image-transfer-archive.ts`: Transfer authenticated
   untagged Docker archives and qualify the image on the receiving host before activation.
 
-- `src/core/artifacts/oci-archive-layout.ts`, `src/core/artifacts/oci-host-inputs.ts`, and
-  `src/core/artifacts/oci-host-import.ts`: Verify signed OCI transfers and stage the selected host inputs for native
-  qualification.
+- `src/core/artifacts/signed-oci-image.ts`, `src/core/artifacts/oci-signatures.ts`, and
+  `src/core/artifacts/oci-archive-layout.ts`: Sign, publish, and verify OCI images by platform manifest digest.
+- `src/core/artifacts/component-manifests.ts`, `src/core/artifacts/oci-host-inputs.ts`, and
+  `src/core/artifacts/oci-image-components.ts`: Authenticate component inventories and install selected files into
+  the host cache.
 
 - `src/core/artifacts/publisher-signatures.mts`: Verify release and offline transfer bytes against their authorized
   publisher signing subkeys.

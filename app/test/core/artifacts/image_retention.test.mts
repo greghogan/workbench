@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
-import { supersededImages } from "../../../src/core/artifacts/image-retention.ts";
+import { defaultImagePruneSelection, supersededImages } from "../../../src/core/artifacts/image-retention.ts";
 import type { LocalImageEntry, LocalImageReport } from "../../../src/core/artifacts/image-contract.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 function entry(reference: string, verified?: string): LocalImageEntry {
   return {
@@ -69,4 +72,20 @@ test("unverified or changed replacements cannot retire images; newer failed atte
   expect(
     supersededImages({ ...report, issues: ["unknown ownership"] }, "/project", new Set([working.image]), 1),
   ).toEqual([]);
+});
+
+test("interactive cleanup preselects superseded tags after a replacement is accepted", () => {
+  const directory = mkdtempSync(join(tmpdir(), "workbench-retained-receipt-"));
+  try {
+    const receipt = join(directory, "profile.json");
+    const old = { ...entry("old", first), receipt };
+    const current = { ...entry("current", second), receipt, image: `sha256:${"1".repeat(64)}` };
+    const pending = { ...entry("pending"), receipt, assembled: third };
+    const report: LocalImageReport = { location: "local", entries: [old, current, pending], issues: [] };
+    expect(defaultImagePruneSelection(report)).toEqual(new Set());
+    writeFileSync(receipt, JSON.stringify({ ...current, version: 1, inputs: "a".repeat(64) }));
+    expect(defaultImagePruneSelection(report)).toEqual(new Set(["old"]));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

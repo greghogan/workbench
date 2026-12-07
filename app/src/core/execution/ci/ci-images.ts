@@ -11,6 +11,13 @@ import { readConfig } from "../../projects/project-configuration.js";
 import { InvalidInput } from "../../runtime/input-errors.js";
 import { ciTargets } from "./ci-targets.js";
 import { registryImageDigest, registryImageStatus } from "../../artifacts/registry-images.js";
+import {
+  ImageSignatureError,
+  verifyPublishedImage,
+  withPublishedImageVerification,
+} from "../../artifacts/oci-signatures.js";
+import type { ComponentIdentity } from "../../artifacts/component-manifests.js";
+import { hasPublisherSigningPolicy } from "../../artifacts/publisher-signatures.mts";
 import { pushCIDestinations } from "./ci-destinations.js";
 import type { CIDestination } from "./ci-hosting.js";
 
@@ -86,8 +93,22 @@ export async function acquireCIImage(
     await lifecycle.checkpoint();
     if (!profile.offline.registry && !destination?.registries[profile.builder])
       throw new Error("CI requires a configured image registry");
-    const published = preserveLocalTag ? await registryImageDigest(reference) : undefined;
-    if (preserveLocalTag && !published) throw new Error(`Required CI image is not published: ${reference}`);
+    const immutable = preserveLocalTag || hasPublisherSigningPolicy(root);
+    const published = immutable ? await registryImageDigest(reference, lifecycle.signal) : undefined;
+    if (immutable && !published) throw new Error(`Required CI image is not published: ${reference}`);
+    const platform = process.arch === "x64" ? "linux-x64" : "linux-arm64";
+    if (published)
+      await verifyPublishedImage(
+        root,
+        published,
+        {
+          profile: name,
+          inputs,
+          target: platform,
+          kind: profile.offline.kind ?? "development",
+        },
+        lifecycle.signal,
+      );
     const source = published ?? reference;
     await acquireRegistryImage(source, {
       platform: `linux/${process.arch === "x64" ? "amd64" : "arm64"}`,
@@ -101,7 +122,7 @@ export async function acquireCIImage(
       inspected,
       {
         profile: name,
-        platform: process.arch === "x64" ? "linux-x64" : "linux-arm64",
+        platform,
         inputs,
         reference,
         ...(published ? { published } : {}),
@@ -124,6 +145,7 @@ export async function resolveCIImage(
   architecture: string,
   destination: CIDestination | undefined,
   signal: AbortSignal,
+  verify = (reference: string, identity: ComponentIdentity) => verifyPublishedImage(root, reference, identity, signal),
 ) {
   if (architecture !== "x64" && architecture !== "arm64") throw new Error("Unsupported CI image architecture");
   const profile = offlineProfile(root, name);
@@ -137,6 +159,12 @@ export async function resolveCIImage(
   );
   const published = await registryImageDigest(reference, signal);
   if (!published) throw new Error(`Required CI image is not published: ${reference}`);
+  await verify(published, {
+    profile: name,
+    inputs,
+    target: `linux-${architecture}`,
+    kind: profile.offline.kind ?? "development",
+  });
   return readPublishedCIImage({
     version: 1,
     profile: name,
@@ -188,29 +216,58 @@ export async function verifyCIImages(root: string, remote?: string, url?: string
     selections.set(`${name}/${architecture}`, { name, architecture });
   }
   if (!selections.size) return;
-  const references = new Map<string, string>();
+  const references = new Map<string, { label: string; identity: ComponentIdentity }>();
   const destinations = pushCIDestinations(root, remote, url);
   for (const { name, architecture } of selections.values()) {
     const profile = offlineProfile(root, name);
-    const base = imageReferenceForInputs(root, profile, offlineInputs(root, profile, architecture), architecture);
+    const inputs = offlineInputs(root, profile, architecture);
+    const base = imageReferenceForInputs(root, profile, inputs, architecture);
     for (const destination of destinations) {
       if (!profile.offline.registry && !destination?.registries[profile.builder])
         throw new Error(`Prepared CI profile '${name}' requires a published registry image`);
       const reference = destinationReference(base, profile.builder, destination);
-      references.set(reference, `${destination ? destination.remote + "/" : ""}${name} (linux-${architecture})`);
+      references.set(reference, {
+        label: `${destination ? destination.remote + "/" : ""}${name} (linux-${architecture})`,
+        identity: {
+          profile: name,
+          inputs,
+          target: `linux-${architecture}`,
+          kind: profile.offline.kind ?? "development",
+        },
+      });
     }
   }
   const cancellation = processCancellation();
+  const signing = hasPublisherSigningPolicy(root);
   let results;
   try {
-    results = await mapWork(
-      [...references],
-      { capacity: 4, signal: cancellation.signal },
-      async ([reference, label]) => ({
-        reference,
-        label,
-        status: await registryImageStatus(reference, cancellation.signal),
-      }),
+    results = await withPublishedImageVerification(root, cancellation.signal, (verify) =>
+      mapWork(
+        [...references],
+        { capacity: 4, signal: cancellation.signal },
+        async ([reference, { label, identity }]) => {
+          const signal = cancellation.signal;
+          const status = async () => {
+            if (!signing) return registryImageStatus(reference, signal);
+            try {
+              const published = await registryImageDigest(reference, signal);
+              if (!published) return { state: "missing" as const };
+              await verify(published, identity);
+              return { state: "available" as const };
+            } catch (error) {
+              signal.throwIfAborted();
+              return {
+                state:
+                  error instanceof ImageSignatureError
+                    ? (`signature-${error.kind}` as const)
+                    : ("unavailable" as const),
+                detail: error instanceof Error ? error.message : String(error),
+              };
+            }
+          };
+          return { reference, label, status: await status() };
+        },
+      ),
     );
   } finally {
     cancellation.close();
@@ -219,11 +276,15 @@ export async function verifyCIImages(root: string, remote?: string, url?: string
   if (failures.length) {
     const missing = failures.filter(({ status }) => status.state === RegistryAvailability.Missing);
     const unavailable = failures.filter(({ status }) => status.state === RegistryAvailability.Unavailable);
+    const unsigned = failures.filter(({ status }) => status.state === "signature-missing");
+    const invalid = failures.filter(({ status }) => status.state === "signature-invalid");
     throw new UserFacingError(
       formatDiagnosticSections({
         summary: "Required CI images are unavailable.",
         groups: [
           { heading: "Not published", items: missing.map(({ label }) => label) },
+          { heading: "Publisher signature missing", items: unsigned.map(({ label }) => label) },
+          { heading: "Publisher signature invalid", items: invalid.map(({ label }) => label) },
           { heading: "Registry check failed", items: unavailable.map(({ label }) => label) },
         ],
         next: [
@@ -231,6 +292,9 @@ export async function verifyCIImages(root: string, remote?: string, url?: string
             ? [
                 "Prepare and publish the listed targets. See workbench development publish --help for architecture and destination options.",
               ]
+            : []),
+          ...(unsigned.length || invalid.length
+            ? ["Publish valid signatures for the listed image digests, then retry."]
             : []),
           ...(unavailable.length ? ["Check registry connectivity and authentication, then retry."] : []),
         ].join("\n\n"),
@@ -274,6 +338,17 @@ export async function restoreCIImage(
       expected.platform !== `linux-${process.arch}`
     )
       throw new Error("Prepared CI image handoff does not match current inputs");
+    await verifyPublishedImage(
+      root,
+      expected.published,
+      {
+        profile: name,
+        inputs,
+        target: expected.platform,
+        kind: profile.offline.kind ?? "development",
+      },
+      lifecycle.signal,
+    );
     await acquireRegistryImage(expected.published, { profile: name });
     await lifecycle.checkpoint();
     const inspected: unknown = JSON.parse(

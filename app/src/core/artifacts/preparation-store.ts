@@ -58,21 +58,26 @@ export function withPreparationActivity<T>(
   directory: string,
   activity: string,
   action: (owner: ProcessLock) => Promise<T>,
-  signal?: AbortSignal,
-  timeout?: number,
+  options: {
+    signal?: AbortSignal;
+    timeout?: number;
+    dockerPreparation?: boolean;
+    onAbandoned?: (digest: string) => void;
+  } = {},
 ): Promise<T> {
   let owner: ProcessLock | undefined;
   return withCacheActivity(activity, () =>
     withCacheLock(
       directory,
       async () => {
-        owner = acquireProcessLock(activity, true);
+        owner = acquireProcessLock(activity, true, options.dockerPreparation);
         if (!owner) throw new Error(`Preparation activity is active or uncertain: ${activity}`);
         return action(owner);
       },
-      timeout,
-      signal,
+      options.timeout,
+      options.signal,
       {
+        ...(options.onAbandoned ? { onAbandoned: options.onAbandoned } : {}),
         beforeRelease: () => {
           if (!owner) throw new Error(`Preparation ownership could not be established; preserving ${directory}.lock`);
           owner.release();

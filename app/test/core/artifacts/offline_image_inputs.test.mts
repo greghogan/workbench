@@ -8,6 +8,7 @@ import { afterEach, expect, test } from "vitest";
 import { parse, stringify } from "smol-toml";
 import { validateManagedImageInputs } from "../../../src/core/artifacts/image-input-validation.ts";
 import { offlineInputManifest, offlineInputs } from "../../../src/core/artifacts/offline-profiles.ts";
+import { nativeArtifactDownloads } from "../../../src/core/toolchains/native/native-tools.ts";
 import type { DevelopmentProfile } from "../../../src/core/artifacts/profile-schema.ts";
 
 const repository = resolve(import.meta.dirname, "../../../..");
@@ -50,8 +51,6 @@ test("reference dependency images survive checkout edits and invalidate on their
     "bundle/main.cjs",
     "scripts/ci-hosted.mts",
     "app/src/core/toolchains/pnpm-lock.mjs",
-    "scripts/prepare-development.mjs",
-    "scripts/split-prepared-inputs.mjs",
     "tests/app.test.mjs",
     "workbench/decisions/ADR-00.md",
     "languages/c/automation.toml",
@@ -75,10 +74,14 @@ test("reference dependency images survive checkout edits and invalidate on their
     ["examples/languages/php/.xdebug-version", "native"],
     ["examples/languages/c/guix-toolchain.scm", "guix"],
     ["examples/languages/c/package.nix", "nix"],
+    ["scripts/split-prepared-inputs.mjs", "native"],
   ] as const) {
     const path = join(root, required(file, "Expected fixture value")),
       original = readFileSync(path);
-    writeFileSync(path, Buffer.concat([original, Buffer.from("\nchanged dependency input\n")]));
+    writeFileSync(
+      path,
+      file.endsWith("-version") ? "999.0.0\n" : Buffer.concat([original, Buffer.from("\nchanged dependency input\n")]),
+    );
     for (const [index, identity] of identities().entries()) {
       if (required(development[index], "Prepared development profile").builder === builder)
         expect(identity, file).not.toBe(baseline[index]);
@@ -91,15 +94,20 @@ test("reference dependency images survive checkout edits and invalidate on their
   for (const [file, toolchainChanges] of [
     ["pnpm-lock.yaml", []],
     [".tool-versions", ["native"]],
-    ["scripts/native-assets.json", ["native", "nix", "guix"]],
+    ["scripts/native-assets.json", []],
   ] as const) {
     const path = join(root, file),
       original = readFileSync(path);
-    writeFileSync(path, Buffer.concat([original, Buffer.from("\nchanged dependency input\n")]));
+    const contents =
+      file === ".tool-versions"
+        ? original.toString().replace(/^shfmt [^\n]+$/m, "shfmt 3.999.0")
+        : original.toString() + (file.endsWith(".json") ? "  \n" : "\nchanged dependency input\n");
+    expect(contents).not.toBe(original.toString());
+    writeFileSync(path, contents);
     expect(
       identities().every((identity, index) => identity !== baseline[index]),
       file,
-    ).toBe(true);
+    ).toBe(!file.endsWith(".json"));
     expect(
       toolchains
         .filter((profile, index) => offlineInputs(root, profile) !== toolchainBaseline[index])
@@ -107,5 +115,41 @@ test("reference dependency images survive checkout edits and invalidate on their
       file,
     ).toEqual(toolchainChanges);
     writeFileSync(path, original);
+  }
+});
+
+test("native toolchain image identities use the selected platform entries", () => {
+  const { root, config } = fixture();
+  const profile = required(
+    config.development?.profiles?.find(({ name }) => name === "native-toolchain"),
+    "Native toolchain profile",
+  );
+  const path = join(root, "scripts/native-assets.json");
+  const catalog = JSON.parse(readFileSync(path, "utf8")) as {
+    node: Record<string, Record<string, { sha256: string }>>;
+  };
+  const version = readFileSync(join(root, ".node-version"), "utf8").trim();
+  const recipes = required(catalog.node[version], "Pinned Node recipes");
+  const before = [offlineInputs(root, profile, "x64"), offlineInputs(root, profile, "arm64")];
+  const other = required(recipes["win32-x64"], "Windows Node recipe");
+  other.sha256 = "1".repeat(64);
+  writeFileSync(path, JSON.stringify(catalog));
+  expect([offlineInputs(root, profile, "x64"), offlineInputs(root, profile, "arm64")]).toEqual(before);
+  const selected = required(recipes["linux-x64"], "Linux x64 Node recipe");
+  selected.sha256 = "2".repeat(64);
+  writeFileSync(path, JSON.stringify(catalog));
+  expect(offlineInputs(root, profile, "x64")).not.toBe(before[0]);
+  expect(offlineInputs(root, profile, "arm64")).toBe(before[1]);
+});
+
+test("offline downloads resolve the declared Linux architecture instead of the host", () => {
+  for (const target of ["linux-x64", "linux-arm64"] as const) {
+    const downloads = nativeArtifactDownloads(repository, ["."], undefined, target);
+    const node = required(
+      downloads.find(({ tool }) => tool === "node"),
+      "Node download",
+    );
+    expect(node.url).toContain(target);
+    expect(node.destination).toContain(target);
   }
 });

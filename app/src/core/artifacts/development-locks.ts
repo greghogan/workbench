@@ -1,4 +1,4 @@
-import { projectBuildkitLock } from "./buildkit.js";
+import { projectBuildkitResources } from "./buildkit.js";
 import { existsSync, readdirSync } from "node:fs";
 import {
   CacheBusy,
@@ -8,12 +8,13 @@ import {
 } from "../storage/cache-lock.js";
 import { inspectProcessLock } from "../storage/process-lock.js";
 import { offlineProfile } from "./offline-profiles.js";
-import { imageProfileLock, imageTagLockDirectory } from "./image-contract.js";
+import { imageOperationLabel, imageProfileLock, imageTagLockDirectory } from "./image-contract.js";
 import {
   builderDirectory,
   managedStoreCleanupActivity,
   managedReleaseActivity,
   managedStoreCleanupLabel,
+  imageFinalizationPrefix,
   managedStoreDirectory,
   type StoreManager,
 } from "../execution/environments/managed/managed-contract.mjs";
@@ -34,7 +35,7 @@ export enum DevelopmentLock {
 function directory(root: string, name: string, kind: DevelopmentLock, architecture: string): string {
   const profile = offlineProfile(root, name);
   if (kind === DevelopmentLock.Buildkit)
-    return projectBuildkitLock(root, imageQuery("docker", ["info", "--format", "{{.ID}}"]));
+    return projectBuildkitResources(root, imageQuery("docker", ["info", "--format", "{{.ID}}"]).trim()).lock;
   if (kind === DevelopmentLock.Store) return managedStoreDirectory(userDirectory("cache"), profile.builder);
   return kind === DevelopmentLock.Profile
     ? imageProfileLock(root, name, architecture)
@@ -63,6 +64,7 @@ function storeInUse(store: StoreManager): boolean {
 function recoveryBlocker(
   root: string,
   lock: ReturnType<typeof inspectCacheMetadataLock>,
+  kind: DevelopmentLock,
   store?: StoreManager,
 ): string | undefined {
   if (lock.state !== CacheLockState.Abandoned) return `Lock ownership is ${lock.state}`;
@@ -84,10 +86,14 @@ function recoveryBlocker(
   const known = (readConfig(root).development?.profiles ?? [])
     .filter((profile) => profile.offline && (!store || profile.builder === store))
     .flatMap((profile) =>
-      ["x64", "arm64"].map((architecture) => `${imageProfileLock(root, profile.name, architecture)}.activity`),
+      ["x64", "arm64"].map((architecture) => ({
+        builder: profile.builder,
+        activity: `${imageProfileLock(root, profile.name, architecture)}.activity`,
+      })),
     );
-  if (store) known.push(managedReleaseActivity(userDirectory("cache"), store));
-  if (!activity || !known.includes(activity)) return "Preparation has no recognized child-process ownership evidence";
+  if (store) known.push({ builder: store, activity: managedReleaseActivity(userDirectory("cache"), store) });
+  const preparation = known.find((entry) => entry.activity === activity);
+  if (!activity || !preparation) return "Preparation has no recognized child-process ownership evidence";
   if (store) {
     if (existsSync(activity)) {
       const process = inspectProcessLock(activity);
@@ -99,10 +105,51 @@ function recoveryBlocker(
       return "Managed store container activity could not be established";
     }
   }
-  if (existsSync(activity))
-    return inspectProcessLock(activity).abandoned
-      ? "Preparation ended before releasing its activity scope; detached descendants remain uncertain"
-      : "Owned child processes are active or uncertain";
+  if (existsSync(activity)) {
+    const process = inspectProcessLock(activity);
+    if (!process.abandoned || process.pid !== lock.owner.pid) return "Owned child processes are active or uncertain";
+    try {
+      if (preparation.builder === "native" || kind === DevelopmentLock.Buildkit || !process.resourceToken) {
+        const engine = imageQuery("docker", ["info", "--format", "{{.ID}}"]).trim();
+        const builder = projectBuildkitResources(root, engine);
+        if (
+          kind === DevelopmentLock.Profile &&
+          inspectCacheMetadataLock(builder.lock).state !== CacheLockState.Unlocked
+        )
+          return "The checkout's BuildKit is still locked";
+        if (
+          kind === DevelopmentLock.Buildkit &&
+          imageQuery("docker", ["ps", "--quiet", "--filter", `name=^/${builder.container}$`])
+        )
+          return "Stop the checkout's BuildKit container before recovering its lock";
+      }
+      if (!process.resourceToken) {
+        const names = imageQuery("docker", ["ps", "--all", "--format", "{{.Names}}"]);
+        return names.split(/\s+/).some((name) => name.startsWith("workbench-"))
+          ? "Drain Workbench preparation containers before recovering this older lock"
+          : undefined;
+      }
+      const containers = imageQuery("docker", [
+        "ps",
+        "--all",
+        "--quiet",
+        "--filter",
+        `label=${imageOperationLabel}=${process.resourceToken}`,
+      ]);
+      const finalizers = imageQuery("docker", [
+        "ps",
+        "--all",
+        "--quiet",
+        "--filter",
+        `name=^/${imageFinalizationPrefix(process.resourceToken)}`,
+      ]);
+      return containers || finalizers
+        ? "An owned preparation container remains; remove it before retrying recovery"
+        : undefined;
+    } catch {
+      return "Owned container activity could not be established";
+    }
+  }
   try {
     const names = imageQuery("docker", ["ps", "--format", "{{.Names}}"]);
     if (names.split(/\s+/).some((name) => /^(?:workbench-|buildx_buildkit_workbench-)/.test(name)))
@@ -133,7 +180,7 @@ export function inspectDevelopmentLocks(root: string, name: string, architecture
         };
       }
       const lock = inspectCacheMetadataLock(target);
-      const blocker = recoveryBlocker(root, lock, storeManager(kind, manager));
+      const blocker = recoveryBlocker(root, lock, kind, storeManager(kind, manager));
       return { kind, ...lock, recoverable: blocker === undefined, ...(blocker ? { reason: blocker } : {}) };
     });
 }
@@ -177,7 +224,7 @@ export function recoverDevelopmentLock(
     expected,
     guard: () => {
       const lock = inspectCacheMetadataLock(target);
-      const blocker = recoveryBlocker(root, lock, store);
+      const blocker = recoveryBlocker(root, lock, kind, store);
       if (blocker) throw new CacheBusy(blocker);
       if (
         kind === DevelopmentLock.Profile &&
@@ -187,4 +234,14 @@ export function recoverDevelopmentLock(
         recoverNestedImageLocks(target, lock.owner.pid, lock.owner.activity);
     },
   });
+}
+
+/** A new operation may recover a drained preparation with exact Docker ownership evidence. */
+export function recoverAbandonedPreparation(root: string, name: string, architecture: string, digest: string) {
+  const activity = `${imageProfileLock(root, name, architecture)}.activity`;
+  if (!inspectProcessLock(activity).resourceToken)
+    throw new CacheBusy(
+      `Abandoned preparation for ${name} (${architecture}); inspect 'workbench development locks ${name} --architecture ${architecture}'.`,
+    );
+  recoverDevelopmentLock(root, name, DevelopmentLock.Profile, digest, architecture);
 }

@@ -35,7 +35,7 @@ interface Registry {
   projects: RegisteredProject[];
   kept: string[];
 }
-const path = () => join(userDirectory("state"), "projects.json");
+export const projectRegistryPath = () => join(userDirectory("state"), "projects.json");
 const lock = () => join(userDirectory("state"), "project-registry");
 export function canonicalProject(directory: string): string {
   const absolute = resolve(directory);
@@ -130,7 +130,7 @@ export function decodeProjectRegistry(input: unknown): Registry {
   }
   return value as unknown as Registry;
 }
-const store = new BoundedState<Registry>(path, 16 * 1024 * 1024, decodeProjectRegistry, () => ({
+const store = new BoundedState<Registry>(projectRegistryPath, 16 * 1024 * 1024, decodeProjectRegistry, () => ({
   version: 1,
   projects: [],
   kept: [],
@@ -181,7 +181,7 @@ export function cacheAssetProtections(): () => ReadonlySet<string> {
   let stamp: string | undefined,
     assets: ReadonlySet<string> = new Set();
   return () => {
-    const current = inputStamp(path());
+    const current = inputStamp(projectRegistryPath());
     if (stamp !== current) {
       assets = new Set(read().kept);
       stamp = current;

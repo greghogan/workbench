@@ -1179,9 +1179,11 @@ test("redirected cache deletion prints start and completion summaries without a 
   );
   expect(result.status, result.stderr).toBe(0);
   const lines = result.stdout.trim().split("\n");
-  expect(lines).toHaveLength(2);
+  if (process.platform === "linux") expect(lines).toHaveLength(3);
+  else expect(lines.length).toBeLessThanOrEqual(3);
   expect(lines[0]).toBe("Deleting 2 cache items…");
   expect(lines[1]).toMatch(/^Removed 2\/2 cache items in \d+\.\d s\.$/);
+  if (lines[2] !== undefined) expect(lines[2]).toMatch(/^Observed free space at .+: .+ (?:more|less)\.$/);
   expect(result.stdout).not.toContain("\u001b");
   expect(inspectBuildCache(required(projects[0], "Expected fixture value: projects[0]").root).entries).toEqual([]);
 });

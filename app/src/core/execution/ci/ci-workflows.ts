@@ -21,6 +21,7 @@ import { ciJobGroups, type CIJobGroup } from "./ci-job-plan.js";
 import { plannedCIPackages } from "./ci-packages.js";
 import { ciPackageImageProfiles, resolveCIImage } from "./ci-images.js";
 import type { CIImageFailure, HostedCIImage } from "./support/ci-image-contract.mjs";
+import { withPublishedImageVerification } from "../../artifacts/oci-signatures.js";
 import { processCancellation } from "../../runtime/owned-child.mjs";
 import { mapWork } from "../checks/work-admission.mjs";
 import { readGitTree } from "../../git/git-snapshot.js";
@@ -228,6 +229,13 @@ function branchPublicationCommands(context: CIRenderContext, rule: ArtifactPubli
   ].join(" ");
   return [
     requireBranchRevision,
+    "if test -f workbench/artifact-signing.toml; then",
+    '  : "${WORKBENCH_IMAGE_SIGNING_SUBKEYS:?Set the image signing subkeys in this publication environment}"',
+    "  GNUPGHOME=$(mktemp -d) && export GNUPGHOME",
+    '  trap \'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME" "${DOCKER_CONFIG:-}"\' EXIT',
+    '  printf "%s" "$WORKBENCH_IMAGE_SIGNING_SUBKEYS" | gpg --batch --quiet --import',
+    "  unset WORKBENCH_IMAGE_SIGNING_SUBKEYS",
+    "fi",
     `mkdir -p ${quote(reports)} && mkdir ${quote(branchPublicationReports)}`,
     `node -e ${quote(describe)} ${quote(rule.destination)} ${quote(target)} ${quote(rule.kind)} > ${quote(`${branchPublicationReports}/channel.json`)}`,
     ...rule.profiles.map((profile) => {
@@ -323,17 +331,22 @@ export async function resolveHostedPipelineImages(
       writeDiagnosticText(`CI image ${profile} (${platform}): ${failure}`);
       return { profile, platform, failure };
     };
-    const resolved = await mapWork(
-      selections,
-      { capacity: 4, signal: owner.signal },
-      async ({ profile, architecture }) => {
-        try {
-          return await resolveCIImage(root, profile, architecture, destination, owner.signal);
-        } catch (error) {
-          return failed(profile, architecture, error);
-        }
-      },
-    );
+    let resolved: HostedCIImage[];
+    try {
+      resolved = !selections.length
+        ? []
+        : await withPublishedImageVerification(root, owner.signal, (verify) =>
+            mapWork(selections, { capacity: 4, signal: owner.signal }, async ({ profile, architecture }) => {
+              try {
+                return await resolveCIImage(root, profile, architecture, destination, owner.signal, verify);
+              } catch (error) {
+                return failed(profile, architecture, error);
+              }
+            }),
+          );
+    } catch (error) {
+      resolved = selections.map(({ profile, architecture }) => failed(profile, architecture, error));
+    }
     for (const image of resolved) {
       const platform = images.get(image.platform) ?? [];
       platform.push(image);
@@ -893,7 +906,7 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
               contents: trigger === "tag" ? "write" : "read",
               packages: trigger === "branch" ? "write" : "read",
             },
-            ...(branch ? { env: { GH_TOKEN: "" } } : {}),
+            ...(branch ? { env: { GH_TOKEN: "" }, environment: `workbench-publication-${rule.destination}` } : {}),
             steps: [
               ...authenticated.before,
               ...(trigger === "tag"
@@ -916,10 +929,13 @@ function workflow(context: CIRenderContext, destination: CIDestination): string 
                     },
                     ...branchImageImportCommands(context, rule, name, branchTransferDirectory).map((run) => ({ run })),
                     ...authenticated.signIn,
-                    ...branchPublicationCommands(context, rule, name).map((run) => ({
-                      run,
-                      ...githubStepEnvironment(authenticated.auth),
-                    })),
+                    {
+                      run: branchPublicationCommands(context, rule, name).join("\n"),
+                      env: {
+                        ...authenticated.auth,
+                        WORKBENCH_IMAGE_SIGNING_SUBKEYS: "${{ secrets.WORKBENCH_IMAGE_SIGNING_SUBKEYS }}",
+                      },
+                    },
                     {
                       if: "always()",
                       uses: action(context, "actions/upload-artifact"),
