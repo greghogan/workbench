@@ -1,9 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { ImageBuildReporter } from "./image-build-progress.js";
-import { release } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative } from "node:path";
-import { policyCompatibility } from "../collections/policy-compatibility.js";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { settleCleanup, UserFacingError } from "../diagnostics/diagnostic-errors.mjs";
 import {
   diagnostic,
@@ -13,48 +11,30 @@ import {
   writeDiagnosticText,
 } from "../diagnostics/diagnostics.mjs";
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
-import { distributionPathIncluded } from "../distribution/distribution-layout.js";
-import { selfHostedCheckout } from "../distribution/launcher-identity.js";
-import { git } from "../distribution/update-git.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
-import { ciCoverage } from "../execution/ci/ci-coverage.js";
+import { snapshotCIProject } from "../execution/ci/ci-workspace.js";
 import {
-  forkCapturedCIWorktree,
-  forkCapturedCIRepository,
-  captureCIWorkingTree,
-  clearCIDependencies,
-  linkedCIJobGitDirectory,
-  localCIJobDirectory,
-  markCIDependencies,
-  privateCIJobObjects,
-  removeCapturedCIWorktree,
-  snapshotCIProject,
-} from "../execution/ci/ci-workspace.js";
-import { materializeScopedAcquisitionSource } from "../execution/checks/check-acquisition.js";
-import { CILifecycle, executeCI, withCIProcessOwner, withCIScratch } from "../execution/ci/support/ci-lifecycle.mjs";
-import { measureCIPhase, recordCIPhase, type CIPhaseTiming } from "../execution/ci/support/ci-results.mjs";
+  CILifecycle,
+  ciProcessOwner,
+  executeCI,
+  withCIProcessOwner,
+  withCIScratch,
+} from "../execution/ci/support/ci-lifecycle.mjs";
 import { builderExecutionResources, executionEnvironment } from "../execution/environments/execution-resources.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
 import {
   builderDirectory,
   managedProfileOwner,
-  guixChannelFile,
   managedStoreDirectory,
   managedStorePin,
-  mountFields,
-  managedBuilderPermissions,
   type ManagedStorePin,
   PreparationStore,
 } from "../execution/environments/managed/managed-contract.mjs";
-import { readConfig, readLanguageRoots } from "../projects/project-configuration.js";
+import { readConfig } from "../projects/project-configuration.js";
 import { distributionRoot } from "../projects/project-context.js";
-import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
-import { explainImageInputs, inputManifestDigest, retainedInputManifest } from "./image-input-explanation.js";
-import { strings } from "../runtime/values.mjs";
-import { required } from "../runtime/invariants.js";
-import { removeOwnedTree } from "../runtime/owned-scratch.mjs";
-import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
-import { processFailure } from "../runtime/process-outcome.mjs";
+import { readBoundedFile } from "../runtime/file-reads.js";
+import { explainImageInputs, inputManifestDigest } from "./image-input-explanation.js";
+import { processCancellation } from "../runtime/owned-child.mjs";
 import { gitBytes } from "../git/git-snapshot.js";
 import { ownedPath } from "../runtime/paths.js";
 import { otherImageClaims, preparedImageRecord, storePinForImage } from "./local-images.js";
@@ -62,23 +42,18 @@ import { withCacheLock } from "../storage/cache-lock.js";
 import { completeManagedPreparation } from "../storage/managed-preparation.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
 import { acquireRegistryImage } from "../toolchains/acquisition/image-acquisition.mts";
-import { dependencyInputHash } from "../toolchains/dependency-identity.mjs";
-import { toolProfile } from "../toolchains/tool-profiles.js";
-import { nativeEnvironment } from "../toolchains/native/native-tools.js";
+import { verifyPublishedImage } from "./oci-signatures.js";
+import { hasPublisherSigningPolicy } from "./publisher-signatures.mts";
 import { currentBuildkitCacheKeys, withProjectBuilder } from "./buildkit.js";
 import { imageReference } from "./container-references.js";
-import { containerStartup, validateContainerOwnership } from "./container-startup.js";
-import { containerCLI } from "./container-tools.js";
+import { containerStartup } from "./container-startup.js";
 import {
-  ImageExecution,
   imageDigest as imageId,
   ImagePreparation,
   imageProfileLock,
   imageProfileMaintenanceLock,
   imageAcceptanceReceipt,
-  imageProfileReceipt,
   imageTagLock,
-  preparedImageTag,
   RegistryAvailability,
   type OfflineImageState,
 } from "./image-contract.js";
@@ -87,63 +62,55 @@ import { finalizeImage } from "./image-finalization.js";
 import { acceptImageTag, publishVerifiedImage } from "./image-publication.js";
 import { autoPrunePreparedImages } from "./image-retention.js";
 import { selectPreparationStore, withPreparationActivity } from "./preparation-store.js";
+import { recoverAbandonedPreparation } from "./development-locks.js";
 import { registryImageDigest } from "./registry-images.js";
-import {
-  frozenDistributionTree,
-  sameVerification,
-  verificationProof,
-  type VerificationProof,
-} from "./offline-verification.js";
 import {
   inspectPreparedImages,
   preparedImageSource,
   recordPreparedImage,
   registryImageStatus,
 } from "./prepared-images.js";
-import type { DevelopmentProfile, ToolProfile } from "./profile-schema.js";
-import { acquireManagedArtifactInputs } from "./managed-artifact-inputs.js";
-import { nativeCISeed, withNativeCIInputs, type NativeDependencyMount } from "./prepared-ci-inputs.js";
+import type { DevelopmentProfile } from "./profile-schema.js";
+import { type PreparedImageReceipt as Receipt } from "./prepared-image-receipt.js";
+import { restoredProfileDirectory } from "../execution/environments/managed/profile-transfer.mjs";
 import {
-  restoredProfileDirectory,
-  type readManagedProfileArchive,
-} from "../execution/environments/managed/profile-transfer.mjs";
-
-interface StoreVerification {
-  file: string;
-  expected: Parameters<typeof readManagedProfileArchive>[1];
-}
-
-interface ContainerDefinition {
-  image?: string;
-  build?: unknown;
-  features?: Record<string, unknown>;
-  mounts?: unknown[];
-  runArgs?: string[];
-  containerUser?: string;
-  containerEnv?: Record<string, string>;
-  remoteUser?: string;
-  remoteEnv?: Record<string, string>;
-  workspaceFolder?: string;
-  overrideCommand?: boolean;
-  dockerComposeFile?: unknown;
-  [key: string]: unknown;
-}
-interface Receipt {
-  version: number;
-  profile: string;
-  inputs: string;
-  inputManifest?: ReturnType<typeof retainedInputManifest>;
-  image: string;
-  platform: string;
-  verified: string;
-  verificationHost?: string;
-  verificationMethod?: ImageExecution;
-  published?: string;
-  verification?: VerificationProof;
-  qualification?: string;
-  builderCaches?: string[] | undefined;
-  storePin?: ManagedStorePin;
-}
+  offlineProfile,
+  offlineInputManifest,
+  offlineInputs,
+  offlineReceiptPath,
+  preparedOfflineProfile,
+  readPreparedReceipt,
+  executionEvidence,
+  offlineImageReference,
+  imageReferenceForInputs,
+  offlineCandidateReference,
+  imageRootsForProfile,
+} from "./offline-inputs.js";
+import {
+  type StoreVerification,
+  devcontainerCLI,
+  definition,
+  assertNativeDockerHost,
+  runImage,
+} from "./offline-container.js";
+import { verifyQualificationCurrent, qualifyPreparedCandidate } from "./offline-qualification.js";
+export {
+  offlineProfile,
+  offlineInputManifest,
+  offlineInputs,
+  offlineReceiptPath,
+  preparedOfflineProfile,
+  offlineImageReference,
+  imageReferenceForInputs,
+  offlineCandidateReference,
+} from "./offline-inputs.js";
+export {
+  validateOfflineDefinition,
+  preparedProfileSharesHostIdentity,
+  preparedProfileExecution,
+} from "./offline-container.js";
+export { locallyQualifiedImage } from "./offline-qualification.js";
+export { withPreparedProfile } from "./prepared-workspace.js";
 
 export function withOfflineProfileLock<T>(
   root: string,
@@ -155,10 +122,33 @@ export function withOfflineProfileLock<T>(
   offlineProfile(root, name);
   const path = imageProfileLock(checkout, name, architecture),
     activity = `${path}.activity`;
-  return withPreparationActivity(path, activity, async (owner) => {
-    // Maintenance takes architecture operation locks first; it never races active preparation or publication.
-    await withCacheLock(imageProfileMaintenanceLock(checkout, name), () => Promise.resolve());
-    return withCIProcessOwner(owner, action);
+  const cancellation = new CILifecycle();
+  return withPreparationActivity(
+    path,
+    activity,
+    async (owner) => {
+      // Maintenance takes architecture operation locks first; it never races active preparation or publication.
+      await withCacheLock(
+        imageProfileMaintenanceLock(checkout, name),
+        () => Promise.resolve(),
+        undefined,
+        cancellation.signal,
+      );
+      return withCIProcessOwner(owner, action);
+    },
+    {
+      dockerPreparation: true,
+      signal: cancellation.signal,
+      ...(checkout === root
+        ? {
+            onAbandoned: (digest) => {
+              recoverAbandonedPreparation(root, name, architecture, digest);
+            },
+          }
+        : {}),
+    },
+  ).finally(() => {
+    cancellation.close();
   });
 }
 
@@ -191,761 +181,6 @@ function maintainPreparedImages(root: string, checkout = root): Promise<void> {
           .map((profile) => [profile.name, offlineInputs(root, profile, architecture)]),
       ),
   );
-}
-const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
-const lifecycleCommands = [
-  "initializeCommand",
-  "onCreateCommand",
-  "updateContentCommand",
-  "postCreateCommand",
-  "postStartCommand",
-  "postAttachCommand",
-];
-
-export function offlineProfile(
-  root: string,
-  name: string,
-): DevelopmentProfile & { offline: NonNullable<DevelopmentProfile["offline"]> & { verify: string[] } } {
-  const profile = readConfig(root).development?.profiles?.find((entry) => entry.name === name);
-  if (!profile?.offline) throw new Error(`'${name}' is not an offline development profile`);
-  const roots = readLanguageRoots(root).map((entry) => entry.path);
-  if (profile.offline.paths?.some((path) => !roots.includes(path)))
-    throw new Error("offline.paths must name registered language roots");
-  if (profile.offline.managed_profiles?.some((path) => !(profile.offline?.paths ?? roots).includes(path)))
-    throw new Error("offline.managed_profiles must name language roots covered by the toolchain image");
-  return {
-    ...profile,
-    offline: {
-      ...profile.offline,
-      verify: profile.offline.verify ?? [
-        "node",
-        ...(profile.offline.kind === "toolchain"
-          ? ["{workbench}/bin/workbench.mjs", "image-tool-probe", profile.builder]
-          : ["{workbench}/scripts/prepare-development.mjs", profile.builder, "--verify"]),
-        ...(profile.builder === "native" && profile.toolchain ? ["--toolchain", profile.toolchain] : []),
-        ...(profile.offline.paths ?? []).flatMap((path) => ["--path", path]),
-      ],
-    },
-  };
-}
-
-function nativeImageToolchains(root: string, explicit: string | undefined, paths: Set<string>, architecture: string) {
-  const config = readConfig(root);
-  const selected = new Set<ToolProfile>();
-  if (explicit) {
-    selected.add(required(toolProfile(root, explicit), "Expected the selected image toolchain"));
-  } else if (config.ci?.toolchains?.length) {
-    for (const entry of ciCoverage(root, config)?.roots ?? []) {
-      if (!paths.has(entry.path)) continue;
-      const target = entry.platforms.find(
-        (platform) => platform.os === "linux" && platform.architecture === architecture,
-      );
-      for (const toolchain of target?.toolchains ?? []) selected.add(toolchain);
-    }
-  }
-  // Platform restrictions select profiles; only the selected installation inputs describe this image.
-  return selected.size
-    ? [...selected].map(({ name, paths, tools, compiler }) => ({ name, paths, tools, compiler }))
-    : undefined;
-}
-
-export function offlineInputManifest(root: string, profile: DevelopmentProfile, architecture: string = process.arch) {
-  if (!profile.offline || !profile.container_config) throw new Error("offline profile is incomplete");
-  const files: [string, string, number][] = [];
-  const visited = new Set<string>();
-  const gitAware = existsSync(join(root, ".git"));
-  const visit = (name: string, optional = false) => {
-    if (visited.has(name)) return;
-    const path = ownedPath(root, name);
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) {
-      if (optional) return;
-      throw new Error(`Offline input does not exist: ${name}`);
-    }
-    if (stat.isSymbolicLink()) throw new Error(`offline input must not be a symbolic link: ${name}`);
-    visited.add(name);
-    if (stat.isDirectory()) {
-      const children = gitAware
-        ? [
-            ...new Set(
-              git(path, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean),
-            ),
-          ].sort()
-        : readdirSync(path).sort();
-      for (const child of children) visit(`${name}/${child}`, gitAware);
-    } else if (stat.isFile() && stat.size <= 64 * 1024 * 1024)
-      // Git preserves the executable flag, not owner/group permission differences.
-      files.push([
-        name,
-        basename(name) === "package.json"
-          ? dependencyInputHash(name, readBoundedFile(path, 64 * 1024 * 1024, "offline input"))
-          : hashFile(path, 64 * 1024 * 1024, "offline input"),
-        stat.mode & 0o100 ? 0o111 : 0,
-      ]);
-    else throw new Error(`unsupported offline input: ${name}`);
-  };
-  // The standard Dev Container builder consumes its build configuration. Custom preparation owns explicit image inputs;
-  // its workspace configuration and preparation command only coordinate use of the resulting image.
-  const inputs = profile.offline.prepare
-    ? profile.offline.inputs
-    : [profile.container_config, ...profile.offline.inputs];
-  for (const name of [...new Set(inputs)].sort()) visit(name);
-  const roots = readLanguageRoots(root).filter(
-    (entry) => !profile.offline?.paths || profile.offline.paths.includes(entry.path),
-  );
-  if (profile.builder === "guix")
-    for (const entry of roots)
-      visit(relative(root, guixChannelFile(root, join(root, entry.path))).replaceAll("\\", "/"), true);
-  const paths = new Set(roots.map((entry) => entry.path));
-  return {
-    // Execution, publication, and verification settings do not change the dependency image.
-    profile: {
-      builder: profile.builder,
-      kind: profile.offline.kind,
-      toolchain: profile.toolchain,
-      paths: profile.offline.paths ?? [...paths],
-    },
-    native:
-      profile.builder === "native"
-        ? {
-            roots: roots.map(({ path, language, compiler }) => ({ path, language, compiler })),
-            toolchains: nativeImageToolchains(root, profile.toolchain, paths, architecture),
-          }
-        : undefined,
-    platform: `linux-${architecture}`,
-    files: files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
-  };
-}
-
-export function offlineInputs(root: string, profile: DevelopmentProfile, architecture: string = process.arch): string {
-  if (!["x64", "arm64"].includes(architecture)) throw new Error("Image architecture must be x64 or arm64");
-  return inputManifestDigest(offlineInputManifest(root, profile, architecture));
-}
-
-export function offlineReceiptPath(root: string, name: string, architecture: string = process.arch): string {
-  return imageProfileReceipt(root, name, architecture);
-}
-
-export function preparedOfflineProfile(
-  root: string,
-  profile: DevelopmentProfile,
-  architecture: string = process.arch,
-  checkout = root,
-): Receipt {
-  const path = offlineReceiptPath(checkout, profile.name, architecture);
-  if (existsSync(imageAcceptanceReceipt(path)))
-    throw new Error(
-      `Offline profile '${profile.name}' has an unfinished image update; run workbench development prepare ${profile.name}`,
-    );
-  if (!existsSync(path))
-    throw new Error(
-      `Offline profile '${profile.name}' is not prepared; run workbench development prepare ${profile.name}`,
-    );
-  return readPreparedReceipt(path, profile.name, offlineInputs(root, profile, architecture), architecture);
-}
-
-function qualificationPolicy(root: string, profile: ReturnType<typeof offlineProfile>, source = root): string {
-  const runtime = distributionRoot(root);
-  const inside = relative(root, runtime);
-  const frozenRuntime =
-    isAbsolute(inside) || inside === ".." || inside.startsWith("../") ? runtime : join(source, inside);
-  const collect = (directory: string, name: string, shipped = false): string[] => {
-    const path = ownedPath(directory, name);
-    const info = lstatSync(path);
-    if (info.isDirectory())
-      return readdirSync(path)
-        .sort()
-        .filter((entry) => !shipped || distributionPathIncluded(`${name}/${entry}`))
-        .flatMap((entry) => collect(directory, `${name}/${entry}`, shipped));
-    if (!info.isFile()) throw new Error(`Invalid offline verification input: ${name}`);
-    return [
-      JSON.stringify([
-        name,
-        hashFile(path, 64 * 1024 * 1024, "offline verification input"),
-        info.mode & 0o100 ? 0o111 : 0,
-      ]),
-    ];
-  };
-  const files = [...new Set(profile.offline.verify_inputs ?? [])].sort().flatMap((name) => collect(source, name));
-  // A verifier given the runtime root can dispatch through bundled modules and use shipped tool definitions.
-  if (profile.offline.verify.includes("{workbench}"))
-    for (const name of ["bin", "bundle", "languages", "scripts/native-assets.json", "scripts/keys"])
-      if (existsSync(ownedPath(frozenRuntime, name))) files.push(...collect(frozenRuntime, name, true));
-  for (const command of profile.offline.verify) {
-    if (command.startsWith("{workbench}/")) {
-      const name = command.slice("{workbench}/".length);
-      if (existsSync(ownedPath(frozenRuntime, name))) files.push(...collect(frozenRuntime, name));
-    } else if (/^(?:\.\/)?[\w@][\w@./-]*$/.test(command)) {
-      const name = command.replace(/^\.\//, "");
-      if (
-        !name.split("/").some((part) => !part || part === ".." || part === ".") &&
-        lstatSync(ownedPath(source, name), { throwIfNoEntry: false })?.isFile()
-      )
-        files.push(...collect(source, name));
-    }
-  }
-  return hash(JSON.stringify([3, profile.offline.verify, files]));
-}
-
-export async function locallyQualifiedImage(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
-  checkout: string,
-) {
-  try {
-    const receipt = preparedOfflineProfile(root, profile, process.arch, checkout);
-    if (
-      receipt.qualification !== qualificationPolicy(root, profile) ||
-      receipt.verificationMethod !== ImageExecution.Native ||
-      receipt.verificationHost !== `linux-${process.arch}`
-    )
-      return undefined;
-    const image = await verifyExecutionImage(root, profile, receipt.image, process.arch, false, receipt.inputs);
-    return image === receipt.image ? receipt : undefined;
-  } catch {
-    // Missing, stale, or unusable local evidence leaves registry acquisition available.
-    return undefined;
-  }
-}
-
-function readPreparedReceipt(path: string, name: string, inputs: string, architecture: string): Receipt {
-  const receipt = JSON.parse(
-    readBoundedFile(path, 8 * 1024 * 1024, "prepared image receipt").toString(),
-  ) as Receipt | null;
-  if (
-    receipt?.version !== 1 ||
-    receipt.profile !== name ||
-    receipt.inputs !== inputs ||
-    !imageId.test(receipt.image) ||
-    receipt.platform !== `linux-${architecture}` ||
-    (receipt.verificationHost !== undefined && receipt.verificationHost !== `linux-${process.arch}`) ||
-    (receipt.verificationMethod !== undefined &&
-      receipt.verificationMethod !== executionEvidence(architecture).verificationMethod) ||
-    (architecture !== process.arch && (!receipt.verificationHost || !receipt.verificationMethod)) ||
-    !receipt.verified
-  )
-    throw new Error(`Offline profile '${name}' is stale or invalid; prepare it again`);
-  return receipt;
-}
-
-export function validateOfflineDefinition(config: ContainerDefinition): void {
-  if (config.dockerComposeFile || config.mounts?.length || lifecycleCommands.some((key) => config[key]))
-    throw new Error(
-      "Offline profiles require one image, no additional mounts, and preparation in the image build rather than lifecycle commands",
-    );
-  if (!config.workspaceFolder?.startsWith("/") || /[,\s]/.test(config.workspaceFolder))
-    throw new Error("Offline profiles require a literal absolute workspaceFolder");
-  if (
-    config.runArgs?.some(
-      (arg) => !["--security-opt=seccomp=unconfined", "--security-opt=systempaths=unconfined"].includes(arg),
-    )
-  )
-    throw new Error("Offline profiles support only the declared namespace security options in runArgs");
-  if (
-    [config.containerEnv, config.remoteEnv].some(
-      (env) =>
-        env &&
-        Object.entries(env).some(
-          ([key, value]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== "string" || value.includes("${"),
-        ),
-    )
-  )
-    throw new Error("Offline containerEnv and remoteEnv must contain literal environment values");
-}
-
-function devcontainerCLI(root: string): { cli: string; env: NodeJS.ProcessEnv } {
-  const distribution = distributionRoot(root);
-  return {
-    cli: containerCLI(distribution),
-    env: { ...nativeEnvironment(distribution, distribution), ...executionEnvironment(root) },
-  };
-}
-
-async function definition(
-  root: string,
-  profile: DevelopmentProfile,
-  workspace = root,
-  container?: string,
-): Promise<ContainerDefinition> {
-  const cli = containerCLI(distributionRoot(root));
-  const result = JSON.parse(
-    await executeCI(
-      process.execPath,
-      [
-        cli,
-        "read-configuration",
-        "--workspace-folder",
-        workspace,
-        "--config",
-        ownedPath(workspace, profile.container_config ?? ""),
-        ...(container ? ["--container-id", container, "--include-merged-configuration"] : []),
-      ],
-      { env: { ...process.env, ...executionEnvironment(root) }, capture: true },
-    ),
-  ) as { configuration: ContainerDefinition; mergedConfiguration?: ContainerDefinition };
-  validateContainerOwnership(result, profile.builder);
-  validateOfflineDefinition(result.configuration);
-  validateOfflineDefinition(result.mergedConfiguration ?? result.configuration);
-  return result.configuration;
-}
-
-async function assertNativeDockerHost(): Promise<void> {
-  const hostArchitecture = (
-    await executeCI("docker", ["info", "--format", "{{.Architecture}}"], { capture: true })
-  ).trim();
-  if (!(process.arch === "arm64" ? ["arm64", "aarch64"] : ["amd64", "x86_64"]).includes(hostArchitecture))
-    throw new Error("Image execution requires a Docker host matching the CLI host architecture");
-}
-
-function executionEvidence(architecture: string) {
-  return {
-    verificationHost: `linux-${process.arch}`,
-    verificationMethod: architecture === process.arch ? ImageExecution.Native : ImageExecution.Binfmt,
-  };
-}
-
-async function verifyExecutionImage(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
-  image: string,
-  architecture: string,
-  storeBootstrap = false,
-  inputs?: string,
-): Promise<string> {
-  await assertNativeDockerHost();
-  if (architecture !== process.arch && profileRequiresBinfmt(architecture))
-    throw new Error("Foreign image verification requires enabled binfmt_misc with a persistent F-flag emulator");
-  const platform = JSON.parse(
-    await executeCI("docker", ["image", "inspect", "--format", "{{json .}}", image], { capture: true }),
-  ) as {
-    Id?: string;
-    Os: string;
-    Architecture: string;
-    Config: { Volumes?: Record<string, unknown>; Labels?: Record<string, string> };
-  };
-  if (
-    platform.Os !== "linux" ||
-    platform.Architecture !== (architecture === "x64" ? "amd64" : "arm64") ||
-    Object.keys(platform.Config.Volumes ?? {}).length ||
-    (!storeBootstrap &&
-      (platform.Config.Labels?.["org.workbench.inputs"] !== (inputs ?? offlineInputs(root, profile, architecture)) ||
-        platform.Config.Labels["org.workbench.builder"] !== profile.builder))
-  )
-    throw new Error(
-      "Offline image must match the selected architecture, declared inputs and builder, without implicit volumes",
-    );
-  return platform.Id ?? image;
-}
-
-async function imageExecutionIdentity(image: string, user: string | undefined, architecture: string): Promise<string> {
-  const identity = (
-    await executeCI(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network=none",
-        ...(architecture === process.arch ? [] : ["--platform", `linux/${architecture === "x64" ? "amd64" : "arm64"}`]),
-        ...(user ? ["--user", user] : []),
-        "--entrypoint",
-        "/bin/sh",
-        image,
-        "-ec",
-        'printf "%s:%s\\n" "$(id -u)" "$(id -g)"',
-      ],
-      { capture: true },
-    )
-  ).trim();
-  if (!/^\d+:\d+$/.test(identity)) throw new Error("Could not identify the configured container user");
-  return identity;
-}
-
-const hostExecutionIdentity = () => `${String(process.getuid?.())}:${String(process.getgid?.())}`;
-
-export async function preparedProfileSharesHostIdentity(
-  root: string,
-  profile: DevelopmentProfile,
-  image: string,
-): Promise<boolean> {
-  return (await preparedProfileExecution(root, profile, image)).identity === hostExecutionIdentity();
-}
-
-interface PreparedImageExecution {
-  image: string;
-  user: string | null;
-  identity: string;
-}
-
-export async function preparedProfileExecution(
-  root: string,
-  profile: DevelopmentProfile,
-  image: string,
-): Promise<PreparedImageExecution> {
-  const config = await definition(root, profile);
-  const user = config.remoteUser ?? config.containerUser ?? null;
-  return { image, user, identity: await imageExecutionIdentity(image, user ?? undefined, process.arch) };
-}
-
-function localImageExecution(
-  root: string,
-  image: string | undefined,
-  inputs: string,
-  config: ContainerDefinition,
-): string | undefined {
-  const receipt = process.env.WORKBENCH_CI_IMAGE_EXECUTION;
-  if (!receipt || !localCIJobDirectory(root)) return undefined;
-  const parsed = JSON.parse(receipt) as (Partial<PreparedImageExecution> & { inputs?: string }) | null;
-  if (
-    !image ||
-    parsed?.image !== image ||
-    parsed.inputs !== inputs ||
-    parsed.user !== (config.remoteUser ?? config.containerUser ?? null) ||
-    typeof parsed.identity !== "string" ||
-    !/^\d+:\d+$/.test(parsed.identity)
-  )
-    return undefined;
-  return parsed.identity;
-}
-
-async function runImage(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
-  config: ContainerDefinition,
-  image: string,
-  source: string,
-  options: {
-    architecture?: string;
-    command?: string[];
-    network?: "host" | "bridge" | "none";
-    env?: Record<string, string>;
-    reports?: string;
-    distributionMount?: string;
-    managedInputs?: { root: string; directory: string }[];
-    nativeDependencyMounts?: NativeDependencyMount[];
-    acquisitionTimings?: CIPhaseTiming[];
-    executionIdentity?: string;
-    linkedGitDirectory?: string;
-    gitObjects?: string;
-    verifiedImage?: string;
-    managedPreparation?: { image: string; builder: "nix" | "guix"; dependencyLabel?: string | undefined };
-    packageRoot?: { path: string; builder: "nix" | "guix" };
-    stderr?: boolean;
-    storeArchive?: StoreVerification;
-    session?: { user: string; gitDirectories: string[]; signal: AbortSignal };
-  } = {},
-): Promise<number> {
-  const architecture = options.architecture ?? process.arch;
-  const store = options.storeArchive;
-  const session = options.session;
-  const preparation = options.managedPreparation;
-  const packageRoot = options.packageRoot;
-  if (options.verifiedImage !== image)
-    await verifyExecutionImage(root, profile, image, architecture, store !== undefined);
-  const workspace = config.workspaceFolder ?? "/workbench";
-  const user = session?.user ?? config.remoteUser ?? config.containerUser;
-  if (packageRoot && (!user || ["0", "root"].includes(user.split(":")[0] ?? "")))
-    throw new Error("Prepared release packaging requires a non-root container user");
-  const identity =
-    session || preparation
-      ? undefined
-      : (options.executionIdentity ?? (await imageExecutionIdentity(image, user, architecture)));
-  // A guest with a different UID/GID writes to disposable container storage.
-  const copyWorkspace = identity !== undefined && identity !== hostExecutionIdentity();
-  if (options.linkedGitDirectory && copyWorkspace)
-    throw new Error("Prepared CI worktree requires matching host and container user and group IDs");
-  const sourceMount = copyWorkspace ? "/run/workbench-host-source" : workspace;
-  const reportsMount = copyWorkspace ? "/run/workbench-host-reports" : "/reports";
-  const container = `workbench-offline-${randomUUID()}`;
-  const inside = relative(root, distributionRoot(root));
-  const distributionPath =
-    isAbsolute(inside) || inside === ".." || inside.startsWith("../") ? ".git/workbench/runtime" : inside;
-  const guestDistribution = options.distributionMount
-    ? "/opt/workbench-runtime"
-    : posix.join(workspace, distributionPath.replaceAll("\\", "/"));
-  const command = (options.command ?? profile.offline.verify).map((part) =>
-    part.replaceAll("{workbench}", guestDistribution),
-  );
-  const docker = (args: string[], settings?: Parameters<typeof executeCI>[2]) =>
-    executeCI(
-      "docker",
-      args,
-      session ? { ...settings, capture: true } : options.stderr ? { ...settings, stderr: true } : settings,
-    );
-  let created = false;
-  let reportsReady = false;
-  let failure: unknown;
-  const nativeDependencies = options.nativeDependencyMounts ?? [];
-  const setupStarted = performance.now();
-  const lifecycle = new CILifecycle();
-  const dependencies = (options.managedInputs ?? []).map(({ root, directory }, index) => ({
-    root,
-    directory,
-    guest: `/opt/workbench-ci-inputs/${String(index)}`,
-  }));
-  const archivePath = "/tmp/workbench-store-archive";
-  const start =
-    store?.expected.builder === "guix"
-      ? "exec guix-daemon --no-substitutes --disable-chroot --build-users-group=guixbuild"
-      : "exec nix-daemon --option substitute false --option max-jobs 0";
-  try {
-    await lifecycle.checkpoint();
-    await docker([
-      "create",
-      ...(architecture === process.arch ? [] : ["--platform", `linux/${architecture === "x64" ? "amd64" : "arm64"}`]),
-      "--name",
-      container,
-      ...(process.env.WORKBENCH_LOCAL_CI_WORKSPACE
-        ? ["--label", `workbench.ci.workspace=${process.env.WORKBENCH_LOCAL_CI_WORKSPACE}`]
-        : []),
-      `--network=${preparation ? "bridge" : store ? "none" : (options.network ?? "none")}`,
-      ...(packageRoot
-        ? managedBuilderPermissions(packageRoot.builder)
-        : preparation?.builder === "guix"
-          ? managedBuilderPermissions("guix")
-          : []),
-      ...(config.runArgs ?? []),
-      ...(config.containerUser ? ["--user", config.containerUser] : []),
-      ...Object.entries(config.containerEnv ?? {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      "--mount",
-      mountFields(
-        "type=bind",
-        `src=${source}`,
-        `dst=${sourceMount}`,
-        ...(preparation || copyWorkspace || packageRoot ? ["readonly"] : []),
-      ),
-      ...(session?.gitDirectories ?? []).flatMap((directory) => [
-        "--mount",
-        mountFields("type=bind", `src=${directory}`, `dst=${directory}`),
-      ]),
-      // The worktree registration also points back to the checkout's host path.
-      ...(options.linkedGitDirectory
-        ? [
-            "--mount",
-            mountFields("type=bind", `src=${options.linkedGitDirectory}`, `dst=${options.linkedGitDirectory}`),
-            ...(source === sourceMount
-              ? []
-              : ["--mount", mountFields("type=bind", `src=${source}`, `dst=${source}`, "readonly")]),
-          ]
-        : []),
-      ...(options.gitObjects
-        ? ["--mount", mountFields("type=bind", `src=${options.gitObjects}`, `dst=${options.gitObjects}`, "readonly")]
-        : []),
-      ...(store ? ["--mount", mountFields("type=bind", `src=${store.file}`, `dst=${archivePath}`, "readonly")] : []),
-      ...(options.distributionMount
-        ? [
-            "--mount",
-            mountFields("type=bind", `src=${options.distributionMount}`, `dst=${guestDistribution}`, "readonly"),
-          ]
-        : []),
-      ...(options.reports
-        ? [
-            "--mount",
-            mountFields(
-              "type=bind",
-              `src=${options.reports}`,
-              `dst=${reportsMount}`,
-              ...(copyWorkspace ? ["readonly"] : []),
-            ),
-          ]
-        : []),
-      ...dependencies.flatMap(({ directory, guest }) => [
-        "--mount",
-        mountFields("type=bind", `src=${directory}`, `dst=${guest}`, "readonly"),
-      ]),
-      ...nativeDependencies.flatMap(({ type, source, guest, readOnly }) => [
-        "--mount",
-        mountFields(
-          `type=${type}`,
-          `src=${source}`,
-          `dst=${guest}`,
-          ...(type === "volume" ? ["volume-nocopy"] : []),
-          ...(readOnly ? ["readonly"] : []),
-        ),
-      ]),
-      ...(config.overrideCommand === false ? [] : ["--entrypoint", "/bin/sh"]),
-      image,
-      ...(config.overrideCommand === false ? [] : ["-c", store ? start : "while :; do sleep 3600; done"]),
-    ]);
-    created = true;
-    await lifecycle.checkpoint();
-    // Resolve inherited metadata from the selected image, without fetching its Dockerfile base.
-    if (!store) await definition(root, profile, source, container);
-    await lifecycle.checkpoint();
-    await docker(["start", container]);
-    const machine = (await executeCI("docker", ["exec", container, "uname", "-m"], { capture: true })).trim();
-    const machines = architecture === "arm64" ? ["arm64", "aarch64"] : ["amd64", "x86_64"];
-    if (!machines.includes(machine))
-      throw new Error(`Container execution reports ${JSON.stringify(machine)}; expected linux-${architecture}`);
-    if (profile.builder !== "native") {
-      const socket =
-        profile.builder === "guix" ? "/var/guix/daemon-socket/socket" : "/nix/var/nix/daemon-socket/socket";
-      await docker([
-        "exec",
-        container,
-        "/bin/sh",
-        "-ec",
-        'attempt=0; until test -S "$1"; do attempt=$((attempt + 1)); if test "$attempt" -ge 60; then echo "Package manager did not create $1" >&2; exit 1; fi; sleep 1; done',
-        "workbench-store-ready",
-        socket,
-      ]);
-    }
-    if (store)
-      await docker([
-        "exec",
-        "--user",
-        "0",
-        container,
-        "node",
-        posix.join(guestDistribution, "scripts/restore-store-archive.mjs"),
-        archivePath,
-        JSON.stringify(store.expected),
-        ...(session ? [session.user] : []),
-      ]);
-    const privateVolumes = nativeDependencies.filter(({ type }) => type === "volume");
-    if (identity && (copyWorkspace || privateVolumes.length)) {
-      if (privateVolumes.length)
-        await docker([
-          "exec",
-          "--user",
-          "0",
-          container,
-          "chown",
-          identity,
-          ...privateVolumes.map(({ guest }) => guest),
-        ]);
-      if (copyWorkspace) {
-        const copy = (from: string, to: string) =>
-          docker([
-            "exec",
-            "--user",
-            "0",
-            container,
-            "/bin/sh",
-            "-ec",
-            'mkdir -p "$2"; cp -a "$1/." "$2"; chown -R "$3" "$2"',
-            "workbench-copy",
-            from,
-            to,
-            identity,
-          ]);
-        await copy(sourceMount, workspace);
-        if (options.reports) {
-          await copy(reportsMount, "/reports");
-          reportsReady = true;
-        }
-      }
-    }
-    const environment: Record<string, string> = {
-      ...config.remoteEnv,
-      ...executionEnvironment(root),
-      WORKBENCH_DEVCONTAINER: "1",
-      WORKBENCH_PREPARED: "1",
-      ...(!preparation && (options.network ?? "none") === "none" ? { WORKBENCH_OFFLINE: "1" } : {}),
-      WORKBENCH_PROJECT_ROOT: workspace,
-      WORKBENCH_DISTRIBUTION_ROOT: guestDistribution,
-      ...(process.env.CI ? { CI: process.env.CI } : {}),
-      ...(!store && !preparation && !packageRoot && process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
-      ...(dependencies.length
-        ? {
-            WORKBENCH_CI_MANAGED_INPUTS: JSON.stringify(
-              Object.fromEntries(dependencies.map(({ root, guest }) => [root, guest])),
-            ),
-          }
-        : {}),
-      ...options.env,
-    };
-    if (packageRoot) {
-      environment.WORKBENCH_RELEASE_OUTPUT = "/reports";
-      if (packageRoot.builder === "nix") environment.NIX_REMOTE = "daemon";
-      else {
-        const environments = config.containerEnv?.WORKBENCH_ENVIRONMENTS ?? "/opt/workbench-environments";
-        const roots = strings(
-          JSON.parse(
-            await docker(["exec", container, "cat", posix.join(environments, "roots.json")], { capture: true }),
-          ),
-          "Invalid prepared Guix roots",
-        );
-        const index = roots.indexOf(packageRoot.path);
-        if (index < 0) throw new Error(`Prepared Guix image does not cover '${packageRoot.path}'`);
-        environment.WORKBENCH_RELEASE_GUIX = posix.join(environments, "runtimes", String(index), "bin/guix");
-      }
-    }
-    await lifecycle.checkpoint();
-    const execution = [
-      ...(user ? ["--user", user] : []),
-      "--workdir",
-      packageRoot ? posix.join(workspace, packageRoot.path) : workspace,
-      // Inherit the GitHub token from Docker's process environment to keep its value out of argv.
-      ...Object.entries(environment).flatMap(([key, value]) => ["--env", key === "GH_TOKEN" ? key : `${key}=${value}`]),
-      container,
-    ];
-    if (session) {
-      await docker([
-        "exec",
-        ...execution,
-        "node",
-        posix.join(guestDistribution, "bin/workbench.mjs"),
-        "project",
-        "add",
-        workspace,
-      ]);
-      const terminal = process.stdin.isTTY && process.stdout.isTTY ? ["--tty"] : [];
-      const result = await runOwnedChild("docker", ["exec", "--interactive", ...terminal, ...execution, ...command], {
-        cwd: root,
-        env: process.env,
-        signal: session.signal,
-        inheritInput: true,
-        inheritOutput: true,
-      });
-      if (result.error || result.signal !== null || result.status === null)
-        throw processFailure("Archive shell", result) ?? new Error("Archive shell returned no exit status");
-      return result.status;
-    }
-    const invoke = () =>
-      docker(["exec", ...execution, ...command], {
-        env: { ...process.env, ...(environment.GH_TOKEN === undefined ? {} : { GH_TOKEN: environment.GH_TOKEN }) },
-      });
-    if (options.acquisitionTimings) {
-      recordCIPhase(options.acquisitionTimings, "prepare and verify acquisition container", setupStarted);
-      await measureCIPhase(options.acquisitionTimings, "acquire and verify locked dependencies", invoke);
-    } else await invoke();
-    if (preparation) {
-      await lifecycle.checkpoint();
-      await docker(["stop", container]);
-      const label = preparation.dependencyLabel;
-      await docker([
-        "commit",
-        ...(label
-          ? [
-              "--change",
-              `LABEL ${label.slice(0, label.indexOf("="))}=${JSON.stringify(label.slice(label.indexOf("=") + 1))}`,
-            ]
-          : []),
-        container,
-        preparation.image,
-      ]);
-    }
-    return 0;
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    await settleCleanup(
-      [
-        async () => {
-          if (reportsReady && options.reports) await docker(["cp", `${container}:/reports/.`, options.reports]);
-        },
-        async () => {
-          if (created) await docker(["rm", "--force", container]);
-        },
-        () => {
-          lifecycle.close();
-        },
-      ],
-      failure,
-    );
-  }
 }
 
 /** Build in the prepared store. Package verification still runs independently on the host. */
@@ -1089,128 +324,19 @@ export function openStoreArchiveShell(
   return runStoreArchive(root, profile, bootstrapImage, root, storeArchive, { path, command, signal });
 }
 
-async function qualificationSource(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
-  source: string,
-  architecture: string,
-  inputs: string,
-  lifecycle?: CILifecycle,
-) {
-  const trees = await snapshotCIProject(root, source, lifecycle);
-  const manifest = offlineInputManifest(source, profile, architecture);
-  if (inputManifestDigest(manifest) !== inputs)
-    throw new Error(
-      `Offline inputs changed during ${lifecycle ? "preparation" : "verification"}; preserving the previous receipt`,
-    );
-  const config = await definition(root, profile, source);
-  return { trees, manifest, config, qualification: qualificationPolicy(root, profile, source) };
-}
-
-function verifyQualificationCurrent(
-  root: string,
-  name: string,
-  architecture: string,
-  inputs: string,
-  qualification: string,
-  operation: "verification" | "preparation",
-) {
-  const profile = offlineProfile(root, name);
-  if (offlineInputs(root, profile, architecture) !== inputs)
-    throw new Error(`Offline inputs changed during ${operation}; preserving the previous receipt`);
-  if (qualificationPolicy(root, profile) !== qualification)
-    throw new Error(`Offline verifier changed during ${operation}; preserving the previous receipt`);
-}
-
-/** Verification describes this frozen tree and the effective Docker execution environment. */
-async function imageVerification(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
-  config: ContainerDefinition,
-  image: string,
-  source: string,
-  trees: { path: string; tree: string }[],
-  architecture: string = process.arch,
-): Promise<VerificationProof | undefined> {
-  let daemon: string;
-  try {
-    daemon = (
-      await executeCI(
-        "docker",
-        ["info", "--format", "{{.ID}} {{.ServerVersion}} {{.KernelVersion}} {{.OSType}} {{.Architecture}}"],
-        { capture: true },
-      )
-    ).trim();
-  } catch {
-    return undefined;
-  }
-  if (!daemon) return undefined;
-  let policy: string;
-  try {
-    policy = policyCompatibility(root).digest;
-  } catch {
-    return undefined;
-  }
-  const inside = relative(root, distributionRoot(root));
-  let runtimeTree: string | undefined;
-  if (isAbsolute(inside) || inside === ".." || inside.startsWith("../")) {
-    try {
-      runtimeTree = await frozenDistributionTree(materializeDistribution(root, source, ""));
-    } catch {
-      return undefined;
-    }
-  }
-  const baselines = await Promise.all(
-    trees.map(async (tree) => ({
-      path: tree.path,
-      commit: (await executeCI("git", ["rev-parse", "HEAD"], { cwd: join(source, tree.path), capture: true })).trim(),
-    })),
-  );
-  // Bind-source references retain their meaning across fresh temporary checkouts.
-  // Use a tagged value so a literal environment string cannot collide with the reference.
-  const environmentIdentity = (environment?: Record<string, string>) =>
-    environment &&
-    Object.fromEntries(
-      Object.entries(environment).map(([key, value]) => [key, value === source ? { workspaceSource: true } : value]),
-    );
-  return verificationProof({
-    image,
-    trees,
-    verifier: required(profile.offline, "missing offline profile").verify,
-    environment: {
-      execution: { ...executionEvidence(architecture), target: `linux-${architecture}` },
-      ...executionEnvironment(root),
-      CI: process.env.CI,
-      policy,
-      node: process.versions.node,
-      GH_TOKEN: process.env.GH_TOKEN,
-      kernel: release(),
-      uid: process.getuid?.(),
-      gid: process.getgid?.(),
-      distribution: inside,
-      runtimeTree,
-      daemon,
-      baselines,
-    },
-    container: {
-      workspace: config.workspaceFolder,
-      user: config.containerUser,
-      remoteUser: config.remoteUser,
-      env: environmentIdentity(config.containerEnv),
-      remoteEnv: environmentIdentity(config.remoteEnv),
-      runArgs: config.runArgs,
-      overrideCommand: config.overrideCommand,
-    },
-  });
-}
-
 async function executeManagedPreparation(
   root: string,
   source: string,
   profile: ReturnType<typeof offlineProfile>,
   architecture: string,
   inputs: string,
-  options: { destination: string; archive?: boolean; preparationResult?: string; refreshBootstrap?: boolean },
+  options: {
+    destination: string;
+    archive?: boolean;
+    preparationResult?: string;
+    refreshBootstrap?: boolean;
+    signal: AbortSignal;
+  },
   env: NodeJS.ProcessEnv,
 ) {
   const store = await selectPreparationStore(profile.builder, root);
@@ -1229,31 +355,43 @@ async function executeManagedPreparation(
     ? managedStoreDirectory(cache, profile.builder)
     : builderDirectory(cache, checkout, profile.builder);
   if (managed) ownedPath(cache, `managed-stores/${profile.builder}`);
-  await withCacheLock(lock, () =>
-    executeCI(command, args, {
-      cwd: source,
-      stderr: options.archive ?? false,
-      env: {
-        ...env,
-        WORKBENCH_PROJECT_ROOT: source,
-        WORKBENCH_DISTRIBUTION_ROOT: distribution,
-        WORKBENCH_PREPARATION_OWNER: managedProfileOwner(checkout, profile.name),
-        WORKBENCH_PREPARATION_PROFILE: managed && !options.archive ? profile.name : undefined,
-        WORKBENCH_PREPARATION_STORE: store,
-        WORKBENCH_REFRESH_GUIX_BOOTSTRAP: options.refreshBootstrap ? "1" : undefined,
-        WORKBENCH_PREPARATION_RESULT: managed ? options.preparationResult : undefined,
-        WORKBENCH_CONTAINER_CHECKOUT: checkout,
-        WORKBENCH_LOCAL_CONFIG_ROOT: checkout,
-        WORKBENCH_EPHEMERAL_CHECKOUT: "1",
-        WORKBENCH_IMAGE_INPUTS: inputs,
-        WORKBENCH_IMAGE_ARCHITECTURE: architecture,
-        WORKBENCH_ARTIFACT_KIND: profile.offline.kind,
-        WORKBENCH_MANAGED_PROFILE_EXPORT: options.archive ? "1" : undefined,
-        WORKBENCH_MANAGED_CORES: String(allocation.cores),
-        WORKBENCH_MANAGED_JOBS: String(allocation.maxJobs),
-        WORKBENCH_IMAGE_ROOTS: profile.offline.paths ? JSON.stringify(profile.offline.paths) : undefined,
+  await withCacheLock(
+    lock,
+    () =>
+      executeCI(command, args, {
+        cwd: source,
+        stderr: options.archive ?? false,
+        env: {
+          ...env,
+          WORKBENCH_PROJECT_ROOT: source,
+          WORKBENCH_DISTRIBUTION_ROOT: distribution,
+          WORKBENCH_PREPARATION_OWNER: managedProfileOwner(checkout, profile.name),
+          WORKBENCH_PREPARATION_OPERATION: ciProcessOwner()?.resourceToken,
+          WORKBENCH_PREPARATION_PROFILE: managed && !options.archive ? profile.name : undefined,
+          WORKBENCH_PREPARATION_STORE: store,
+          WORKBENCH_REFRESH_GUIX_BOOTSTRAP: options.refreshBootstrap ? "1" : undefined,
+          WORKBENCH_PREPARATION_RESULT: managed ? options.preparationResult : undefined,
+          WORKBENCH_CONTAINER_CHECKOUT: checkout,
+          WORKBENCH_LOCAL_CONFIG_ROOT: checkout,
+          WORKBENCH_EPHEMERAL_CHECKOUT: "1",
+          WORKBENCH_IMAGE_INPUTS: inputs,
+          WORKBENCH_IMAGE_ARCHITECTURE: architecture,
+          WORKBENCH_ARTIFACT_KIND: profile.offline.kind,
+          WORKBENCH_MANAGED_PROFILE_EXPORT: options.archive ? "1" : undefined,
+          WORKBENCH_MANAGED_CORES: String(allocation.cores),
+          WORKBENCH_MANAGED_JOBS: String(allocation.maxJobs),
+          WORKBENCH_IMAGE_ROOTS: profile.offline.paths ? JSON.stringify(profile.offline.paths) : undefined,
+        },
+      }),
+    undefined,
+    options.signal,
+    {
+      onAbandoned() {
+        throw new Error(
+          `Abandoned ${profile.builder} preparation lock: ${lock}.lock. Inspect it with 'workbench development locks ${profile.name}'.`,
+        );
       },
-    }),
+    },
   );
 }
 
@@ -1281,7 +419,7 @@ export async function prepareStoreArchive(root: string, name: string, architectu
         profile,
         architecture,
         inputs,
-        { destination, archive: true },
+        { destination, archive: true, signal: lifecycle.signal },
         {
           ...env,
           PATH: [dirname(process.execPath), env.PATH ?? ""].join(delimiter),
@@ -1402,7 +540,8 @@ export async function prepareOfflineProfile(
           progress.set("acquire");
           staging = "building";
           const acquired =
-            !build && (await stagePreparedTag(root, profile, reference, tag, platform, pullOnly, lifecycle));
+            !build &&
+            (await stagePreparedTag(root, profile, reference, tag, architecture, inputs, pullOnly, lifecycle));
           staging = acquired ? "built" : "absent";
           if (acquired) {
             const labels = JSON.parse(
@@ -1423,7 +562,12 @@ export async function prepareOfflineProfile(
               profile,
               architecture,
               inputs,
-              { destination: tag, preparationResult, refreshBootstrap: options.refreshBootstrap ?? false },
+              {
+                destination: tag,
+                preparationResult,
+                refreshBootstrap: options.refreshBootstrap ?? false,
+                signal: lifecycle.signal,
+              },
               env,
             );
             staging = "built";
@@ -1437,26 +581,29 @@ export async function prepareOfflineProfile(
           } else {
             staging = "building";
             progress.set("build");
-            await withProjectBuilder(root, (client) =>
-              containerStartup(
-                "node",
-                [
-                  cli,
-                  "build",
-                  "--docker-path",
-                  client.docker,
-                  "--platform",
-                  platform,
-                  "--workspace-folder",
-                  source,
-                  "--config",
-                  ownedPath(source, profile.container_config ?? ""),
-                  "--image-name",
-                  tag,
-                ],
-                { ...env, ...client.env },
-                progress?.native,
-              ),
+            await withProjectBuilder(
+              root,
+              (client) =>
+                containerStartup(
+                  "node",
+                  [
+                    cli,
+                    "build",
+                    "--docker-path",
+                    client.docker,
+                    "--platform",
+                    platform,
+                    "--workspace-folder",
+                    source,
+                    "--config",
+                    ownedPath(source, profile.container_config ?? ""),
+                    "--image-name",
+                    tag,
+                  ],
+                  { ...env, ...client.env },
+                  progress?.native,
+                ),
+              lifecycle.signal,
             );
             staging = "built";
           }
@@ -1514,36 +661,19 @@ export async function prepareOfflineProfile(
           await lifecycle.checkpoint();
           const fresh = join(temporary, "verification");
           progress.set("verify");
-          const {
-            trees,
-            manifest,
-            config: verificationConfig,
-            qualification,
-          } = await qualificationSource(root, profile, fresh, architecture, inputs, lifecycle);
-          const verification = await imageVerification(
+          const { reuse, qualification, verification, inputManifest } = await qualifyPreparedCandidate(
             root,
             profile,
-            verificationConfig,
-            image,
             fresh,
-            trees,
             architecture,
+            { image, inputs },
+            { lifecycle, previous: !hosted && !options.fresh && !options.build ? previous : undefined },
           );
-          const reuse =
-            !hosted &&
-            !options.fresh &&
-            !options.build &&
-            previous?.image === image &&
-            previous.qualification === qualification &&
-            sameVerification(previous.verification, verification);
-          if (reuse) console.log(`Reused matching offline verification for ${name}.`);
-          else await runImage(root, profile, verificationConfig, image, fresh, { architecture });
-          verifyQualificationCurrent(root, name, architecture, inputs, qualification, "preparation");
           const receipt: Receipt = {
             version: 1,
             profile: name,
             inputs,
-            inputManifest: retainedInputManifest(manifest),
+            inputManifest,
             image,
             platform: `linux-${architecture}`,
             verified: reuse && previous ? previous.verified : new Date().toISOString(),
@@ -1665,6 +795,7 @@ async function verifyAcceptedProfile(
   retry = false,
   architecture: string = process.arch,
   expectedInputs?: string,
+  retain = true,
 ): Promise<Receipt> {
   const profile = offlineProfile(root, name);
   if (architecture !== process.arch && profileRequiresBinfmt(architecture))
@@ -1693,42 +824,29 @@ async function verifyAcceptedProfile(
   }
   return withCIScratch(cacheScratchRoot(), "workbench-offline-verify", async (temporary) => {
     const source = join(temporary, "source");
-    const { trees, manifest, config, qualification } = await qualificationSource(
+    const age = Date.now() - Date.parse(receipt.verified);
+    const { reuse, qualification, verification, inputManifest } = await qualifyPreparedCandidate(
       root,
       profile,
       source,
       architecture,
-      receipt.inputs,
+      { image: image ?? receipt.image, inputs: receipt.inputs },
+      {
+        retain,
+        previous: retry && image === receipt.image && age >= 0 && age <= 30 * 60 * 1000 ? receipt : undefined,
+        ...(expectedInputs === undefined ? {} : { stderr: true as const }),
+      },
     );
-    const current = retry
-      ? await imageVerification(root, profile, config, image ?? receipt.image, source, trees, architecture)
-      : undefined;
-    const verifyCurrent = () => {
-      if (
-        (!image || retry) &&
-        preparedOfflineProfile(root, offlineProfile(root, name), architecture).image !== receipt.image
-      )
-        throw new Error("Accepted image changed during verification");
-      verifyQualificationCurrent(root, name, architecture, receipt.inputs, qualification, "verification");
-    };
-    const age = Date.now() - Date.parse(receipt.verified);
     if (
-      retry &&
-      image === receipt.image &&
-      age >= 0 &&
-      age <= 30 * 60 * 1000 &&
-      receipt.qualification === qualification &&
-      sameVerification(receipt.verification, current)
-    ) {
-      verifyCurrent();
+      (!image || retry) &&
+      preparedOfflineProfile(root, offlineProfile(root, name), architecture).image !== receipt.image
+    )
+      throw new Error("Accepted image changed during verification");
+    if (reuse) {
       console.log(`Reused recent matching offline verification for ${name}.`);
       return receipt;
     }
-    await runImage(root, profile, config, image ?? receipt.image, source, {
-      architecture,
-      ...(expectedInputs === undefined ? {} : { stderr: true }),
-    });
-    const verification = await imageVerification(root, profile, config, receipt.image, source, trees, architecture);
+    if (!retain) return receipt;
     const reference = offlineImageReference(root, name, architecture);
     const pin =
       storePinForImage(root, name, reference, receipt.image, receipt.inputs) ??
@@ -1739,10 +857,10 @@ async function verifyAcceptedProfile(
         receipt.image,
         receipt.inputs,
       );
-    verifyCurrent();
+    verifyQualificationCurrent(root, name, architecture, receipt.inputs, qualification, "verification");
     const updated: Receipt = {
       ...receipt,
-      inputManifest: retainedInputManifest(manifest),
+      inputManifest,
       verified: new Date().toISOString(),
       qualification,
       ...executionEvidence(architecture),
@@ -1762,7 +880,8 @@ async function stagePreparedTag(
   profile: DevelopmentProfile,
   reference: string,
   destination: string,
-  platform: string,
+  architecture: string,
+  inputs: string,
   pullOnly: boolean,
   lifecycle: CILifecycle,
 ): Promise<boolean> {
@@ -1780,12 +899,28 @@ async function stagePreparedTag(
     if (!available && profile.offline?.registry) {
       try {
         // Pull by digest when another checkout owns the tag. A forced pull must not replace its local image.
-        if (otherImageClaims(root, reference).length) {
-          const digest = await registryImageDigest(reference);
+        const signed = hasPublisherSigningPolicy(root);
+        if (signed || otherImageClaims(root, reference).length) {
+          const digest = await registryImageDigest(reference, lifecycle.signal);
           if (!digest) throw new Error(`No published image for ${reference}`);
+          if (signed)
+            await verifyPublishedImage(
+              root,
+              digest,
+              {
+                profile: profile.name,
+                kind: profile.offline.kind ?? "development",
+                target: `linux-${architecture}`,
+                inputs,
+              },
+              lifecycle.signal,
+            );
           sourceTag = digest;
         }
-        await acquireRegistryImage(sourceTag, { platform, profile: profile.name });
+        await acquireRegistryImage(sourceTag, {
+          platform: `linux/${architecture === "x64" ? "amd64" : "arm64"}`,
+          profile: profile.name,
+        });
         available = true;
       } catch (error) {
         await lifecycle.checkpoint();
@@ -1837,28 +972,17 @@ export async function publishOfflineProfile(
   });
 }
 
-/** Architecture and immutable preparation inputs select a project-internal registry tag. */
-export function offlineImageReference(
+/** Qualify delivery bytes without switching the image used by this or another checkout. */
+export async function qualifyOfflineProfileImage(
   root: string,
   name: string,
-  architecture: string = process.arch,
-  checkout = root,
-): string {
-  const profile = offlineProfile(root, name);
-  return imageReferenceForInputs(checkout, profile, offlineInputs(root, profile, architecture), architecture);
-}
-
-export function imageReferenceForInputs(
-  root: string,
-  profile: ReturnType<typeof offlineProfile>,
+  architecture: string,
+  image: string,
   inputs: string,
-  architecture: string = process.arch,
-): string {
-  return `${profile.offline.registry ?? `workbench-prepared-${hash(root).slice(0, 24)}`}:${preparedImageTag(architecture, inputs)}`;
-}
-
-export function offlineCandidateReference(root: string, name: string, inputs: string, architecture: string): string {
-  return `workbench-candidate-${hash(JSON.stringify([root, name])).slice(0, 24)}:${preparedImageTag(architecture, inputs)}`;
+) {
+  await withOfflineProfileLock(root, name, architecture, () =>
+    verifyAcceptedProfile(root, name, image, false, architecture, inputs, false),
+  );
 }
 
 function selectedImageProfiles(root: string, names: string[]) {
@@ -1949,340 +1073,4 @@ export async function inspectOfflineImages(
   } finally {
     cancellation.close();
   }
-}
-
-interface PreparedExecution {
-  reports?: string;
-  env?: Record<string, string>;
-  network?: "host" | "none";
-}
-
-interface PreparedSelection {
-  path: string;
-  toolchain?: string;
-}
-
-type PreparedRun = (command: string[], execution?: PreparedExecution) => Promise<void>;
-
-/** Restore selected dependency inputs once for the lifetime of the supplied CI operation. */
-export async function withPreparedProfile(
-  root: string,
-  name: string,
-  options: { image?: string; selections?: PreparedSelection[]; timings?: CIPhaseTiming[] },
-  action: (run: PreparedRun) => Promise<void>,
-): Promise<void> {
-  const timings = options.timings ?? [];
-  const imageStarted = performance.now();
-  const profile = offlineProfile(root, name);
-  const inputs = offlineInputs(root, profile);
-  const config = await definition(root, profile, root);
-  const trustedIdentity = localImageExecution(root, options.image, inputs, config);
-  const image =
-    trustedIdentity && options.image
-      ? options.image
-      : await verifyExecutionImage(
-          root,
-          profile,
-          options.image ?? preparedOfflineProfile(root, profile).image,
-          process.arch,
-          false,
-          inputs,
-        );
-  if (!imageId.test(image)) throw new Error("Prepared CI requires an immutable image ID");
-  recordCIPhase(timings, "verify prepared image", imageStarted);
-  const linkedGitDirectory = linkedCIJobGitDirectory(root);
-  const gitObjects = privateCIJobObjects(root);
-  const runDirectory = localCIJobDirectory(root);
-  const reusable = process.env.WORKBENCH_CI_REUSE_INPUTS === "1";
-  const distribution = distributionRoot(root);
-  const inside = relative(root, distribution);
-  const available = imageRootsForProfile(root, profile);
-  const groups = new Map<string | undefined, Set<string>>();
-  for (const { path, toolchain } of options.selections ?? available.map((path): PreparedSelection => ({ path }))) {
-    if (!available.includes(path)) throw new Error(`Prepared profile '${name}' does not cover '${path}'`);
-    const paths = groups.get(toolchain) ?? new Set<string>();
-    paths.add(path);
-    groups.set(toolchain, paths);
-  }
-  const managedInputs: { root: string; directory: string }[] = [];
-  const selectedPaths = new Set([...groups.values()].flatMap((group) => [...group]));
-  if (profile.offline.kind === "toolchain" && profile.builder !== "native") {
-    const cancellation = processCancellation();
-    try {
-      const { maxJobs } = builderExecutionResources(root);
-      for (const path of selectedPaths) {
-        const directory = await acquireManagedArtifactInputs(
-          ownedPath(root, path),
-          `linux-${process.arch}`,
-          maxJobs,
-          cancellation.signal,
-        );
-        if (directory) managedInputs.push({ root: path, directory });
-      }
-    } finally {
-      cancellation.close();
-    }
-  }
-  const common = {
-    ...(isAbsolute(inside) || inside === ".." || inside.startsWith("../") || inside.startsWith("..\\")
-      ? { distributionMount: distribution }
-      : {}),
-  };
-  const preparationRoot = runDirectory ?? cacheScratchRoot();
-  const captureAcquisition = async (destination: string, captured?: string) => {
-    if (linkedGitDirectory || gitObjects) {
-      const tree = captured ?? (await executeCI("git", ["write-tree"], { cwd: root, capture: true })).trim();
-      if (linkedGitDirectory) await forkCapturedCIWorktree(root, destination, tree);
-      else if (gitObjects) await forkCapturedCIRepository(dirname(dirname(gitObjects)), destination, tree, root);
-    } else await snapshotCIProject(root, destination);
-  };
-  const removeAcquisition = async (temporary: string, destination: string) => {
-    if (linkedGitDirectory && existsSync(join(destination, ".git"))) await removeCapturedCIWorktree(root, destination);
-    removeOwnedTree(temporary);
-  };
-  interface PreparedInputs {
-    nativeDependencyMounts?: NativeDependencyMount[];
-    acquired?: { image: string; environments: string };
-    executionIdentity?: string;
-  }
-  const execute = async ({ nativeDependencyMounts, acquired, executionIdentity }: PreparedInputs = {}) => {
-    const selected = acquired?.image ?? image;
-    const identity =
-      executionIdentity ??
-      (selected === image ? trustedIdentity : undefined) ??
-      (await imageExecutionIdentity(selected, config.remoteUser ?? config.containerUser, process.arch));
-    const run: PreparedRun = async (command, execution = {}) => {
-      await runImage(root, profile, config, selected, root, {
-        ...common,
-        ...execution,
-        ...(linkedGitDirectory ? { linkedGitDirectory } : {}),
-        ...(gitObjects ? { gitObjects } : {}),
-        verifiedImage: selected,
-        ...(acquired ? { env: { ...execution.env, WORKBENCH_ENVIRONMENTS: acquired.environments } } : {}),
-        command,
-        network: execution.network ?? "host",
-        ...(managedInputs.length ? { managedInputs } : {}),
-        ...(nativeDependencyMounts ? { nativeDependencyMounts } : {}),
-        executionIdentity: identity,
-      });
-    };
-    return action(run);
-  };
-  const withManagedInputs = async (builder: "nix" | "guix") => {
-    const roots = profile.offline.managed_profiles?.filter((path) => selectedPaths.has(path)) ?? [];
-    if (!roots.length) {
-      await execute();
-      return;
-    }
-    const temporary = mkdtempSync(join(preparationRoot, "workbench-ci-managed-"));
-    const source = join(temporary, "source");
-    const tree = runDirectory
-      ? (await executeCI("git", ["write-tree"], { cwd: root, capture: true })).trim()
-      : undefined;
-    const key =
-      tree && runDirectory
-        ? hash(JSON.stringify([runDirectory, image, profile.name, tree, [...roots].sort()])).slice(0, 36)
-        : undefined;
-    const acquired = {
-      image: `workbench-offline:ci-dependencies-${key ?? randomUUID()}`,
-      environments: "/home/workbench/ci-environments",
-    };
-    const label = markCIDependencies(root, key !== undefined);
-    const present = () =>
-      executeCI(
-        "docker",
-        [
-          "image",
-          "ls",
-          "--quiet",
-          "--filter",
-          `reference=${acquired.image}`,
-          ...(label ? ["--filter", `label=${label}`] : []),
-        ],
-        { capture: true },
-      );
-    let failure: unknown;
-    try {
-      const prepare = async () => {
-        if (key && (await present()).trim()) return;
-        await captureAcquisition(source, tree);
-        const { cores, maxJobs } = builderExecutionResources(root);
-        await runImage(root, profile, config, image, source, {
-          ...common,
-          verifiedImage: image,
-          ...(linkedGitDirectory ? { linkedGitDirectory } : {}),
-          ...(gitObjects ? { gitObjects } : {}),
-          managedPreparation: {
-            image: acquired.image,
-            builder,
-            dependencyLabel: label,
-          },
-          command: [
-            "node",
-            "{workbench}/scripts/prepare-ci-managed-profiles.mts",
-            builder,
-            acquired.environments,
-            String(cores),
-            String(maxJobs),
-            ...roots,
-          ],
-        });
-      };
-      if (runDirectory && key) await withCacheLock(join(runDirectory, `managed-${key}`), prepare);
-      else await prepare();
-      const prepared = await verifyExecutionImage(root, profile, acquired.image, process.arch, false, inputs);
-      if (!imageId.test(prepared)) throw new Error("Managed preparation requires an immutable image ID");
-      await execute({ acquired: { ...acquired, image: prepared } });
-    } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      await settleCleanup(
-        [
-          async () => {
-            if (!key && (await present()).trim()) await executeCI("docker", ["image", "rm", acquired.image]);
-          },
-          () => removeAcquisition(temporary, source),
-        ],
-        failure,
-      );
-      clearCIDependencies(root);
-    }
-  };
-  const withNativeInputs = async () => {
-    const dependencyRoot = mkdtempSync(join(preparationRoot, "workbench-ci-dependencies-"));
-    const acquisition = join(dependencyRoot, "checkout");
-    let failure: unknown;
-    try {
-      const executionIdentity =
-        trustedIdentity ??
-        (await imageExecutionIdentity(image, config.remoteUser ?? config.containerUser, process.arch));
-      const sharesHostIdentity = executionIdentity === hostExecutionIdentity();
-      const tree = runDirectory
-        ? (await executeCI("git", ["write-tree"], { cwd: root, capture: true })).trim()
-        : existsSync(join(root, ".git")) && Object.keys(readConfig(root).input_groups ?? {}).length
-          ? await captureCIWorkingTree(root)
-          : undefined;
-      const prepareSource = async () => {
-        const started = performance.now();
-        // Package managers may change metadata in the acquisition checkout.
-        let fingerprint: string | undefined;
-        const selection = groups.size === 1 ? groups.entries().next().value : undefined;
-        if (tree && selection && profile.container_config) {
-          const [toolchain, paths] = selection;
-          mkdirSync(acquisition);
-          const decision = materializeScopedAcquisitionSource(
-            root,
-            tree,
-            acquisition,
-            { environment: "native", path: [...paths], ...(toolchain ? { toolchain } : {}) },
-            [dirname(profile.container_config)],
-          );
-          if (typeof decision === "string") {
-            diagnostic(LogLevel.Debug, DiagnosticOperation.Command, DiagnosticOutcome.Fallback, {
-              operation: "prepare dependency inputs",
-              profile: profile.name,
-              reason: decision,
-            });
-            removeOwnedTree(acquisition);
-          } else fingerprint = decision.fingerprint;
-        }
-        if (!fingerprint) await captureAcquisition(acquisition, tree);
-        recordCIPhase(timings, "materialize acquisition source", started);
-        return fingerprint;
-      };
-      let source: ReturnType<typeof prepareSource> | undefined;
-      const acquire = async (nativeDependencyMounts: NativeDependencyMount[]) => {
-        const scoped = await (source ??= prepareSource());
-        for (const [toolchain, paths] of groups)
-          await measureCIPhase(timings, "prepare native dependencies", () =>
-            runImage(root, profile, config, image, acquisition, {
-              ...common,
-              ...(scoped ? { distributionMount: distribution } : {}),
-              verifiedImage: image,
-              ...(!scoped && linkedGitDirectory ? { linkedGitDirectory } : {}),
-              ...(!scoped && gitObjects ? { gitObjects } : {}),
-              nativeDependencyMounts,
-              acquisitionTimings: timings,
-              executionIdentity,
-              network: "host",
-              env: {
-                WORKBENCH_EPHEMERAL_CHECKOUT: "1",
-                ...(scoped ? { WORKBENCH_SCOPED_ACQUISITION: "1" } : {}),
-                ...(scoped && selfHostedCheckout(root, distribution)
-                  ? { WORKBENCH_SELF_HOSTED_SOURCE: config.workspaceFolder ?? "/workbench" }
-                  : {}),
-              },
-              command: [
-                "node",
-                "{workbench}/scripts/prepare-development.mjs",
-                "native",
-                "--acquire-only",
-                ...[...paths].flatMap((path) => ["--path", path]),
-                ...(toolchain ? ["--toolchain", toolchain] : []),
-              ],
-            }),
-          );
-      };
-      const selections = [...groups].map(([toolchain, paths]) => [toolchain, [...paths].sort()]).sort();
-      const checkout = process.env.WORKBENCH_CONTAINER_CHECKOUT;
-      const selected = groups.size === 1 && selectedPaths.size === 1 ? [...selectedPaths][0] : undefined;
-      const fingerprint =
-        checkout &&
-        runDirectory &&
-        tree &&
-        sharesHostIdentity &&
-        selected &&
-        existsSync(join(root, selected, "vcpkg.json")) &&
-        existsSync(join(root, selected, ".vcpkg-version")) &&
-        Object.keys(readConfig(root).input_groups ?? {}).length &&
-        (await (source ??= prepareSource()));
-      const retained =
-        checkout && selected && fingerprint
-          ? nativeCISeed(
-              checkout,
-              selected,
-              image,
-              hash(
-                JSON.stringify([
-                  "native-ci-inputs-v2",
-                  image,
-                  profile.name,
-                  fingerprint,
-                  selections,
-                  executionIdentity,
-                  qualificationPolicy(root, profile),
-                ]),
-              ).slice(0, 24),
-            )
-          : undefined;
-      const seed =
-        reusable && runDirectory && tree && sharesHostIdentity
-          ? join(
-              runDirectory,
-              "prepared-inputs",
-              hash(JSON.stringify([image, profile.name, tree, selections, executionIdentity])),
-            )
-          : undefined;
-      await withNativeCIInputs(
-        root,
-        dependencyRoot,
-        { sharesHostIdentity, seed, retained, timings },
-        acquire,
-        (nativeDependencyMounts) => execute({ nativeDependencyMounts, executionIdentity }),
-      );
-    } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      await settleCleanup([() => removeAcquisition(dependencyRoot, acquisition)], failure);
-    }
-  };
-  if (profile.offline.kind !== "toolchain") await execute();
-  else if (profile.builder === "native") await withNativeInputs();
-  else await withManagedInputs(profile.builder);
-}
-
-function imageRootsForProfile(root: string, profile: ReturnType<typeof offlineProfile>): string[] {
-  return profile.offline.paths ?? [...new Set(readLanguageRoots(root).map((entry) => entry.path))];
 }

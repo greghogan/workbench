@@ -8,6 +8,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { withCacheLock } from "../../../src/core/storage/cache-lock.ts";
+
+test("cancelling a nested lock wait releases the outer lock and leaves the active owner intact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-nested-cache-lock-"));
+  const builder = join(root, "builder");
+  const profile = join(root, "profile");
+  const cancellation = new AbortController();
+  const release = Promise.withResolvers<undefined>();
+  const builderOwner = withCacheLock(builder, () => release.promise);
+  try {
+    const waiting = withCacheLock(profile, () =>
+      withCacheLock(builder, () => Promise.resolve("unexpected acquisition"), undefined, cancellation.signal),
+    );
+    expect(existsSync(`${profile}.lock`)).toBe(true);
+    cancellation.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(existsSync(`${profile}.lock`)).toBe(false);
+    expect(existsSync(`${builder}.lock`)).toBe(true);
+  } finally {
+    release.resolve(undefined);
+    await builderOwner;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("separate synchronous and asynchronous cache installers exclude each other and reuse the accepted result", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-cache-processes-"));
