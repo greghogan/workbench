@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
@@ -7,10 +7,14 @@ import { archiveDecoder, transferArchive } from "../toolchains/acquisition/artif
 import { archivePath } from "../toolchains/acquisition/archive-paths.js";
 import { artifactLimits, DigestStream, TarGuard } from "../toolchains/acquisition/artifact-streams.js";
 import { InvalidInput } from "../runtime/input-errors.js";
-import { nativeArchiveRoots } from "./native-archive.js";
-import type { StagedOciLayout } from "./oci-archive-layout.js";
+import {
+  ociCacheRoot as cachePrefix,
+  ociMetadataParents,
+  type OciDirectoryMetadata,
+  type StagedOciLayout,
+} from "./oci-archive-layout.js";
+import type { ComponentFile } from "./component-manifests.js";
 
-const cachePrefix = "opt/workbench/cache";
 const limits = {
   ...artifactLimits,
   decompressed: 32 * 1024 ** 3,
@@ -18,36 +22,28 @@ const limits = {
   entries: 500_000,
 };
 
-interface HostFile {
-  path: string;
-  mode: number;
-  size: number;
-  sha256: string;
-}
-
-type NativeArchiveKind = "toolchain" | "development";
-
-/** Compose only the original download, proof and dependency paths the native installer consumes. */
-export async function stageOciHostInputs(
+/** Compose selected cache paths without following links through the layer overlay. */
+export async function stageOciCache(
   layout: StagedOciLayout,
   cache: string,
-  kind: NativeArchiveKind,
+  paths: readonly string[],
   signal: AbortSignal,
-): Promise<HostFile[]> {
-  const roots = nativeArchiveRoots(kind).map((name) => `${cachePrefix}/${name}`);
+  cacheParents?: Map<string, OciDirectoryMetadata>,
+): Promise<Exclude<ComponentFile, { type: "directory" }>[]> {
+  const roots = paths.map((name) => `${cachePrefix}/${archivePath(name)}`);
   const containsInput = (path: string) =>
     path === "." || roots.some((root) => path === root || root.startsWith(path + "/") || path.startsWith(root + "/"));
   const input = (path: string) => roots.some((root) => path === root || path.startsWith(root + "/"));
   const relative = (path: string) => path.slice(cachePrefix.length + 1);
   await mkdir(cache, { mode: 0o700 });
   let retained = 0;
-  const stored = new Map<string, HostFile>();
+  const stored = new Map<string, Exclude<ComponentFile, { type: "directory" }>>();
   const discardFile = async (path: string) => {
     const file = stored.get(path);
     if (!file) return;
     await rm(join(cache, relative(path)), { force: true });
     stored.delete(path);
-    retained -= file.size;
+    if (file.type === "file") retained -= file.bytes;
   };
 
   for (const layer of layout.layers) {
@@ -65,8 +61,13 @@ export async function stageOciHostInputs(
     void transfer.catch(() => undefined);
     const removed = new Set<string>();
     const opaque = new Set<string>();
-    const files = new Map<string, { temporary: string; file: HostFile }>();
+    const files = new Map<
+      string,
+      | { temporary: string; file: Extract<ComponentFile, { type: "file" }> }
+      | { file: Extract<ComponentFile, { type: "symlink" | "hardlink" }> }
+    >();
     const directories = new Set<string>();
+    const parents = cacheParents && new Map<string, OciDirectoryMetadata>();
     const seen = new Set<string>();
     let bytes = 0;
     try {
@@ -116,40 +117,82 @@ export async function stageOciHostInputs(
         seen.add(path);
         if (entry.header.type === "directory") {
           if (input(path)) directories.add(path);
+          if (parents && ociMetadataParents.some((parent) => parent === path))
+            parents.set(path, { mode: entry.header.mode & 0o7777, uid: entry.header.uid, gid: entry.header.gid });
           entry.resume();
           continue;
         }
-        if (!input(path) || roots.includes(path) || entry.header.type !== "file")
-          throw new InvalidInput(`OCI native input is not a regular file: ${path}`);
+        if (!input(path)) throw new InvalidInput(`OCI cache ancestor is not a directory: ${path}`);
+        const type = entry.header.type;
+        if (type === "symlink" || type === "link") {
+          const target = entry.header.linkname;
+          const resolved = type === "link" ? archivePath(target) : posix.normalize(posix.join(parent, target));
+          if (
+            !target ||
+            target.startsWith("/") ||
+            !input(resolved) ||
+            archivePath(resolved) !== resolved ||
+            entry.header.size !== 0
+          )
+            throw new InvalidInput(`OCI cache link escapes its selected payload: ${path}`);
+          files.set(path, {
+            file: {
+              path: relative(path),
+              type: type === "link" ? "hardlink" : "symlink",
+              mode: entry.header.mode & 0o777,
+              target: type === "link" ? relative(resolved) : target,
+            },
+          });
+          entry.resume();
+          continue;
+        }
+        if (type !== "file") throw new InvalidInput(`OCI native input is not a regular file: ${path}`);
         const size = entry.header.size;
         if (!Number.isSafeInteger(size) || size < 0 || size > limits.file || (bytes += size) > limits.retained)
           throw new InvalidInput("OCI native layer exceeds its input byte limit");
         const output = join(temporary, String(files.size));
-        const mode = 0o600 | (entry.header.mode & 0o100);
+        const mode = entry.header.mode & 0o777;
         const measured = new DigestStream(size, "OCI native input");
         await pipeline(entry, measured, createWriteStream(output, { flags: "wx", mode }), { signal });
-        files.set(path, { temporary: output, file: { path, size, mode, sha256: measured.hash.digest("hex") } });
+        files.set(path, {
+          temporary: output,
+          file: {
+            type: "file",
+            path: relative(path),
+            bytes: size,
+            mode,
+            sha256: measured.hash.digest("hex"),
+          },
+        });
       }
       await transfer;
       if (`sha256:${digest.hash.digest("hex")}` !== layer.diffID)
         throw new InvalidInput("OCI layer does not match the verified image filesystem digest");
-      if (removed.size || opaque.size)
-        for (const path of stored.keys()) {
+      if (removed.size || opaque.size) {
+        const hidden = (path: string) => {
           let covered = removed.has(path);
           for (let parent = posix.dirname(path); !covered; parent = posix.dirname(parent)) {
             covered = removed.has(parent) || opaque.has(parent);
             if (parent === ".") break;
           }
-          if (covered) await discardFile(path);
+          return covered;
+        };
+        for (const path of stored.keys()) {
+          if (hidden(path)) await discardFile(path);
         }
+        if (cacheParents) for (const path of cacheParents.keys()) if (hidden(path)) cacheParents.delete(path);
+      }
+      if (cacheParents && parents) for (const [path, permissions] of parents) cacheParents.set(path, permissions);
       for (const path of directories) {
         await discardFile(path);
         await mkdir(join(cache, relative(path)), { recursive: true, mode: 0o700 });
       }
-      for (const [path, { file, temporary }] of files) {
+      for (const [path, entry] of files) {
+        const { file } = entry;
         await discardFile(path);
         for (let parent = posix.dirname(path); input(parent); parent = posix.dirname(parent)) await discardFile(parent);
-        if ((retained += file.size) > limits.retained || stored.size >= limits.entries)
+        if (file.type === "file") retained += file.bytes;
+        if (retained > limits.retained || stored.size >= limits.entries)
           throw new InvalidInput("OCI native inputs exceed their retained limits");
         const target = join(cache, relative(path));
         const existing = await lstat(target).catch((error: unknown) => {
@@ -161,8 +204,10 @@ export async function stageOciHostInputs(
           await rm(target, { recursive: true });
         }
         await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-        await rename(temporary, target);
-        await chmod(target, file.mode);
+        if ("temporary" in entry) {
+          await rename(entry.temporary, target);
+          await chmod(target, file.mode);
+        }
         stored.set(path, file);
       }
     } catch (error) {
@@ -173,8 +218,23 @@ export async function stageOciHostInputs(
       await rm(temporary, { recursive: true, force: true });
     }
   }
-  if (!retained)
-    throw new InvalidInput("OCI host import requires the original downloads and proofs under /opt/workbench/cache");
+  if (!retained) throw new InvalidInput("OCI host import requires the selected payload under /opt/workbench/cache");
+  for (const [path, entry] of stored) {
+    if (entry.type !== "hardlink") continue;
+    const target = stored.get(`${cachePrefix}/${entry.target}`);
+    if (target?.type !== "file" || target.mode !== entry.mode)
+      throw new InvalidInput(`OCI cache hard link has no compatible regular target: ${path}`);
+    await link(join(cache, entry.target), join(cache, entry.path));
+  }
+  for (const entry of stored.values())
+    if (entry.type === "symlink") await symlink(entry.target, join(cache, entry.path));
+  const prefix = (await realpath(cache)) + "/";
+  for (const entry of stored.values()) {
+    if (entry.type !== "symlink") continue;
+    const resolved = await realpath(join(cache, entry.path));
+    if (!resolved.startsWith(prefix) || !input(`${cachePrefix}/${resolved.slice(prefix.length)}`))
+      throw new InvalidInput(`OCI cache symbolic link escapes its selected payload: ${entry.path}`);
+  }
   const usedRoots = new Set([...stored.keys()].map((path) => relative(path).split("/")[0]));
   for (const root of await readdir(cache)) if (!usedRoots.has(root)) await rm(join(cache, root), { recursive: true });
   return [...stored.values()].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));

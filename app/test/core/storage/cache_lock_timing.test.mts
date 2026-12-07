@@ -1,7 +1,8 @@
 import { promised } from "../../fixtures/promised.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { withCacheLock, withCacheLockSync } from "../../../src/core/storage/cache-lock.ts";
@@ -61,6 +62,22 @@ test("a released lock can be acquired before its deadline", async () => {
   await expect(pending).resolves.toBe("accepted");
   expect(action).toHaveBeenCalledOnce();
   expect(existsSync(`${target}.lock`)).toBe(false);
+});
+
+test("abandoned lock policy may recover immediately without a retry timer", async () => {
+  const target = fixture();
+  writeFileSync(`${target}.lock/owner.json`, JSON.stringify({ pid: 12345, host: hostname(), token: randomUUID() }));
+  vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("gone"), { code: "ESRCH" });
+  });
+  const recover = vi.fn(() => {
+    rmSync(`${target}.lock`, { recursive: true });
+  });
+  await expect(
+    withCacheLock(target, () => Promise.resolve("acquired"), 200, undefined, { onAbandoned: recover }),
+  ).resolves.toBe("acquired");
+  expect(recover).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[a-f0-9]{64}$/));
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test("sync lock expiration advances a controlled clock instead of sleeping", () => {

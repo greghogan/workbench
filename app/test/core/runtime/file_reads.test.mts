@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { readBoundedFile, readBoundedFileAsync, readFilePrefix } from "../../../src/core/runtime/file-reads.ts";
+import {
+  copyFileDigest,
+  readBoundedFile,
+  readBoundedFileAsync,
+  readFileTail,
+  readFilePrefix,
+} from "../../../src/core/runtime/file-reads.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -20,6 +26,9 @@ test("sync and async bounded reads preserve exact bytes at the size boundary", a
   const { path, bytes } = fixture();
   expect(readBoundedFile(path, bytes.length)).toEqual(bytes);
   expect(await readBoundedFileAsync(path, bytes.length)).toEqual(bytes);
+  expect(readFileTail(path, 0)).toEqual(Buffer.alloc(0));
+  expect(readFileTail(path, 2)).toEqual(bytes.subarray(-2));
+  expect(readFileTail(path, 100)).toEqual(bytes);
   expect(readFilePrefix(path, 2)).toEqual(bytes.subarray(0, 2));
   expect(readFilePrefix(path, 0)).toEqual(Buffer.alloc(0));
   expect(readFilePrefix(path, bytes.length + 1)).toEqual(bytes);
@@ -58,4 +67,23 @@ test("bounded reads reject leaf symlinks where the host permits their creation",
   expect(() => readBoundedFile(link, 1024)).toThrow();
   await expect(readBoundedFileAsync(link, 1024)).rejects.toThrow();
   expect(() => readFilePrefix(link, 5)).toThrow();
+});
+
+test("cancelling a multi-block transfer removes only the partial destination", async () => {
+  const { directory, path } = fixture(),
+    target = join(directory, "copy");
+  const bytes = Buffer.alloc(1024 * 1024, 73);
+  writeFileSync(path, bytes);
+  const cancel = new AbortController();
+  const progress: number[] = [];
+  await expect(
+    copyFileDigest(path, target, bytes.length, cancel.signal, (n) => {
+      progress.push(n);
+      cancel.abort(new Error("stop copying"));
+    }),
+  ).rejects.toThrow("stop copying");
+  expect(progress).toHaveLength(1);
+  expect(progress[0]).toBeLessThan(bytes.length);
+  expect(() => readBoundedFile(target, bytes.length)).toThrow(/ENOENT/);
+  expect(readBoundedFile(path, bytes.length).equals(bytes)).toBe(true);
 });

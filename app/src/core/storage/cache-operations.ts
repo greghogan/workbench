@@ -647,6 +647,9 @@ export function withCacheWriter<T>(
     signal,
     {
       ...(mutable === undefined ? {} : { mutable }),
+      onAbandoned: (expected) => {
+        recoverAbandonedCacheLock(directory, expected);
+      },
     },
   );
 }

@@ -16,11 +16,18 @@ export type NativeInstallation =
     };
 
 /** Absence of a downloadable artifact never implies a runtime manager. */
-export function resolveNativeTool(distribution: string, directory: string, tool: Tool): NativeInstallation {
+export function resolveNativeTool(
+  distribution: string,
+  directory: string,
+  tool: Tool,
+  platform = `${process.platform}-${process.arch}`,
+): NativeInstallation {
   const installer = toolAdapter(tool).installer;
   if (installer !== "artifact") return { provider: installer, tool };
-  const asset = assetFor(distribution, tool, directory) ?? retainedNativeArtifact(tool);
+  const asset =
+    assetFor(distribution, tool, directory, platform) ??
+    (platform === `${process.platform}-${process.arch}` ? retainedNativeArtifact(tool) : undefined);
   return asset
-    ? { provider: "artifact", tool, asset, destination: toolDirectory(tool, asset) }
+    ? { provider: "artifact", tool, asset, destination: toolDirectory(tool, asset, platform) }
     : { provider: "unavailable", tool };
 }

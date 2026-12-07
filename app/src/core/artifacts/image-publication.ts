@@ -1,3 +1,4 @@
+import { withTransferProgress } from "./artifact-transfer-progress.js";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
 import { combineFailures, describeError } from "../diagnostics/diagnostic-errors.mjs";
 import { writeDiagnosticText } from "../diagnostics/diagnostics.mjs";
@@ -51,7 +52,7 @@ async function pushLocalImage(
   }
   const result: { pushFailure?: unknown; cleanupFailure?: unknown } = {};
   try {
-    await executeCI("docker", ["push", target]);
+    await withTransferProgress("push image", undefined, () => executeCI("docker", ["push", target]));
   } catch (error) {
     result.pushFailure = error;
   }
