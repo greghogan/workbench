@@ -1,7 +1,7 @@
 import { git, distribution } from "../../fixtures/adoption.mjs";
 import { savePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
 import { planIdentity } from "../../../src/core/tasks/planning/plan-model.ts";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
 import { readWebPage, postWebForm } from "../../fixtures/web.mjs";
@@ -13,6 +13,7 @@ import { checkAgentPush } from "../../../src/core/review/agent-review.ts";
 import { spawnSync } from "node:child_process";
 import { pendingFinalizationStatus } from "../../../src/core/git/finalization-requests.ts";
 import { checkProvisionalPush, provisionalCommits } from "../../../src/core/git/commit-history.ts";
+import { repositoryStatePath } from "../../../src/core/git/repository-state.ts";
 import { workflowWindows } from "../../../src/server/routes/workflow-window.ts";
 import { Route } from "../../../src/server/routes/routes.ts";
 import { recordWindowLimit } from "../../../src/server/routes/record-window.ts";
@@ -254,10 +255,11 @@ test("browser acceptance during a merge resumes at a CLI handoff with the server
   const accepted = await postWebForm(web, accept.path, accept.values);
   expect(accepted.status, await accepted.clone().text()).toBe(200);
   expect(await accepted.json()).toMatchObject({ redirect: "/reviews?scope=demo" });
-  await expect.poll(() => pendingFinalizationStatus(root), { timeout: 15000 }).toMatch(/active Git operation/);
+  await web.close();
+  expect(pendingFinalizationStatus(root)).toMatch(/active Git operation/);
+  const requests = repositoryStatePath(root, "finalization-requests");
   expect(readFileSync(file, "utf8")).toContain("status: Accepted");
   expect(git(root, "rev-parse", "HEAD")).toBe(delivery);
-  await web.close();
 
   git(root, "add", "workbench/tasks");
   git(root, "commit", "-qm", "Retain accepted outcome");
@@ -270,10 +272,11 @@ test("browser acceptance during a merge resumes at a CLI handoff with the server
   });
   expect(handoff.status, handoff.stderr).toBe(0);
   await expect
-    .poll(() => ({ pending: pendingFinalizationStatus(root), provisional: provisionalCommits(root) }), {
+    .poll(() => readdirSync(requests).filter((name) => name.endsWith(".json")), {
       timeout: 60000,
     })
-    .toEqual({ pending: undefined, provisional: [] });
+    .toEqual([]);
+  expect(provisionalCommits(root)).toEqual([]);
   expect(git(root, "rev-parse", "HEAD^{tree}")).toBe(tree);
   expect(git(root, "status", "--porcelain")).toBe(working);
   expect(() => {
