@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -195,8 +204,10 @@ async function qualifyWorkspace(root: string, reports: string, makeReadOnly: () 
     renameSync(probe, other);
   });
   mustDeny("deleting a file", () => {
-    rmSync(probe);
+    unlinkSync(probe);
   });
+  assert.equal(readFileSync(probe, "utf8"), "shared source\n");
+  assert(!existsSync(other), "The read-only checkout retained a new file");
   console.log("Read-only checkout verified. Running application and PHP checks through one check gate.");
   await workbench("check", "--stage", "ci", "--environment", "native", "--no-cache", "--report", report, ...paths);
   await executeCI("git", ["--no-optional-locks", "diff", "--exit-code", "HEAD", "--"], { cwd: root });
