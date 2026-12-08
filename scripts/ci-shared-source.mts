@@ -61,7 +61,7 @@ type ReadOnlySource = (probe: string, action: () => Promise<void>) => Promise<vo
 async function qualifyWindowsSource(source: string, reports: string) {
   const system = join(required(process.env.SystemRoot, "Windows SystemRoot is unavailable"), "System32");
   const letter = required(
-    [..."ZYXWVUTS"].find((value) => !existsSync(`${value}:\\`)),
+    ["Z", "Y", "X", "W", "V", "U", "T", "S"].find((value) => !existsSync(`${value}:\\`)),
     "No free drive for shared source",
   );
   const drive = `${letter}:\\`;
