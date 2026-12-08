@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { chmodSync, closeSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
@@ -26,56 +35,91 @@ async function sourcePaths(root: string, probe: string): Promise<string[]> {
   });
 }
 
-/** Protect the disposable runner checkout while leaving prepared dependencies available to checks. */
-async function withReadOnlySource(root: string, probe: string, reports: string, action: () => Promise<void>) {
-  const cleanup: (() => void | Promise<void>)[] = [];
+async function withReadOnlyMacSource(root: string, probe: string, action: () => Promise<void>) {
+  const cleanup: (() => void)[] = [];
   let failure: unknown;
   try {
-    const paths = await sourcePaths(root, probe);
-    if (process.platform === "win32") {
-      const inventory = join(reports, "read-only-paths.json");
-      const state = join(reports, "read-only-permissions.jsonl");
-      writeAtomic(inventory, JSON.stringify(paths));
-      writeFileSync(state, "", { flag: "wx" });
-      const shell = join(
-        required(process.env.SystemRoot, "Windows SystemRoot is unavailable"),
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-      );
-      const args = [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        join(root, "scripts/ci-shared-source-permissions.ps1"),
-        "-Inventory",
-        inventory,
-        "-State",
-        state,
-      ];
-      cleanup.push(async () => {
-        await executeCI(shell, [...args, "-Restore"]);
-        rmSync(state);
+    for (const path of await sourcePaths(root, probe)) {
+      const mode = lstatSync(path).mode & 0o7777;
+      chmodSync(path, mode & ~0o222);
+      cleanup.push(() => {
+        chmodSync(path, mode);
       });
-      await executeCI(shell, args);
-    } else if (process.platform === "darwin") {
-      for (const path of paths) {
-        const mode = lstatSync(path).mode & 0o7777;
-        chmodSync(path, mode & ~0o222);
-        cleanup.push(() => {
-          chmodSync(path, mode);
-        });
-      }
-    } else throw new Error("Shared-source diagnostics require macOS or Windows");
+    }
     await action();
   } catch (error) {
     failure = error;
     throw error;
   } finally {
     await settleCleanup(cleanup.reverse(), failure);
+  }
+}
+
+type ReadOnlySource = (probe: string, action: () => Promise<void>) => Promise<void>;
+
+/** Stage the checkout once, then put the disk itself in read-only mode for all check roots. */
+async function qualifyWindowsSource(source: string, reports: string) {
+  const system = join(required(process.env.SystemRoot, "Windows SystemRoot is unavailable"), "System32");
+  const letter = required(
+    [..."ZYXWVUTS"].find((value) => !existsSync(`${value}:\\`)),
+    "No free drive for shared source",
+  );
+  const drive = `${letter}:\\`;
+  const scratch = mkdtempSync(join(dirname(reports), "workbench-shared-source-"));
+  const image = join(scratch, "source.vhdx");
+  const commands = join(scratch, "diskpart.txt");
+  const workspace = join(drive, "source");
+  const select = `select vdisk file="${image}"`;
+  let failure: unknown;
+  const diskpart = async (...lines: string[]) => {
+    writeFileSync(commands, lines.join("\r\n") + "\r\n");
+    await executeCI(join(system, "diskpart.exe"), ["/s", commands], { cwd: scratch });
+  };
+  try {
+    await diskpart(
+      `create vdisk file="${image}" maximum=8192 type=expandable`,
+      "attach vdisk",
+      "create partition primary",
+      "format fs=ntfs quick label=WorkbenchSource",
+      `assign letter=${letter}`,
+    );
+    const revision = (await executeCI("git", ["rev-parse", "HEAD"], { cwd: source, capture: true })).trim();
+    await executeCI("git", ["clone", "--quiet", "--shared", "--no-checkout", "--", source, workspace]);
+    await executeCI("git", ["checkout", "--quiet", "--detach", revision], { cwd: workspace });
+    await executeCI(process.execPath, ["scripts/setup-development.mjs", "--build-only"], {
+      cwd: workspace,
+      env: { ...process.env, PNPM_CONFIG_STORE_DIR: join(dirname(reports), "workbench-source", "pnpm") },
+    });
+    const mount = async (readOnly: boolean) => {
+      await diskpart(select, "detach vdisk", readOnly ? "attach vdisk readonly" : "attach vdisk");
+      if (!existsSync(join(workspace, "LICENSE")))
+        await diskpart(select, "select partition 1", `assign letter=${letter}`);
+    };
+    await qualifyWorkspace(workspace, reports, async (_probe, action) => {
+      await mount(true);
+      let checkFailure: unknown;
+      try {
+        await action();
+      } catch (error) {
+        checkFailure = error;
+        throw error;
+      } finally {
+        await settleCleanup([() => mount(false)], checkFailure);
+      }
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await settleCleanup(
+      [
+        async () => {
+          if (existsSync(image)) await diskpart(select, "detach vdisk noerr");
+          rmSync(scratch, { recursive: true, force: true });
+        },
+      ],
+      failure,
+    );
   }
 }
 
@@ -97,6 +141,12 @@ function runsOverlap(left: CheckResult, right: CheckResult): boolean {
 export async function qualifySharedSource(root: string, reports: string): Promise<void> {
   if (process.env.WORKBENCH_EXTENDED_DISPOSABLE_HOST !== "1")
     throw new Error("Shared-source diagnostics require a disposable hosted runner checkout");
+  if (process.platform === "win32") return qualifyWindowsSource(root, reports);
+  if (process.platform !== "darwin") throw new Error("Shared-source diagnostics require macOS or Windows");
+  await qualifyWorkspace(root, reports, (probe, action) => withReadOnlyMacSource(root, probe, action));
+}
+
+async function qualifyWorkspace(root: string, reports: string, protect: ReadOnlySource) {
   const cli = join(root, "bin/workbench.mjs");
   const roots = sharedSourceRoots;
   const paths = roots.flatMap((path) => ["--path", path]);
@@ -120,10 +170,10 @@ export async function qualifySharedSource(root: string, reports: string): Promis
   writeFileSync(probe, "shared source\n", { flag: "wx" });
   let failure: unknown;
   try {
-    await withReadOnlySource(root, probe, reports, async () => {
+    await protect(probe, async () => {
       assert.equal(readFileSync(probe, "utf8"), "shared source\n");
-      mustDeny("opening tracked source for writes", () => {
-        closeSync(openSync(join(root, "LICENSE"), "r+"));
+      mustDeny("writing an existing file", () => {
+        writeFileSync(probe, "unexpected", { flag: "a" });
       });
       mustDeny("creating a file", () => {
         writeFileSync(other, "unexpected", { flag: "wx" });
