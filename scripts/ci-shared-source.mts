@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 import { executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
+import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import type { CheckResult } from "../app/src/core/execution/checks/check-report.ts";
 
@@ -69,7 +70,12 @@ export async function qualifySharedSource(root: string, reports: string): Promis
   const roots = [".", php];
   const paths = roots.flatMap((path) => ["--path", path]);
   const report = join(reports, "shared-source.json");
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", WORKBENCH_MAX_JOBS: "2" };
+  const env = {
+    ...process.env,
+    ...ciCoverageEnvironment(root, reports),
+    GIT_OPTIONAL_LOCKS: "0",
+    WORKBENCH_MAX_JOBS: "2",
+  };
   const workbench = (...args: string[]) => executeCI(process.execPath, [cli, ...args], { cwd: root, env });
   await workbench("project", "add", ".");
   for (const path of roots) await workbench("tools", "install", "--path", path, "--exclude-tool", "miri");
