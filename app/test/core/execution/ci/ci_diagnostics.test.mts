@@ -91,6 +91,18 @@ test("workflow choices match the supported diagnostic platforms and groups", () 
   });
 });
 
+test("shared-source diagnostics prepare both check roots on each eligible native runner", () => {
+  for (const target of ["macos-arm64", "windows-x64"]) {
+    expect(planDiagnostic(repository, target, "development", "shared-source")).toMatchObject({
+      operation: { kind: "shared-source" },
+      cacheSelections: [{ path: "." }, { path: "examples/languages/php" }],
+      image: undefined,
+    });
+  }
+  expect(() => planDiagnostic(repository, "linux-x64", "development", "shared-source")).toThrow(/requires/);
+  expect(() => planDiagnostic(repository, "windows-x64", "node-22", "shared-source")).toThrow(/development pins/);
+});
+
 test("registered project roots use their native profiles and configured network partitions", () => {
   const project = "examples/languages/c";
   const plan = planDiagnostic(repository, "linux-x64", "gcc", "project-checks", { project });

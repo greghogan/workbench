@@ -6,6 +6,7 @@ import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs
 import { executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
 import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
+import { required } from "../app/src/core/runtime/values.mjs";
 import type { CheckResult } from "../app/src/core/execution/checks/check-report.ts";
 
 import { sharedSourceRoots } from "./ci-diagnostic-groups.mts";
@@ -18,14 +19,19 @@ async function withReadOnlySource(root: string, probe: string, action: () => Pro
   let failure: unknown;
   try {
     if (process.platform === "win32") {
-      const identity = await executeCI("whoami.exe", ["/user", "/fo", "csv", "/nh"], { capture: true });
+      // Git Bash's whoami cannot return the Windows SID required by icacls.
+      const system = join(required(process.env.SystemRoot, "Windows SystemRoot is unavailable"), "System32");
+      const acl = join(system, "icacls.exe");
+      const identity = await executeCI(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], {
+        capture: true,
+      });
       const sid = /\bS-1-\d+(?:-\d+)+\b/.exec(identity)?.[0];
       if (!sid) throw new Error("Cannot determine the hosted runner's Windows identity");
       const principal = `*${sid}`;
       cleanup.push(async () => {
-        await executeCI("icacls.exe", [root, "/remove:d", principal, "/q"]);
+        await executeCI(acl, [root, "/remove:d", principal, "/q"]);
       });
-      await executeCI("icacls.exe", [root, "/deny", `${principal}:(OI)(CI)(WD,AD,WEA,WA,DE,DC)`, "/q"]);
+      await executeCI(acl, [root, "/deny", `${principal}:(OI)(CI)(WD,AD,WEA,WA,DE,DC)`, "/q"]);
     } else if (process.platform === "darwin") {
       const inventory = await executeCI("git", ["ls-files", "-z"], { cwd: root, capture: true });
       const paths = new Set([probe]);
