@@ -13,6 +13,8 @@ import { planDiagnostic, verifyDiagnosticCheck } from "../../../../../scripts/ci
 import { removeOwnedTree } from "../../../../src/core/runtime/owned-scratch.mjs";
 import { ciPlatforms } from "../../../../src/core/execution/ci/support/ci-platforms.mts";
 import { parseAllDocuments } from "../../../../src/core/configuration/runtime-parsers.mjs";
+import { planChecks } from "../../../../src/core/execution/checks/check-plan.ts";
+import { readChecks } from "../../../../src/core/execution/checks/check-configuration.ts";
 
 const repository = resolve(import.meta.dirname, "../../../../..");
 
@@ -93,11 +95,24 @@ test("workflow choices match the supported diagnostic platforms and groups", () 
 
 test("shared-source diagnostics prepare both check roots on each eligible native runner", () => {
   for (const target of ["macos-arm64", "windows-x64"]) {
-    expect(planDiagnostic(repository, target, "development", "shared-source")).toMatchObject({
+    const diagnostic = planDiagnostic(repository, target, "development", "shared-source");
+    expect(diagnostic).toMatchObject({
       operation: { kind: "shared-source" },
       cacheSelections: [{ path: "." }, { path: "examples/languages/php" }],
       image: undefined,
     });
+    const paths = diagnostic.cacheSelections.map(({ path }) => path);
+    const plan = planChecks(repository, readChecks(repository), {
+      stage: "ci",
+      role: ["test"],
+      path: paths,
+      environment: "native",
+      toolchain: false,
+      operatingSystem: diagnostic.os,
+      architecture: diagnostic.architecture,
+    });
+    expect(plan.sessions.map(({ directory }) => directory)).toEqual(paths.map((path) => resolve(repository, path)));
+    for (const { checks } of plan.sessions) expect(checks.map(({ role }) => role)).toEqual(["setup", "test"]);
   }
   expect(() => planDiagnostic(repository, "linux-x64", "development", "shared-source")).toThrow(/requires/);
   expect(() => planDiagnostic(repository, "windows-x64", "node-22", "shared-source")).toThrow(/development pins/);

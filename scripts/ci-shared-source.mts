@@ -13,38 +13,61 @@ import { sharedSourceRoots } from "./ci-diagnostic-groups.mts";
 
 const [applicationRoot, php] = sharedSourceRoots;
 
-/** Protect the disposable runner checkout, keeping generated directories outside the tracked source inventory. */
-async function withReadOnlySource(root: string, probe: string, action: () => Promise<void>) {
+async function sourcePaths(root: string, probe: string): Promise<string[]> {
+  const inventory = await executeCI("git", ["ls-files", "-z"], { cwd: root, capture: true });
+  const paths = new Set([probe]);
+  for (const entry of inventory.split("\0").filter(Boolean)) {
+    for (let path = resolve(root, entry); path !== root && !paths.has(path); path = dirname(path)) paths.add(path);
+  }
+  paths.add(root);
+  return [...paths].filter((path) => {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    return info && !info.isSymbolicLink();
+  });
+}
+
+/** Protect the disposable runner checkout while leaving prepared dependencies available to checks. */
+async function withReadOnlySource(root: string, probe: string, reports: string, action: () => Promise<void>) {
   const cleanup: (() => void | Promise<void>)[] = [];
   let failure: unknown;
   try {
+    const paths = await sourcePaths(root, probe);
     if (process.platform === "win32") {
-      // Git Bash's whoami cannot return the Windows SID required by icacls.
-      const system = join(required(process.env.SystemRoot, "Windows SystemRoot is unavailable"), "System32");
-      const acl = join(system, "icacls.exe");
-      const identity = await executeCI(join(system, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], {
-        capture: true,
-      });
-      const sid = /\bS-1-\d+(?:-\d+)+\b/.exec(identity)?.[0];
-      if (!sid) throw new Error("Cannot determine the hosted runner's Windows identity");
-      const principal = `*${sid}`;
+      const inventory = join(reports, "read-only-paths.json");
+      const state = join(reports, "read-only-permissions.jsonl");
+      writeAtomic(inventory, JSON.stringify(paths));
+      writeFileSync(state, "", { flag: "wx" });
+      const shell = join(
+        required(process.env.SystemRoot, "Windows SystemRoot is unavailable"),
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      );
+      const args = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        join(root, "scripts/ci-shared-source-permissions.ps1"),
+        "-Inventory",
+        inventory,
+        "-State",
+        state,
+      ];
       cleanup.push(async () => {
-        await executeCI(acl, [root, "/remove:d", principal, "/q"]);
+        await executeCI(shell, [...args, "-Restore"]);
+        rmSync(state);
       });
-      await executeCI(acl, [root, "/deny", `${principal}:(OI)(CI)(WD,AD,WEA,WA,DE,DC)`, "/q"]);
+      await executeCI(shell, args);
     } else if (process.platform === "darwin") {
-      const inventory = await executeCI("git", ["ls-files", "-z"], { cwd: root, capture: true });
-      const paths = new Set([probe]);
-      for (const entry of inventory.split("\0").filter(Boolean)) {
-        for (let path = resolve(root, entry); path !== root && !paths.has(path); path = dirname(path)) paths.add(path);
-      }
-      paths.add(root);
       for (const path of paths) {
-        const info = lstatSync(path, { throwIfNoEntry: false });
-        if (!info || info.isSymbolicLink()) continue;
-        const mode = info.mode & 0o7777;
+        const mode = lstatSync(path).mode & 0o7777;
         chmodSync(path, mode & ~0o222);
-        cleanup.push(() => chmodSync(path, mode));
+        cleanup.push(() => {
+          chmodSync(path, mode);
+        });
       }
     } else throw new Error("Shared-source diagnostics require macOS or Windows");
     await action();
@@ -97,12 +120,20 @@ export async function qualifySharedSource(root: string, reports: string): Promis
   writeFileSync(probe, "shared source\n", { flag: "wx" });
   let failure: unknown;
   try {
-    await withReadOnlySource(root, probe, async () => {
+    await withReadOnlySource(root, probe, reports, async () => {
       assert.equal(readFileSync(probe, "utf8"), "shared source\n");
-      mustDeny("opening tracked source for writes", () => closeSync(openSync(join(root, "LICENSE"), "r+")));
-      mustDeny("creating a file", () => writeFileSync(other, "unexpected", { flag: "wx" }));
-      mustDeny("renaming a file", () => renameSync(probe, other));
-      mustDeny("deleting a file", () => rmSync(probe));
+      mustDeny("opening tracked source for writes", () => {
+        closeSync(openSync(join(root, "LICENSE"), "r+"));
+      });
+      mustDeny("creating a file", () => {
+        writeFileSync(other, "unexpected", { flag: "wx" });
+      });
+      mustDeny("renaming a file", () => {
+        renameSync(probe, other);
+      });
+      mustDeny("deleting a file", () => {
+        rmSync(probe);
+      });
       console.log("Read-only checkout verified. Running application and PHP tests through one check gate.");
       await workbench(
         "check",
