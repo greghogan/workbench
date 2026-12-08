@@ -535,6 +535,12 @@ export async function runCheckGroups(
         startLogRun(logs);
         recordCheckActivity(checkout, "Preparing check sessions", logs);
         report.result.logs = logs;
+        const dependenciesReady = (index: number, releasingSetup?: number) =>
+          dependencies[index]?.every(
+            ({ session, phase }) =>
+              complete.has(session) ||
+              (phase === "setup" && (session === releasingSetup || setupComplete.has(session))),
+          ) ?? true;
         const work = async () => {
           try {
             while (pending.size || active.size) {
@@ -542,24 +548,22 @@ export async function runCheckGroups(
                 notifyChange = resolve;
               });
               if (await cancellation.ready()) {
-                const ready = [...pending].filter(
-                  (index) =>
-                    dependencies[index]?.every(
-                      (dependency) =>
-                        complete.has(dependency.session) ||
-                        (dependency.phase === "setup" && setupComplete.has(dependency.session)),
-                    ) ?? true,
-                );
+                const ready = [...pending].filter((index) => dependenciesReady(index));
                 const readyOrder = priority ? prioritizeMeasured(ready, (index) => priority[index]) : ready;
                 for (const index of readyOrder) {
                   if (active.size >= concurrency || activeSlots >= parallelSlots || failures.length || admissionFailed)
                     break;
 
                   pending.delete(index);
-                  const slots = Math.min(
-                    required(widths[index], "Missing check session width"),
-                    parallelSlots - activeSlots,
-                  );
+                  const width = required(widths[index], "Missing check session width");
+                  const available = parallelSlots - activeSlots;
+                  // A session keeps its grant until it exits. Leave room for work its setup can release.
+                  const reserve =
+                    available > 1 &&
+                    width >= available &&
+                    active.size + 1 < concurrency &&
+                    [...pending].some((next) => dependenciesReady(next, index));
+                  const slots = Math.min(width, available - Number(reserve));
                   activeSlots += slots;
                   active.set(
                     index,
