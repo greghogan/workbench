@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
 import { executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
 import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-reports.mjs";
@@ -22,40 +14,76 @@ import { sharedSourceRoots } from "./ci-diagnostic-groups.mts";
 
 const [applicationRoot, php] = sharedSourceRoots;
 
-async function sourcePaths(root: string, probe: string): Promise<string[]> {
-  const inventory = await executeCI("git", ["ls-files", "-z"], { cwd: root, capture: true });
-  const paths = new Set([probe]);
-  for (const entry of inventory.split("\0").filter(Boolean)) {
-    for (let path = resolve(root, entry); path !== root && !paths.has(path); path = dirname(path)) paths.add(path);
-  }
-  paths.add(root);
-  return [...paths].filter((path) => {
-    const info = lstatSync(path, { throwIfNoEntry: false });
-    return info && !info.isSymbolicLink();
+async function stageCheckout(source: string, workspace: string, reports: string) {
+  const revision = (await executeCI("git", ["rev-parse", "HEAD"], { cwd: source, capture: true })).trim();
+  await executeCI("git", ["clone", "--quiet", "--shared", "--no-checkout", "--", source, workspace]);
+  await executeCI("git", ["checkout", "--quiet", "--detach", revision], { cwd: workspace });
+  await executeCI(process.execPath, ["scripts/setup-development.mjs", "--build-only"], {
+    cwd: workspace,
+    env: { ...process.env, PNPM_CONFIG_STORE_DIR: join(dirname(reports), "workbench-source", "pnpm") },
   });
 }
 
-async function withReadOnlyMacSource(root: string, probe: string, action: () => Promise<void>) {
-  const cleanup: (() => void)[] = [];
+async function qualifyMacSource(source: string, reports: string) {
+  const scratch = mkdtempSync(join(dirname(reports), "workbench-shared-source-"));
+  const mountpoint = join(scratch, "volume");
+  const workspace = join(mountpoint, "source");
+  const image = join(scratch, "source.sparseimage");
+  let attached = false;
   let failure: unknown;
+  const attach = async (readOnly: boolean) => {
+    await executeCI("hdiutil", [
+      "attach",
+      "-quiet",
+      "-nobrowse",
+      "-mountpoint",
+      mountpoint,
+      ...(readOnly ? ["-readonly"] : []),
+      image,
+    ]);
+    attached = true;
+  };
+  const detach = async () => {
+    if (!attached) return;
+    await executeCI("hdiutil", ["detach", mountpoint]);
+    attached = false;
+  };
   try {
-    for (const path of await sourcePaths(root, probe)) {
-      const mode = lstatSync(path).mode & 0o7777;
-      chmodSync(path, mode & ~0o222);
-      cleanup.push(() => {
-        chmodSync(path, mode);
-      });
-    }
-    await action();
+    mkdirSync(mountpoint);
+    await executeCI("hdiutil", [
+      "create",
+      "-quiet",
+      "-size",
+      "8g",
+      "-type",
+      "SPARSE",
+      "-fs",
+      "APFS",
+      "-volname",
+      "WorkbenchSource",
+      image,
+    ]);
+    await attach(false);
+    await stageCheckout(source, workspace, reports);
+    await qualifyWorkspace(workspace, reports, async () => {
+      await detach();
+      await attach(true);
+    });
   } catch (error) {
     failure = error;
     throw error;
   } finally {
-    await settleCleanup(cleanup.reverse(), failure);
+    await settleCleanup(
+      [
+        async () => {
+          await detach();
+          rmSync(scratch, { recursive: true, force: true });
+        },
+      ],
+      failure,
+    );
   }
 }
-
-type ReadOnlySource = (probe: string, action: () => Promise<void>) => Promise<void>;
 
 /** Stage the checkout once, then put the disk itself in read-only mode for all check roots. */
 async function qualifyWindowsSource(source: string, reports: string) {
@@ -71,9 +99,17 @@ async function qualifyWindowsSource(source: string, reports: string) {
   const workspace = join(drive, "source");
   const select = `select vdisk file="${image}"`;
   let failure: unknown;
+  let nextDiskpart = 0;
   const diskpart = async (...lines: string[]) => {
+    const remaining = nextDiskpart - performance.now();
+    if (remaining > 0) await delay(remaining);
     writeFileSync(commands, lines.join("\r\n") + "\r\n");
-    await executeCI(join(system, "diskpart.exe"), ["/s", commands], { cwd: scratch });
+    try {
+      await executeCI(join(system, "diskpart.exe"), ["/s", commands], { cwd: scratch });
+    } finally {
+      // Microsoft requires 15 seconds between separate DiskPart scripts.
+      nextDiskpart = performance.now() + 15_000;
+    }
   };
   try {
     await diskpart(
@@ -83,29 +119,11 @@ async function qualifyWindowsSource(source: string, reports: string) {
       "format fs=ntfs quick label=WorkbenchSource",
       `assign letter=${letter}`,
     );
-    const revision = (await executeCI("git", ["rev-parse", "HEAD"], { cwd: source, capture: true })).trim();
-    await executeCI("git", ["clone", "--quiet", "--shared", "--no-checkout", "--", source, workspace]);
-    await executeCI("git", ["checkout", "--quiet", "--detach", revision], { cwd: workspace });
-    await executeCI(process.execPath, ["scripts/setup-development.mjs", "--build-only"], {
-      cwd: workspace,
-      env: { ...process.env, PNPM_CONFIG_STORE_DIR: join(dirname(reports), "workbench-source", "pnpm") },
-    });
-    const mount = async (readOnly: boolean) => {
-      await diskpart(select, "detach vdisk", readOnly ? "attach vdisk readonly" : "attach vdisk");
+    await stageCheckout(source, workspace, reports);
+    await qualifyWorkspace(workspace, reports, async () => {
+      await diskpart(select, "detach vdisk", "attach vdisk readonly");
       if (!existsSync(join(workspace, "LICENSE")))
         await diskpart(select, "select partition 1", `assign letter=${letter}`);
-    };
-    await qualifyWorkspace(workspace, reports, async (_probe, action) => {
-      await mount(true);
-      let checkFailure: unknown;
-      try {
-        await action();
-      } catch (error) {
-        checkFailure = error;
-        throw error;
-      } finally {
-        await settleCleanup([() => mount(false)], checkFailure);
-      }
     });
   } catch (error) {
     failure = error;
@@ -143,10 +161,10 @@ export async function qualifySharedSource(root: string, reports: string): Promis
     throw new Error("Shared-source diagnostics require a disposable hosted runner checkout");
   if (process.platform === "win32") return qualifyWindowsSource(root, reports);
   if (process.platform !== "darwin") throw new Error("Shared-source diagnostics require macOS or Windows");
-  await qualifyWorkspace(root, reports, (probe, action) => withReadOnlyMacSource(root, probe, action));
+  await qualifyMacSource(root, reports);
 }
 
-async function qualifyWorkspace(root: string, reports: string, protect: ReadOnlySource) {
+async function qualifyWorkspace(root: string, reports: string, makeReadOnly: () => Promise<void>) {
   const cli = join(root, "bin/workbench.mjs");
   const roots = sharedSourceRoots;
   const paths = roots.flatMap((path) => ["--path", path]);
@@ -164,59 +182,35 @@ async function qualifyWorkspace(root: string, reports: string, protect: ReadOnly
 
   const probe = join(root, `.workbench-readonly-probe-${randomUUID()}`);
   const other = `${probe}.new`;
-  const cleanup = () => {
-    for (const path of [probe, other]) rmSync(path, { force: true });
-  };
   writeFileSync(probe, "shared source\n", { flag: "wx" });
-  let failure: unknown;
-  try {
-    await protect(probe, async () => {
-      assert.equal(readFileSync(probe, "utf8"), "shared source\n");
-      mustDeny("writing an existing file", () => {
-        writeFileSync(probe, "unexpected", { flag: "a" });
-      });
-      mustDeny("creating a file", () => {
-        writeFileSync(other, "unexpected", { flag: "wx" });
-      });
-      mustDeny("renaming a file", () => {
-        renameSync(probe, other);
-      });
-      mustDeny("deleting a file", () => {
-        rmSync(probe);
-      });
-      console.log("Read-only checkout verified. Running application and PHP tests through one check gate.");
-      await workbench(
-        "check",
-        "--stage",
-        "ci",
-        "--environment",
-        "native",
-        "--role",
-        "test",
-        "--no-cache",
-        "--report",
-        report,
-        ...paths,
-      );
-    });
-    await executeCI("git", ["diff", "--exit-code", "HEAD", "--"], { cwd: root });
-    const result = JSON.parse(readFileSync(report, "utf8")) as { runs: { checks: CheckResult[] }[] };
-    const checks = result.runs.flatMap((run) => run.checks).filter((check) => check.status === "passed");
-    const scope = (check: CheckResult) => relative(root, resolve(root, check.root)).replaceAll("\\", "/") || ".";
-    const app = checks.find((check) => check.role === "test" && scope(check) === applicationRoot);
-    const example = checks.find((check) => check.role === "test" && scope(check) === php);
-    if (!app || !example) throw new Error("Both the application and the PHP example must pass their tests");
-    const parallel = checks.find((check) => scope(check) === php && runsOverlap(app, check));
-    if (!parallel) throw new Error("The application and PHP example did not overlap");
-    writeAtomic(
-      join(reports, "shared-source-overlap.json"),
-      JSON.stringify({ application: app, php: parallel }, null, 2) + "\n",
-    );
-    console.log(`Concurrent execution verified: ${app.name} overlapped ${parallel.name}`);
-  } catch (error) {
-    failure = error;
-    throw error;
-  } finally {
-    await settleCleanup([cleanup], failure);
-  }
+  await makeReadOnly();
+  assert.equal(readFileSync(probe, "utf8"), "shared source\n");
+  mustDeny("writing an existing file", () => {
+    writeFileSync(probe, "unexpected", { flag: "a" });
+  });
+  mustDeny("creating a file", () => {
+    writeFileSync(other, "unexpected", { flag: "wx" });
+  });
+  mustDeny("renaming a file", () => {
+    renameSync(probe, other);
+  });
+  mustDeny("deleting a file", () => {
+    rmSync(probe);
+  });
+  console.log("Read-only checkout verified. Running application and PHP checks through one check gate.");
+  await workbench("check", "--stage", "ci", "--environment", "native", "--no-cache", "--report", report, ...paths);
+  await executeCI("git", ["--no-optional-locks", "diff", "--exit-code", "HEAD", "--"], { cwd: root });
+  const result = JSON.parse(readFileSync(report, "utf8")) as { runs: { checks: CheckResult[] }[] };
+  const checks = result.runs.flatMap((run) => run.checks).filter((check) => check.status === "passed");
+  const scope = (check: CheckResult) => relative(root, resolve(root, check.root)).replaceAll("\\", "/") || ".";
+  const app = checks.find((check) => check.role === "test" && scope(check) === applicationRoot);
+  const example = checks.find((check) => check.role === "test" && scope(check) === php);
+  if (!app || !example) throw new Error("Both the application and the PHP example must pass their tests");
+  const parallel = checks.find((check) => scope(check) === php && runsOverlap(app, check));
+  if (!parallel) throw new Error("The application and PHP example did not overlap");
+  writeAtomic(
+    join(reports, "shared-source-overlap.json"),
+    JSON.stringify({ application: app, php: parallel }, null, 2) + "\n",
+  );
+  console.log(`Concurrent execution verified: ${app.name} overlapped ${parallel.name}`);
 }

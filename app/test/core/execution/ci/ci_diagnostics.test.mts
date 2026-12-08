@@ -14,6 +14,7 @@ import { removeOwnedTree } from "../../../../src/core/runtime/owned-scratch.mjs"
 import { ciPlatforms } from "../../../../src/core/execution/ci/support/ci-platforms.mts";
 import { parseAllDocuments } from "../../../../src/core/configuration/runtime-parsers.mjs";
 import { planChecks } from "../../../../src/core/execution/checks/check-plan.ts";
+import { checkGroupDependencies } from "../../../../src/core/execution/checks/check-order.ts";
 import { readChecks } from "../../../../src/core/execution/checks/check-configuration.ts";
 
 const repository = resolve(import.meta.dirname, "../../../../..");
@@ -104,7 +105,6 @@ test("shared-source diagnostics prepare both check roots on each eligible native
     const paths = diagnostic.cacheSelections.map(({ path }) => path);
     const plan = planChecks(repository, readChecks(repository), {
       stage: "ci",
-      role: ["test"],
       path: paths,
       environment: "native",
       toolchain: false,
@@ -112,7 +112,12 @@ test("shared-source diagnostics prepare both check roots on each eligible native
       architecture: diagnostic.architecture,
     });
     expect(plan.sessions.map(({ directory }) => directory)).toEqual(paths.map((path) => resolve(repository, path)));
-    for (const { checks } of plan.sessions) expect(checks.map(({ role }) => role)).toEqual(["setup", "test"]);
+    for (const { checks } of plan.sessions)
+      expect(checks.map(({ role }) => role)).toEqual(expect.arrayContaining(["setup", "test"]));
+    expect(checkGroupDependencies(repository, plan.sessions, plan.ordering, plan.automatic)).toEqual([
+      [],
+      [{ session: 0, phase: "setup" }],
+    ]);
   }
   expect(() => planDiagnostic(repository, "linux-x64", "development", "shared-source")).toThrow(/requires/);
   expect(() => planDiagnostic(repository, "windows-x64", "node-22", "shared-source")).toThrow(/development pins/);
