@@ -9,6 +9,8 @@ import {
 } from "../app/src/core/execution/ci/support/ci-platforms.mts";
 import { record, records, string } from "../app/src/core/runtime/values.mjs";
 
+export const sharedSourceRoots = [".", "examples/languages/php"] as const;
+
 type DiagnosticGroup =
   | { kind: "tests"; targets?: readonly string[]; files: readonly string[] }
   | { kind: "browser"; focus?: "startup"; targets?: readonly string[] }
@@ -189,6 +191,12 @@ export function diagnosticDispatch(
   const msvc =
     [language, selectedRoot?.language].some((value) => value === "c" || value === "cpp" || value === "rust") ||
     declared?.compiler === "msvc";
+  const relatedRoots =
+    operation.kind === "shared-source"
+      ? sharedSourceRoots.slice(1)
+      : typeof consumerRoot === "string"
+        ? [consumerRoot]
+        : [];
   return {
     target,
     profile,
@@ -200,7 +208,7 @@ export function diagnosticDispatch(
     releasePackage,
     candidate: needsCandidate(operation, project),
     msvc,
-    cacheSelections: typeof consumerRoot === "string" ? [selection, { path: consumerRoot }] : [selection],
+    cacheSelections: [selection, ...relatedRoots.map((path) => ({ path }))],
     node,
     image,
     destination,

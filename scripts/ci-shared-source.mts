@@ -8,7 +8,9 @@ import { ciCoverageEnvironment } from "../app/src/core/execution/ci/support/ci-r
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import type { CheckResult } from "../app/src/core/execution/checks/check-report.ts";
 
-const php = "examples/languages/php";
+import { sharedSourceRoots } from "./ci-diagnostic-groups.mts";
+
+const [applicationRoot, php] = sharedSourceRoots;
 
 /** Protect the disposable runner checkout, keeping generated directories outside the tracked source inventory. */
 async function withReadOnlySource(root: string, probe: string, action: () => Promise<void>) {
@@ -67,7 +69,7 @@ export async function qualifySharedSource(root: string, reports: string): Promis
   if (process.env.WORKBENCH_EXTENDED_DISPOSABLE_HOST !== "1")
     throw new Error("Shared-source diagnostics require a disposable hosted runner checkout");
   const cli = join(root, "bin/workbench.mjs");
-  const roots = [".", php];
+  const roots = sharedSourceRoots;
   const paths = roots.flatMap((path) => ["--path", path]);
   const report = join(reports, "shared-source.json");
   const env = {
@@ -114,7 +116,7 @@ export async function qualifySharedSource(root: string, reports: string): Promis
     const result = JSON.parse(readFileSync(report, "utf8")) as { runs: { checks: CheckResult[] }[] };
     const checks = result.runs.flatMap((run) => run.checks).filter((check) => check.status === "passed");
     const scope = (check: CheckResult) => relative(root, resolve(root, check.root)).replaceAll("\\", "/") || ".";
-    const app = checks.find((check) => check.role === "test" && scope(check) === ".");
+    const app = checks.find((check) => check.role === "test" && scope(check) === applicationRoot);
     const example = checks.find((check) => check.role === "test" && scope(check) === php);
     if (!app || !example) throw new Error("Both the application and the PHP example must pass their tests");
     const parallel = checks.find((check) => scope(check) === php && runsOverlap(app, check));
