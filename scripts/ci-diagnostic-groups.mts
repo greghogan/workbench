@@ -15,6 +15,7 @@ type DiagnosticGroup =
   | { kind: "consumer"; focus?: "project-pin" | "language"; targets?: readonly string[] }
   | { kind: "project"; targets?: readonly string[] }
   | { kind: "isolation"; targets: readonly string[] }
+  | { kind: "shared-source"; targets: readonly string[] }
   | { kind: "setup"; targets?: readonly string[] }
   | { kind: "services"; targets?: readonly string[] }
   | { kind: "release"; targets?: readonly string[] }
@@ -36,6 +37,7 @@ export const diagnosticGroups = {
   "project-checks": { kind: "project" },
   "project-setup": { kind: "setup" },
   "macos-check-isolation": { kind: "isolation", targets: ["macos-arm64"] },
+  "shared-source": { kind: "shared-source", targets: ["macos-arm64", "windows-x64"] },
   "consumer-language": { kind: "consumer", focus: "language" },
   "installed-services": { kind: "services" },
   "release-package": { kind: "release" },
@@ -106,8 +108,11 @@ export function diagnosticDispatch(
   const platform = ciPlatforms[target as CIPlatform];
   const operation = diagnosticGroup(group, target);
   const { project, check, language, releasePackage } = diagnosticInputs(operation, inputs);
-  if (operation.kind === "release" && profile !== "development")
-    throw new Error("CI release packages use their configured recipe and require the development selection");
+  if (profile !== "development") {
+    if (operation.kind === "release")
+      throw new Error("CI release packages use their configured recipe and require the development selection");
+    if (operation.kind === "shared-source") throw new Error("Shared-source diagnostics require development pins");
+  }
   if (language) {
     const index = parseToml(readFileSync(join(root, "languages/index.toml"), "utf8"));
     if (!Array.isArray(index.languages) || !index.languages.includes(language))

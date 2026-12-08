@@ -17,7 +17,7 @@ on:
         description: Test group
         type: choice
         required: true
-        options: [check-scheduling, windows-process-ownership, rust-tooling-tests, browser-startup, browser-integration, pinned-consumer-installation, consumer-installations, signed-archive-import, project-checks, project-setup, macos-check-isolation, consumer-language, installed-services, release-package]
+        options: [check-scheduling, windows-process-ownership, rust-tooling-tests, browser-startup, browser-integration, pinned-consumer-installation, consumer-installations, signed-archive-import, project-checks, project-setup, macos-check-isolation, shared-source, consumer-language, installed-services, release-package]
       project:
         description: Registered root for project-checks, project-setup or release-package (defaults to .)
         type: string
@@ -97,7 +97,7 @@ jobs:
     concurrency:
       group: native-diagnostics-${{ github.ref }}-${{ needs.plan.outputs.scope }}
       cancel-in-progress: true
-    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || inputs.group == 'consumer-language') && 120 || 30 }}
+    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || needs.plan.outputs.kind == 'shared-source' || inputs.group == 'consumer-language') && 120 || 30 }}
     steps:
       - name: Configure checkout text and symlinks
         run: |
