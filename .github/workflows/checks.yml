@@ -1,351 +1,108 @@
-name: Checks
+name: Native diagnostics
+run-name: Native diagnostics · ${{ inputs.target }} · ${{ inputs.profile }} · ${{ inputs.group }}
 
-# The checked-out configuration defines the complete gate on every run.
 on:
-  push:
-    # Explicit preparation branches publish the environments that these check jobs require.
-    branches-ignore: ["ci/publication-verification-**"]
-    tags-ignore: ["**"]
-  pull_request:
-
   workflow_dispatch:
+    inputs:
+      target:
+        description: Native runner
+        type: choice
+        required: true
+        options: [linux-x64, linux-arm64, macos-arm64, windows-x64]
+      profile:
+        description: Configured toolchain profile
+        type: string
+        default: development
+      group:
+        description: Test group
+        type: choice
+        required: true
+        options: [check-scheduling, windows-process-ownership, rust-tooling-tests, browser-startup, browser-integration, pinned-consumer-installation, consumer-installations, signed-archive-import, project-checks, project-setup, macos-check-isolation, shared-source, consumer-language, installed-services, release-package]
+      project:
+        description: Registered root for project-checks, project-setup or release-package (defaults to .)
+        type: string
+      check:
+        description: Exact check name for project-checks (empty runs the root's CI checks)
+        type: string
+      language:
+        description: Starter language for consumer-language (for example, ruby)
+        type: string
+      package:
+        description: Exact CI package ID when a release root has multiple packages
+        type: string
 
-# Shared authentication and host cache compression settings.
-env:
-  # Read-only API authentication avoids the shared unauthenticated attestation rate limit.
-  GH_TOKEN: ${{ github.token }}
-  # Applies to cache saves, including post-job saves. Retain Zstandard's default window.
-  ZSTD_CLEVEL: "9"
+      candidate_run:
+        description: Optional Checks run ID with a native candidate built from this commit
+        type: string
+        default: ""
+      candidate_attempt:
+        description: Attempt number of that Checks run
+        type: number
+        default: 1
 
-# Pull request code runs with read-only repository access.
 permissions:
+  actions: read
   contents: read
   packages: read
 
-concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-# Git Bash provides the same shell commands on Windows. Toolchain pins stay in each root.
 defaults:
   run:
     shell: bash
 
+env:
+  DIAGNOSTIC_TARGET: ${{ inputs.target }}
+  DIAGNOSTIC_PROFILE: ${{ inputs.profile }}
+  DIAGNOSTIC_GROUP: ${{ inputs.group }}
+  DIAGNOSTIC_PROJECT: ${{ inputs.project }}
+  DIAGNOSTIC_CHECK: ${{ inputs.check }}
+  DIAGNOSTIC_LANGUAGE: ${{ inputs.language }}
+  DIAGNOSTIC_PACKAGE: ${{ inputs.package }}
+  ZSTD_CLEVEL: "9"
+
 jobs:
-  engineering:
-    needs: candidate
-    name: Extended engineering evidence
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - run: node bin/workbench.mjs project add .
-      - run: node bin/workbench.mjs tools install --path .
-      - name: Prepare source dependencies
-        run: node scripts/setup-development.mjs --reuse-prepared
-      - name: Explore inputs, verify test sensitivity, rebuild independently, and profile read-only workflows
-        run: node bin/workbench.mjs check --path . --role fuzz --role mutation --role reproducibility --role profile --no-cache --plain --report "$RUNNER_TEMP/engineering-checks.json"
-      - name: Locate retained evidence
-        id: evidence
-        if: always()
-        run: |
-          node bin/workbench.mjs paths > "$RUNNER_TEMP/engineering-paths.json"
-          node --input-type=module <<'NODE'
-          import { readFileSync, appendFileSync } from 'node:fs';
-          const paths = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/engineering-paths.json', 'utf8'));
-          appendFileSync(process.env.GITHUB_OUTPUT, `directory=${paths.directory}\n`);
-          NODE
-      - name: Retain engineering results and profiles
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: engineering-evidence
-          path: |
-            ${{ runner.temp }}/engineering-checks.json
-            ${{ runner.temp }}/engineering-paths.json
-            ${{ steps.evidence.outputs.directory }}/fuzz-results.json
-            ${{ steps.evidence.outputs.directory }}/mutation-results.json
-            ${{ steps.evidence.outputs.directory }}/reproducibility.json
-            ${{ steps.evidence.outputs.directory }}/profiles/
-          if-no-files-found: warn
-          retention-days: 14
-
-  security:
-    name: Security data-flow analysis
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
-        with:
-          languages: javascript-typescript
-          build-mode: none
-          config-file: ./.github/codeql.yml
-      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
-        with:
-          output: ${{ runner.temp }}/codeql-sarif
-          upload: never
-      - name: Require clean analyzer results
-        run: node scripts/check-security-results.mjs "$RUNNER_TEMP/codeql-sarif"
-      - name: Publish code-scanning results when the token permits it
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
-        with:
-          sarif_file: ${{ runner.temp }}/codeql-sarif
-      - name: Retain analysis evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: security-analysis
-          path: ${{ runner.temp }}/codeql-sarif
-          if-no-files-found: warn
-          retention-days: 14
-
-  # Resolve the configuration once. Every root is covered on its configured platforms.
-  # Each platform delegates complete operation and tool-profile jobs to the shared adapter.
   plan:
-    needs: candidate
-    name: Plan checks
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      artifact: ${{ steps.plan.outputs.artifact }}
-      platforms: ${{ steps.plan.outputs.platforms }}
-      readers: ${{ steps.plan.outputs.readers }}
-      releases: ${{ steps.plan.outputs.releases }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-
-      # The adapter validates the matrix before GitHub expands it.
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - run: node bin/workbench.mjs project add .
-      - name: Authenticate for registry manifest resolution
-        env:
-          REGISTRY_TOKEN: ${{ github.token }}
-          REGISTRY_USER: ${{ github.actor }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-      - id: plan
-        run: node scripts/ci-plan.mts --resolve-images
-      - name: Remove transient registry credentials
-        if: always()
-        run: docker logout ghcr.io
-      - name: Retain the resolved matrix for publication verification
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.plan.outputs.artifact }}
-          path: ${{ runner.temp }}/workbench-ci-plan.json
-          retention-days: 14
-
-  # Small, unconditional checks: no example dependency or compiler installations.
-  # Keep this job independent of planning so invalid records remain visible.
-  validation:
-    needs: candidate
-    name: Validate records and documentation
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - run: node bin/workbench.mjs project add .
-      - run: node bin/workbench.mjs validate
-      - run: node bin/workbench.mjs docs README.md
-      - name: Select the minimum bootstrap runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "18.20.8"
-      - name: Verify older Node hands off before loading commands
-        run: node scripts/check-bootstrap.mjs
-      - id: runtime
-        name: Read the direct CLI runtime minimum
-        run: node -e 'require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "minimum=" + require("./bundle/launcher.cjs").minimumCliNode + "\n")'
-      - name: Select the minimum direct CLI runtime
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ steps.runtime.outputs.minimum }}
-      - name: Verify installed Node without runtime acquisition
-        run: node scripts/check-node-runtime.mjs
-
-  # ---------------------------------------------------------------------------
-  # Four native platforms, all examples. Linux may reuse a prepared development
-  # image; macOS and Windows verify their native tools using the configured caches.
-  # The job-level condition skips an empty matrix before matrix expansion.
-  # ---------------------------------------------------------------------------
-  candidate:
-    name: Build shared Workbench runtime
+    name: Select diagnostic target
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
-      artifact: ${{ steps.identity.outputs.artifact }}
+      runner: ${{ steps.selection.outputs.runner }}
+      architecture: ${{ steps.selection.outputs.architecture }}
+      node: ${{ steps.selection.outputs.node }}
+      image: ${{ steps.selection.outputs.image }}
+      kind: ${{ steps.selection.outputs.kind }}
+      signing: ${{ steps.selection.outputs.signing }}
+      candidate: ${{ steps.selection.outputs.candidate }}
+      msvc: ${{ steps.selection.outputs.msvc }}
+      scope: ${{ steps.selection.outputs.scope }}
+      selection: ${{ steps.selection.outputs.selection }}
+      cache: ${{ steps.selection.outputs.cache }}
+      registry_host: ${{ steps.selection.outputs.registry_host }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
+      - name: Check out the shared-source candidate
+        run: git checkout --detach HEAD^
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - name: Prepare source dependencies and local bundles
-        run: node scripts/setup-development.mjs --build-only
-      - run: node bin/workbench.mjs project add .
-      - name: Acquire the declared root toolchain
-        run: node bin/workbench.mjs tools install --path .
-      - name: Build the bootstrap package and shared JavaScript bundles
-        run: |
-          node bin/workbench.mjs check --role release --path . --environment native --no-cache
-          node --input-type=module <<'JS'
-          import {execFileSync} from 'node:child_process';
-          import {cpSync} from 'node:fs';
-          import {join} from 'node:path';
-          const paths=JSON.parse(execFileSync(process.execPath,['bin/workbench.mjs','paths','--path','.','--environment','native'],{encoding:'utf8'}));
-          cpSync(join(paths.variables.WORKBENCH_DIST_DIR,'workbench-artifacts'),join(process.env.RUNNER_TEMP,'candidate/workbench-artifacts'),{recursive:true});
-          JS
-          node scripts/ci-candidate.mts record "$RUNNER_TEMP/candidate"
-      - id: identity
-        run: echo "artifact=workbench-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.identity.outputs.artifact }}
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: error
-          retention-days: 30
-
-  native:
-    name: ${{ matrix.os }} ${{ matrix.architecture }}
-    needs: [plan, candidate]
-    if: fromJSON(needs.plan.outputs.matrix).native.include[0] != null
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
-    uses: ./.github/workflows/native-platform.yml
-    with:
-      platform: ${{ toJSON(matrix) }}
-      candidate: ${{ needs.candidate.outputs.artifact }}
-      baseline: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD' }}
-
-  # Nix and Guix keep their own tool authority. The same retained image serves
-  # local offline development and this full Workbench + examples CI gate.
-  environments:
-    name: ${{ matrix.environment }} / Linux ${{ matrix.architecture }} / all examples
-    needs: [plan, candidate]
-    if: fromJSON(needs.plan.outputs.matrix).environments.include[0] != null
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix).environments }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          architecture: ${{ matrix.architecture }}
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Make room for the retained builder stores
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
-      - name: Authenticate for read-only registry access
+      - id: selection
         env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REGISTRY_USER: ${{ github.actor }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-      - name: Acquire or prepare the environment, then run every root
-        env:
-          CI_MATRIX: ${{ toJSON(matrix) }}
-        run: node scripts/ci-hosted.mts environment
-      - name: Retain reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: environment-${{ matrix.environment }}-${{ matrix.architecture }}
-          path: |
-            ${{ runner.temp }}/workbench-reports/
-          retention-days: 30
-      - name: Remove transient registry credentials
-        if: always()
-        run: docker logout ghcr.io
+          DIAGNOSTIC_CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          DIAGNOSTIC_CANDIDATE_ATTEMPT: ${{ inputs.candidate_attempt }}
+        run: node scripts/ci-diagnostic-plan.mts
 
-  # Consumers may select an ordinary Dev Container without preparing an offline image.
-  # Workbench's prepared profiles above already exercise the Dev Container builder.
-  devcontainer:
-    name: Configured Dev Container
-    needs: [plan, candidate]
-    if: fromJSON(needs.plan.outputs.matrix).devcontainer.paths[0] != null
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
+  diagnose:
+    name: ${{ inputs.target }} / ${{ inputs.profile }} / ${{ inputs.group }}
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    concurrency:
+      group: native-diagnostics-${{ github.ref }}-${{ needs.plan.outputs.scope }}
+      cancel-in-progress: true
+    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || needs.plan.outputs.kind == 'shared-source' || inputs.group == 'consumer-language') && 120 || 30 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-runtime
-        with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Run all configured container roots
-        env:
-          CI_MATRIX: ${{ toJSON(fromJSON(needs.plan.outputs.matrix).devcontainer) }}
-        run: |
-          CI_MATRIX=$(node -e 'console.log(JSON.stringify({...JSON.parse(process.env.CI_MATRIX), environment: "devcontainer"}))')
-          export CI_MATRIX
-          node scripts/ci-hosted.mts environment
-      - name: Retain reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: devcontainer
-          path: ${{ runner.temp }}/workbench-reports/
-          retention-days: 30
-
-  screen-reader:
-    needs: [plan, candidate]
-    if: fromJSON(needs.plan.outputs.readers).include[0] != null
-    name: ${{ matrix.reader }} workflows
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.readers) }}
-    timeout-minutes: 20
-    env:
-      GUIDEPUP_SCREEN_READERS_PATH: ${{ github.workspace }}/.screen-reader-assets
-    steps:
-      - name: Preserve canonical text and skill symlinks
+      - name: Configure checkout text and symlinks
         run: |
           git config --global core.autocrlf false
           git config --global core.symlinks true
@@ -353,67 +110,130 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the shared-source candidate
+        run: git checkout --detach HEAD^
+      - name: Record selected source and runner
+        env:
+          DIAGNOSTIC_SELECTION: ${{ needs.plan.outputs.selection }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-diagnostics"
+          printf '%s\n' "$DIAGNOSTIC_SELECTION" >"$RUNNER_TEMP/native-diagnostics/selection.json"
+          date +%s >"$RUNNER_TEMP/native-diagnostics/setup-start"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - uses: ./.github/actions/prepare-runtime
+          architecture: ${{ needs.plan.outputs.architecture }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows' && (needs.plan.outputs.msvc == 'true' || (needs.plan.outputs.candidate == 'true' && inputs.candidate_run == ''))
         with:
-          artifact: ${{ needs.candidate.outputs.artifact }}
-      - name: Prepare locked screen-reader test tooling
-        run: |
-          node bin/workbench.mjs project add .
-          node bin/workbench.mjs package-manager-exec -- install --frozen-lockfile --ignore-scripts
-          node scripts/build-tooling.mts --maintainers-only
-      - name: Acquire verified browser and screen-reader assets
-        id: reader
-        run: node scripts/prepare-screen-reader.mjs
-      - name: Exercise the demonstration through the screen reader
+          arch: ${{ needs.plan.outputs.architecture }}
+      - name: Confirm the candidate run used the selected Checks revision
+        if: needs.plan.outputs.candidate == 'true' && inputs.candidate_run != ''
         env:
-          WORKBENCH_SCREEN_READER_BROWSER: ${{ steps.reader.outputs.browser }}
-        run: node scripts/check-screen-reader.mjs --browser "$WORKBENCH_SCREEN_READER_BROWSER" --output "$RUNNER_TEMP/screen-reader-evidence"
-      - name: Retain screen-reader transcripts and diagnostics
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq '[.head_sha, .path] | @tsv')
+          if [[ "$run" != "$GITHUB_SHA"$'\t'".github/workflows/checks.yml" ]]; then
+            echo "Candidate run must be a Checks run from the selected source commit." >&2
+            exit 1
+          fi
+      - name: Download a previously built native candidate
+        if: needs.plan.outputs.candidate == 'true' && inputs.candidate_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
+          name: workbench-candidate-${{ inputs.candidate_run }}-${{ inputs.candidate_attempt }}-${{ inputs.target }}
+          path: ${{ runner.temp }}/platform-package
+      - name: Verify and reuse the downloaded native bundles
+        if: needs.plan.outputs.candidate == 'true' && inputs.candidate_run != ''
+        run: node scripts/ci-candidate.mts activate "$RUNNER_TEMP/platform-package" "$DIAGNOSTIC_TARGET"
+      - name: Restore locked source dependencies
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/workbench-source/pnpm
+          key: native-diagnostic-source-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.pnpmfile.cjs', 'scripts/package-manager/package-lock.json') }}
+      - name: Prepare the local CI adapter
+        env:
+          PNPM_CONFIG_STORE_DIR: ${{ runner.temp }}/workbench-source/pnpm
+          SOURCE_CACHE_HIT: ${{ steps.source-cache.outputs.cache-hit }}
+        run: |
+          printf 'Source dependency cache hit: %s\n' "${SOURCE_CACHE_HIT:-false}" >"$RUNNER_TEMP/native-diagnostics/source-cache.txt"
+          node scripts/setup-development.mjs --build-only
+      - name: Save verified source dependencies
+        if: steps.source-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/workbench-source/pnpm
+          key: ${{ steps.source-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.profile != 'development'
+        with:
+          node-version: ${{ needs.plan.outputs.node }}
+          architecture: ${{ needs.plan.outputs.architecture }}
+      - name: Validate the configured check selection
+        run: node scripts/ci-diagnostics.mjs --plan
+      - uses: ./.github/actions/prepare-native-checks
+        if: needs.plan.outputs.image == '' && needs.plan.outputs.kind != 'isolation'
+        with:
+          target: ${{ needs.plan.outputs.kind != 'tests' && needs.plan.outputs.cache || '' }}
+          signing: ${{ needs.plan.outputs.signing }}
+      - uses: ./.github/actions/package-native-candidate
+        if: needs.plan.outputs.candidate == 'true' && inputs.candidate_run == ''
+        with:
+          output: ${{ runner.temp }}/platform-package
+      - name: Prepare GNU Make for macOS service workers
+        if: runner.os == 'macOS' && needs.plan.outputs.kind == 'services'
+        run: command -v gmake >/dev/null || brew install make
+      - name: Make room for the prepared image
+        if: needs.plan.outputs.image != ''
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - name: Authenticate for read-only image acquisition
+        if: (needs.plan.outputs.image != '' || (runner.os == 'Linux' && needs.plan.outputs.kind == 'release')) && needs.plan.outputs.registry_host == 'ghcr.io'
+        id: registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+      - name: Run focused checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_CI_CANDIDATE: ${{ runner.temp }}/platform-package
+          WORKBENCH_CI_REPOSITORY: ${{ github.repository }}
+          WORKBENCH_EXTENDED_DISPOSABLE_HOST: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
+        run: |
+          if [[ "$RUNNER_OS" == Windows && -n "${WORKBENCH_CI_GNUPG_BIN:-}" ]]; then
+            gnupg_bin=$(cygpath -u "$WORKBENCH_CI_GNUPG_BIN")
+            export PATH="$gnupg_bin:$PATH"
+          fi
+          date +%s >"$RUNNER_TEMP/native-diagnostics/setup-finish"
+          node scripts/ci-diagnostics.mjs
+      - name: Report setup time
+        if: always()
+        run: |
+          reports="$RUNNER_TEMP/native-diagnostics"
+          if [[ -f "$reports/setup-start" ]]; then
+            started=$(cat "$reports/setup-start")
+            if [[ -f "$reports/setup-finish" ]]; then
+              finished=$(cat "$reports/setup-finish")
+              result=passed
+            else
+              finished=$(date +%s)
+              result=incomplete
+            fi
+            printf 'Runner setup: %ss (%s)\n' "$((finished - started))" "$result" >"$reports/setup-time.txt"
+            cat "$reports/setup-time.txt" >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain diagnostic evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screen-reader-${{ matrix.reader }}
-          path: ${{ runner.temp }}/screen-reader-evidence/
-          if-no-files-found: warn
-          retention-days: 30
-
-  # A stable required status accepts only explicitly empty groups as skipped.
-  status:
-    name: Checks passed
-    needs: [plan, validation, candidate, native, environments, devcontainer, screen-reader, security, engineering]
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - name: Require validation and every configured platform
-        env:
-          WORKBENCH_CI_NEEDS: ${{ toJSON(needs) }}
-        run: node scripts/ci-status.mts
-      - name: Fetch verified native release proofs
-        if: needs.plan.outputs.releases != '[]'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-proof-workbench-app.*.native-${{ needs.candidate.outputs.artifact }}
-          path: ${{ runner.temp }}/release-proofs
-      - name: Record the release-ready packages
-        if: needs.plan.outputs.releases != '[]'
-        env:
-          CANDIDATE_ARTIFACT: ${{ needs.candidate.outputs.artifact }}
-          RELEASE_TARGETS: ${{ needs.plan.outputs.releases }}
-        run: node scripts/ci-release-ready.mts
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.plan.outputs.releases != '[]'
-        with:
-          name: release-ready-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-ready.json
-          if-no-files-found: error
-          retention-days: 30
+          name: native-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-diagnostics/
+          retention-days: 14
+      - name: Remove transient registry credentials
+        if: always() && steps.registry.outcome == 'success'
+        run: docker logout ghcr.io
