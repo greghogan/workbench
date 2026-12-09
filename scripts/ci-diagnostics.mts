@@ -315,7 +315,19 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
       }
     } else if (plan.operation.kind === "shared-source") {
       const { qualifySharedSource } = await import("./ci-shared-source.mts");
-      await phase("Concurrent checks on a shared read-only checkout", () => qualifySharedSource(root, reports));
+      const roots =
+        process.env.WORKBENCH_FULL_SHARED_SOURCE === "1"
+          ? ciTargets(root)
+              .filter(
+                (target) =>
+                  target.kind === "native" &&
+                  target.os === plan.os &&
+                  target.architecture === plan.architecture &&
+                  target.toolchain === undefined,
+              )
+              .map(({ path }) => path)
+          : undefined;
+      await phase("Concurrent checks on a shared read-only checkout", () => qualifySharedSource(root, reports, roots));
     } else if (plan.operation.kind === "isolation") {
       await phase("Qualify macOS App Sandbox", () => {
         save({ checkIsolation: qualifyMacosCheckIsolation() });

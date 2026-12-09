@@ -50,6 +50,7 @@ interface DiagnosticInputs {
   check?: string;
   language?: string;
   releasePackage?: string;
+  fullSharedSource?: boolean;
 }
 
 function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) {
@@ -193,7 +194,12 @@ export function diagnosticDispatch(
     declared?.compiler === "msvc";
   const relatedRoots =
     operation.kind === "shared-source"
-      ? sharedSourceRoots.slice(1)
+      ? inputs.fullSharedSource
+        ? roots
+            .filter((entry) => !Array.isArray(entry.ci_platforms) || entry.ci_platforms.includes(target))
+            .map(({ path }) => string(path ?? ".", "Missing CI root"))
+            .filter((path) => path !== ".")
+        : sharedSourceRoots.slice(1)
       : typeof consumerRoot === "string"
         ? [consumerRoot]
         : [];

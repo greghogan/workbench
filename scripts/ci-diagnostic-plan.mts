@@ -25,6 +25,7 @@ const plan = diagnosticDispatch(
   GITHUB_REPOSITORY,
   {
     project: DIAGNOSTIC_PROJECT ?? "",
+    fullSharedSource: process.env.WORKBENCH_FULL_SHARED_SOURCE === "1",
     check: DIAGNOSTIC_CHECK ?? "",
     language: DIAGNOSTIC_LANGUAGE ?? "",
     releasePackage: DIAGNOSTIC_PACKAGE ?? "",

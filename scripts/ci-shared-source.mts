@@ -95,7 +95,8 @@ async function qualifyMacSource(source: string, reports: string) {
 }
 
 /** Stage the checkout once, then put the disk itself in read-only mode for all check roots. */
-async function qualifyWindowsSource(source: string, reports: string) {
+async function qualifyWindowsSource(source: string, reports: string, roots: readonly string[]) {
+  const started = performance.now();
   const system = join(required(process.env.SystemRoot, "Windows SystemRoot is unavailable"), "System32");
   const letter = required(
     ["Z", "Y", "X", "W", "V", "U", "T", "S"].find((value) => !existsSync(`${value}:\\`)),
@@ -129,11 +130,17 @@ async function qualifyWindowsSource(source: string, reports: string) {
       `assign letter=${letter}`,
     );
     await stageCheckout(source, workspace, reports);
-    await qualifyWorkspace(workspace, reports, async () => {
-      await diskpart(select, "detach vdisk", "attach vdisk readonly");
-      if (!existsSync(join(workspace, "LICENSE")))
-        await diskpart(select, "select partition 1", `assign letter=${letter}`);
-    });
+    await qualifyWorkspace(
+      workspace,
+      reports,
+      async () => {
+        await diskpart(select, "detach vdisk", "attach vdisk readonly");
+        if (!existsSync(join(workspace, "LICENSE")))
+          await diskpart(select, "select partition 1", `assign letter=${letter}`);
+      },
+      roots,
+      started,
+    );
   } catch (error) {
     failure = error;
     throw error;
@@ -165,24 +172,34 @@ function runsOverlap(left: CheckResult, right: CheckResult): boolean {
   );
 }
 
-export async function qualifySharedSource(root: string, reports: string): Promise<void> {
+export async function qualifySharedSource(
+  root: string,
+  reports: string,
+  roots: readonly string[] = sharedSourceRoots,
+): Promise<void> {
   if (process.env.WORKBENCH_EXTENDED_DISPOSABLE_HOST !== "1")
     throw new Error("Shared-source diagnostics require a disposable hosted runner checkout");
-  if (process.platform === "win32") return qualifyWindowsSource(root, reports);
+  if (process.platform === "win32") return qualifyWindowsSource(root, reports, roots);
   if (process.platform !== "darwin") throw new Error("Shared-source diagnostics require macOS or Windows");
   await qualifyMacSource(root, reports);
 }
 
-async function qualifyWorkspace(root: string, reports: string, makeReadOnly: () => Promise<void>) {
+async function qualifyWorkspace(
+  root: string,
+  reports: string,
+  makeReadOnly: () => Promise<void>,
+  roots: readonly string[] = sharedSourceRoots,
+  started = performance.now(),
+) {
   const cli = join(root, "bin/workbench.mjs");
-  const roots = sharedSourceRoots;
+  assert(roots.length && new Set(roots).size === roots.length, "Expected distinct native CI roots");
+  console.log(`Qualifying shared read-only source for ${String(roots.length)} roots: ${roots.join(", ")}`);
   const paths = roots.flatMap((path) => ["--path", path]);
   const report = join(reports, "shared-source.json");
   const env = {
     ...process.env,
     ...ciCoverageEnvironment(root, reports),
     GIT_OPTIONAL_LOCKS: "0",
-    WORKBENCH_MAX_JOBS: "2",
   };
   const workbench = (...args: string[]) => executeCI(process.execPath, [cli, ...args], { cwd: root, env });
   await workbench("project", "add", ".");
@@ -208,12 +225,27 @@ async function qualifyWorkspace(root: string, reports: string, makeReadOnly: () 
   });
   assert.equal(readFileSync(probe, "utf8"), "shared source\n");
   assert(!existsSync(other), "The read-only checkout retained a new file");
-  console.log("Read-only checkout verified. Running application and PHP checks through one check gate.");
-  await workbench("check", "--stage", "ci", "--environment", "native", "--no-cache", "--report", report, ...paths);
+  console.log("Read-only checkout verified. Running all selected roots through one check gate.");
+  const checkStarted = performance.now();
+  try {
+    await workbench("check", "--stage", "ci", "--environment", "native", "--no-cache", "--report", report, ...paths);
+  } finally {
+    const completed = performance.now();
+    const timings = {
+      roots,
+      setupMs: Math.round(checkStarted - started),
+      checksMs: Math.round(completed - checkStarted),
+      setupAndChecksMs: Math.round(completed - started),
+    };
+    writeAtomic(join(reports, "shared-source-timings.json"), JSON.stringify(timings, null, 2) + "\n");
+    console.log(`Shared-source timings: ${JSON.stringify(timings)}`);
+  }
   await executeCI("git", ["--no-optional-locks", "diff", "--exit-code", "HEAD", "--"], { cwd: root });
   const result = JSON.parse(readFileSync(report, "utf8")) as { runs: { checks: CheckResult[] }[] };
   const checks = result.runs.flatMap((run) => run.checks).filter((check) => check.status === "passed");
   const scope = (check: CheckResult) => relative(root, resolve(root, check.root)).replaceAll("\\", "/") || ".";
+  const passedRoots = new Set(checks.map(scope));
+  for (const root of roots) assert(passedRoots.has(root), `No passing check for ${root}`);
   const app = checks.find((check) => check.role === "test" && scope(check) === applicationRoot);
   const example = checks.find((check) => check.role === "test" && scope(check) === php);
   if (!app || !example) throw new Error("Both the application and the PHP example must pass their tests");
