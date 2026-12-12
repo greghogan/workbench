@@ -18,7 +18,7 @@ shipped-browser workflows exercise the assembled interface separately from domai
 - `src/server/projects/project-hub.ts`, `src/server/projects/hub-lifecycle.ts`, `src/server/views/hub-pages.tsx`,
   `src/server/routes/project-paths.ts`, `src/server/projects/project-mounts.ts`: Serve project navigation and cache
   maintenance through one local origin, with scoped routes, typed renderers, resource admission, idle view eviction, and
-  draining shutdown.
+  draining shutdown. The hub serves registered project setup independently of workspace startup.
 - `src/server/http/browser-auth.ts`: Check process-lifetime credentials for the private browser listener and its
   demonstration connection.
 - `src/server/cache/cache-worker.ts`, `src/server/cache/cache-protocol.ts`, `src/server/cache/cache-inventory.ts`,

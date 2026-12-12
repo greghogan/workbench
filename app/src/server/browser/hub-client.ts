@@ -37,7 +37,9 @@ export function startHubUpdates(browser: Browser): () => void {
   const eventsUrl = document.body.dataset.eventsUrl;
   if (!eventsUrl) {
     notify(new ResponseProblem("Cache updates are unavailable. Refresh this page to reconnect."));
-    return () => undefined;
+    return () => {
+      controller.abort();
+    };
   }
   const events = new browser.EventSource(eventsUrl);
   const stopPreviews = startCachePreviews(browser);
