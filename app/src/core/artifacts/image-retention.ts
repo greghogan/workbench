@@ -152,7 +152,13 @@ export function supersededImages(
   if (report.issues.length || limit === 0) return [];
   const blocked = (entry: LocalImageReport["entries"][number]) =>
     !!entry.blockedBy && !(entry.checkout === root && entry.blockedReason === "locked" && held.has(entry.lock));
-  const protectedImages = new Set(report.entries.filter(blocked).map((entry) => entry.image));
+  const protectedImages = new Set(
+    report.entries
+      .filter(
+        (entry) => blocked(entry) || entry.checkout !== root || entry.owners?.some((owner) => owner.checkout !== root),
+      )
+      .map((entry) => entry.image),
+  );
   const groups = new Map<string, LocalImageReport["entries"]>();
   for (const entry of report.entries) {
     if (entry.checkout !== root || !entry.platform) continue;
@@ -213,7 +219,17 @@ export async function autoPrunePreparedImages(
     )
       return;
     const projects = projectRegistrySnapshot().projects;
-    if (projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))) return;
+    const missing = projects.filter((project) => !existsSync(join(project.path, projectPaths.projects)));
+    for (const project of missing) {
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.Command,
+        DiagnosticOutcome.Unavailable,
+        { command: "automatic prepared image pruning", projects: missing.length, path: project.path },
+        undefined,
+        "Kept shared image and builder data because the registered project configuration is unavailable. Inspect workbench project status --all before relocating or retiring its registration.",
+      );
+    }
     const owners = new Set([root, ...projects.map((project) => project.path)]);
     const limit = config["cache.max_image_generations"] as number;
     const report = definitions ? inspectPreparedImages() : imagePruneInventory(root, limit);
@@ -223,8 +239,8 @@ export async function autoPrunePreparedImages(
         const fresh = inspectPreparedImages();
         const preferences = userConfigValues();
         const currentProjects = projectRegistrySnapshot().projects;
-        if (currentProjects.some((project) => !existsSync(join(project.path, projectPaths.projects))))
-          throw new Error("Registered image requirements are unavailable; automatic cleanup deferred");
+        // Local catalog entries and accepted receipts survive an unavailable
+        // checkout. Never retire a tag or image shared with another checkout.
         const currentOwners = new Set([root, ...currentProjects.map((project) => project.path)]);
         const eligible =
           preferences["cache.auto_prune"] === false
@@ -245,6 +261,13 @@ export async function autoPrunePreparedImages(
         images: entries.length,
       });
     signal?.throwIfAborted();
+    // The builder and managed stores can have shared inputs whose owners
+    // cannot be reconstructed from image receipts alone.
+    if (
+      missing.length ||
+      projectRegistrySnapshot().projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))
+    )
+      return;
     if (definitions && userConfigValues()["cache.auto_prune"] !== false)
       await retireBuildkitGenerations(root, report, definitions);
     if (userConfigValues()["cache.auto_prune"] !== false) {

@@ -26,9 +26,14 @@ export class RecordTree {
     readonly root: string,
     readonly tree?: string,
     private readonly snapshot = new GitSnapshot(root),
+    paths?: readonly string[],
   ) {
     if (tree !== undefined && tree !== snapshot.head) throw new Error("record tree must belong to its Git snapshot");
-    for (const [path, entry] of logicalRecordEntries(root, tree === undefined ? snapshot.staged : snapshot.committed))
+    for (const [path, entry] of logicalRecordEntries(
+      root,
+      tree === undefined ? snapshot.staged : snapshot.committed,
+      paths,
+    ))
       this.entries.set(path, entry);
     snapshot.prefetch(policyObjects(this.entries));
     const registry = this.text(projectPaths.projects);
