@@ -68,16 +68,32 @@ function restorationPublished(
 }
 
 /** Check every proposed ref together, before project gates or registry requests. */
-export function checkArchivePublication(root: string, input: string | readonly PushUpdate[], remote: string): string[] {
+export function checkArchivePublication(
+  root: string,
+  input: string | readonly PushUpdate[],
+  remote: string,
+  observed?: ReadonlyMap<string, string>,
+): string[] {
   const updates = typeof input === "string" ? pushUpdates(input) : input;
-  return withRepositoryReads(() => inspectArchivePublication(root, updates, remote));
+  return withRepositoryReads(() => inspectArchivePublication(root, updates, remote, observed));
 }
-function inspectArchivePublication(root: string, updates: readonly PushUpdate[], remote: string): string[] {
+function inspectArchivePublication(
+  root: string,
+  updates: readonly PushUpdate[],
+  remote: string,
+  observed?: ReadonlyMap<string, string>,
+): string[] {
   const archives: string[] = [],
     checked = new Set<string>();
   const destinations = new Map<string, string | undefined>();
   const destination = (ref: string): string | undefined => {
-    if (!destinations.has(ref)) destinations.set(ref, publishedTip(root, ref, updates, remote));
+    if (!destinations.has(ref))
+      destinations.set(
+        ref,
+        observed && !updates.some((update) => update.remoteRef === ref)
+          ? observed.get(ref)
+          : publishedTip(root, ref, updates, remote),
+      );
     return destinations.get(ref);
   };
   for (const update of updates) {
