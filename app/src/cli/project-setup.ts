@@ -3,7 +3,9 @@ import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { projectNameField } from "../core/configuration/config-schema.js";
 import { ensureLocalIgnore } from "../core/execution/environments/environments.js";
-import { readConfig, readLanguageRoots, readProjects } from "../core/projects/project-configuration.js";
+import { showProjectStatus } from "./project-status.js";
+import { projectStatus } from "../core/projects/project-status.js";
+import { readLanguageRoots, readProjects } from "../core/projects/project-configuration.js";
 import { ProjectEdits } from "../core/projects/project-edits.js";
 import { ProjectHierarchy, projectName } from "../core/projects/project-hierarchy.js";
 import { defaultId, projectIdPattern as validId } from "../core/projects/project-identity.js";
@@ -45,20 +47,9 @@ export async function setupProject(root: string, idInput?: string): Promise<void
     `Configured ${projectName(required(readProjects(root)[0], "root project"))}. Existing project files and automation remain project-owned.`,
   );
   await registerInitializedProject(root);
-  if (!existsSync(join(root, projectPaths.charter)))
-    console.log(
-      `A human must write ${projectPaths.charter} before validation can pass. Use 'workbench serve' to write it in the browser.`,
-    );
   ensureLocalIgnore(root);
   reportLanguages(root, id);
-  if (!(readConfig(root).check ?? []).length && !(readConfig(root).check_suite ?? []).length) {
-    console.log(
-      "No application checks configured. Use 'workbench init --adopt --language LANGUAGE --check COMMAND' to connect existing checks.",
-    );
-    console.log(
-      "For records alone, use 'workbench init --records-only'. Inspect the plan with 'workbench check --list'.",
-    );
-  }
+  showProjectStatus(projectStatus(root));
 }
 
 export async function addProject(root: string, idInput?: string, pathInput?: string, name?: string): Promise<void> {

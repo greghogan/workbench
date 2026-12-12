@@ -1,3 +1,5 @@
+import { showProjectStatus } from "./project-status.js";
+import { projectStatus } from "../core/projects/project-status.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
@@ -6,15 +8,7 @@ import { parse } from "smol-toml";
 import { reconcileCollection } from "../core/collections/collection-reconcile.js";
 import { acceptCollectionAdoption, initialCollectionSource } from "../core/collections/initial-collection.js";
 import type { CommitStyle } from "../core/configuration/config-schema.js";
-import { terminalTable } from "../core/diagnostics/terminal-table.js";
-import { validateCommitPolicy } from "../core/git/commit.js";
-import {
-  projectsFromData,
-  hasApplicationChecks,
-  readConfig,
-  readLanguageRoots,
-  readProjects,
-} from "../core/projects/project-configuration.js";
+import { projectsFromData, readConfig, readProjects } from "../core/projects/project-configuration.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { ProjectEdits } from "../core/projects/project-edits.js";
 import { projectName } from "../core/projects/project-hierarchy.js";
@@ -23,12 +17,12 @@ import { registerInitializedProject } from "../core/projects/project-registratio
 import { hookStatus, planProject, planGitHooks } from "../core/projects/projects.js";
 import { synchronize } from "../core/records/sync.js";
 import { detail, kinds } from "../core/records/record-identity.js";
-import { readText } from "../core/runtime/files.js";
 import { detected, planLanguage } from "../core/toolchains/languages.js";
-import { reviewStatus, ReviewSource } from "../core/review/review-service.js";
-import { quote } from "../core/toolchains/toolchains.js";
+
+import { planDirenv } from "../core/execution/environments/direnv.js";
 
 export interface InitOptions {
+  direnv?: boolean;
   workbenchCollection?: boolean;
   yes?: boolean;
   id?: string;
@@ -96,6 +90,7 @@ export async function initializeProject(requested: string, options: InitOptions)
       id,
       ...(options.check === undefined ? {} : { check: options.check }),
     });
+  if (options.direnv) planDirenv(edits);
   const distribution = distributionRoot(root);
   const collectionExists =
     existsSync(join(root, projectPaths.config)) &&
@@ -113,6 +108,23 @@ export async function initializeProject(requested: string, options: InitOptions)
   }
   const activate = options.hooks ? planGitHooks(edits, distribution, hasGit) : undefined;
   const name = projects[0] ? projectName(projects[0]) : id;
+  const packageRoot = options.root ?? ".";
+  if (
+    !options.language &&
+    !languages.includes("javascript") &&
+    !languages.includes("typescript") &&
+    existsSync(join(root, packageRoot, "package.json")) &&
+    !options.recordsOnly
+  )
+    console.log(
+      "Found package.json. If it belongs to the application, select --adopt --language javascript or --language typescript.",
+    );
+  const plannedPin = parse(edits.read(projectPaths.config) ?? "").tool as
+    { repository: string; revision: string } | undefined;
+  if (plannedPin && edits.files.has(projectPaths.config))
+    console.log(
+      `Workbench source: ${plannedPin.repository} at ${plannedPin.revision}. Other checkouts need a signed archive or access to this exact revision (workbench install --pin --build).`,
+    );
   if (options.plan) {
     console.log(`Initialization plan for ${name}\n${root}\n`);
     for (const file of edits.files.values())
@@ -120,7 +132,8 @@ export async function initializeProject(requested: string, options: InitOptions)
     if (collection) console.log(`  Adopt Workbench ADR collection at ${collection.commit}`);
     console.log("  Refresh record maps and agent context");
     if (!hasGit) console.log("  Initialize Git");
-    if (options.hooks) console.log("  Enable Workbench Git gates");
+    if (options.hooks && (!hasGit || !hookStatus(root).enabled)) console.log("  Enable Workbench Git gates");
+    console.log("  Register this checkout if needed");
     return;
   }
   mkdirSync(root, { recursive: true });
@@ -147,76 +160,19 @@ export async function initializeProject(requested: string, options: InitOptions)
     if (options.yes) acceptCollectionAdoption(root, adopted);
   }
   synchronize(root, true, () => undefined);
-  await registerInitializedProject(root);
-  activate?.();
-  console.log(`Initialized ${name}\n`);
-  const roots = readLanguageRoots(root);
-  const checks = readConfig(root);
-  const pin = checks.collections?.sources?.find((entry) => entry.id === "workbench");
-  const pending =
-    pin &&
-    reviewStatus(root, ReviewSource.Working).changes.some(
-      (change) => change.path.startsWith("workbench/collections/workbench/") && !change.approved,
+  try {
+    await registerInitializedProject(root);
+    activate?.();
+  } catch (error) {
+    throw new Error(
+      "Project files retained. Resolve the problem and rerun workbench init" + (options.hooks ? " --hooks" : "") + ".",
+      { cause: error },
     );
-  const hooks = hookStatus(root);
-  const configured = hasApplicationChecks(checks);
-  console.log(
-    terminalTable(
-      ["Setting", "Value"],
-      [
-        ["Directory", root],
-        ["Languages", [...new Set(roots.map((entry) => entry.language))].join(", ") || "Not selected"],
-        ["Workbench executable", checks.tool?.revision ?? "Self-hosted"],
-        [
-          "Workbench ADR collection",
-          pin
-            ? (pin.commit ?? pin.revision) + (pending ? " (acceptance pending)" : " (review current)")
-            : "Not selected",
-        ],
-        [
-          "Checks",
-          configured
-            ? "Application checks configured"
-            : checks.checks?.allow_empty
-              ? "Workbench documents only"
-              : "Application checks not configured",
-        ],
-        ["Hook files", hooks.complete ? ".githooks/ installed" : "Workbench hook set incomplete or absent"],
-        [
-          "Git hooks",
-          hooks.enabled ? "Workbench gates enabled" : hooks.path ? "Selected path: " + hooks.path : "Default Git hooks",
-        ],
-        ["Commit messages", validateCommitPolicy(root).style],
-      ],
-    ),
-  );
-  const next: string[] = [];
-  if (!readText(join(root, projectPaths.charter)).trim())
-    next.push(`Write ${projectPaths.charter}, or open workbench serve to edit it.`);
-  if (options.hooks)
-    next.push("Commit .githooks/ with the project. Enable it in each new clone with workbench init --hooks.");
-  else if (hooks.complete && !hooks.enabled && !hooks.path)
-    next.push("Enable the tracked hooks in this clone with workbench init --hooks.");
-  if (collection || pending) {
-    if (pending)
-      next.push(
-        "Accept the collection with workbench collection accept workbench --yes, or review its records individually.",
-      );
-    if (collection)
-      next.push("Before committing, stage the collection reference: workbench collection stage workbench.");
   }
-  if (language) {
-    const path = quote(options.root ?? ".");
-    next.push(`Install language tools: workbench tools install --path ${path}`);
-    next.push(`Prepare dependencies: workbench prepare --path ${path}`);
-  }
-  if (options.adopt && !options.check?.length && !configured)
-    next.push("Connect your application checks; see docs/adoption.md.");
-  next.push(
+  if (options.direnv)
+    console.log("Direnv hooks are ready. Review each .envrc and activate it with 'direnv allow' in that root.");
+  console.log(`Initialized ${name}\n`);
+  showProjectStatus(projectStatus(root), [
     options.recordsOnly ? "Run workbench validate." : "Inspect workbench check --list, then run workbench check.",
-  );
-  console.log("\nNext steps");
-  next.forEach((step, index) => {
-    console.log(`  ${String(index + 1)}. ${step}`);
-  });
+  ]);
 }

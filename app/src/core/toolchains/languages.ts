@@ -69,8 +69,8 @@ export function languageReport(root: string, selected?: string) {
   }));
 }
 
-export function starterCommands(path: string) {
-  return ["tools install", "prepare", "check"].map((command) => `workbench ${command} --path ${quote(path)}`);
+export function starterCommands(path: string, launcher = "workbench") {
+  return ["tools install", "prepare", "check"].map((command) => `${launcher} ${command} --path ${quote(path)}`);
 }
 
 export function planLanguage(

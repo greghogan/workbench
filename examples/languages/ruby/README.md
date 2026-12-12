@@ -11,6 +11,13 @@ gem build workbench-ruby-reference.gemspec
 
 The CLI prints `3`.
 
+Run the tests from this directory with
+
+```sh
+bundle install
+bundle exec rake test
+```
+
 ## Starter checks
 
 Keep RuboCop policy in `.rubocop.yml`. Steep checks the RBS signatures under `sig/`. The instrumented run
