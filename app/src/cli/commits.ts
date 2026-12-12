@@ -14,12 +14,15 @@ import { checkCommitReview, createCommit } from "./commit-workflow.js";
 import { recoveryReferences, removeRecoveryReference } from "../core/git/recovery-refs.js";
 import { InvalidInput } from "../core/runtime/input-errors.js";
 import { resumePreparedSigning, signHistory } from "../core/git/sign-history.js";
+import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
+import { hookStatus, managedHookWarnings } from "../core/projects/projects.js";
 
 export function registerCommitCommands(program: Command, root: string): void {
   registerCommand(program, "sign")
     .description("Sign unpublished commits using Git's configured signer")
     .argument("[branch-or-tag]", "Local branch or tag (default: current branch)")
     .action((selected: string | undefined) => {
+      for (const warning of managedHookWarnings(hookStatus(root))) writeDiagnosticText("Warning: " + warning);
       resumePreparedFinalization(root);
       const result = signHistory(root, selected);
       if (!result.recovery) console.log("No unsigned unpublished commits by your configured Git author.");

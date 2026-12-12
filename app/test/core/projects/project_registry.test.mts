@@ -1,5 +1,6 @@
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
 import { approveProjectRegistration, requireProjectRegistration } from "../../../src/cli/project-admission.ts";
+import { required } from "../../../src/core/runtime/invariants.ts";
 import {
   existsSync,
   mkdirSync,
@@ -246,7 +247,14 @@ test.each(["path", "id", "updated", "working"] as const)(
 );
 
 test("nested commands inherit execution policy while inspection keeps explicit exceptions", () => {
-  for (const path of ["tools maven prepare", "tools maven accept", "ci run", "ci pipeline", "experiment finish"])
+  for (const path of [
+    "tools maven prepare",
+    "tools maven accept",
+    "tools ocaml-lock",
+    "ci run",
+    "ci pipeline",
+    "experiment finish",
+  ])
     expect(commandAdmission(path)).toMatchObject({ project: true, registration: true, policy: true });
   for (const path of ["check matrix", "ci validate", "experiment show", "tools profiles", "development profiles"])
     expect(commandAdmission(path).policy).toBe(false);
@@ -255,26 +263,23 @@ test("nested commands inherit execution policy while inspection keeps explicit e
 
 test("command registration rejects stale nested overrides and unclassified execution branches", async () => {
   const { Command } = await import("commander");
+  const { registerToolCommands } = await import("../../../src/cli/tools.ts");
+  const { root } = fixture();
   const incomplete = new Command();
   incomplete.command("tools").command("profiles");
   expect(() => {
     validateCommandAdmissions(incomplete);
   }).toThrow(/stale.*tools install/);
-  const expanded = new Command(),
-    tools = expanded.command("tools");
-  tools.command("profiles");
-  tools.command("install");
-  tools.command("maven").command("prepare");
-  tools.command("unclassified");
-  expect(() => {
-    validateCommandAdmissions(expanded);
-  }).toThrow(/missing nested.*tools unclassified/);
-  const existing = new Command(),
-    known = existing.command("tools");
-  known.command("profiles");
-  known.command("install");
-  known.command("maven").command("prepare");
+  const existing = new Command();
+  registerToolCommands(existing, root);
   expect(() => {
     validateCommandAdmissions(existing);
   }).not.toThrow();
+  required(
+    existing.commands.find((command) => command.name() === "tools"),
+    "Expected tools command",
+  ).command("unclassified");
+  expect(() => {
+    validateCommandAdmissions(existing);
+  }).toThrow(/missing nested.*tools unclassified/);
 });
