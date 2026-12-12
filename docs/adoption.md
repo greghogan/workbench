@@ -17,8 +17,9 @@ workbench init my-notes --records-only
 workbench init --language python --check "uv run pytest"
 ```
 
-All ten bundled languages have starters: TypeScript, JavaScript, Java, Rust, Python, C, C++, Go, Ruby, and PHP. C and
-C++ are distinct choices. Use `--root RELATIVE_PATH` for an independent language root, and rerun initialization for
+Run `workbench language` to list the starters in your installed version. Check the
+[language and platform matrix](languages.md#supported-languages-and-platforms) for target support. C and C++ are distinct
+choices. Use `--root RELATIVE_PATH` for an independent language root, and rerun initialization for
 another root. The command creates a local Git repository for a new project, without configuring a remote or creating a
 commit. Existing application manifests are detected automatically; initialization preserves application files and
 registers existing language roots without replacing manifests or adopting the reference command suite. Use `--adopt`
@@ -173,21 +174,49 @@ the checkout. Interactive project commands ask once when a checkout is unfamilia
 Declining blocks project commands and gives a reminder of the manual add command. Help and personal project/cache
 management remain available. Separate Git worktrees register separately.
 
-After moving a checkout, run `workbench project relocate PREVIOUS_PATH NEW_PATH` instead of adding it as a new project.
-The previous directory must be absent and the destination must not have another registration. Relocation preserves the
-registered identity, browser links, local task queue, and historical task implementation evidence. Verification retains
-its original checkout provenance. Relocation does not move project files or transfer old build caches.
+Before moving a checkout, run `workbench project add PATH` to save its registration ID in its Git worktree metadata.
+After the move, run `workbench project relocate SOURCE NEW_PATH`. Select the previous path, a unique saved name, or the
+registration ID from `workbench project --json`. The destination must carry that registration's marker, and the previous
+path must be absent. A fresh clone at the former path needs its own registration. Project Status reports a missing or
+mismatched marker when that path still belongs to the original checkout.
+
+Review the displayed source, destination, and scope before confirming. In automation, use `--json` to inspect the
+preview and `--apply --expected DIGEST` to apply it. Relocation preserves the browser registration, task queue, document
+reviews, and planning transfers through the checkout's local ID. Linked worktrees share task decisions and
+implementation evidence through a separate repository ID. Both IDs are ordinary local files under Git's metadata
+directory. The registration stores the current path and the last registered scope. Existing build caches keep their
+original ownership.
 
 `workbench project remove PATH --json` prepares the combined cache cleanup and removal plan. After reviewing its
 SHA-256, use `workbench project remove PATH --apply --digest SHA256`. An interactive removal also offers confirmation.
-To unregister a checkout and retain its logs and build evidence, preview with `workbench project retire PATH --json`
-and apply with `workbench project retire PATH --apply --digest SHA256`. Retained files follow their usual retention policy.
+To unregister a checkout and retain its logs and build evidence, preview with `workbench project retire PATH --json` and
+apply with `workbench project retire PATH --apply --digest SHA256`. Retained files follow their usual retention policy.
+`workbench project retire --temporary` lists registrations backed by completed local CI recovery. To retire one,
+include `--temporary` with its path and reviewed digest.
+
 Removal rechecks ownership and the reviewed state, preserves source files and protected shared tools, and only removes
 registration after eligible private caches are gone. Failures preserve registration. A removed project remains declined
 until explicitly added again. The [browser dashboard](web.md) offers the same reviewed workflow.
 
 The personal index is distinct from `workbench/projects.toml`, which declares record scopes and language roots inside
 one checkout. Those narrower record scopes are **subprojects**:
+
+Use `workbench project rename OLD_ID NEW_ID` to change a root or subproject scope ID in the current checkout. Add
+`--rename NEW_ID` to `workbench project relocate SOURCE NEW_PATH` to rename the root while updating its registration.
+Both commands show a preview. For automation, review `--json` and apply with `--apply --expected DIGEST`.
+
+The rename updates Workbench references and generated maps in the working tree. Add `--diff` to see the proposed file
+changes. The preview lists affected staged paths, external references to review, and linked worktrees that still declare
+the previous ID. Their branches keep their own scope names. Clear affected named plans from linked worktree queues
+before changing their shared planning references. Finish any affected transfers or delete their redundant saved drafts
+after resolving incoming relationships. Pending draft deletions remain eligible for checkpointing after the rename.
+Review the edits through the normal workflow before committing.
+
+If the scope already changed, run the same rename command to reconcile local associations. Workbench checks retained Git
+evidence before moving those associations. A rename back to a former scope retains earlier decisions when Git history ties
+both names to the same task. Review and implementation receipts preserve the original reviewed version, so
+a content change can still require review. After an interruption, run `workbench project recover` from the destination
+checkout.
 
 Register a subproject interactively with `workbench subproject add`, or noninteractively with:
 
@@ -329,6 +358,7 @@ not a policy requirement. Toolchain and environment updates follow workbench:ADR
 | `review-plan`                               | Review before requesting plan approval or on request                                            |
 | `review-changes`                            | Before commit or task completion; reviews accumulated work and fixes in-scope issues            |
 | `workbench-review-project`                  | Explicit project or scoped review; human selection of follow-ups, with authorized local commits |
+| `external-project-review`                   | Requested independent review through a separate agent harness, assessed by the calling agent    |
 | `workbench-implement-queue`                 | Implement approved work in queue order and report verified outcomes for acceptance              |
 | `workbench-task-decisions`                  | Explicit selection of plans to approve or task outcomes to accept in Workbench                  |
 | `find-bugs`                                 | Requested defect investigation within the selected scope                                        |

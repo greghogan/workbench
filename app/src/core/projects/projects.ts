@@ -2,8 +2,8 @@ import { writeDiagnosticText } from "../diagnostics/diagnostics.mjs";
 import { workspaceSchemaVersion } from "./project-model.js";
 import { projectPaths } from "./project-paths.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { citationLibrarySetting } from "../citations/citations.js";
 import { projectNameField, projectOptionDefaults, type CommitStyle } from "../configuration/config-schema.js";
@@ -189,14 +189,53 @@ function selectedHooks(root: string, distribution: string) {
 }
 
 export function hookStatus(root: string) {
-  const path = configuredHooks(root);
-  const missing = gitHookFiles.filter((name) => !regularHook(root, ".githooks/" + name));
-  const executable =
-    process.platform === "win32" ||
-    gitHookNames.every(
-      (name) => !!((lstatSync(join(root, ".githooks", name), { throwIfNoEntry: false })?.mode ?? 0) & 0o111),
+  const selected = spawnSync("git", ["-C", root, "rev-parse", "--show-prefix", "--git-path", "hooks"], {
+    encoding: "utf8",
+  });
+  const path = selected.status === 0 ? configuredHooks(root) : "";
+  // Git resolves the effective hook directory, including worktree and command-line configuration.
+  const selectedPath =
+    path && /^\r?\n/.test(selected.stdout) ? selected.stdout.replace(/^\r?\n|\r?\n$/g, "") : undefined;
+  const managed = selectedPath !== undefined && resolve(root, selectedPath) === resolve(root, ".githooks");
+  const unavailable: string[] = [];
+  const nonExecutable: string[] = [];
+  for (const name of gitHookFiles) {
+    const path = ".githooks/" + name;
+    let file: string | undefined;
+    try {
+      file = regularHook(root, path);
+      if (file) accessSync(file, constants.R_OK);
+    } catch {
+      file = undefined;
+    }
+    if (!file) {
+      unavailable.push(path);
+      continue;
+    }
+    if (process.platform !== "win32" && !name.endsWith(".mjs")) {
+      try {
+        accessSync(file, constants.X_OK);
+      } catch {
+        nonExecutable.push(path);
+      }
+    }
+  }
+  const complete = unavailable.length === 0;
+  return { path, complete, managed, unavailable, nonExecutable, enabled: managed && complete && !nonExecutable.length };
+}
+
+export function managedHookWarnings(hooks: ReturnType<typeof hookStatus>): string[] {
+  if (!hooks.managed) return [];
+  const warnings: string[] = [];
+  if (hooks.unavailable.length)
+    warnings.push(
+      `Selected Workbench Git hook files are missing or unusable: ${hooks.unavailable.join(", ")}. Restore the files from Git or run 'workbench init --hooks'.`,
     );
-  return { path, complete: !missing.length, enabled: path === ".githooks" && !missing.length && executable };
+  if (hooks.nonExecutable.length)
+    warnings.push(
+      `Selected Workbench Git hooks need executable permissions. Run 'chmod +x ${hooks.nonExecutable.join(" ")}'.`,
+    );
+  return warnings;
 }
 
 /** Preview exactly which files this checkout needs. Revalidate the selection before activating Git hooks. */
