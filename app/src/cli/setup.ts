@@ -4,7 +4,6 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { initialCollectionSource } from "../core/collections/initial-collection.js";
 import { commitStyles } from "../core/configuration/config-schema.js";
-import { configureDirenv } from "../core/execution/environments/direnv.js";
 import { hasApplicationChecks, readConfig, readProjects } from "../core/projects/project-configuration.js";
 import { distributionRoot } from "../core/projects/project-context.js";
 import { ProjectHierarchy } from "../core/projects/project-hierarchy.js";
@@ -39,7 +38,7 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
     )
     .option("--check <command>", "Existing shell check to run; repeat for multiple checks", collect, [])
     .option("--plan", "Preview files, hooks and commit rules without changing the project")
-    .action(async (path: string, options: InitOptions & { direnv?: boolean }) => {
+    .action(async (path: string, options: InitOptions) => {
       const target = resolve(path);
       const initialized = existsSync(join(target, projectPaths.projects));
       if (!options.adopt && !options.recordsOnly) {
@@ -80,7 +79,6 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
         options.yes = await confirmCollectionAcceptance(`Workbench at ${initial.commit}`);
       }
       await initializeProject(target, options);
-      if (options.direnv && !options.plan) configureDirenv(target);
     });
   const project = registerCommand(program, "subproject")
     .description("List registered project scopes")

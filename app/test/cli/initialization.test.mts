@@ -147,6 +147,10 @@ test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go
     ).toEqual(["acquire", "build", "smoke"]);
     expect(checks.find((check) => check.role === "smoke")?.stages).toEqual([]);
     expect(checks.find((check) => check.role === "docs")?.stages).toEqual(["commit", "ci"]);
+    const guide = readFileSync(join(root, "README.md"), "utf8");
+    expect(guide).toContain("## Native build and run");
+    expect(guide).toContain(language === "php" ? "smoke test" : "Run the tests");
+    expect(guide).toContain("workbench prepare");
     if (language === "ruby") expect(existsSync(join(root, "test/coverage_helper.rb"))).toBe(true);
     if (language === "java") {
       const inputs = acquisitionInputs(root);
@@ -194,6 +198,7 @@ test.each(["worker application", "worker 雪"])(
     expect(readLanguageRoots(root)[0]?.path).toBe(path);
     const metadata = JSON.parse(readFileSync(join(root, path, "package.json"), "utf8")) as { name: string };
     expect(metadata.name).toMatch(/^[a-z][a-z0-9_-]*$/);
+    expect(readFileSync(join(root, path, "README.md"), "utf8")).toContain(`--path '${path}'`);
   },
 );
 test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go", "ruby", "php"])(
@@ -205,6 +210,7 @@ test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go
     expect(readLanguageRoots(root)[0]?.path).toBe(path);
     const definition = catalog(root).find((entry) => entry.id === language);
     for (const file of definition?.starter ?? []) expect(existsSync(join(root, path, file)), file).toBe(true);
+    expect(readFileSync(join(root, path, "README.md"), "utf8")).toContain(`--path '${path}'`);
   },
 );
 test("a conflict is diagnosed before Git, scaffold or other starter files are published", async () => {
@@ -298,6 +304,15 @@ test("a failed file publication rolls back owned writes and retains the original
   expect(existsSync(second)).toBe(false);
 });
 
+test("direnv conflicts are caught before publishing", async () => {
+  const root = join(base, "conflict");
+  fs.mkdirSync(join(root, ".envrc"), { recursive: true });
+  const opts = { adopt: true, language: "go", check: ["go test ./..."] };
+  for (const plan of [true, false]) {
+    await expect(initializeProject(root, { ...opts, direnv: true, plan })).rejects.toThrow(/envrc|regular file/);
+    expect(existsSync(join(root, ".git"))).toBe(false);
+  }
+});
 test("repeating adoption keeps existing commands and adds new ones once", async () => {
   const root = join(base, "adopted");
   fs.mkdirSync(root, { recursive: true });
