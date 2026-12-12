@@ -1,11 +1,11 @@
-import { recordProject as webFixture } from "./record-project.mjs";
+import { recordProject } from "./record-project.mjs";
 import { afterEach, vi } from "vitest";
 import * as finalization from "../../src/core/git/finalization-requests.ts";
 import { startWebServer } from "../../src/server/http/server.ts";
 import { distribution } from "./adoption.mjs";
 import { rm } from "node:fs/promises";
 
-export { webFixture };
+export { recordProject as webFixture };
 
 export function hiddenValue(html: string, name: string): string {
   const value = new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1];
@@ -39,7 +39,7 @@ export function webServers() {
   });
   return {
     project: (initialize?: (root: string) => void) => {
-      const root = webFixture(initialize);
+      const root = recordProject(initialize);
       roots.push(root);
       return root;
     },
