@@ -1,3 +1,4 @@
+import { reviewDelivery } from "../../fixtures/review-units.mjs";
 import { WebActions } from "../../../src/server/projects/actions.ts";
 import { git, distribution } from "../../fixtures/adoption.mjs";
 import { savePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
@@ -300,6 +301,7 @@ test("browser acceptance during a merge resumes at a CLI handoff with the server
   writeFileSync(join(root, "feature.txt"), "Reviewed feature.\n");
   git(root, "add", ".");
   git(root, "commit", "-qm", "Deliver feature\n\nWorkbench-Provisional: true");
+  reviewDelivery(root, base);
   const delivery = git(root, "rev-parse", "HEAD");
   git(root, "switch", "-qc", "related", base);
   writeFileSync(join(root, "related.txt"), "Reviewed related change.\n");
@@ -515,6 +517,7 @@ test("a revised accepted prerequisite can renew approval without reopening its d
   );
   await postDecision(prerequisitePage, acceptance);
   await postDecision(dependentPage, acceptance);
+  reviewDelivery(root, acceptedTip);
   checkAgentPush(root, "HEAD", acceptedTip);
 });
 

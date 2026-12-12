@@ -24,7 +24,7 @@ function fixture(policy = '[commit]\nstyle="conventional"\n') {
   mkdirSync(join(root, "workbench"));
   writeFileSync(
     join(root, "workbench/config.toml"),
-    `schema_version=1\n${fixtureToolTable}[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n${policy}`,
+    `schema_version=1\n${fixtureToolTable}[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[review]\nchanges=false\n${policy}`,
   );
   writeFileSync(join(root, "workbench/projects.toml"), '[[project]]\nid="demo"\npath="."\n');
   const messagePath = join(root, "COMMIT_EDITMSG");

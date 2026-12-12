@@ -1,3 +1,4 @@
+import { reviewDelivery } from "../../fixtures/review-units.mts";
 import {
   captureCommittedReview,
   committedReview,
@@ -38,6 +39,7 @@ test.skipIf(process.platform !== "linux")(
     f.run("sync");
     configureGitHooks(f.root, distribution);
     git(f.root, "add", ".");
+    f.review();
     git(f.root, "commit", "-qm", "Records-only baseline");
 
     const runtime = join(f.state, "unused-system-runtime");
@@ -115,6 +117,7 @@ test("provisional commits retain review baselines and stay local until reviewed 
   f.review();
   f.run("commit", "-m", "feat: accept reviewed result");
   expect(git(f.root, "log", "-1", "--format=%B")).not.toContain("Workbench-Provisional");
+  reviewDelivery(f.root, base);
   const published = f.invoke("git", ["push", "origin", "HEAD:main"]);
   expect(published.status, published.stdout + published.stderr).toBe(0);
   expect(reviewStatus(f.root, ReviewSource.Working).changes).toEqual([]);
