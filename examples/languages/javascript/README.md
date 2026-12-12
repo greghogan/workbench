@@ -12,6 +12,12 @@ node --input-type=module -e 'import { countByte } from "./build/src/arithmetic.j
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+pnpm test
+```
+
 ## Workbench workflow
 
 A standalone Node project with JavaScript sources, strict JSDoc type checking, typed ESLint, Prettier, and Vitest.
