@@ -1,3 +1,4 @@
+import { setupFindings } from "../projects/setup-protocol.js";
 import { decodeWorkerFailure } from "../http/error-response.js";
 import { isAbsolute } from "node:path";
 import { cacheOperationActions } from "../../core/storage/cache-operation-contract.js";
@@ -273,6 +274,9 @@ export function decodeCacheTask(value: unknown): CacheTask {
       check(data.force === undefined || typeof data.force === "boolean");
       check(data.priority === undefined || path(data.priority));
       break;
+    case "setup":
+      check(path(data.path) && path(data.distribution));
+      break;
     case "overview":
       break;
     case "pins":
@@ -310,6 +314,10 @@ export function decodeCacheResult<T extends keyof CacheResults>(kind: T, value: 
       break;
     case "inventory":
       inventory(data);
+      break;
+    case "setup":
+      check(path(data.path));
+      check(setupFindings(data.findings));
       break;
     case "pins":
       pinOverview(data);

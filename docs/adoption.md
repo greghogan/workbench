@@ -70,6 +70,11 @@ enforce the gates. Git tracks the hook files, while `core.hooksPath` is local to
 preserves an existing records-only setup. To connect application checks later, use `init --adopt` with the desired
 language and check commands.
 
+The default [review policy](records.md#agent-review-evidence) requires a review of the staged changes before commit
+and of the accumulated work before push. Tracked tasks also require human decisions. A project can opt out of each
+requirement independently in `workbench/config.toml`. Run `workbench pre-push --status` to identify missing decisions
+and the exact revisions to review.
+
 A project pin update refreshes previously supplied hook files whose contents match the old release. Locally edited
 hooks stay in place; the update prints their differences from the new release for manual integration. The proposed
 changes are left unstaged.
@@ -149,7 +154,12 @@ Use `workbench project status` after initialization or cloning. It reads local e
 Use `--all` for registered checkouts and `--json` for an array of reports with a path and findings. Each finding
 has an area, detail and state (`current`, `action`, `optional` or `unknown`). When a next step applies, `actor`
 distinguishes developer decisions from commands an agent can run. A cached dependency generation alone cannot prove
-freshness. Run `workbench prepare` to reconcile it. Projects loads the same details when you expand Setup.
+freshness. The report looks for a generation matching the default native inputs. Run `workbench prepare` to reconcile
+the selected environment. If the checkout, executable or workspace cannot load, the project home shows **Project status**
+with the same inspection and a link to retry after repairs.
+
+The report distinguishes local hook activation, unstaged edits, staged files and executable permissions in Git.
+A missing executable pin or a failed record inspection leaves other available setup findings visible.
 
 Git hook files are shared through commits. Each clone selects its own hooks path with `workbench init --hooks`.
 Use `workbench collection stage workbench` to include the configured Git reference with a new adoption.

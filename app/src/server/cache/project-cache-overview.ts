@@ -60,7 +60,7 @@ export async function collectProjectCacheOverview(
     undefined,
     undefined,
     signal,
-    true,
+    "overview",
   );
   const { index, sizes } = cacheOverviewInputs(result);
   return projectOverview(index, sizes);
