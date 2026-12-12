@@ -131,6 +131,22 @@ consolidate or rewrite all provisional commits into reviewed ordinary commits. R
 does not make earlier provisional commits publishable: pre-push rejects markers anywhere in the outgoing history,
 including history preserved by a fast-forward merge. Refresh agent review evidence for the final rewritten changeset.
 
+## Before a push
+
+Run `workbench pre-push --status` to inspect the current branch. Use `--remote NAME` and `--to BRANCH` for
+a different destination, `--ref refs/tags/NAME` for a local tag, and `--json` for structured results. The default
+comparison uses locally tracked branches. It treats unknown destinations as new. Add `--online` to read the
+receiver's advertised refs without fetching objects. Fetch missing history separately if requested.
+If Git cannot infer the destination, give the intended branch with `--to`. Read-only inspections
+(`pre-push --status`, `check --list` and `ci --plan`) report a missing pinned executable without downloading it.
+
+The report covers one ref pair. It identifies when the selected refs already match and lists outstanding decisions,
+review evidence, provisional commits and required signatures when there are outgoing changes. The Git hook checks
+the complete set of outgoing updates, current receiver state, project checks and prepared images.
+
+`workbench validate`, `workbench sign` and `workbench pre-push --status` warn when Git selects `.githooks` and a
+managed file is missing or unusable. Follow the repair instructions to restore the files or their permissions.
+
 ## Harness verification
 
 Run the optional harness integration tests when Codex or Claude Code is installed:
@@ -468,9 +484,9 @@ node bin/workbench.mjs check --role integration --path . --environment native
 The check shows scenario progress and long-running toolchain, preparation, and gate steps. The detailed command output
 is retained with the report.
 
-It creates independent projects for all ten bundled languages, including separate C/C++ and JavaScript/TypeScript cases.
-Each journey checks preview, initialization without SDK acquisition, nested application roots, paths containing spaces
-and Unicode, pinned tool installation, the commit gate, and an actual commit with hooks enabled. It introduces a
+The suite creates a separate project for each bundled language. Each journey checks preview, initialization without
+SDK acquisition, nested application roots, paths containing spaces and Unicode, pinned tool installation, the commit
+gate, and an actual commit with hooks enabled. It introduces a
 compiling behavioral defect, requires application-test failure, restores the source, and verifies recovery and an
 offline-mode rerun. Adoption preserves application files and custom checks, then runs the actual language suite with a
 behavioral fault and recovery. Other cases cover repeated initialization, mixed-language roots, concurrent check gates,
