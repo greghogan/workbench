@@ -193,17 +193,29 @@ export function recoverProjectRegistry(): void {
 export function registeredProjects(includeDeclined = false): RegisteredProject[] {
   return read().projects.filter((project) => includeDeclined || project.state === Registration.Registered);
 }
-export function projectRegistration(directory: string, observe?: (path: string) => void): Registration {
+export function inspectProjectRegistration(directory: string, observe?: (path: string) => void) {
   const root = canonicalProject(directory);
-  const entry = read().projects.find((project) => projectPathComparison(project.path) === projectPathComparison(root));
-  if (entry?.state === Registration.Registered) {
-    if (!existsSync(root))
-      throw new StateConflict(
-        `${root}: the registered checkout is unavailable. Use workbench project relocate after moving it.`,
-      );
-    checkoutIdentity(root, entry, observe);
+  const project = projectRegistrySnapshot().atPath(root);
+  try {
+    if (project?.state === Registration.Registered) {
+      if (!existsSync(root))
+        throw new StateConflict(
+          `${root}: the registered checkout is unavailable. Use workbench project relocate after moving it.`,
+        );
+      checkoutIdentity(root, project, observe);
+    }
+    return { state: project?.state ?? Registration.Unregistered };
+  } catch (error) {
+    return { state: project?.state ?? Registration.Unregistered, error };
   }
-  return entry?.state ?? Registration.Unregistered;
+}
+export function projectRegistration(directory: string, observe?: (path: string) => void): Registration {
+  const assessment = inspectProjectRegistration(directory, observe);
+  if ("error" in assessment) throw assessment.error;
+  return assessment.state;
+}
+export function savedRegistration(directory: string): Registration {
+  return projectRegistrySnapshot().atPath(directory)?.state ?? Registration.Unregistered;
 }
 /** A maintenance operation refreshes its protection set whenever the atomic registry identity changes. */
 export function cacheAssetProtections(): () => ReadonlySet<string> {

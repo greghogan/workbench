@@ -40,6 +40,44 @@
 .hub-sign-out {
   margin-inline-start: auto;
 }
+.project-status-action {
+  color: var(--red);
+}
+.project-status-current {
+  color: var(--green);
+}
+.project-status-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: baseline;
+}
+.project-status-findings {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) max-content minmax(0, 3fr);
+  column-gap: var(--space-3);
+  margin-block: var(--space-5);
+}
+.project-status-finding {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: var(--space-3);
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  padding-block: var(--space-3);
+}
+.project-status-finding dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.project-status-finding dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.project-status-finding .badge {
+  justify-self: start;
+}
 .cache-navigation {
   gap: var(--space-5);
   padding-inline: var(--space-8);
@@ -203,6 +241,12 @@
   text-overflow: ellipsis;
 }
 @media (max-width: 680px) {
+  .project-status-findings {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .project-status-finding dd:last-child {
+    grid-column: 1 / -1;
+  }
   .hub-shell {
     width: 100%;
     margin: 0;

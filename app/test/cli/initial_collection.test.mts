@@ -1,4 +1,14 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -7,6 +17,7 @@ import { initializeProject } from "../../src/cli/initialization.ts";
 import { collectionOriginals } from "../../src/core/collections/collection-git.ts";
 import { acceptCollectionAdoption } from "../../src/core/collections/initial-collection.ts";
 import { reconcileCollection } from "../../src/core/collections/collection-reconcile.ts";
+import { gitHookNames } from "../../src/core/projects/projects.ts";
 import { readConfig } from "../../src/core/projects/project-configuration.ts";
 import { reviewStatus, ReviewSource } from "../../src/core/review/review-service.ts";
 import { git, provider } from "../fixtures/adoption.mts";
@@ -178,4 +189,45 @@ test("namespace conflicts publish nothing, and failed acquisition can be retried
   expect(readFileSync(join(root, "workbench/CHARTER.md"), "utf8")).toBe(charter);
   expect(readConfig(root).collections?.sources?.[0]?.commit).toBe(source.commit);
   expect(git(root, "ls-files", "--stage")).toBe("");
+});
+
+test("default setup keeps unfinished steps visible through staging and a fresh clone", () => {
+  const source = distribution(true);
+  cpSync(resolve(import.meta.dirname, "../../../.githooks"), join(source.directory, ".githooks"), { recursive: true });
+  const root = join(base, "first");
+  cli(root, "--hooks", "--yes");
+  const status = (path: string) => command(path, ["project", "status"]);
+  expect(status(root)).toContain("workbench collection stage workbench");
+  expect(JSON.parse(command(root, ["collection", "inspect", "workbench"]))).toMatchObject({ id: "workbench" });
+  expect(cli(root, "--hooks")).toContain("workbench collection stage workbench");
+  cpSync(resolve(import.meta.dirname, "../../resources/verification/CHARTER.md"), join(root, "workbench/CHARTER.md"));
+  command(root, ["sync"]);
+  git(root, "add", "-A");
+  // Git cannot infer executable bits from the Windows working tree.
+  git(root, "add", "--chmod=+x", ...gitHookNames.map((name) => ".githooks/" + name));
+  command(root, ["collection", "stage", "workbench"]);
+  expect(status(root)).toContain("Commit the staged workbench collection reference");
+  git(root, "commit", "-qm", "Adopt the collection");
+  const copy = join(base, "clone");
+  git(base, "clone", "--no-local", root, copy);
+  vi.stubEnv("WORKBENCH_STATE_HOME", join(base, "second-state"));
+  const unregistered = status(copy);
+  expect(unregistered).toContain("workbench project add .");
+  expect(unregistered).toContain("workbench init --hooks");
+  expect(unregistered).not.toContain("workbench collection stage");
+  expect(unregistered).not.toContain("Commit .githooks");
+  expect(status(copy)).toBe(unregistered);
+  cli(copy, "--hooks");
+  expect(status(copy)).toContain("Workbench gates enabled");
+  command(copy, ["check", "--stage", "commit"]);
+  expect(git(copy, "status", "--porcelain")).toBe("");
+  git(copy, "update-index", "--chmod=-x", ".githooks/pre-push");
+  expect(status(copy)).toContain("--chmod=+x");
+  git(copy, "update-index", "--chmod=+x", ".githooks/pre-push");
+  appendFileSync(join(copy, ".githooks/pre-push"), "\n# local edit\n");
+  // The terminal table may wrap a remedy at any word on a long checkout path.
+  const remedies = () => JSON.stringify(JSON.parse(command(copy, ["project", "status", "--json"])));
+  expect(remedies()).toContain("Review and stage");
+  git(copy, "add", "--chmod=+x", ".githooks/pre-push");
+  expect(remedies()).toContain("Commit the staged hooks");
 });

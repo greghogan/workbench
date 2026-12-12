@@ -15,7 +15,8 @@ import {
 import { recoverProjectRegistry, registeredProjects } from "../core/projects/project-registry.js";
 import { formatBytes } from "../core/runtime/byte-size.js";
 import { processCancellation } from "../core/runtime/owned-child.mjs";
-import { projectStatus } from "../core/projects/project-status.js";
+import { CacheTasks } from "../server/cache/cache-worker.js";
+import { projectStatus, setupFailure, type ProjectStatus } from "../core/projects/project-status.js";
 import { projectRoot, distributionRoot } from "../core/projects/project-context.js";
 import { showProjectStatus } from "./project-status.js";
 import { registerCommand } from "./commands.js";
@@ -23,6 +24,30 @@ import { resolve } from "node:path";
 import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
+
+/** Reuse the hub's bounded inspection workers while preserving registry order. */
+async function inspectProjects(paths: string[]): Promise<ProjectStatus[]> {
+  if (paths.length < 2) return paths.map((path) => projectStatus(path));
+  const distribution = distributionRoot(process.cwd());
+  const tasks = new CacheTasks(distribution);
+  const results: ProjectStatus[] = [];
+  const remaining = paths.entries();
+  async function inspectNext() {
+    for (const [index, path] of remaining) {
+      try {
+        results[index] = await tasks.run({ kind: "setup", path, distribution });
+      } catch (error) {
+        results[index] = { path, findings: [setupFailure("Inspection", error)] };
+      }
+    }
+  }
+  try {
+    await Promise.all([inspectNext(), inspectNext()]);
+    return results;
+  } finally {
+    await tasks.close();
+  }
+}
 
 export function registerProjectCommands(program: Command): void {
   const project = registerCommand(program, "project")
@@ -38,9 +63,9 @@ export function registerProjectCommands(program: Command): void {
     .description("Inspect local setup and next steps without installing tools or executing checks")
     .option("--all", "Inspect all registered checkouts")
     .option("--json", "Print structured setup findings")
-    .action((options: { all?: boolean; json?: boolean }) => {
-      const statuses = (options.all ? registeredProjects().map((item) => item.path) : [projectRoot()]).map((path) =>
-        projectStatus(path),
+    .action(async (options: { all?: boolean; json?: boolean }) => {
+      const statuses = await inspectProjects(
+        options.all ? registeredProjects().map((item) => item.path) : [projectRoot()],
       );
       if (options.json || project.opts<{ json?: boolean }>().json) console.log(JSON.stringify(statuses, null, 2));
       else if (!statuses.length) console.log("No registered projects.");
