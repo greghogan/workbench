@@ -1,3 +1,4 @@
+import { workbenchCommand } from "../distribution/launcher-identity.js";
 import { withRepositoryReads } from "../git/repository-reads.js";
 import { GitSnapshot } from "../git/git-snapshot.js";
 import { reviewStatus as fileReviewStatus, ReviewSource } from "./review-service.js";
@@ -5,10 +6,11 @@ import { pendingCommitReviews, stagedMergeReview } from "./review-units.js";
 
 export function checkReview(root: string, tree?: string): void {
   withRepositoryReads(() => {
+    const command = workbenchCommand(root);
     const units = pendingCommitReviews(root).filter((unit) => unit.pending > 0);
     if (units.length)
       throw new Error(
-        `Retained commits need human review:\n${units.map((unit) => `  ${unit.revision.slice(0, 12)}: ${String(unit.pending)} protected file(s)`).join("\n")}\nUse 'workbench commit reviews' and 'workbench review --commit <revision>'. Arrange discarded checkpoints before review using provisional commits.`,
+        `Retained commits need human review:\n${units.map((unit) => `  ${unit.revision.slice(0, 12)}: ${String(unit.pending)} protected file(s) — ${unit.pendingFiles.map((file) => file.path).join(", ")}`).join("\n")}\nUse '${command} commit reviews' and '${command} review --commit <revision>'. Arrange discarded checkpoints before review using provisional commits.`,
       );
     const merge = stagedMergeReview(root, tree);
     const comparison =
@@ -16,10 +18,10 @@ export function checkReview(root: string, tree?: string): void {
     const pending = comparison.changes.filter((change) => !change.approved);
     if (!pending.length) return;
     const guidance = merge
-      ? "Run 'workbench review' in an interactive terminal to compare the staged merge against each parent."
+      ? `Run '${command} review' in an interactive terminal to compare the staged merge against each parent.`
       : pending.some((change) => change.charter)
-        ? "Open the charter editor in 'workbench serve' to attest to charter authorship, then stage the saved text. For a removal or a staged version different from the working file, run 'workbench review'."
-        : "Review the current files in 'workbench serve' and stage those exact contents, or run 'workbench review' in an interactive terminal to review the proposed commit.";
+        ? `Open the charter editor in '${command} serve' to attest to charter authorship, then stage the saved text. For a removal or a staged version different from the working file, run '${command} review'.`
+        : `Review the current files in '${command} serve' and stage those exact contents, or run '${command} review' in an interactive terminal to review the proposed commit.`;
     throw new Error(
       `protected staged changes need human review:\n${pending.map((change) => `  ${change.path}${change.charter ? " (confirm human authorship)" : ""}`).join("\n")}\n${guidance}`,
     );
