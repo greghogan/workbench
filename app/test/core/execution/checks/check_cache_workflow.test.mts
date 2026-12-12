@@ -1,4 +1,5 @@
 import { requires } from "../../../fixtures/prerequisite.mts";
+import { reviewStagedFixture } from "../../../fixtures/review-units.mts";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -228,6 +229,7 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   write("left/input.txt", "third\n");
   git(root, "add", "left/input.txt");
   write("left/input.txt", "");
+  reviewStagedFixture(root);
   const hook = spawnSync("bash", [join(distribution, ".githooks/pre-commit")], { cwd: root, encoding: "utf8", env });
   expect(hook.status, hook.stdout + hook.stderr).toBe(0);
   if (scopedExecution) {

@@ -10,7 +10,7 @@ import {
 } from "./contract.mjs";
 import { resolveNativeArtifacts, type NativeCatalogs, type ResolvedNativeArtifact } from "./native.mjs";
 import type { MaintenanceSources } from "./sources.mjs";
-import { isRecord, record, string } from "../../app/src/core/runtime/values.mjs";
+import { canonicalValue, isRecord, record, string } from "../../app/src/core/runtime/values.mjs";
 
 /** Only the proof-absence review date is incidental; all acquisition and verification policy identifies the recipe. */
 export function recipeDigest(recipe: Record<string, unknown>): string {
@@ -21,18 +21,8 @@ export function recipeDigest(recipe: Record<string, unknown>): string {
     /^\d{4}-\d{2}-\d{2}$/.test(value.authenticationUnavailable.checked)
   )
     delete value.authenticationUnavailable.checked;
-  const canonical = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(canonical);
-    if (isRecord(value))
-      return Object.fromEntries(
-        Object.keys(value)
-          .sort()
-          .map((key) => [key, canonical(value[key])]),
-      );
-    return value;
-  };
   return createHash("sha256")
-    .update(JSON.stringify(canonical(value)))
+    .update(JSON.stringify(canonicalValue(value)))
     .digest("hex");
 }
 export function artifactIdentity(artifact: ResolvedNativeArtifact): NativeArtifactIdentity {
