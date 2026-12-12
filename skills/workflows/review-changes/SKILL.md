@@ -31,6 +31,11 @@ applicable authority, source, and evidence without coaching toward the author's 
 same-context limitation. State what was exercised and observed and what remains unexamined; preserve that distinction
 when recording review evidence.
 
+For stateful workflows, trace the same operation from selection through execution, persistence and the next visit.
+Check which version is shown, which evidence permits a decision, and what changes when inputs move between those
+steps. Exercise the affected user path across component boundaries. Check that rejection preserves recoverable work
+and explains how to continue.
+
 When ADRs change, review them against the decision-authoring contract: intended outcomes, clear applicability, and
 rationale; implementation mechanisms only when deliberately chosen as durable constraints.
 
@@ -45,6 +50,10 @@ completed task work before required developer acceptance and push authorization.
 the changes they describe; when authorized, fold follow-up fixes into the task's own unpublished commits, preserving
 unrelated work and published history instead of creating incidental state-only commits.
 
+When folding changes into earlier deliveries, verify the modified snapshots with the dependencies and interfaces
+available at each point. Check the final tree against the reviewed result. State which intermediate revisions were
+actually exercised and distinguish existing failures from new ones.
+
 When configured, record content-bound agent review evidence with `workbench review changes` before commit and
 `workbench review task --base REVISION` for accumulated work before publication. Inspect the printed snapshot, then
 record its digest with a concise assessment and verification. Current files are the default; use `--staged` explicitly
@@ -56,6 +65,11 @@ For authorized provisional local commits, use `workbench commit --provisional` w
 the publication-blocking marker. Arrange retained commits before human review, then use `workbench commit reviews` and
 `workbench review --commit REVISION` for each pending unit. Use `commit finalize` after required decisions and agent
 evidence are complete; preserve any changed-snapshot verification requirements. Do not remove a marker to bypass review.
+
+Before an authorized push, inspect `workbench pre-push --status` for the intended branch and destination. Match any
+missing review to the indicated revisions. After a rewrite, run `workbench commit reviews` and `workbench queue`.
+Reverify changed deliveries before renewing their evidence with `workbench queue implemented TASK --evidence RESULT`.
+Recheck publication readiness. Only Git supplies the final set of updates.
 
 A later requested project review can still reveal worthwhile opportunities. Address evidence without inventing findings
 or expanding completion review into an unsolicited project audit.
