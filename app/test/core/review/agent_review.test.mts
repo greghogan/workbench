@@ -1,3 +1,4 @@
+import { publicationStatus } from "../../../src/core/git/publication-status.ts";
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ import {
   proposedAgentReview,
   recordAgentReview,
   reviewIdentity,
+  reviewPolicy,
   checkAgentCommit,
   checkAgentPush,
   checkAgentPublication,
@@ -734,6 +736,33 @@ test("reviewing one task on the outgoing tree does not attest to another task's 
   }).toThrow(/human acceptance/i);
 });
 
+test("older receipt boundaries may occur in either traversal order after a rewrite", () => {
+  const f = fixture(),
+    task = "demo:TSK-0";
+  writeFileSync(
+    join(f.root, "workbench/tasks/TSK-00.md"),
+    "---\nstatus: Planned\n---\n\n# TSK-0: Reviewed work\n\nVerify this change.\n",
+  );
+  changeTaskStatus(f.root, task, "Approved", undefined, true);
+  f.git(["add", "."]);
+  const receipt = f.review(AgentReviewKind.Task, { base: f.base, tasks: [task] });
+  // Keep both reviewed trees only in the history before the publication boundary.
+  const commit = (tree: string, parent?: string) =>
+    f.git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", "Fixture"]);
+  const earlier = commit(receipt.tree);
+  const restored = commit(receipt.base, earlier);
+  writeFileSync(join(f.root, "source.ts"), "export const value=2;\n");
+  f.git(["add", "."]);
+  const remote = commit(f.git(["write-tree"]), restored);
+  writeFileSync(join(f.root, "source.ts"), "export const value=3;\n");
+  f.git(["add", "."]);
+  const tip = commit(f.git(["write-tree"]), remote);
+  // The accumulated review is covered. The independent human decision still blocks publication.
+  expect(() => {
+    checkAgentPublication(f.root, tip, remote, new Set([task]));
+  }).toThrow(/^demo:TSK-0: human acceptance is required before publishing implementation\.$/);
+});
+
 test("a large backup branch defers cleanup while preserving exact staged review receipts", () => {
   const f = fixture();
   writeFileSync(join(f.root, "source.ts"), "export const first = 1;\n");
@@ -770,4 +799,90 @@ test("review reads task blobs only for projects registered in the selected tree"
   } finally {
     reads.mockRestore();
   }
+});
+
+test("publication inspection reports independent blockers without recording decisions or transferring refs", async () => {
+  const { git, root, base } = fixture();
+  const receiver = join(root, ".git", "receiver");
+  git(["init", "--bare", receiver]);
+  git(["remote", "add", "origin", receiver]);
+  git(["-c", "core.hooksPath=/dev/null", "push", "origin", "HEAD:refs/heads/main"]);
+  const config = join(root, "workbench/config.toml");
+  writeFileSync(
+    config,
+    readFileSync(config, "utf8") + 'signed_commits=true\n[git.temporary_branch_prefixes]\norigin=["ci/"]\n',
+  );
+  // A cloned delivery can have an outstanding decision without any local task association.
+  writeFileSync(join(root, "workbench/tasks/TSK-00.md"), "---\nstatus: Approved\n---\n\n# TSK-0: Delivery\n");
+  git(["add", "workbench/tasks"]);
+  git(["-c", "core.hooksPath=/dev/null", "commit", "-am", "feat: deliver\n\nWorkbench-Provisional: true"]);
+  const tip = git(["rev-parse", "HEAD"]);
+  const before = git(["show-ref"]);
+  for (const online of [false, true]) {
+    const status = await publicationStatus(root, { online, to: "main" });
+    expect(status.previous).toBe(base);
+    expect(status.source).toBe(online ? "receiver" : "tracking");
+    expect(status.issues.map((issue) => issue.kind)).toEqual(["review", "finalization", "signatures"]);
+    expect(status.issues[0]?.tasks).toEqual(["demo:TSK-0"]);
+    expect(status.issues[0]?.commands).toEqual([`workbench review task --base ${base} --commit ${tip}`]);
+    expect(status.issues.every((issue) => issue.commits?.includes(tip))).toBe(true);
+  }
+  expect((await publicationStatus(root, { to: "ci/test" })).mode).toBe("temporary");
+  expect(git(["show-ref"])).toBe(before);
+  expect(existsSync(receiptPath(root))).toBe(false);
+  git(["tag", "v1"]);
+  expect((await publicationStatus(root, { ref: "refs/tags/v1" })).issues.length).toBeGreaterThan(0);
+  git(["remote", "add", "other", join(root, "missing")]);
+  const report = await publicationStatus(root, { remote: "other", online: true });
+  expect(report.unknown.join(" ")).toContain("Receiver unavailable");
+  expect(report.source).toBe("tracking");
+  git(["remote", "set-url", "--add", "--push", "origin", receiver]);
+  git(["remote", "set-url", "--add", "--push", "origin", root]);
+  await expect(publicationStatus(root, { remote: "origin" })).rejects.toThrow(/one push URL/);
+});
+
+test("omitted review settings protect adopted work, while pre-adoption history contributes no requirements", () => {
+  const { root, git } = fixture();
+  const path = "workbench/config.toml";
+  git(["rm", "-q", path]);
+  const policy = () => reviewPolicy(root, git(["write-tree"]));
+  expect(policy()).toEqual({ changes: false, tasks: false, task_approvals: false });
+  writeFileSync(join(root, path), "schema_version=1\n");
+  git(["add", path]);
+  expect(policy()).toEqual({ changes: true, tasks: true, task_approvals: true });
+  writeFileSync(join(root, path), "[review]\ntasks=false\n");
+  git(["add", path]);
+  expect(policy()).toEqual({ changes: true, tasks: false, task_approvals: true });
+});
+test("default push selection distinguishes upstream, automatic setup, forks and an unfetched destination", async () => {
+  const { root, git } = fixture();
+  const branch = git(["branch", "--show-current"]);
+  const receiver = join(root, ".git/independent");
+  git(["init", "-q", "-b", branch, receiver]);
+  git([
+    "-C",
+    receiver,
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "user.name=Test",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Unfetched",
+  ]);
+  git(["remote", "add", "origin", receiver]);
+  git(["config", "push.default", "simple"]);
+  await expect(publicationStatus(root)).rejects.toThrow(/upstream/);
+  git(["config", "push.autoSetupRemote", "true"]);
+  expect((await publicationStatus(root, { online: true })).unknown.join(" ")).toContain("Fetch the destination");
+  git(["config", "push.autoSetupRemote", "false"]);
+  git(["config", "branch." + branch + ".remote", "origin"]);
+  git(["config", "branch." + branch + ".merge", "refs/heads/renamed"]);
+  await expect(publicationStatus(root)).rejects.toThrow(/--to/);
+  git(["remote", "add", "fork", join(root, "fork")]);
+  git(["config", "branch." + branch + ".pushRemote", "fork"]);
+  expect(await publicationStatus(root)).toMatchObject({ remote: "fork", remoteRef: "refs/heads/" + branch });
 });
