@@ -24,7 +24,7 @@ exact updates selected by Git.
 ## Delivery checklist
 
 - [x] Share publication eligibility inspection with Git hook enforcement.
-- [ ] Report readiness, unresolved requirements and remedies in the CLI, JSON and hook diagnostics.
+- [x] Report readiness, unresolved requirements and remedies in the CLI, JSON and hook diagnostics.
 - [ ] Integrate agent workflows and exercise publication across the supported Git histories and destinations.
 - [ ] Enforce opt-in serialized task delivery in readiness inspection and the Git hook.
 
@@ -40,3 +40,6 @@ merge.
 
 Inspection and enforcement share the publication rules for human decisions, accumulated review, provisional commits and
 signatures. The hook stops on a refusal and retains authority over the actual updates.
+
+The status report identifies a local and destination ref, orders independent blockers and supplies exact review
+boundaries. Remote observation is explicit so an offline result identifies what remains uncertain.

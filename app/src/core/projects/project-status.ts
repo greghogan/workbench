@@ -24,7 +24,7 @@ import { distributionRoot } from "./project-context.js";
 import { projectPaths } from "./project-paths.js";
 import { projectRegistration, Registration } from "./project-registry.js";
 import { declaredNativePins } from "./project-requirements.js";
-import { gitHookFiles, gitHookNames, hookStatus, matchesReleasedHook } from "./projects.js";
+import { gitHookFiles, gitHookNames, hookStatus, managedHookWarnings, matchesReleasedHook } from "./projects.js";
 
 export interface SetupFinding {
   area: string;
@@ -88,8 +88,8 @@ export function setupFailure(area: string, error: unknown): SetupFinding {
   };
 }
 
-function inspect(root: string, distribution: string, findings: SetupFinding[]) {
-  const add = (
+function reportFinding(findings: SetupFinding[]) {
+  return (
     area: string,
     detail: string,
     next?: string,
@@ -98,6 +98,60 @@ function inspect(root: string, distribution: string, findings: SetupFinding[]) {
   ) => {
     findings.push({ area, detail, state, ...(next ? { next, actor } : {}) });
   };
+}
+
+function inspectHooks(
+  root: string,
+  selected: string | undefined,
+  revision: string | undefined,
+  add: ReturnType<typeof reportFinding>,
+) {
+  const prefixes = [".githooks", ".workbench/collections"];
+  const index = tracked(git(root, ["ls-files", "--stage", "-z", "--", ...prefixes]));
+
+  const head = revision
+    ? tracked(git(root, ["ls-tree", "-r", "-z", revision, "--", ...prefixes]))
+    : new Map<string, string>();
+  const hooks = hookStatus(root);
+  const files = gitHookFiles.map((name) => ".githooks/" + name);
+  const custom =
+    hooks.complete && selected && root !== selected && files.some((file) => !matchesReleasedHook(root, selected, file));
+  const own = hooks.managed;
+  if (hooks.complete || own || files.some((file) => index.has(file))) {
+    const advice = !hooks.complete
+      ? "Inspect .githooks/ and restore missing files."
+      : hookAdvice(root, files, index, head);
+    add(
+      "Hook files",
+      !hooks.complete ? "Incomplete" : custom ? "Customized" : !selected ? "Version unknown" : "Supplied",
+      advice,
+      "developer",
+      !selected && !advice ? "unknown" : undefined,
+    );
+  }
+  add(
+    "Git hooks",
+    hooks.enabled
+      ? custom
+        ? "Customized hooks enabled"
+        : !selected
+          ? "Enabled, version unknown"
+          : "Workbench gates enabled"
+      : hooks.path
+        ? "Selected path: " + hooks.path
+        : "Default Git hooks",
+    hooks.complete && !hooks.enabled && !hooks.path && !custom
+      ? "Enable the tracked hooks in this clone with workbench init --hooks."
+      : managedHookWarnings(hooks).join(" ") || undefined,
+    "developer",
+    !own && !hooks.complete ? "optional" : hooks.enabled && !selected ? "unknown" : undefined,
+  );
+
+  return { index, head };
+}
+
+function inspect(root: string, distribution: string, findings: SetupFinding[]) {
+  const add = reportFinding(findings);
   if (!existsSync(join(root, projectPaths.projects))) {
     add(
       "Checkout",
@@ -213,51 +267,8 @@ function inspect(root: string, distribution: string, findings: SetupFinding[]) {
     });
   }
   inspectArea("Git", () => {
-    const prefixes = [".githooks", ".workbench/collections"];
-    const index = tracked(git(root, ["ls-files", "--stage", "-z", "--", ...prefixes]));
     const revision = changes?.head ?? (!changes ? git(root, ["rev-parse", "--verify", "HEAD"]).trim() : undefined);
-    const head = revision
-      ? tracked(git(root, ["ls-tree", "-r", "-z", revision, "--", ...prefixes]))
-      : new Map<string, string>();
-    const hooks = hookStatus(root);
-    const files = gitHookFiles.map((name) => ".githooks/" + name);
-    const custom =
-      hooks.complete &&
-      selected &&
-      root !== selected &&
-      files.some((file) => !matchesReleasedHook(root, selected, file));
-    const own = hooks.path === ".githooks";
-    if (hooks.complete || own || files.some((file) => index.has(file))) {
-      const advice = !hooks.complete
-        ? "Inspect .githooks/ and restore missing files."
-        : hookAdvice(root, files, index, head);
-      add(
-        "Hook files",
-        !hooks.complete ? "Incomplete" : custom ? "Customized" : !selected ? "Version unknown" : "Supplied",
-        advice,
-        "developer",
-        !selected && !advice ? "unknown" : undefined,
-      );
-    }
-    add(
-      "Git hooks",
-      hooks.enabled
-        ? custom
-          ? "Customized hooks enabled"
-          : !selected
-            ? "Enabled, version unknown"
-            : "Workbench gates enabled"
-        : hooks.path
-          ? "Selected path: " + hooks.path
-          : "Default Git hooks",
-      hooks.complete && !hooks.enabled && !hooks.path && !custom
-        ? "Enable the tracked hooks in this clone with workbench init --hooks."
-        : own && !hooks.enabled
-          ? "Check executable permissions and missing hooks."
-          : undefined,
-      "developer",
-      !own && !hooks.complete ? "optional" : hooks.enabled && !selected ? "unknown" : undefined,
-    );
+    const { index, head } = inspectHooks(root, selected, revision, add);
     for (const source of config?.collections?.sources ?? []) {
       const prefix = "workbench/collections/" + source.id + "/";
       const available = existsSync(ownedPath(root, prefix.slice(0, -1)));

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -15,6 +15,7 @@ interface CliFixture {
   root: string;
   temporary: string;
   run: (...args: string[]) => string;
+  result: (...args: string[]) => SpawnSyncReturns<string>;
   runAt: (cwd: string, ...args: string[]) => string;
   fail: (...args: string[]) => string;
 }
@@ -52,7 +53,7 @@ export async function fixture(action: (fixture: CliFixture) => void | Promise<vo
       join(root, "workbench/CHARTER.md"),
     );
     synchronize(root);
-    await action({ root, temporary, run, runAt, fail });
+    await action({ root, temporary, run, result: (...args) => invokeAt(root, ...args), runAt, fail });
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
