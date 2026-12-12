@@ -15,9 +15,11 @@ import {
 import { recoverProjectRegistry, registeredProjects } from "../core/projects/project-registry.js";
 import { formatBytes } from "../core/runtime/byte-size.js";
 import { processCancellation } from "../core/runtime/owned-child.mjs";
+import { projectStatus } from "../core/projects/project-status.js";
+import { projectRoot, distributionRoot } from "../core/projects/project-context.js";
+import { showProjectStatus } from "./project-status.js";
 import { registerCommand } from "./commands.js";
 import { resolve } from "node:path";
-import { distributionRoot } from "../core/projects/project-context.js";
 import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
@@ -30,6 +32,19 @@ export function registerProjectCommands(program: Command): void {
       const projects = registeredProjects().map((project) => ({ ...project, name: registeredProjectName(project) }));
       if (options.json) console.log(JSON.stringify(projects, null, 2));
       else for (const entry of projects) console.log(`${entry.name}: ${entry.path}`);
+    });
+  project
+    .command("status")
+    .description("Inspect local setup and next steps without installing tools or executing checks")
+    .option("--all", "Inspect all registered checkouts")
+    .option("--json", "Print structured setup findings")
+    .action((options: { all?: boolean; json?: boolean }) => {
+      const statuses = (options.all ? registeredProjects().map((item) => item.path) : [projectRoot()]).map((path) =>
+        projectStatus(path),
+      );
+      if (options.json || project.opts<{ json?: boolean }>().json) console.log(JSON.stringify(statuses, null, 2));
+      else if (!statuses.length) console.log("No registered projects.");
+      else for (const status of statuses) showProjectStatus(status);
     });
   project
     .command("add")

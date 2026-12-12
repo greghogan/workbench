@@ -686,7 +686,7 @@ test("confirming a paired working decision opens its pending commit before anoth
   expect(queued).toHaveLength(1);
   expect(queued[0]?.textContent).toContain("Working copy confirmed");
   expect(queued[0]?.querySelector("a[data-card-link]")?.getAttribute("href")).toBe(toggle.dataset.workingCopy);
-  expect(committedReview(root, commit).changes.find((change) => change.path === path)?.approved).toBe(false);
+  expect(committedReview(root, commit).pendingFiles.map((file) => file.path)).toContain(path);
   expect(reviewStatus(root, ReviewSource.Working).changes.find((change) => change.path === path)?.approved).toBe(true);
 });
 
