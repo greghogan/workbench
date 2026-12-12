@@ -242,10 +242,12 @@ export function projectsScenarios({
         await page.goto(base + "/records/demo:ADR-0");
         await page.getByText("Working-only phrase.", { exact: true }).waitFor();
         await page.getByRole("link", { name: "Changes", exact: true }).click();
-        await page.getByRole("link", { name: "Side-by-side", exact: true }).click();
+        await page.getByRole("button", { name: "Side-by-side", exact: true }).click();
         assert(await page.locator(".document-diff.split").count());
         for (const layout of ["unified", "split"] as const) {
-          await page.getByRole("link", { name: layout === "split" ? "Side-by-side" : "Unified", exact: true }).click();
+          await page
+            .getByRole("button", { name: layout === "split" ? "Side-by-side" : "Unified", exact: true })
+            .click();
           const spacing = await page
             .locator(".document-diff .record-metadata")
             .first()

@@ -35,8 +35,13 @@ host, configure forwarding and open the forwarded URL in your browser. Ctrl-C st
 scans, and waits for admitted collection changes and cache deletions to finish.
 
 The dashboard lists registered consuming projects, including Workbench itself when registered. Open a project to browse
-its records; **Projects** returns to the dashboard. Project records and adopted collections remain separate sources
-within that project. Identical record IDs in different checkouts do not identify the same file.
+its records; **Projects** returns to the dashboard. If a workspace cannot open, **Project status** shows the checkout's
+readiness and any repair steps. Project records and adopted collections remain separate sources within that project.
+For a registered checkout, open `/projects/PROJECT_ID/status` on the service to distinguish the running service,
+the selected executable, the active project worker, and imported collection revisions. Opening the report does not start
+a worker.
+
+Identical record IDs in different checkouts do not identify the same file.
 
 The Projects table shows **Project**, **Reviews**, **Cache**, and **Actions**. Review counts link to each checkout's
 pending review queue, including its subprojects and adopted collections. Counts load independently of cache sizes and
@@ -139,10 +144,6 @@ document arrows follow newest IDs first within each scope and record type. Globa
 named future plans. Invalid or missing metadata remains visible under **Tasks needing attention**.
 
 Task and plan comparisons show the complete documents in unified or side-by-side form, without a separate Read tab.
-Reviews compare against the most recent approval or acceptance, including checklist progress, implementation-account
-updates, and supporting files. Reopening a task preserves that comparison.
-
-Task pages list their associated commits alongside outcome acceptance. Open a commit to inspect its changed files in
 **Auto** starts with a unified comparison. It uses side-by-side columns when a single replacement changes at least
 six consecutive source lines on each side. Separate edits do not add up. Pure insertions and deletions stay unified.
 Set the minimum with `workbench config set review.split_lines 8 --scope global` and restart the server.
@@ -153,6 +154,10 @@ when loading a comparison.
 Choose **Unified** or **Side-by-side** to override Auto across projects in this browser session. Select **Auto** to
 resume choosing per comparison. Sharing a link leaves the recipient's preference intact.
 
+Reviews compare against the most recent approval or acceptance, including checklist progress, implementation-account
+updates, and supporting files. Reopening a task preserves that comparison.
+
+Task pages list their associated commits alongside outcome acceptance. Open a commit to inspect its changed files in
 unified or side-by-side views, then return through the task breadcrumb. Inspection preserves the selected scope and does
 not grant document review or task acceptance. All changed files appear in one continuous list. Small diffs appear when
 the commit opens or load automatically in batches. Large diffs use **Load diff**. The searchable file tree stays open
