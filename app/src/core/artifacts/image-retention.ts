@@ -213,7 +213,18 @@ export async function autoPrunePreparedImages(
     )
       return;
     const projects = projectRegistrySnapshot().projects;
-    if (projects.some((project) => !existsSync(join(project.path, projectPaths.projects)))) return;
+    const missing = projects.filter((project) => !existsSync(join(project.path, projectPaths.projects)));
+    if (missing.length) {
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.Command,
+        DiagnosticOutcome.Unavailable,
+        { command: "automatic prepared image pruning", projects: missing.length, path: missing[0]?.path ?? null },
+        undefined,
+        "Kept cached images because a registered checkout is unavailable. Inspect workbench project status --all before relocating or retiring its registration.",
+      );
+      return;
+    }
     const owners = new Set([root, ...projects.map((project) => project.path)]);
     const limit = config["cache.max_image_generations"] as number;
     const report = definitions ? inspectPreparedImages() : imagePruneInventory(root, limit);
