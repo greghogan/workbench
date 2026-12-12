@@ -154,7 +154,7 @@ const commands: Record<string, Admission> = {
 
   "pre-commit": { inspection: ["list"], project: true, registration: true, policy: true, explicitRoot: true },
 
-  "pre-push": { inspection: ["list"], project: true, registration: true, policy: true, explicitRoot: true },
+  "pre-push": { inspection: ["status", "list"], project: true, registration: true, policy: true, explicitRoot: true },
 
   prepare: { project: true, registration: true, policy: true, explicitRoot: true },
 

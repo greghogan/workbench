@@ -131,6 +131,19 @@ consolidate or rewrite all provisional commits into reviewed ordinary commits. R
 does not make earlier provisional commits publishable: pre-push rejects markers anywhere in the outgoing history,
 including history preserved by a fast-forward merge. Refresh agent review evidence for the final rewritten changeset.
 
+## Before a push
+
+Run `workbench pre-push --status` to inspect the current branch. Use `--remote NAME` and `--to BRANCH` for
+a different destination, `--ref refs/tags/NAME` for a local tag, and `--json` for structured results. The default
+comparison uses locally tracked branches. It treats unknown destinations as new. Add `--online` to read the
+receiver's advertised refs without fetching objects. Fetch missing history separately if requested.
+If Git cannot infer the destination, give the intended branch with `--to`. Read-only inspections
+(`pre-push --status`, `check --list` and `ci --plan`) report a missing pinned executable without downloading it.
+
+The report covers one ref pair. It lists outstanding decisions, review evidence, provisional commits and required
+signatures in the order to address them. An empty list of known blockers leaves the actual Git hook responsible
+for the complete set of outgoing updates, current receiver state, project checks and prepared images.
+
 ## Harness verification
 
 Run the optional harness integration tests when Codex or Claude Code is installed:
