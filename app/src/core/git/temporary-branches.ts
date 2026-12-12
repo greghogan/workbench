@@ -1,3 +1,4 @@
+import { PublicationBlocker } from "./publication-blocker.js";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { parse as parseToml } from "smol-toml";
@@ -397,6 +398,10 @@ export function temporaryRetirementCheck(
             wasTemporary(ref.slice(heads.length)) && !stillTemporary(ref.slice(heads.length)),
         ),
     );
-    if (leftover) throw new Error(`Delete or publish ${leftover.ref} before retiring its temporary branch prefix.`);
+    if (leftover)
+      throw new PublicationBlocker({
+        kind: "destination",
+        message: `Delete or publish ${leftover.ref} before retiring its temporary branch prefix.`,
+      });
   };
 }

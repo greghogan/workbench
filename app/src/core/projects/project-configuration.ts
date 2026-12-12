@@ -1,7 +1,12 @@
 import { projectPaths } from "./project-paths.js";
 import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { automationKeys, validateConfig, validateRegistry } from "../configuration/config-schema.js";
+import {
+  defaultReviewPolicy,
+  automationKeys,
+  validateConfig,
+  validateRegistry,
+} from "../configuration/config-schema.js";
 import { configurationValue, readConfigurationToml as readToml } from "../configuration/configuration-snapshot.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath, registeredRootPath } from "../runtime/paths.js";
@@ -75,6 +80,7 @@ export function configFromData(value: unknown, automation: unknown, path: string
   if (typeof config.compatibility?.required !== "boolean") {
     throw new InvalidInput(`${path}: 'compatibility.required' must be Boolean`);
   }
+  config.review = { ...defaultReviewPolicy, ...config.review };
   config.compatibility = { ...config.compatibility, data: config.compatibility.data ?? "ask" };
   return config;
 }

@@ -1,9 +1,12 @@
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { reviewDelivery } from "../../fixtures/review-units.mts";
 import {
   captureCommittedReview,
   committedReview,
   pendingCommitReviews,
 } from "../../../src/core/review/review-units.ts";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { delimiter, join } from "node:path";
@@ -19,6 +22,8 @@ import {
 import { GitSnapshot } from "../../../src/core/git/git-snapshot.ts";
 import {
   checkProvisionalPush,
+  provisionalCommits,
+  removeProvisionalTrailer,
   provisionalCommitRequested,
   provisionalEnvironment,
   provisionalMessage,
@@ -38,6 +43,7 @@ test.skipIf(process.platform !== "linux")(
     f.run("sync");
     configureGitHooks(f.root, distribution);
     git(f.root, "add", ".");
+    f.review();
     git(f.root, "commit", "-qm", "Records-only baseline");
 
     const runtime = join(f.state, "unused-system-runtime");
@@ -115,6 +121,7 @@ test("provisional commits retain review baselines and stay local until reviewed 
   f.review();
   f.run("commit", "-m", "feat: accept reviewed result");
   expect(git(f.root, "log", "-1", "--format=%B")).not.toContain("Workbench-Provisional");
+  reviewDelivery(f.root, base);
   const published = f.invoke("git", ["push", "origin", "HEAD:main"]);
   expect(published.status, published.stdout + published.stderr).toBe(0);
   expect(reviewStatus(f.root, ReviewSource.Working).changes).toEqual([]);
@@ -169,4 +176,31 @@ test("the message hook binds provisional intent to the final trailer and exact s
     "Draft\n\nWorkbench-Provisional: true\nWorkbench-Provisional: true\n",
   ])
     expect(() => provisionalMessage(f.root, message)).toThrow(/reserved/);
+});
+
+test("Git markers are counted after parsing across history pages", ({ onTestFinished }) => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-markers-"));
+  onTestFinished(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  git(root, "init", "-q");
+  const range = (name: string, body: string) => {
+    const commits = Array.from({ length: 1001 }, (_, i) => {
+      const message = `Example ${String(i)}\n\n${body}\n`;
+      return `commit refs/heads/${name}\ncommitter Test <test@example.invalid> ${String(1700000000 + i)} +0000\ndata ${String(Buffer.byteLength(message))}\n${message}\n`;
+    });
+    execFileSync("git", ["-C", root, "fast-import", "--quiet"], { input: commits.join("") + "done\n" });
+    return git(root, "rev-parse", name).trim();
+  };
+  const quoted = range("quoted", "Workbench-Provisional: true\n\nExample only.");
+  expect(provisionalCommits(root, quoted)).toEqual([]);
+  checkProvisionalPush(root, quoted, "0".repeat(40));
+  const actual = range("marked", "WorkBench-Provisional : true");
+  expect(() => provisionalCommits(root, actual)).toThrow(/at most 1000/);
+  expect(() => {
+    checkProvisionalPush(root, actual, "0".repeat(40));
+  }).toThrow(/1001 provisional/);
+  expect(reviewedCommit(root, actual)).toBe("");
+  const message = "Example\n\nWorkBench-Provisional :\n true\nSigned-off-by: Author\n";
+  expect(removeProvisionalTrailer(root, message)).toBe("Example\n\nSigned-off-by: Author\n");
 });

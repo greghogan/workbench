@@ -177,7 +177,7 @@ test.each([false, true])("temporary pushes use the named destination and checked
   expect(syncPushDestinationHelper(root, distribution)).toEqual([".githooks/push-destination.mjs"]);
   expect(syncPushDestinationHelper(root, distribution)).toEqual([]);
   const config = join(root, "workbench/config.toml");
-  const committed = 'schema_version=1\n[git.temporary_branch_prefixes]\norigin=["ci/"]\n';
+  const committed = 'schema_version=1\n[review]\ntasks=false\n[git.temporary_branch_prefixes]\norigin=["ci/"]\n';
   writeFileSync(config, committed);
   git("add", ".");
   git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "Configure temporary branch destination");

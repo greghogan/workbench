@@ -13,13 +13,14 @@ export function classifyPushUpdates(
   remote: string,
   endpoint: string,
   managedChecked = false,
+  preview?: ReadonlyMap<string, string>,
 ) {
   return withRepositoryReads(() => {
     const managed = new Set(
       managedChecked
         ? []
         : [
-            ...checkArchivePublication(root, updates, endpoint),
+            ...checkArchivePublication(root, updates, endpoint, preview),
             ...checkPlanningPublication(root, updates, remote, endpoint),
           ],
     );
@@ -30,8 +31,9 @@ export function classifyPushUpdates(
       hookUpdates.map((update) => update.remoteRef),
     );
     const temporaryUpdates = hookUpdates.filter(({ tip, remoteRef }) => !zeroRevision(tip) && temporary.has(remoteRef));
-    for (const { remoteRef } of temporaryUpdates)
-      console.log(`Temporary branch ${remoteRef} on ${remote}. Skipping publication checks.`);
+    if (!preview)
+      for (const { remoteRef } of temporaryUpdates)
+        console.log(`Temporary branch ${remoteRef} on ${remote}. Skipping publication checks.`);
     const projectUpdates = hookUpdates.filter(({ tip, remoteRef }) => zeroRevision(tip) || !temporary.has(remoteRef));
     return { projectUpdates, hookUpdates, temporaryUpdates };
   });

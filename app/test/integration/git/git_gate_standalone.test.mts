@@ -1,3 +1,4 @@
+import { reviewStagedFixture } from "../../fixtures/review-units.mts";
 import { gitNullConfiguration } from "../../../src/core/runtime/windows-host.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { setConfiguration } from "../../../src/core/configuration/config-command.ts";
@@ -168,6 +169,7 @@ test("standalone staged gates retain review receipts and verified local collecti
     approveLocalPolicy(localCollections, "company", reviewLocalPolicy(localCollections, "company").digest, true);
     acknowledgePolicyCompatibility(root, policyCompatibility(root).digest, true);
     run("git", "add", ".");
+    reviewStagedFixture(root);
     workbench("pre-commit");
     const sameNode =
       process.platform === "win32"
