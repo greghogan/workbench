@@ -4,6 +4,7 @@ import { buildPaths, readBuildGeneration } from "../artifacts/builds.js";
 import { collectionSubmodulePath } from "../collections/collection-git.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import {
+  workbenchCommand,
   executionDetails,
   declaredToolPin,
   executingToolPin,
@@ -306,7 +307,7 @@ function inspect(root: string, distribution: string, findings: SetupFinding[]) {
   for (const path of new Set(roots.map((entry) => entry.path))) {
     const tools = pins.filter((pin) => pin.root === path);
     const missing = tools.filter((tool) => tool.directory && !existsSync(tool.directory));
-    const [install, prepare] = starterCommands(path);
+    const [install, prepare] = starterCommands(path, workbenchCommand(root));
     if (tools.length)
       add(
         "Native tools · " + path,

@@ -12,6 +12,12 @@ cargo run --locked -- 20 22
 
 The result is `42`.
 
+Run the tests from this directory with
+
+```sh
+cargo test --locked
+```
+
 ## Starter checks
 
 Keep Rust and Clippy lint policy in `Cargo.toml`. Nextest runs the workspace tests and the coverage variant uses

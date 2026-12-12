@@ -11,6 +11,12 @@ go run -mod=readonly ./cmd/count a banana
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+go test -mod=readonly ./...
+```
+
 ## Starter checks
 
 Keep module dependencies in `go.mod` and `go.sum` and Staticcheck policy in `staticcheck.conf`. The coverage check

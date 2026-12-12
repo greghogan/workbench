@@ -11,6 +11,12 @@ uv run --locked --no-dev python -c 'from workbench_python_reference.arithmetic i
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+uv run --locked pytest
+```
+
 ## Starter checks
 
 Keep lint, type checking, test and coverage configuration in `pyproject.toml`. The coverage variant runs the

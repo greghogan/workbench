@@ -1,11 +1,9 @@
 import { projectPaths } from "../../projects/project-paths.js";
-import { existsSync, lstatSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import type { BuildPaths } from "../../artifacts/builds.js";
-import { readLanguageRoots } from "../../projects/project-configuration.js";
-import { readText } from "../../runtime/files.js";
-import { writeAtomic, writeNew } from "../../runtime/file-publication.mjs";
-import { ownedPath } from "../../runtime/paths.js";
+import { parse } from "smol-toml";
+import { languageRootsFromData } from "../../projects/project-configuration.js";
+import { ProjectEdits } from "../../projects/project-edits.js";
 import { userConfigPath } from "../../configuration/user-config.js";
 
 const start = "# >>> Workbench direnv >>>";
@@ -23,12 +21,6 @@ const managed = /^# >>> Workbench direnv >>>\r?\n[\s\S]*?^# <<< Workbench direnv
 const localSource =
   /^(?:source_env_if_exists|source_env|source|\.)[ \t]+(?:\.envrc\.local|'\.envrc\.local'|"\.envrc\.local")[ \t]*(?:#.*)?\r?$/m;
 
-function readRegular(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  if (!lstatSync(path).isFile()) throw new Error(`${path}: expected a regular file`);
-  return readText(path);
-}
-
 function integrated(contents: string | undefined, path: string): string {
   if (contents === undefined) return `${block}\n\nwatch_file .envrc.local\nsource_env_if_exists .envrc.local\n`;
   if (contents.includes(start) || contents.includes(end)) {
@@ -44,38 +36,30 @@ function integrated(contents: string | undefined, path: string): string {
 }
 
 /** Plan every edit before writing, preserving shell code outside Workbench's marked block. */
-export function configureDirenv(root: string): void {
-  const directories = [...new Set([".", ...readLanguageRoots(root).map((entry) => entry.path)])];
-  const changes: { path: string; original: string | undefined; contents: string; mode?: number }[] = [];
-  for (const directory of directories) {
-    const path = ownedPath(root, join(directory, ".envrc").split("\\").join("/"));
-    const original = readRegular(path);
-    changes.push({ path, original, contents: integrated(original, path) });
-    const local = ownedPath(root, join(directory, ".envrc.local").split("\\").join("/"));
-    if (readRegular(local) === undefined)
-      changes.push({
-        path: local,
-        original: undefined,
-        contents: "# Optional personal environment settings for this build root.\n",
-        mode: 0o600,
-      });
+export function planDirenv(edits: ProjectEdits): void {
+  const registry = edits.read(projectPaths.projects);
+  const roots = registry ? languageRootsFromData(parse(registry), projectPaths.projects) : [];
+  for (const directory of new Set([".", ...roots.map((entry) => entry.path)])) {
+    const prefix = directory === "." ? "" : directory + "/";
+    const path = prefix + ".envrc";
+    edits.write(path, integrated(edits.read(path), path));
+    const local = path + ".local";
+    if (edits.read(local) === undefined)
+      edits.create(local, "# Optional personal environment settings for this build root.\n", 0o600);
   }
-  const ignore = ownedPath(root, ".gitignore");
-  const original = readRegular(ignore);
-  const missing = [".direnv/", ".envrc.local"].filter((rule) => !(original ?? "").split(/\r?\n/).includes(rule));
+  const original = edits.read(".gitignore") ?? "";
+  const missing = [".direnv/", ".envrc.local"].filter((rule) => !original.split(/\r?\n/).includes(rule));
   if (missing.length)
-    changes.push({
-      path: ignore,
-      original,
-      contents: `${original ?? ""}${original && !original.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`,
-    });
-  for (const change of changes) {
-    if (change.original === change.contents) continue;
-    if (change.original === undefined) writeNew(change.path, change.contents, change.mode);
-    else writeAtomic(change.path, change.contents, lstatSync(change.path).mode & 0o777);
-    console.log(`Configured ${relative(root, change.path)}.`);
-  }
-  console.log("Direnv hooks are ready; review each .envrc and activate it with 'direnv allow' in that root.");
+    edits.write(
+      ".gitignore",
+      original + (original && !original.endsWith("\n") ? "\n" : "") + missing.join("\n") + "\n",
+    );
+}
+
+export function configureDirenv(root: string): void {
+  const edits = new ProjectEdits(root);
+  planDirenv(edits);
+  edits.apply();
 }
 
 /** Watch the same tool inputs used for build identity, including absent files and personal configuration. */
