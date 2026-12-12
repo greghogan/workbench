@@ -25,7 +25,12 @@ export function registerAgentReviewCommands(review: Command, root: string): void
       .option("--base <revision>", "Start of the reviewed accumulated work")
       .option("--staged", "Review the Git index instead, for a partial commit")
       .option("--amend", "Review the proposed amended commit")
-      .option("--commit <revision>", "Review one retained commit against its own parent")
+      .option(
+        "--commit <revision>",
+        kind === AgentReviewKind.Task
+          ? "Review the retained revision against --base"
+          : "Review one retained commit against its own parent",
+      )
       .option(
         "--task <reference>",
         "Optionally associate a task record with this review (repeatable)",
