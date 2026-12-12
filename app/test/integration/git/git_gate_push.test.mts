@@ -61,7 +61,7 @@ test("push hooks check distinct outgoing trees, independent of HEAD, index, and 
     writeFileSync(
       config,
       readFileSync(config, "utf8") +
-        '\n[[check]]\nname="Online fixture"\nrole="audit"\nonline=true\ncommand=["node","audit.cjs"]\n',
+        '\n[review]\ntasks=false\n[[check]]\nname="Online fixture"\nrole="audit"\nonline=true\ncommand=["node","audit.cjs"]\n',
     );
     writeFileSync(
       join(root, "audit.cjs"),

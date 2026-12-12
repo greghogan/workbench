@@ -1,3 +1,4 @@
+import { reviewStagedFixture } from "../../fixtures/review-units.mts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { approveReview } from "../../../src/core/review/review-approval.js";
 import assert from "node:assert/strict";
@@ -20,9 +21,11 @@ test("consumer hooks protect committed records while allowing removal of exporte
     'Expected fixture value: /Review digest: ([a-f0-9]{64})/.exec(workbench("review"))',
   )[1];
   approveReview(root, required(baselineDigest, "Expected fixture value"), true);
+  reviewStagedFixture(root);
   git(root, "commit", "-qm", "feat: establish consumer");
   git(root, "rm", providerRecord);
   assert.match(workbench("review"), /No protected record changes/);
+  reviewStagedFixture(root);
   const removedExport = gate();
   assert.equal(removedExport.status, 0, removedExport.stdout + removedExport.stderr);
   git(root, "rm", "workbench/tasks/TSK-00.md");

@@ -1,3 +1,4 @@
+import { PublicationBlocker } from "../git/publication-blocker.js";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -206,12 +207,15 @@ export function checkProvisionalPush(root: string, tip: string, remote: string):
     (entry) => entry.provisional,
   );
   if (pending.length)
-    throw new InvalidInput(
-      `Cannot push ${String(pending.length)} provisional ${pending.length === 1 ? "commit" : "commits"}: ${pending
+    throw new PublicationBlocker({
+      kind: "finalization",
+      commits: pending.map((entry) => entry.commit),
+      commands: ["workbench commit finalize"],
+      message: `Cannot push ${String(pending.length)} provisional ${pending.length === 1 ? "commit" : "commits"}: ${pending
         .slice(0, 10)
         .map((entry) => entry.commit.slice(0, 12))
         .join(
           ", ",
-        )}. Complete review and inspect local finalization with 'workbench commit finalize'. Retry the push after those commits have been finalized.`,
-    );
+        )}. Complete review and inspect local finalization with 'workbench commit finalize'. Retry the push after those commits have been finalized. Inspect all blockers with workbench pre-push --status.`,
+    });
 }
