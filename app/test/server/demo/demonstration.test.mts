@@ -75,7 +75,7 @@ test("demonstration covers adaptive plans, grouped reviews, dependencies and the
       detail: "Illustrative parsing-boundary verification completed for this test.",
     });
     expect(inspectTaskQueue(demonstration.root).ready).toEqual(["demo:TSK-B"]);
-    changeTaskStatus(demonstration.root, "demo:TSK-7", "Accepted");
+    changeTaskStatus(demonstration.root, "demo:TSK-7", "Accepted", undefined, true);
     expect(readTaskGraph(demonstration.root).require("demo:TSK-7").metadata.status).toBe("Accepted");
     expect(readFileSync(source, "utf8")).toBe(original);
     const parent = readTaskGraph(demonstration.root).require("demo:TSK-9").contents;

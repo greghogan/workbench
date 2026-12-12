@@ -78,6 +78,8 @@ revision = ${JSON.stringify(pin.revision)}
 wrap_width = 120
 [compatibility]
 required = false
+[review]
+changes = false
 [citations]
 library_dir = "library/citations"
 

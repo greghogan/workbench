@@ -27,7 +27,7 @@ export function reviewUnitFixture() {
     mkdirSync(join(root, "workbench/decisions"), { recursive: true });
     writeFileSync(
       join(root, "workbench/config.toml"),
-      "schema_version=1\n[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[review]\nchanges=true\n",
+      "schema_version=1\n[markdown]\nwrap_width=120\n[compatibility]\nrequired=false\n[review]\nchanges=true\ntasks=false\n",
     );
     writeFileSync(join(root, "workbench/projects.toml"), '[[project]]\nid="demo"\npath="."\n');
     git(root, "add", ".");
@@ -56,4 +56,28 @@ export function reviewUnitFixture() {
     return { root, path, base, commit, agent };
   }
   return { fixture, temporary };
+}
+
+/** Supply the staged agent decision separately from the fixture's human document review. */
+export function reviewStagedFixture(root: string) {
+  const staged = { staged: true };
+  const review = proposedAgentReview(root, AgentReviewKind.Changes, staged);
+  recordAgentReview(root, AgentReviewKind.Changes, staged, {
+    expected: reviewIdentity(review),
+    summary: "Reviewed staged fixture changes",
+    verification: "Fixture contents prepared for hook verification",
+  });
+}
+
+/** Supply the independent agent reviews so the scenario can exercise human decisions and finalization. */
+export function reviewDelivery(root: string, base: string) {
+  for (const kind of [AgentReviewKind.Changes, AgentReviewKind.Task]) {
+    const options = kind === AgentReviewKind.Task ? { commit: "HEAD", base } : { commit: "HEAD" };
+    const review = proposedAgentReview(root, kind, options);
+    recordAgentReview(root, kind, options, {
+      expected: reviewIdentity(review),
+      summary: "Reviewed the fixture delivery",
+      verification: "Tested review and finalization behavior",
+    });
+  }
 }

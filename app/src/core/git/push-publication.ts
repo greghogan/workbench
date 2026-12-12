@@ -1,8 +1,9 @@
+import { PublicationBlocker, type PublicationIssue } from "./publication-blocker.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 import { checkProvisionalPush } from "./commit-history.js";
 import { checkAgentPublication } from "../review/agent-review.js";
 import { parseReceiverCommitRefs, pushSignatureCheck, receiverPublicationCommits } from "./push-signatures.js";
-import { observeReceiverOwned, type ReceiverObservation } from "./receiver-observation.js";
+import { observeReceiverOwned } from "./receiver-observation.js";
 import { gitRevision } from "./refs.js";
 import { type PushUpdate, zeroRevision } from "./push-updates.js";
 import { withRepositoryReads } from "./repository-reads.js";
@@ -19,6 +20,74 @@ export async function checkPushPublication(
   endpoint: string,
   markersChecked = false,
 ): Promise<void> {
+  let observation: Awaited<ReturnType<typeof observeReceiverOwned>> | undefined;
+  let refs: ReceiverRefs | undefined;
+  const receiver = async () => {
+    if (refs) return refs;
+    observation = await observeReceiverOwned(root, endpoint);
+    if (observation.state === "unavailable")
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.GitPush,
+        DiagnosticOutcome.Unavailable,
+        { reason: observation.reason },
+        undefined,
+        "Could not read other refs from the push receiver. Checking against available history.",
+      );
+    refs = observation.state === "available" ? parseReceiverCommitRefs(observation.refs) : [];
+    return refs;
+  };
+  await assessPublication(
+    root,
+    updates,
+    endpoint,
+    markersChecked,
+    receiver,
+    (check) => {
+      check();
+    },
+    () => (observation?.state === "unavailable" ? observation.reason : undefined),
+  );
+  if (observation?.state === "available" && refs) reconcileTemporaryTransfers(root, endpoint, refs);
+}
+
+type ReceiverRefs = ReturnType<typeof parseReceiverCommitRefs>;
+
+/** An inspection works exclusively with caller-supplied refs, including offline tracking observations. */
+export async function inspectPushPublication(
+  root: string,
+  updates: readonly PushUpdate[],
+  endpoint: string,
+  refs: ReceiverRefs,
+): Promise<PublicationIssue[]> {
+  const issues: PublicationIssue[] = [];
+  await assessPublication(
+    root,
+    updates,
+    endpoint,
+    false,
+    () => Promise.resolve(refs),
+    (check) => {
+      try {
+        check();
+      } catch (error) {
+        if (!(error instanceof PublicationBlocker)) throw error;
+        issues.push(error.issue);
+      }
+    },
+  );
+  return issues;
+}
+
+async function assessPublication(
+  root: string,
+  updates: readonly PushUpdate[],
+  endpoint: string,
+  markersChecked: boolean,
+  observedRefs: () => Promise<ReceiverRefs>,
+  assess: (check: () => void) => void,
+  unavailable?: () => string | undefined,
+) {
   await withRepositoryReads(async () => {
     const outgoing = updates.flatMap((update) => {
       if (zeroRevision(update.tip)) return [];
@@ -26,16 +95,8 @@ export async function checkPushPublication(
       return commit ? [{ ...update, commit }] : [];
     });
     if (!outgoing.length) return;
-    let refs: ReturnType<typeof parseReceiverCommitRefs> | undefined;
-    let observation: ReceiverObservation | undefined;
     let known: string[] | undefined;
     let historical: Set<string> | undefined;
-    const observedRefs = async () => {
-      if (refs) return refs;
-      observation = await observeReceiverOwned(root, endpoint);
-      refs = observation.state === "available" ? parseReceiverCommitRefs(observation.refs) : [];
-      return refs;
-    };
     const revisions = outgoing.flatMap(({ commit, previous }) =>
       [commit, previous].filter((oid) => !zeroRevision(oid)),
     );
@@ -59,15 +120,6 @@ export async function checkPushPublication(
     const receiver = async () => {
       if (known) return known;
       const observed = await observedRefs();
-      if (observation?.state === "unavailable")
-        diagnostic(
-          LogLevel.Warn,
-          DiagnosticOperation.GitPush,
-          DiagnosticOutcome.Unavailable,
-          { reason: observation.reason },
-          undefined,
-          "Could not read other refs from the push receiver. Checking against available history.",
-        );
       known = receiverPublicationCommits(root, observed, await historicalRefs());
       return known;
     };
@@ -82,11 +134,21 @@ export async function checkPushPublication(
           : previous;
       const range = `${commit}:${previous}:${trusted}`;
       if (checked.has(range)) continue;
-      if (!markersChecked || trusted !== previous) checkProvisionalPush(root, commit, trusted);
+      if (!markersChecked || trusted !== previous)
+        assess(() => {
+          checkProvisionalPush(root, commit, trusted);
+        });
       const published = zeroRevision(trusted) ? await receiver() : [];
-      checkAgentPublication(root, commit, trusted, undefined, () => published);
+      assess(() => {
+        checkAgentPublication(root, commit, trusted, undefined, () => published);
+      });
       const signatures = pushSignatureCheck(root, commit, previous, trusted === previous);
-      if (signatures) signatures(await receiver());
+      if (signatures) {
+        const commits = await receiver();
+        assess(() => {
+          signatures(commits);
+        });
+      }
       checked.add(range);
     }
     const retirement = temporaryRetirementCheck(
@@ -97,10 +159,11 @@ export async function checkPushPublication(
     );
     if (retirement) {
       const observed = await observedRefs();
-      if (observation?.state === "unavailable")
-        throw new Error(`Cannot verify that temporary branches are retired (${observation.reason}).`);
-      retirement(observed);
+      const reason = unavailable?.();
+      if (reason) throw new Error(`Cannot verify that temporary branches are retired (${reason}).`);
+      assess(() => {
+        retirement(observed);
+      });
     }
-    if (observation?.state === "available" && refs) reconcileTemporaryTransfers(root, endpoint, refs);
   });
 }
