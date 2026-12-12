@@ -674,7 +674,7 @@ test("confirming a working ADR skips its replaced commit and advances within the
   expect(queued.querySelector('[data-record-id="demo:ADR-1"]')).not.toBeNull();
   expect((await new ReviewInventory(root).collect()).count).toBe(web.monitor.index?.select({}).pendingReviews);
   // Hiding the older text from the human queue cannot grant approval to publish that commit.
-  expect(committedReview(root, commit).changes.find((change) => change.path === path)?.approved).toBe(false);
+  expect(committedReview(root, commit).pendingFiles.map((file) => file.path)).toContain(path);
   expect(reviewStatus(root, ReviewSource.Working).changes.find((change) => change.path === path)?.approved).toBe(true);
 
   writeFileSync(join(root, path), policy + "Further edits.\n");
@@ -696,7 +696,7 @@ test("confirming a working ADR skips its replaced commit and advances within the
   expect(delivery.changes.find((change) => change.path === path)?.after.split(":")[1]).toBe(
     git(root, "rev-parse", amended + ":" + path),
   );
-  expect(delivery.changes.some((file) => !file.approved && file.path === nextPath)).toBe(true);
+  expect(delivery.pendingFiles.some((file) => file.path === nextPath)).toBe(true);
 });
 
 test("working ADR comparisons use the selected delivery even when a later commit changed the same file", async () => {

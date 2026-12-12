@@ -3,8 +3,8 @@ import { ProvisionalHistoryLimit, retainedProvisionalVersions } from "../git/com
 import { gitBytes } from "../git/git-snapshot.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { reviewChangeDigest } from "./review-snapshot.js";
-import { committedReviewComparison } from "./review-units.js";
-import type { ReviewChange } from "./review-service.js";
+import { committedReviewComparison } from "./commit-comparison.js";
+import type { ReviewChange } from "./proposed-review.js";
 
 /** An incomplete maintenance scan cannot establish that any old receipt is disposable. */
 export function withReceiptRetention<T>(prune: () => T, keep: () => T): T {
