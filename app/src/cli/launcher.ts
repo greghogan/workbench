@@ -14,7 +14,7 @@ import { processCancellation } from "../core/runtime/owned-child.mjs";
 import { archiveInstallationEnvironment, launchdSocketsActivated } from "../core/distribution/distribution-identity.js";
 import { executingToolPin, readToolPin, toolProjectRoot } from "../core/distribution/launcher-identity.js";
 import { ownsStartupRuntime } from "../core/distribution/launcher-runtime.js";
-import { projectRegistration, Registration } from "../core/projects/project-registry.js";
+import { savedRegistration, Registration } from "../core/projects/project-registry.js";
 import { projectRegistrationTarget } from "../core/projects/project-registration.js";
 import { enableRuntimeCompileCache } from "../core/storage/node-compile-cache.js";
 import {
@@ -185,7 +185,7 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
       await approveProjectRegistration(registration);
     else if (
       registration &&
-      projectRegistration(registration) === Registration.Declined &&
+      savedRegistration(registration) === Registration.Declined &&
       command !== "complete" &&
       !admission.internal
     ) {

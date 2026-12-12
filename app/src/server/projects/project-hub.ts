@@ -1,5 +1,6 @@
 import { cacheSpaceLines } from "../../core/storage/cache-prune-space.js";
 import { routeURL } from "../routes/locations.js";
+import { withProjectPaths } from "../routes/project-paths.js";
 import {
   pinnedProjectBase,
   pinnedProjectMount,
@@ -39,7 +40,11 @@ import {
   settleCleanup,
 } from "../../core/diagnostics/diagnostics.mjs";
 import { userConfigValues } from "../../core/configuration/user-config.js";
-import { registeredProjects, projectRegistrySnapshot } from "../../core/projects/project-registry.js";
+import {
+  registeredProjects,
+  projectRegistrySnapshot,
+  type RegisteredProject,
+} from "../../core/projects/project-registry.js";
 import { imageHash } from "../../core/artifacts/image-contract.js";
 import { refreshPinUpstream } from "../../core/toolchains/pin-upstream.js";
 import { toolchainRelease } from "../cache/toolchain-release.js";
@@ -67,6 +72,7 @@ import {
   inventoryPatch,
   hubLayout as layout,
   projectDashboard,
+  projectStatusPage,
 } from "../views/hub-pages.js";
 import { InventoryService, type InventoryView } from "../cache/inventory-service.js";
 import { logRequestFailure, WebMetrics } from "../http/observability.js";
@@ -316,6 +322,23 @@ export async function startProjectHub(
     response.writeHead(303, { location: path });
     response.end();
   };
+  const showProjectStatus = async (response: ServerResponse, project: RegisteredProject, problem: string) => {
+    const controller = new AbortController();
+    const cancel = () => {
+      controller.abort();
+    };
+    response.once("close", cancel);
+    try {
+      const status = await tasks.run({ kind: "setup", path: project.path, distribution }, undefined, controller.signal);
+      if (!controller.signal.aborted) {
+        const base = pinnedRevision ? pinnedProjectBase(project.id, pinnedRevision) : "";
+        const page = withProjectPaths(base, () => projectStatusPage(project, status.findings, problem));
+        send(response, 200, "text/html", page);
+      }
+    } finally {
+      response.off("close", cancel);
+    }
+  };
   const handler = async (request: import("node:http").IncomingMessage, response: ServerResponse) => {
     secureResponse(response);
     const requestId = metrics.request(
@@ -327,6 +350,7 @@ export async function startProjectHub(
     let admission: ReturnType<HubLifecycle["admit"]> | undefined;
     let releaseMutation: (() => void) | undefined;
     let operation = "unknown";
+    let openingProject: RegisteredProject | undefined;
     try {
       admission = lifecycle.admit();
       const origin = requestOrigin(request);
@@ -398,11 +422,21 @@ export async function startProjectHub(
       if (selected) {
         const metadata = await directory.read();
         const project = metadata.projects.find((entry) => entry.id === selected.id);
-        if (!project || !metadata.available.includes(project.path)) {
+        if (!project) {
           send(response, 404, "text/plain", "Registered project is unavailable");
           return;
         }
+        const available = metadata.available.includes(project.path);
         const mount = pinnedProjectMount(selected.path);
+        if (request.method === "GET" && mount.path === "/" && !request.headers.accept?.includes("application/json"))
+          openingProject = project;
+        if (!available) {
+          if (openingProject) {
+            openingProject = undefined;
+            await showProjectStatus(response, project, "The registered checkout is unavailable.");
+          } else send(response, 404, "text/plain", "Registered project is unavailable");
+          return;
+        }
         if (options.pinned) {
           const current = declaredToolPin(project.path);
           if (mount.revision !== pinnedRevision || !current || !sameToolPin(current, options.pinned))
@@ -429,6 +463,15 @@ export async function startProjectHub(
           }
         }
         const application = await views.use(project, response);
+        if (openingProject && !application.monitor.index) {
+          openingProject = undefined;
+          await showProjectStatus(
+            response,
+            project,
+            application.monitor.problem || "The project workspace is unavailable.",
+          );
+          return;
+        }
         const original = request.url;
         request.url = mount.path + url.search;
         try {
@@ -764,6 +807,15 @@ export async function startProjectHub(
       if (response.headersSent) {
         response.destroy();
         return;
+      }
+      if (openingProject) {
+        try {
+          await showProjectStatus(response, openingProject, publicMessage);
+          return;
+        } catch (statusError) {
+          if (isCanceledRead(statusError, request, response)) return;
+          logRequestFailure(request, response, 500, statusError);
+        }
       }
       if (request.headers.accept === "application/json") {
         send(
