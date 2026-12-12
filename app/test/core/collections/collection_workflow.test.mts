@@ -1,12 +1,13 @@
 import { collectionSnapshot, collectionOriginals } from "../../../src/core/collections/collection-snapshots.ts";
+import { reviewStagedFixture } from "../../fixtures/review-units.mts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { provider, git } from "../../fixtures/adoption.mjs";
 import { readConfig } from "../../../src/core/projects/project-configuration.ts";
+
 import { collectionWorkflowFixtures } from "../../fixtures/collection-workflow.mjs";
-import { snapshotCIProject } from "../../../src/core/execution/ci/ci-workspace.ts";
 import { validate } from "../../../src/core/records/validation.ts";
 
 const { prepare } = collectionWorkflowFixtures();
@@ -16,6 +17,7 @@ test("a consumer adopts, clones offline, fetches, and reconciles a collection", 
   expect(git(root, "ls-files", "--stage")).toBe("");
   git(root, "add", ".");
   approve(root);
+  reviewStagedFixture(root);
   const staged = gate(root);
   expect(staged.status, staged.stdout + staged.stderr).toBe(0);
   git(root, "commit", "-qm", "Adopt collection fixture");
@@ -29,9 +31,10 @@ test("a consumer adopts, clones offline, fetches, and reconciles a collection", 
   )[0];
   cli(clone, "project", "add", clone);
   const cache = collectionSnapshot(source.pin.sha256);
-  expect(collectionOriginals(required(pin, "Missing collection pin")).pin.revision).toBe(source.pin.revision);
+  // A clone of the project can reuse the original without its own submodule or a network fetch.
+  expect(collectionOriginals(required(pin, "Fixture value pin")).pin.revision).toBe(source.pin.revision);
   rmSync(cache, { recursive: true });
-  expect(() => collectionOriginals(required(pin, "Missing collection pin"))).toThrow(/fetch/);
+  expect(() => collectionOriginals(required(pin, "Fixture value pin"))).toThrow(/fetch/);
   const context = readFileSync(join(clone, "AGENTS.md"));
   const hidden = join(root, ".git/provider-fixtures/unavailable");
   renameSync(source.directory, hidden);
@@ -56,9 +59,22 @@ test("a consumer adopts, clones offline, fetches, and reconciles a collection", 
   cli(clone, "sync");
   await validate(clone);
   git(clone, "add", ".");
+  reviewStagedFixture(clone);
   git(clone, "commit", "-qm", "Reconcile collection fixture");
   expect(git(clone, "ls-files", "--stage")).not.toContain("160000 ");
-  const snapshot = join(scratch, "snapshot");
-  await snapshotCIProject(clone, snapshot);
-  expect(existsSync(join(snapshot, ".gitmodules"))).toBe(false);
+  expect(existsSync(join(clone, ".gitmodules"))).toBe(false);
+});
+
+test("updating a collection preserves unrelated submodules and staged work", async () => {
+  const { root, source, cli } = await prepare();
+  const modules = '[submodule "unrelated"]\n  path = vendor/lib\n  url = https://example.org/lib.git\n';
+  writeFileSync(join(root, ".gitmodules"), modules);
+  writeFileSync(join(root, "unrelated.txt"), "staged work\n");
+  git(root, "add", "unrelated.txt");
+  const index = git(root, "write-tree");
+  cli(root, "collection", "update", "company", source.directory, "--commit", source.commit);
+  expect(readFileSync(join(root, ".gitmodules"), "utf8")).toBe(modules);
+  expect(git(root, "write-tree")).toBe(index);
+  expect(git(root, "show", ":unrelated.txt")).toBe("staged work");
+  expect(existsSync(join(root, ".workbench/collections/alpha"))).toBe(false);
 });

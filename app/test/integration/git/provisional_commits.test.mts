@@ -1,9 +1,12 @@
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { reviewDelivery } from "../../fixtures/review-units.mts";
 import {
   captureCommittedReview,
   committedReview,
   pendingCommitReviews,
 } from "../../../src/core/review/review-units.ts";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, renameSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { delimiter, join } from "node:path";
@@ -16,9 +19,12 @@ import {
   ReviewSource,
   reviewedBaselines,
 } from "../../../src/core/review/review-service.ts";
+import { receiptPath } from "../../../src/core/review/agent-review.ts";
 import { GitSnapshot } from "../../../src/core/git/git-snapshot.ts";
 import {
   checkProvisionalPush,
+  provisionalCommits,
+  removeProvisionalTrailer,
   provisionalCommitRequested,
   provisionalEnvironment,
   provisionalMessage,
@@ -30,6 +36,85 @@ import { configureGitHooks } from "../../../src/core/projects/projects.ts";
 
 const { fixture, project } = provisionalFixtures();
 
+test.skipIf(process.platform === "win32")(
+  "a pinned commit finishes its own review while direct Git uses PATH",
+  async () => {
+    const f = await fixture();
+    f.run("config", "set", "--scope", "project", "checks.allow_empty", "true");
+    f.run("sync");
+    configureGitHooks(f.root, f.runtime);
+    git(f.root, "add", ".");
+    f.review();
+    const marker = join(f.state, "wrong-launcher");
+    const cli = join(f.runtime, "bin/workbench.mjs");
+    writeFileSync(
+      join(f.state, "workbench"),
+      `#!/bin/sh
+if [ "$1 $2" = "review finish-commit" ]; then
+  : > "$WRONG_LAUNCHER"
+  exit 17
+fi
+exec node "$PINNED_CLI" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const env = [
+      `PATH=${f.state}${delimiter}${process.env.PATH ?? ""}`,
+      `WRONG_LAUNCHER=${marker}`,
+      `PINNED_CLI=${cli}`,
+    ];
+    const saved = f.invoke("env", [...env, process.execPath, cli, "commit", "--provisional", "-m", "feat: save draft"]);
+    expect(saved.status, saved.stdout + saved.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(git(f.root, "log", "-1", "--format=%B")).toContain("Workbench-Provisional: true");
+
+    const direct = f.invoke("env", [...env, "git", "hook", "run", "post-commit"]);
+    expect(existsSync(marker)).toBe(true);
+    expect(direct.status).not.toBe(0);
+    expect(direct.stderr).toMatch(/Commit saved.*workbench review finish-commit/);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a failed handoff reports the saved commit and can be retried without committing again",
+  async () => {
+    const { f } = await project();
+    f.review();
+    // A chained hook damages the review state after Git has advanced HEAD.
+    const post = join(f.root, ".githooks", "post-commit");
+    renameSync(post, post + ".original");
+    writeFileSync(
+      post,
+      `#!/bin/sh
+set -eu
+bash "$ORIGINAL_HOOK"
+mv "$RECEIPTS" "$RECEIPTS.before"
+printf 'invalid' > "$RECEIPTS"
+`,
+      { mode: 0o755 },
+    );
+    const receipts = receiptPath(f.root);
+    const result = f.invoke("env", [
+      `ORIGINAL_HOOK=${post}.original`,
+      `RECEIPTS=${receipts}`,
+      process.execPath,
+      join(f.runtime, "bin/workbench.mjs"),
+      "commit",
+      "--provisional",
+      "-m",
+      "feat: persist before bookkeeping",
+    ]);
+    const saved = git(f.root, "rev-parse", "HEAD");
+    expect(git(f.root, "log", "-1", "--format=%s")).toBe("feat: persist before bookkeeping");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(saved.slice(0, 12));
+    expect(result.stderr.replace(/\s+/g, " ")).toContain("workbench review finish-commit");
+    renameSync(receipts + ".before", receipts);
+    f.run("review", "finish-commit");
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(saved);
+  },
+);
+
 test.skipIf(process.platform !== "linux")(
   "records-only commit hooks run with a machine jobserver socket present",
   async () => {
@@ -38,6 +123,7 @@ test.skipIf(process.platform !== "linux")(
     f.run("sync");
     configureGitHooks(f.root, distribution);
     git(f.root, "add", ".");
+    f.review();
     git(f.root, "commit", "-qm", "Records-only baseline");
 
     const runtime = join(f.state, "unused-system-runtime");
@@ -115,6 +201,7 @@ test("provisional commits retain review baselines and stay local until reviewed 
   f.review();
   f.run("commit", "-m", "feat: accept reviewed result");
   expect(git(f.root, "log", "-1", "--format=%B")).not.toContain("Workbench-Provisional");
+  reviewDelivery(f.root, base);
   const published = f.invoke("git", ["push", "origin", "HEAD:main"]);
   expect(published.status, published.stdout + published.stderr).toBe(0);
   expect(reviewStatus(f.root, ReviewSource.Working).changes).toEqual([]);
@@ -169,4 +256,31 @@ test("the message hook binds provisional intent to the final trailer and exact s
     "Draft\n\nWorkbench-Provisional: true\nWorkbench-Provisional: true\n",
   ])
     expect(() => provisionalMessage(f.root, message)).toThrow(/reserved/);
+});
+
+test("Git markers are counted after parsing across history pages", ({ onTestFinished }) => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-markers-"));
+  onTestFinished(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  git(root, "init", "-q");
+  const range = (name: string, body: string) => {
+    const commits = Array.from({ length: 1001 }, (_, i) => {
+      const message = `Example ${String(i)}\n\n${body}\n`;
+      return `commit refs/heads/${name}\ncommitter Test <test@example.invalid> ${String(1700000000 + i)} +0000\ndata ${String(Buffer.byteLength(message))}\n${message}\n`;
+    });
+    execFileSync("git", ["-C", root, "fast-import", "--quiet"], { input: commits.join("") + "done\n" });
+    return git(root, "rev-parse", name).trim();
+  };
+  const quoted = range("quoted", "Workbench-Provisional: true\n\nExample only.");
+  expect(provisionalCommits(root, quoted)).toEqual([]);
+  checkProvisionalPush(root, quoted, "0".repeat(40));
+  const actual = range("marked", "WorkBench-Provisional : true");
+  expect(() => provisionalCommits(root, actual)).toThrow(/at most 1000/);
+  expect(() => {
+    checkProvisionalPush(root, actual, "0".repeat(40));
+  }).toThrow(/1001 provisional/);
+  expect(reviewedCommit(root, actual)).toBe("");
+  const message = "Example\n\nWorkBench-Provisional :\n true\nSigned-off-by: Author\n";
+  expect(removeProvisionalTrailer(root, message)).toBe("Example\n\nSigned-off-by: Author\n");
 });
