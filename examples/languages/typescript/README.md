@@ -12,6 +12,12 @@ node --input-type=module -e 'import { countByte } from "./build/src/arithmetic.j
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+pnpm test
+```
+
 ## Starter checks
 
 Keep lint policy in `eslint.config.mjs` and test and coverage policy in `vitest.config.mjs`. Vitest writes a

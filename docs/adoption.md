@@ -145,6 +145,16 @@ ADRs before accepting them.
 
 ## Projects and subprojects
 
+Use `workbench project status` after initialization or cloning. It reads local evidence for the current checkout.
+Use `--all` for registered checkouts and `--json` for an array of reports with a path and findings. Each finding
+has an area, detail and state (`current`, `action`, `optional` or `unknown`). When a next step applies, `actor`
+distinguishes developer decisions from commands an agent can run. A cached dependency generation alone cannot prove
+freshness. Run `workbench prepare` to reconcile it. Projects loads the same details when you expand Setup.
+
+Git hook files are shared through commits. Each clone selects its own hooks path with `workbench init --hooks`.
+Use `workbench collection stage workbench` to include the configured Git reference with a new adoption.
+Verify a collection by installed ID or by explicit path, for example `workbench collection inspect ./export`.
+
 `workbench project` lists consuming checkouts in your personal index. Register an existing checkout with
 `workbench project add PATH`; setup and initialization register their resulting project. Registration does not modify
 the checkout. Interactive project commands ask once when a checkout is unfamiliar; automation must register explicitly.

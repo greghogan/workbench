@@ -8,7 +8,9 @@ With the PHP version in `.php-version`, run the CLI directly from source:
 php bin/count 97 banana
 ```
 
-The result is `3`. The CLI loads its arithmetic library directly.
+The CLI loads its arithmetic library directly.
+
+For a smoke test, `php bin/count 97 banana` must print `3`. The full PHPUnit suite also needs the verified Composer PHAR and the development tools in `tools/composer.lock`.
 
 ## Starter checks
 
