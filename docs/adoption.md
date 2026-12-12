@@ -42,7 +42,8 @@ initial collection when confirmed. Interactive initialization offers one yes/no 
 supplies its committed policy, excluding uncommitted edits; an installed release may fetch its pinned collection from
 upstream. Use `--no-workbench-collection` to decline initial adoption. Rerunning `init` preserves existing collection
 choices and adaptations; `--workbench-collection` explicitly adds the initial collection to an already initialized
-project. Later collection updates remain deliberate, separate operations. Review the project configuration and adopted files before staging them.
+project. Later collection updates remain deliberate, separate operations. Review the configuration and adopted records together
+before staging them with Git, as described in the [collection guide](collections.md#review-and-stage).
 
 `--id NAME` selects the project namespace. Existing namespaces are preserved. Project setup writes
 `workbench/config.toml`, `workbench/projects.toml`, and record maps. Starters carry native pins, dependency locks,
@@ -144,6 +145,16 @@ changing the pin and preserves customized hooks.
 ADRs before accepting them.
 
 ## Projects and subprojects
+
+Use `workbench project status` after initialization or cloning. It reads local evidence for the current checkout.
+Use `--all` for registered checkouts and `--json` for an array of reports with a path and findings. Each finding
+has an area, detail and state (`current`, `action`, `optional` or `unknown`). When a next step applies, `actor`
+distinguishes developer decisions from commands an agent can run. A cached dependency generation alone cannot prove
+freshness. Run `workbench prepare` to reconcile it. Projects loads the same details when you expand Setup.
+
+Git hook files are shared through commits. Each clone selects its own hooks path with `workbench init --hooks`.
+Use `workbench collection fetch workbench` for upstream comparison when the pinned originals are missing locally.
+Verify a collection by installed ID or by explicit path, for example `workbench collection inspect ./export`.
 
 `workbench project` lists consuming checkouts in your personal index. Register an existing checkout with
 `workbench project add PATH`; setup and initialization register their resulting project. Registration does not modify

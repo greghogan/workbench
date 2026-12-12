@@ -7,6 +7,9 @@ description:
 
 # Workbench adoption
 
+Inspect an existing checkout with `workbench project status --json`. Resolve applicable setup findings and recheck
+before handoff. Leave developer decisions to the developer. A missing receipt alone does not establish a failed check.
+
 Read the executable distribution's adoption guide and the project's decision maps. Inspect existing agent guidance,
 records, build roots, checks, and hooks before selecting changes. Existing practice is evidence to evaluate against the
 requested choices, not policy to copy automatically. Keep a task for a migration that spans sessions.
