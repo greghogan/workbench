@@ -69,6 +69,10 @@ export function languageReport(root: string, selected?: string) {
   }));
 }
 
+export function starterCommands(path: string) {
+  return ["tools install", "prepare", "check"].map((command) => `workbench ${command} --path ${quote(path)}`);
+}
+
 export function planLanguage(
   edits: ProjectEdits,
   languageId: string,
@@ -193,7 +197,7 @@ export function planLanguage(
       ]);
       body = [
         `# ${options.id ?? language.name}\n\nProject-owned ${language.name} starter. Adapt the source, manifests, and checks to your application.`,
-        `## Workbench workflow\n\nFrom the project root, run:\n\n\`\`\`sh\n${["workbench tools install --path " + quote(normalized), "workbench check --path " + quote(normalized)].join("\n")}\n\`\`\``,
+        `## Workbench workflow\n\nFrom the project root, run:\n\n\`\`\`sh\n${starterCommands(normalized).join("\n")}\n\`\`\``,
         ...sections,
       ].join("\n\n");
       body = body.trimEnd() + "\n";
