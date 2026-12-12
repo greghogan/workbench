@@ -1,3 +1,5 @@
+import { publicationStatus, type PublicationSelection } from "../core/git/publication-status.js";
+import { InvalidInput } from "../core/runtime/input-errors.js";
 import { pushUpdatesByteLimit, readPushPlan, writePushPlan } from "../core/git/push-plan.js";
 import { Command, Option } from "commander";
 import { resolve } from "node:path";
@@ -9,6 +11,7 @@ import type { CheckSelection } from "../core/execution/checks/check-plan.js";
 import { runCheckSession } from "../core/execution/checks/checks.js";
 import { acquireCheckInputs, type AcquisitionSelection } from "../core/execution/checks/check-acquisition.js";
 import { maximumJobserverWorkers } from "../core/execution/checks/unix-jobserver-protocol.js";
+import { admissionReporter } from "../core/execution/checks/check-protocol.js";
 import { withUnixJobLease } from "../core/execution/checks/unix-jobserver-client.js";
 import { workerEnvironment, type WorkerTool } from "../core/execution/checks/native-worker-tools.js";
 import { distributionRoot } from "../core/projects/project-context.js";
@@ -74,7 +77,12 @@ export function registerCheckCommands(program: Command, root: string): void {
       .option("--list", "List selected checks without executing them")
       .addOption(new Option("--json", "Print the check plan as JSON (implies --list)").implies({ list: true }));
     if (name === "pre-push")
-      command.option("--remote <name>", "Check prepared images for this configured push destination");
+      command
+        .option("--remote <name>", "Use the configured push destination")
+        .option("--status", "Inspect publication requirements without running checks")
+        .option("--ref <ref>", "Inspect a local branch or refs/tags/NAME with --status")
+        .option("--to <ref>", "Select a destination branch or tag for --status")
+        .option("--online", "Query receiver refs for --status");
     if (name !== "pre-push")
       selectTools(command)
         .option("--no-cache", "Run checks fresh instead of reusing a matching successful gate")
@@ -100,13 +108,32 @@ export function registerCheckCommands(program: Command, root: string): void {
           "--connectivity-url <url>",
           "HTTP(S) connectivity probe for the combined gate (default: https://api.osv.dev/)",
         );
-    return command.action(async (requested: string | undefined, options: GateOptions & { check?: string }) => {
-      const { check, ...selection } = options;
-      await runGate(requested ? resolve(requested) : root, name, {
-        ...selection,
-        ...(check === undefined ? {} : { checkName: check }),
-      });
-    });
+    return command.action(
+      async (
+        requested: string | undefined,
+        options: GateOptions & PublicationSelection & { check?: string; status?: boolean },
+      ) => {
+        if (options.status) {
+          const report = await publicationStatus(requested ? resolve(requested) : root, options);
+          if (options.json) console.log(JSON.stringify(report, null, 2));
+          else {
+            console.log(`${report.localRef} (${report.tip}) → ${report.remote} ${report.remoteRef} (${report.mode})`);
+            if (!report.issues.length)
+              console.log(report.mode === "unknown" ? "Inspection incomplete." : "No known publication blockers.");
+            for (const issue of report.issues) console.log(`\n${issue.kind} — ${issue.message}`);
+            for (const warning of report.unknown) console.log(`\n${warning}`);
+          }
+          return;
+        }
+        if (options.ref || options.to || options.online)
+          throw new InvalidInput("--ref, --to and --online require --status.");
+        const { check, ...selection } = options;
+        await runGate(requested ? resolve(requested) : root, name, {
+          ...selection,
+          ...(check === undefined ? {} : { checkName: check }),
+        });
+      },
+    );
   }
   const checks = gateCommand("check");
   gateCommand("pre-commit");
@@ -138,14 +165,23 @@ export function registerCheckCommands(program: Command, root: string): void {
     .addOption(new Option("--workers <tool>").choices(["make", "gmake", "ninja", "cargo", "cmake-ninja"]))
     .addOption(new Option("--worker-limit <count>").hideHelp())
     .addOption(new Option("--worker-claim <id>").hideHelp())
+    .addOption(new Option("--admission-tag <tag>").hideHelp())
+    .addOption(new Option("--redirected").hideHelp())
     .action(
       async (
         endpoint: string,
         project: string,
         [command, ...args]: string[],
-        options: { workers?: WorkerTool; workerLimit?: string; workerClaim?: string },
+        options: {
+          workers?: WorkerTool;
+          workerLimit?: string;
+          workerClaim?: string;
+          admissionTag?: string;
+          redirected?: boolean;
+        },
       ) => {
         if (!command) throw new Error("An admitted check requires a command");
+        const observe = admissionReporter(options.admissionTag);
         const workers = options.workerLimit === undefined ? undefined : Number(options.workerLimit);
         if (
           Boolean(options.workers) !== (workers !== undefined) ||
@@ -168,6 +204,8 @@ export function registerCheckCommands(program: Command, root: string): void {
                   cancellation.signal,
                   options.workers,
                   workers,
+                  observe,
+                  options.redirected,
                 )
               : await withUnixJobLease(
                   endpoint,
@@ -179,15 +217,18 @@ export function registerCheckCommands(program: Command, root: string): void {
                       env: workerEnvironment(options.workers, pipe, process.env),
                       signal,
                       owner,
+                      mergeToStderr: options.redirected === true,
                       stopDescendantsOnExit: true,
                     }),
                   workers,
                   options.workerClaim,
+                  observe,
                 );
           if (outcome.error) throw outcome.error;
           if (outcome.status !== null && outcome.signal === null) process.exitCode = outcome.status;
           else throw processFailure(command, outcome) ?? new Error("The admitted check returned no exit status");
         } finally {
+          observe();
           cancellation.close();
         }
       },
