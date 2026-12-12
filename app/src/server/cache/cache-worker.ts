@@ -24,8 +24,10 @@ import { savedSize, measureCacheSize, type CacheSize } from "../../core/storage/
 import { inspectKnownCacheOperations, recoverKnownCacheOperation } from "../../core/storage/cache-operation-service.js";
 import type { CacheOperation } from "../../core/storage/cache-operation-contract.js";
 
+import { projectStatus, type ProjectStatus } from "../../core/projects/project-status.js";
 export type { PinOverview } from "../../core/toolchains/pin-inventory.js";
 export type CacheTask =
+  | { kind: "setup"; path: string; distribution: string }
   | { kind: "inventory"; force?: boolean; priority?: string }
   | { kind: "overview" }
   | { kind: "pins"; distribution: string; expand?: string }
@@ -56,6 +58,7 @@ export function assetPlan(report = inspectToolCache()) {
 }
 export interface CacheResults {
   pins: PinOverview;
+  setup: ProjectStatus;
   inventory: CacheInventory;
   overview: ProjectCacheOverview;
   measure: { size: CacheSize };
@@ -87,6 +90,8 @@ export async function cacheTask(
     }
     case "inventory":
       return collectCacheInventory(progress, task.force, task.priority, signal);
+    case "setup":
+      return projectStatus(task.path, task.distribution);
     case "overview":
       return collectProjectCacheOverview(progress, signal);
     case "pins":
@@ -182,6 +187,7 @@ export class CacheTasks {
       measuring ||
       task.kind === "project" ||
       task.kind === "pins" ||
+      task.kind === "setup" ||
       (task.kind === "recover" && task.digest === undefined) ||
       (task.kind === "assets" && task.digest === undefined);
     // A scan and a remeasurement may overlap. Leave a slot for an explicit user action in that case.

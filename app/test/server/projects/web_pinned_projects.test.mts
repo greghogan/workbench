@@ -25,8 +25,9 @@ test("a project routes through its verified revision with matching assets and re
   const hub = await start();
   const base = `/projects/${projectIdentity(root)}`;
   const missing = await browse(hub.url + base + "/");
-  expect(missing.status).toBe(409);
+  expect(missing.status).toBe(200);
   const guidance = await missing.text();
+  expect(parseDOM(guidance).window.document.querySelector("h1")?.textContent).toBe("Project status");
   expect(guidance).toContain(pin.revision);
   expect(guidance).toContain("workbench install --pin --archive FILE");
   expect((await browse(hub.url + "/projects")).status).toBe(200);
@@ -37,6 +38,7 @@ test("a project routes through its verified revision with matching assets and re
   expect(page.status).toBe(200);
   expect(new URL(page.url).pathname.startsWith(mounted + "/")).toBe(true);
   const dom = parseDOM(await page.text()).window.document;
+  expect(dom.querySelector(`a[href="${base}/status"]`)).toBeNull();
   const style = dom.querySelector("link[rel=stylesheet]")?.getAttribute("href");
   const client = dom.querySelector("script[src]")?.getAttribute("src");
   expect(style).toMatch(new RegExp(`^${mounted}/assets/style\\.css`));
@@ -64,7 +66,9 @@ test("a project routes through its verified revision with matching assets and re
   mkdirSync(join(incompatible.directory, "bundle"));
   writeFileSync(join(incompatible.directory, "bundle/main.cjs"), "process.send({ protocol: 0 });\n");
   const unsupported = await browse(hub.url + base + "/");
-  expect(unsupported.status).toBe(409);
-  expect(await unsupported.text()).toContain("project worker protocol");
+  expect(unsupported.status).toBe(200);
+  const unsupportedPage = parseDOM(await unsupported.text()).window.document;
+  expect(unsupportedPage.querySelector("h1")?.textContent).toBe("Project status");
+  expect(unsupportedPage.body.textContent).toContain("project worker protocol");
   expect(readFileSync(join(root, "workbench/config.toml"), "utf8")).toContain(unsupportedPin.revision);
 });

@@ -35,8 +35,9 @@ host, configure forwarding and open the forwarded URL in your browser. Ctrl-C st
 scans, and waits for admitted collection changes and cache deletions to finish.
 
 The dashboard lists registered consuming projects, including Workbench itself when registered. Open a project to browse
-its records; **Projects** returns to the dashboard. Project records and adopted collections remain separate sources
-within that project. Identical record IDs in different checkouts do not identify the same file.
+its records; **Projects** returns to the dashboard. If a workspace cannot open, **Project status** shows the checkout's
+readiness and any repair steps. Project records and adopted collections remain separate sources within that project.
+Identical record IDs in different checkouts do not identify the same file.
 
 The Projects table shows **Project**, **Reviews**, **Cache**, and **Actions**. Review counts link to each checkout's
 pending review queue, including its subprojects and adopted collections. Counts load independently of cache sizes and
