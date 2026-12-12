@@ -142,8 +142,9 @@ export async function collectCacheInventory(
   force = false,
   priority?: string,
   parentSignal?: AbortSignal,
-  overview = false,
+  view: "inventory" | "overview" | "assets" = "inventory",
 ): Promise<CacheInventory> {
+  const overview = view === "overview";
   parentSignal?.throwIfAborted();
   const cancellation = new AbortController(),
     signal = cancellation.signal;
@@ -155,12 +156,15 @@ export async function collectCacheInventory(
   const result = emptyInventory();
   result.pendingComponents = ["builders"];
   // Begin external discovery before synchronous filesystem metadata acquisition.
-  const builders = inspectBuilderCache(undefined, signal, "project", undefined, (checkouts) => {
-    result.pendingBuildkitOwners = checkouts;
-  }).then(
-    (value) => ({ value }),
-    (error: unknown) => ({ error }),
-  );
+  const builders =
+    view === "assets"
+      ? undefined
+      : inspectBuilderCache(undefined, signal, "project", undefined, (checkouts) => {
+          result.pendingBuildkitOwners = checkouts;
+        }).then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
   try {
     async function component<T>(name: InventoryIssue["component"], action: () => T): Promise<Awaited<T> | undefined> {
       signal.throwIfAborted();
@@ -243,6 +247,7 @@ export async function collectCacheInventory(
           result.consumers = Object.fromEntries([...actual].map(([key, value]) => [key, [...value]]));
         }
       }
+      if (view === "assets") return;
       const images = await component("images", () => inspectPreparedImagesAsync(signal));
       if (images) result.inventory.images = images;
       for (const [name, report] of [
@@ -252,6 +257,10 @@ export async function collectCacheInventory(
         for (const message of report?.issues ?? [])
           result.issues.push({ component: name, phase: "discovery", message });
     });
+    if (!builders) {
+      delete result.pendingComponents;
+      return result;
+    }
     result.sizes = sizes;
     progress?.({ kind: "metadata", value: { ...result, inventory: { ...result.inventory } } });
     const preferred = new Set(

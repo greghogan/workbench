@@ -1,3 +1,9 @@
+import {
+  supportsBootstrapNode,
+  minimumBootstrapNode,
+  minimumCliNode,
+  supportsCliNode,
+} from "../../../src/core/distribution/node-runtimes.mjs";
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
 import { startDiagnosticSession } from "../../../src/core/diagnostics/diagnostic-session.ts";
 import {
@@ -8,7 +14,7 @@ import {
   configureDiagnostics,
 } from "../../../src/core/diagnostics/diagnostics.mjs";
 import { vi, expect, test } from "vitest";
-import { launcherCommand } from "../../../src/cli/launcher.ts";
+import { launcherArguments } from "../../../src/cli/launcher.ts";
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -207,8 +213,10 @@ test("usage errors have one presentation, command-specific help, and structured 
 });
 
 test("shared diagnostic flags preserve launcher command selection before dispatch", () => {
-  expect(launcherCommand(["--log-level", "debug", "--log-format=json", "--plain", "install"])).toBe("install");
-  expect(launcherCommand(["--log-level=info", "--log-format", "text", "project", "--json"])).toBe("project");
+  expect(launcherArguments(["--log-level", "debug", "--log-format=json", "--plain", "install"]).command).toBe(
+    "install",
+  );
+  expect(launcherArguments(["--log-level=info", "--log-format", "text", "project", "--json"]).command).toBe("project");
 });
 test("reading retained logs does not require a valid current project schema", () => {
   const { root } = fixture(),
@@ -289,4 +297,33 @@ test("an explicit valid diagnostic flag overrides an invalid inherited value", (
   const result = invoke(root, ["project", "--json", "--log-level", "warn"]);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toHaveLength(0);
+});
+
+test("launcher help tolerates global options without inspecting tool arguments", () => {
+  expect(launcherArguments(["--no-pager", "check", "--log-level", "debug", "--help"])).toMatchObject({
+    command: "check",
+    help: true,
+  });
+  expect(launcherArguments(["--log-format=json", "review", "comments", "--help"])).toMatchObject({
+    child: "comments",
+    help: true,
+  });
+  expect(launcherArguments(["run", "--", "tool", "--help"])).toMatchObject({
+    command: "run",
+    help: false,
+    flags: ["run"],
+  });
+});
+
+test("the standalone bootstrap guard follows the shared Node floor", () => {
+  const launcher = readFileSync(executable, "utf8");
+  expect(launcher).toContain(`const minimumBootstrapNode = "${minimumBootstrapNode}"`);
+  for (const [floor, accepts] of [
+    [minimumBootstrapNode, supportsBootstrapNode],
+    [minimumCliNode, supportsCliNode],
+  ] as const) {
+    const [major, minor, patch] = floor.split(".").map(Number);
+    const version = (delta: number) => [major, minor, Number(patch) + delta].join(".");
+    expect([accepts(version(-1)), accepts(floor), accepts(version(1))]).toEqual([false, true, true]);
+  }
 });

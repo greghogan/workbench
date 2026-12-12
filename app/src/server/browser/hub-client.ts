@@ -1,3 +1,4 @@
+import { visibleStream } from "./page-lifecycle.js";
 import { ResponseProblem, responseProblem } from "../http/response-problem.js";
 import type { CacheMeasurement } from "../cache/size-protocol.js";
 import type { Browser } from "./browser-session.js";
@@ -37,9 +38,11 @@ export function startHubUpdates(browser: Browser): () => void {
   const eventsUrl = document.body.dataset.eventsUrl;
   if (!eventsUrl) {
     notify(new ResponseProblem("Cache updates are unavailable. Refresh this page to reconnect."));
-    return () => undefined;
+    return () => {
+      controller.abort();
+    };
   }
-  const events = new browser.EventSource(eventsUrl);
+  let events: EventSource | undefined;
   const stopPreviews = startCachePreviews(browser);
   let failures = 0;
   const sizes = new Map<string, CacheMeasurement>();
@@ -308,6 +311,7 @@ export function startHubUpdates(browser: Browser): () => void {
           ? error
           : new ResponseProblem("Cache update response is invalid. Refresh this page to reconnect.");
       failures++;
+      if (problem.transient && !queued) scheduleRefresh(Math.min(30_000, 500 * 2 ** Math.min(6, failures - 1)));
       if (!problem.transient || failures >= 3) notify(problem);
     } finally {
       if (activeRead === cancellation) activeRead = undefined;
@@ -319,21 +323,34 @@ export function startHubUpdates(browser: Browser): () => void {
     }
   }
   let awaitingVisibility = false;
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (awaitingVisibility) schedule();
-    },
-    { signal: controller.signal },
-  );
+  let retrying = false;
+  function disconnect() {
+    events?.close();
+    events = undefined;
+    connection++;
+    activeRead?.abort();
+    if (timer !== undefined) browser.clearTimeout(timer);
+    timer = undefined;
+    queued = false;
+  }
   function schedule() {
+    scheduleRefresh(100);
+  }
+  function scheduleRefresh(delay: number) {
+    if (stopped()) return;
     awaitingVisibility = document.visibilityState === "hidden";
     if (awaitingVisibility) return;
-    if (stopped() || timer !== undefined) return;
+    // New invalidations take precedence over a pending retry. Coalesce ordinary bursts.
+    if (timer !== undefined) {
+      if (!retrying) return;
+      browser.clearTimeout(timer);
+    }
+    retrying = delay > 100;
     timer = browser.setTimeout(() => {
       timer = undefined;
-      void refresh();
-    }, 100);
+      if (document.visibilityState === "hidden") awaitingVisibility = true;
+      else void refresh();
+    }, delay);
   }
   const focusChanged = () => {
     if (deferred) publish(deferred);
@@ -341,72 +358,87 @@ export function startHubUpdates(browser: Browser): () => void {
   const stop = () => {
     stopPreviews();
     controller.abort();
-    activeRead?.abort();
-    events.close();
-    if (timer !== undefined) browser.clearTimeout(timer);
+    stopVisibility();
+    disconnect();
     if (frame !== undefined) browser.cancelAnimationFrame(frame);
     document.removeEventListener("focusout", focusChanged);
   };
-  events.addEventListener("inventory", schedule);
-  events.addEventListener("image-builds", (event) => {
-    const panel = document.querySelector<HTMLElement>("[data-image-builds]");
-    const list = panel?.querySelector("ul");
-    if (!panel || !list) return;
-    let values: unknown;
-    try {
-      values = JSON.parse((event as MessageEvent<string>).data);
-    } catch {
-      return;
+  function connect(url: string) {
+    const stream = new browser.EventSource(url);
+    function listen(name: string, receive: (event: Event) => void) {
+      stream.addEventListener(name, (event) => {
+        if (events === stream) receive(event);
+      });
     }
-    if (!Array.isArray(values) || !values.every((label: unknown) => typeof label === "string")) return;
-    list.replaceChildren(
-      ...values.map((label: string) => {
-        const item = document.createElement("li");
-        item.textContent = label;
-        return item;
-      }),
-    );
-    panel.hidden = !values.length;
-  });
-  events.addEventListener("open", () => {
-    connection++;
-    activeRead?.abort();
-    deferred = undefined;
-    inventoryRevision = 0;
-    projectSizes.clear();
-    reviewCounts.clear();
-    for (const links of reviewLinks.values()) for (const link of links) link.dataset.reviewRevision = "0";
-    schedule();
-  });
-  events.addEventListener("reviews", (event) => {
-    try {
-      const value = decodeReviewCount(JSON.parse((event as MessageEvent<string>).data) as unknown);
-      if (reviewLinks.has(value.id)) showReviewCount(value);
-    } catch {
+    listen("inventory", schedule);
+    listen("image-builds", (event) => {
+      const panel = document.querySelector<HTMLElement>("[data-image-builds]");
+      const list = panel?.querySelector("ul");
+      if (!panel || !list) return;
+      let values: unknown;
+      try {
+        values = JSON.parse((event as MessageEvent<string>).data);
+      } catch {
+        return;
+      }
+      if (!Array.isArray(values) || !values.every((label: unknown) => typeof label === "string")) return;
+      list.replaceChildren(
+        ...values.map((label: string) => {
+          const item = document.createElement("li");
+          item.textContent = label;
+          return item;
+        }),
+      );
+      panel.hidden = !values.length;
+    });
+    listen("open", () => {
+      connection++;
+      activeRead?.abort();
+      deferred = undefined;
+      inventoryRevision = 0;
+      projectSizes.clear();
+      reviewCounts.clear();
+      for (const links of reviewLinks.values()) for (const link of links) link.dataset.reviewRevision = "0";
       schedule();
-    }
-  });
-  events.addEventListener("size", (event) => {
-    try {
-      const value: unknown = JSON.parse((event as MessageEvent<string>).data);
-      const measurement = decodeSize(value);
-      if (!cellsByDirectory.has(measurement.id)) return;
-      remember([measurement]);
-      scheduleSizes();
-    } catch {
-      schedule();
-    }
-  });
-  events.addEventListener("project-size", (event) => {
-    try {
-      const value = decodeProjectCacheSize(JSON.parse((event as MessageEvent<string>).data) as unknown);
-      const last = projectSizes.get(value.cell)?.revision ?? inventoryRevision;
-      if (value.revision <= last) return;
-      projectSizes.set(value.cell, value);
-      showProjectSize(value);
-    } catch {
-      schedule();
-    }
+    });
+    listen("reviews", (event) => {
+      try {
+        const value = decodeReviewCount(JSON.parse((event as MessageEvent<string>).data) as unknown);
+        if (reviewLinks.has(value.id)) showReviewCount(value);
+      } catch {
+        schedule();
+      }
+    });
+    listen("size", (event) => {
+      try {
+        const value: unknown = JSON.parse((event as MessageEvent<string>).data);
+        const measurement = decodeSize(value);
+        if (!cellsByDirectory.has(measurement.id)) return;
+        remember([measurement]);
+        scheduleSizes();
+      } catch {
+        schedule();
+      }
+    });
+    listen("project-size", (event) => {
+      try {
+        const value = decodeProjectCacheSize(JSON.parse((event as MessageEvent<string>).data) as unknown);
+        const last = projectSizes.get(value.cell)?.revision ?? inventoryRevision;
+        if (value.revision <= last) return;
+        projectSizes.set(value.cell, value);
+        showProjectSize(value);
+      } catch {
+        schedule();
+      }
+    });
+    return stream;
+  }
+  const stopVisibility = visibleStream(browser, {
+    pause: disconnect,
+    resume() {
+      if (!events) events = connect(eventsUrl);
+      else if (awaitingVisibility) schedule();
+    },
   });
   document.addEventListener("focusout", focusChanged);
   return stop;
