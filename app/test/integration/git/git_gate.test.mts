@@ -1,3 +1,4 @@
+import { reviewStagedFixture } from "../../fixtures/review-units.mts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { approveReview } from "../../../src/core/review/review-approval.js";
 import assert from "node:assert/strict";
@@ -17,6 +18,8 @@ test("consumer hooks use the installed command and validate only the staged proj
   )[1];
   assert.match(rejected(), /human review/);
   approveReview(root, required(digest, "Expected fixture value"), true);
+  assert.match(rejected(), /Change review is required/);
+  reviewStagedFixture(root);
   const initial = gate();
   assert.equal(initial.status, 0, initial.stdout + initial.stderr);
 

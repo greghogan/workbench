@@ -31,7 +31,7 @@ const identity = planIdentity("demo", "service"),
   contents = "---\nstatus: Planned\n---\n\n# Install a service\n\nKeep it optional.\n";
 function fixture() {
   vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", distribution);
-  const root = webFixture();
+  const root = webFixture(undefined, "[review]\ntasks=false\n");
   roots.push(root);
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/private-state"));
   return root;
