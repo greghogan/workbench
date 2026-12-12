@@ -57,5 +57,10 @@ the publication-blocking marker. Arrange retained commits before human review, t
 `workbench review --commit REVISION` for each pending unit. Use `commit finalize` after required decisions and agent
 evidence are complete; preserve any changed-snapshot verification requirements. Do not remove a marker to bypass review.
 
+Before an authorized push, inspect `workbench pre-push --status` for the intended branch and destination. Match any
+missing review to the indicated revisions. After a rewrite, run `workbench commit reviews` and `workbench queue`.
+Reverify changed deliveries before renewing their evidence with `workbench queue implemented TASK --evidence RESULT`.
+Recheck publication readiness. Only Git supplies the final set of updates.
+
 A later requested project review can still reveal worthwhile opportunities. Address evidence without inventing findings
 or expanding completion review into an unsolicited project audit.
