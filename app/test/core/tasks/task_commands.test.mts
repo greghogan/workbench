@@ -11,7 +11,7 @@ import { planIdentity } from "../../../src/core/tasks/planning/plan-model.ts";
 
 let root: string;
 beforeEach(() => {
-  root = recordProject();
+  root = recordProject(undefined, "[review]\ntask_approvals=false\n");
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
   mkdirSync(join(root, "workbench/tasks"));
   for (const number of [0, 1])

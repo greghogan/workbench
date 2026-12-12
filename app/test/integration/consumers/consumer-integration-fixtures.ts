@@ -2,6 +2,12 @@ import { gemPublisherFile } from "../../../src/core/execution/environments/manag
 import { isCompilerFamily } from "../../../src/core/toolchains/compiler-catalog.mjs";
 import { parse, type TomlTable } from "smol-toml";
 import { editToml } from "../../../src/core/configuration/toml-edit.js";
+import {
+  AgentReviewKind,
+  proposedAgentReview,
+  recordAgentReview,
+  reviewIdentity,
+} from "../../../src/core/review/agent-review.js";
 import { approveReview } from "../../../src/core/review/review-approval.js";
 import { proposedReview } from "../../../src/core/review/review-service.js";
 import assert from "node:assert/strict";
@@ -94,6 +100,13 @@ export function approveConsumerFixture(project: string, fixtureCharter: string):
     "Fixture charter must match the shipped human-written test charter",
   );
   approveReview(project, proposedReview(project).digest, true);
+  const staged = { staged: true };
+  const review = proposedAgentReview(project, AgentReviewKind.Changes, staged);
+  recordAgentReview(project, AgentReviewKind.Changes, staged, {
+    expected: reviewIdentity(review),
+    summary: "Disposable starter fixture for testing Git hooks",
+    verification: "Verified fixture ownership and the shipped charter",
+  });
 }
 
 /** Preserve the adopted custom check while adding the real shipped application suite to the disposable fixture. */

@@ -1,3 +1,5 @@
+import { workbenchCommand } from "../distribution/launcher-identity.js";
+import { PublicationBlocker } from "../git/publication-blocker.js";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -90,7 +92,7 @@ export function commitSummaries(
     `--max-count=${String(path ? skip + 51 : 51)}`,
     `--skip=${String(path ? 0 : skip)}`,
     "-z",
-    `--format=%H%x00%s%x00%an <%ae>%x00%(trailers:key=${provisionalTrailer},only)`,
+    `--format=%H%x00%s%x00%an <%ae>%x00%(trailers:key=${provisionalTrailer},only,unfold)`,
     start,
     ...(task?.after ? [`^${task.after}`] : []),
     ...(path ? [task?.follow ? "--follow" : "--no-renames", "--remove-empty", "--", path] : []),
@@ -136,7 +138,7 @@ function history(root: string, args: string[]): HistoryEntry[] {
     "log",
     "--no-show-signature",
     "-z",
-    `--format=%H%x00%P%x00%(trailers:key=${provisionalTrailer},only)`,
+    `--format=%H%x00%P%x00%(trailers:key=${provisionalTrailer},only,unfold)`,
     ...args,
   ]).split("\0");
   if (fields.at(-1) === "") fields.pop();
@@ -146,7 +148,12 @@ function history(root: string, args: string[]): HistoryEntry[] {
     const commit = fields[index],
       parents = fields[index + 1]?.split(" ").filter(Boolean) ?? [];
     if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error("Invalid commit review identity");
-    entries.push({ commit, parent: parents[0], parents, provisional: Boolean(fields[index + 2]?.trim()) });
+    entries.push({
+      commit,
+      parent: parents[0],
+      parents,
+      provisional: parsedProvisionalTrailers(fields[index + 2] ?? ""),
+    });
   }
   return entries;
 }
@@ -166,19 +173,32 @@ export function reviewedCommit(root: string, head: string): string {
 
 export class ProvisionalHistoryLimit extends InvalidInput {}
 
-/** Retained checkpoints in parent order; finalized ancestry is outside the pending review set. */
+/** Git's message search is only a prefilter. Read bounded pages of parsed
+ * trailers and count actual markers, including in histories that quote them. */
+function* markedEntries(root: string, revisions: string[]) {
+  const size = 512;
+  for (let offset = 0; ; offset += size) {
+    const batch = history(root, [
+      "--topo-order",
+      "--regexp-ignore-case",
+      `--grep=^${provisionalTrailer}`,
+      `--max-count=${String(size)}`,
+      `--skip=${String(offset)}`,
+      ...revisions,
+    ]);
+    for (const entry of batch) if (entry.provisional) yield entry;
+    if (batch.length < size) return;
+  }
+}
+
 function markedHistory(root: string, revisions: string[]): HistoryEntry[] {
-  const entries = history(root, [
-    "--reverse",
-    "--topo-order",
-    "--max-count=1001",
-    "--regexp-ignore-case",
-    `--grep=^${provisionalTrailer}:`,
-    ...revisions,
-  ]);
-  if (entries.length > 1000)
-    throw new ProvisionalHistoryLimit("Arrange at most 1000 retained commits before finalizing this review set");
-  return entries.filter((entry) => entry.provisional);
+  const retained: HistoryEntry[] = [];
+  for (const entry of markedEntries(root, revisions)) {
+    if (retained.length >= 1000)
+      throw new ProvisionalHistoryLimit("Arrange at most 1000 retained commits before finalizing this review set");
+    retained.push(entry);
+  }
+  return retained.reverse();
 }
 function markedCommits(root: string, revisions: string[]): string[] {
   return markedHistory(root, revisions).map((entry) => entry.commit);
@@ -202,16 +222,21 @@ export function retainedProvisionalVersions(root: string, heads = retainedReview
 export function checkProvisionalPush(root: string, tip: string, remote: string): void {
   if ([tip, remote].some((value) => !value || value.startsWith("-") || /[\0\r\n]/.test(value)))
     throw new InvalidInput("Invalid outgoing commit revision");
-  const pending = history(root, [tip, ...(/^0+$/.test(remote) ? [] : ["--not", remote])]).filter(
-    (entry) => entry.provisional,
+  const pending = Array.from(
+    markedEntries(root, [tip, ...(/^0+$/.test(remote) ? [] : ["--not", remote])]),
+    (entry) => entry.commit,
   );
-  if (pending.length)
-    throw new InvalidInput(
-      `Cannot push ${String(pending.length)} provisional ${pending.length === 1 ? "commit" : "commits"}: ${pending
-        .slice(0, 10)
-        .map((entry) => entry.commit.slice(0, 12))
-        .join(
-          ", ",
-        )}. Complete review and inspect local finalization with 'workbench commit finalize'. Retry the push after those commits have been finalized.`,
-    );
+  if (!pending.length) return;
+  const command = workbenchCommand(root);
+  throw new PublicationBlocker({
+    kind: "finalization",
+    commits: pending,
+    commands: [command + " commit finalize"],
+    message: `Cannot push ${String(pending.length)} provisional ${pending.length === 1 ? "commit" : "commits"}: ${pending
+      .slice(0, 10)
+      .map((entry) => entry.slice(0, 12))
+      .join(
+        ", ",
+      )}. Complete review and inspect local finalization with '${command} commit finalize'. Retry the push after those commits have been finalized. Inspect all blockers with ${command} pre-push --status.`,
+  });
 }

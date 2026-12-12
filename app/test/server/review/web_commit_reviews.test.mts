@@ -1,3 +1,4 @@
+import { reviewDelivery } from "../../fixtures/review-units.mjs";
 import { displayedSource } from "../../fixtures/file-diff.mjs";
 import { filePreviewByteLimit } from "../../../src/server/review/file-comparison.ts";
 import { expect, test } from "vitest";
@@ -77,6 +78,7 @@ test("a browser merge review shows both parents and finalizes once an unrelated 
     "Keep the baseline decision\n\nWorkbench-Provisional: true",
   );
   git(root, "update-ref", `refs/heads/${branch}`, merge, base);
+  reviewDelivery(root, base);
   git(root, "switch", "-qc", "upcoming", base);
   git(root, "commit", "--allow-empty", "-qm", "A separate branch with the same files");
   git(root, "switch", "-q", branch);

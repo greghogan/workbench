@@ -632,9 +632,10 @@ responsibilities change. Counts and exhaustive per-file descriptions are unneces
 
 ## Agent review evidence
 
-Projects can require agent change review, accumulated task review, and human task decisions with `[review]` options
-`changes`, `tasks`, and `task_approvals` in `workbench/config.toml`. Workbench enables all three. Consuming projects
-choose which requirements to enable. Existing protected-record human review remains independent.
+Workbench requires agent review of each change, review of accumulated work and human decisions on tracked tasks by
+default. To opt out of a requirement, set its option (`changes`, `tasks` or `task_approvals`) to `false` under `[review]`
+in `workbench/config.toml`. These defaults also apply to existing configurations that omit the options. Installing Git
+hooks enables automatic enforcement. Protected-record review remains independent. Commit signing remains opt-in.
 
 `review.tasks` requires review of accumulated work before publication, including work without a task record.
 `review.task_approvals` governs human decisions for task records that are present; it does not require creating them.

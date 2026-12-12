@@ -1,3 +1,5 @@
+import { workbenchCommand } from "../distribution/launcher-identity.js";
+import { PublicationBlocker } from "../git/publication-blocker.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { parse as parseToml } from "smol-toml";
 import { InvalidInput } from "../runtime/input-errors.js";
@@ -130,12 +132,16 @@ export function pushSignatureCheck(
         .join(", ");
       return commits.length <= 5 ? shown : `${shown}, and ${String(commits.length - 5)} more`;
     };
-    throw new InvalidInput(
-      [
+    const sign = workbenchCommand(root) + " sign";
+    throw new PublicationBlocker({
+      kind: "signatures",
+      commits: [...unsigned, ...[...invalid.values()].flat()],
+      commands: [...(unsigned.length ? [sign] : []), ...(invalid.size ? ["git log --show-signature"] : [])],
+      message: [
         "Publication requires verified commit signatures.",
         ...(unsigned.length
           ? [
-              `\nUnsigned: ${sample(unsigned)}\nRun 'workbench sign' on the branch or tag to sign your commits. Commits by other authors need their signatures.`,
+              `\nUnsigned: ${sample(unsigned)}\nRun '${sign}' on the branch or tag to sign your commits. Commits by other authors need their signatures.`,
             ]
           : []),
         ...(invalid.size
@@ -146,6 +152,6 @@ export function pushSignatureCheck(
             ]
           : []),
       ].join("\n"),
-    );
+    });
   };
 }

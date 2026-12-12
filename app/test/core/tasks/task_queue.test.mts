@@ -127,10 +127,10 @@ test("local verified dependencies unlock a batch, but acceptance requires shared
   queue({ action: "start", reference: "TSK-1" });
   queue({ action: "implemented", reference: "TSK-1", detail: "Integration passed." });
   expect(() => {
-    changeTaskStatus(root, "TSK-1", "Accepted");
+    changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
   }).toThrow(/Waiting/);
-  changeTaskStatus(root, "TSK-0", "Accepted");
-  changeTaskStatus(root, "TSK-1", "Accepted");
+  changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
+  changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
   expect(inspectTaskQueue(root).ready).toEqual([]);
 });
 
@@ -156,7 +156,7 @@ test("stale queue forms and overlapping writers cannot overwrite another action"
   withTaskLock(root, () => {
     expect(() => queue({ action: "start", reference: "TSK-0" })).toThrow(/lock|busy/i);
     expect(() => {
-      changeTaskStatus(root, "TSK-0", "Accepted");
+      changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
     }).toThrow(/lock|busy/i);
   });
   expect(readTaskQueue(root).entries[0]?.state).toBe("Queued");
@@ -167,19 +167,21 @@ test("human transitions preserve comments and body, reject stale approval and in
     before = readFileSync(path, "utf8");
   const digest = required(readTaskGraph(root).tasks[0], "task").digest;
   expect(() => {
-    changeTaskStatus(root, "TSK-0", "Accepted");
+    changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   }).toThrow(/Cannot change/);
-  changeTaskStatus(root, "TSK-0", "Approved", digest);
+  changeTaskStatus(root, "TSK-0", "Approved", digest, true);
   expect(readFileSync(path, "utf8")).toBe(before.replace("status: Planned", "status: Approved"));
   expect(() => {
-    changeTaskStatus(root, "TSK-0", "Accepted", digest);
+    changeTaskStatus(root, "TSK-0", "Accepted", digest, true);
   }).toThrow(/changed/);
   task(0, "Approved", "", "- [ ] Still unverified.\n");
+  expect(() => queue({ action: "start", reference: "TSK-0" })).toThrow(/approve the current plan/);
+  changeTaskStatus(root, "TSK-0", "Approved", undefined, true);
   const unverified = readFileSync(path, "utf8");
   queue({ action: "start", reference: "TSK-0" });
   queue({ action: "implemented", reference: "TSK-0", detail: "Implementation checked; checklist remains incomplete." });
   expect(() => {
-    changeTaskStatus(root, "TSK-0", "Accepted");
+    changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   }).toThrow(/unchecked/);
   expect(readFileSync(path, "utf8")).toBe(unverified);
 });
@@ -192,7 +194,7 @@ test("acceptance rejects an implementation changed since its verification", () =
   queue({ action: "implemented", reference: "TSK-0", detail: "Tests passed." });
   writeFileSync(path, readFileSync(path, "utf8") + "\nChanged the plan.\n");
   expect(() => {
-    changeTaskStatus(root, "TSK-0", "Accepted");
+    changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   }).toThrow(/Verify/);
   expect(
     inspectTaskQueue(root)
@@ -386,11 +388,11 @@ test("parents aggregate children without inventing execution dependencies or fla
   const map = renderMap(root, required(readProjects(root)[0], "project"), "TSK");
   expect(map).toMatch(/\n {2}- \[demo:TSK-1\]/);
   expect(() => {
-    changeTaskStatus(root, "TSK-0", "Accepted");
+    changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   }).toThrow(/child tasks/);
-  changeTaskStatus(root, "TSK-1", "Accepted");
+  changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
   expect(readFileSync(parent, "utf8")).toContain("- [x] demo:TSK-1 (Accepted): Child");
-  changeTaskStatus(root, "TSK-0", "Accepted");
+  changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   expect(() => {
     changeTaskStatus(root, "TSK-1", "Planned");
   }).toThrow(/Reopen parent/);
@@ -447,8 +449,8 @@ test("linked child acceptance does not stale a parent's verified result", () => 
     queue({ action: "start", reference });
     queue({ action: "implemented", reference, detail: "Verified the outcome." });
   }
-  changeTaskStatus(root, "TSK-1", "Accepted");
-  changeTaskStatus(root, "TSK-0", "Accepted");
+  changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
+  changeTaskStatus(root, "TSK-0", "Accepted", undefined, true);
   expect(readTaskGraph(root).tasks.map((task) => task.metadata.status)).toEqual(["Accepted", "Accepted"]);
 });
 
@@ -456,7 +458,7 @@ test("shared transitions retain CRLF body bytes and preserve independent blocker
   const path = task(0, "Planned"),
     original = readFileSync(path, "utf8").replaceAll("\n", "\r\n");
   writeFileSync(path, original);
-  changeTaskStatus(root, "TSK-0", "Approved");
+  changeTaskStatus(root, "TSK-0", "Approved", undefined, true);
   expect(readFileSync(path, "utf8")).toBe(original.replace("status: Planned", "status: Approved"));
   queue({ action: "add", references: ["TSK-0"] });
   queue({ action: "start", reference: "TSK-0" });
@@ -504,11 +506,11 @@ test("acceptance validates CRLF checklists and synchronization retains their ori
   for (const path of [parent, child]) writeFileSync(path, readFileSync(path, "utf8").replaceAll("\n", "\r\n"));
   const before = readFileSync(child, "utf8");
   expect(() => {
-    changeTaskStatus(root, "TSK-1", "Accepted");
+    changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
   }).toThrow(/unchecked/);
   expect(readFileSync(child, "utf8")).toBe(before);
   writeFileSync(child, before.replace("[ ]", "[x]"));
-  changeTaskStatus(root, "TSK-1", "Accepted");
+  changeTaskStatus(root, "TSK-1", "Accepted", undefined, true);
   expect(readFileSync(parent, "utf8")).toContain("- [x] demo:TSK-1 (Accepted): Child\r\n");
   expect(readFileSync(parent, "utf8").replaceAll("\r\n", "")).not.toContain("\n");
 });
