@@ -137,6 +137,7 @@ export function registerCommitCommands(program: Command, root: string): void {
               parent: unit.parents[0],
               subject: unit.message.split("\n")[0],
               pending: unit.pending,
+              pendingFiles: unit.pendingFiles,
               files: unit.changes.length,
             })),
             null,
@@ -145,6 +146,7 @@ export function registerCommitCommands(program: Command, root: string): void {
         );
         return;
       }
+      const units = pendingCommitReviews(root);
       // Keep the per-commit JSON contract independent of checkout-local readiness.
       for (const task of inspectTaskQueue(root).entries) {
         if (task.verificationProblem)
@@ -153,7 +155,7 @@ export function registerCommitCommands(program: Command, root: string): void {
       console.log(
         terminalTable(
           ["COMMIT", "PENDING", "FILES", "SUBJECT"],
-          pendingCommitReviews(root).map((unit) => [
+          units.map((unit) => [
             unit.revision.slice(0, 12),
             String(unit.pending),
             String(unit.changes.length),
@@ -161,6 +163,9 @@ export function registerCommitCommands(program: Command, root: string): void {
           ]),
         ),
       );
+      for (const unit of units)
+        for (const file of unit.pendingFiles)
+          console.log(`${unit.revision.slice(0, 12)}  ${file.path}  ${file.action}`);
     });
   commit
     .command("finalize")
