@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { restartWithStartupRuntime } from "../../../src/core/distribution/startup-runtime.ts";
+import { restartWithStartupRuntime, withBuildNode } from "../../../src/core/distribution/startup-runtime.ts";
 import { ownsStartupRuntime, launchProcess } from "../../../src/core/distribution/launcher-runtime.js";
 import * as assets from "../../../src/core/toolchains/native/native-assets.ts";
 import { installAsset } from "../../../src/core/toolchains/tool-downloads.ts";
@@ -57,6 +57,50 @@ function fixture(version = "99.1.0") {
   vi.mocked(assets.toolDirectory).mockReturnValue(installation);
   return { directory, installation, executable, asset };
 }
+
+test("an exact build interpreter needs no catalog lookup or tool download", async () => {
+  const f = fixture(process.versions.node);
+  const node = await withBuildNode(f.directory, new AbortController().signal, (executable) =>
+    Promise.resolve(executable),
+  );
+  expect(node).toBe(process.execPath);
+  expect(assets.assetFor).not.toHaveBeenCalled();
+  expect(installAsset).not.toHaveBeenCalled();
+});
+
+test("a pin build uses the fetched revision's verified SDK and holds its lease until packaging exits", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const build = withBuildNode(f.directory, controller.signal, (node) => {
+    expect(node).toBe(f.executable);
+    expect(installAsset).toHaveBeenCalledWith(f.installation, f.asset, controller.signal);
+    expect(inspectToolCacheActivity().uses).toMatchObject([
+      { tools: [{ tool: "node", version: "99.1.0", directory: f.installation }] },
+    ]);
+    return Promise.reject(new Error("packaging error"));
+  });
+  await expect(build).rejects.toThrow("packaging error");
+  expect(assets.assetFor).toHaveBeenCalledWith(f.directory, expect.objectContaining({ version: "99.1.0" }));
+  expect(inspectToolCacheActivity().uses).toHaveLength(0);
+  expect(launchProcess).not.toHaveBeenCalled();
+});
+
+test("a missing or cancelled build SDK never falls back to an incompatible interpreter", async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  const build = vi.fn(() => Promise.resolve("archive"));
+  vi.mocked(assets.assetFor).mockReturnValueOnce(undefined);
+  await expect(withBuildNode(f.directory, controller.signal, build)).rejects.toThrow(
+    /no verified Workbench build Node 99/,
+  );
+  vi.mocked(installAsset).mockImplementationOnce(() => {
+    controller.abort(new Error("cancelled while acquiring Node"));
+    return Promise.resolve();
+  });
+  await expect(withBuildNode(f.directory, controller.signal, build)).rejects.toThrow("cancelled while acquiring Node");
+  expect(build).not.toHaveBeenCalled();
+  expect(inspectToolCacheActivity().uses).toHaveLength(0);
+});
 
 test("native startup installs and dispatches the pinned runtime under an active tool lease", async () => {
   const f = fixture();
@@ -120,6 +164,19 @@ test("the correct version without a matching artifact receipt still selects the 
   expect(await restartWithStartupRuntime(f.directory)).toBe(true);
   expect(installAsset).toHaveBeenCalledWith(f.installation, f.asset);
   expect(launchProcess).toHaveBeenCalledOnce();
+});
+
+test("direnv uses a verified cached runtime without acquiring tools", async () => {
+  const f = fixture();
+  await expect(restartWithStartupRuntime(f.directory, true)).rejects.toThrow(/workbench --version/);
+  expect(launchProcess).not.toHaveBeenCalled();
+
+  mkdirSync(dirname(f.executable), { recursive: true });
+  writeFileSync(f.executable, "");
+  writeFileSync(join(f.installation, ".workbench-artifact"), f.asset.sha256);
+  expect(await restartWithStartupRuntime(f.directory, true)).toBe(true);
+  expect(launchProcess).toHaveBeenCalledWith(f.executable, expect.any(Array));
+  expect(installAsset).not.toHaveBeenCalled();
 });
 
 test("an invalid runtime at the selected destination fails instead of repeatedly restarting", async () => {

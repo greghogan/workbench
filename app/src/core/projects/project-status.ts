@@ -1,3 +1,5 @@
+import { managedWorkflowPath, renderCIWorkflow } from "../execution/ci/ci-workflows.js";
+import { skillLinkWarning } from "../skills/skills.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildPaths, readBuildGeneration } from "../artifacts/builds.js";
@@ -156,6 +158,10 @@ function inspect(root: string, distribution: string, findings: SetupFinding[]) {
           : "Set tool.repository and tool.revision.",
       "developer",
     );
+    if (selected) {
+      const problem = skillLinkWarning(root, selected);
+      if (problem) add("Managed skill links", problem, "workbench sync", "developer");
+    }
     return selected;
   });
   const config = inspectArea("Checks", () => readConfig(root));
@@ -173,6 +179,25 @@ function inspect(root: string, distribution: string, findings: SetupFinding[]) {
         : "Connect project checks with workbench init --adopt or select --records-only.",
       "developer",
     );
+  }
+  for (const destination of config?.ci?.destinations ?? []) {
+    const path = managedWorkflowPath(destination.provider);
+    inspectArea("CI · " + destination.remote, () => {
+      const location = ownedPath(root, path);
+      if (!existsSync(location)) return;
+      const actual = readText(location);
+      if (actual === renderCIWorkflow(root, destination)) return;
+      add(
+        "CI · " + destination.remote,
+        "Review " + path + " against the current launcher and CI plan.",
+        "Compare " +
+          path +
+          " with workbench ci setup --remote " +
+          destination.remote +
+          " --plan. Preserve project-owned changes.",
+        "developer",
+      );
+    });
   }
   const projects = inspectArea("Projects", () => readProjects(root)) ?? [];
   const charterPath = (path: string) => (path === "." ? projectPaths.charter : path + "/" + projectPaths.charter);

@@ -851,6 +851,9 @@ export interface CISetupOptions {
   registryProject?: string;
   plan?: boolean;
 }
+export const managedWorkflowPath = (provider: CIProvider) =>
+  provider === CIProvider.GitHub ? ".github/workflows/workbench.yml" : ".gitlab-ci.yml";
+
 export function setupCI(root: string, options: CISetupOptions): void {
   const transport = remoteTransport(root, options.remote),
     config = readConfig(root);
@@ -929,7 +932,7 @@ export function setupCI(root: string, options: CISetupOptions): void {
   }
   if (Object.keys(bindings).length) ci.registry_management = readRegistryManagement(bindings);
   edits.write(projectPaths.config, editToml(text, document));
-  const path = provider === CIProvider.GitHub ? ".github/workflows/workbench.yml" : ".gitlab-ci.yml";
+  const path = managedWorkflowPath(provider);
   const generated = workflow(context, destination);
   const existing = edits.read(path);
   if (

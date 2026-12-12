@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-I: Project readiness
@@ -24,7 +24,7 @@ project home. Inspect the selected checkout when the page opens.
 
 - [x] Provide the local project assessment and CLI with machine-readable output.
 - [x] Use the assessment in initialization, adoption, agent workflows and diagnostics.
-- [ ] Show Project status when the workspace cannot open and verify the consumer lifecycle.
+- [x] Show Project status when the workspace cannot open and verify the consumer lifecycle.
 
 ## Verification
 
@@ -36,8 +36,9 @@ unavailable.
 
 ## Implementation account
 
-The CLI and JSON report use local checkout, Git and installation evidence. Missing evidence remains explicit, including
-the distinction between a cached dependency generation and a current environment.
+The CLI, JSON report, and browser use the same local assessment. It distinguishes cached dependencies from a current
+environment and tells developers which setup a fresh clone inherited through Git and which steps still need local
+activation. If the workspace cannot open, Project status uses that assessment to offer repair steps.
 
-Initialization and adoption use the same next steps. Starter guides include native commands so developers can build and
-test with the language tools they already have.
+Initialization and adoption reuse the assessment for their next steps. Starter guides document native build and test
+commands for developers using the language tools directly.

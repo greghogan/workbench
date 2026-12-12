@@ -68,9 +68,11 @@ test("a project routes through its verified revision with matching assets and re
   const hub = await start();
   const base = `/projects/${projectIdentity(root)}`;
   const missing = await browse(hub.url + base + "/");
-  expect(missing.status).toBe(409);
+  expect(missing.status).toBe(200);
   const guidance = await missing.text();
+  expect(parseDOM(guidance).window.document.querySelector("h1")?.textContent).toBe("Project status");
   expect(guidance).toContain(pin.revision);
+  expect(guidance).toContain("No separate worker running");
   expect(guidance).toContain("workbench install --pin --archive FILE");
   expect((await browse(hub.url + "/projects")).status).toBe(200);
 
@@ -79,7 +81,14 @@ test("a project routes through its verified revision with matching assets and re
   const page = await browse(hub.url + base + "/");
   expect(page.status).toBe(200);
   expect(new URL(page.url).pathname.startsWith(mounted + "/")).toBe(true);
+  const status = await browse(hub.url + base + "/status");
+  expect(status.status).toBe(200);
+  const report = parseDOM(await status.text()).window.document;
+  expect(report.querySelector("main")?.textContent).toContain("Project worker: " + pin.revision);
+  expect(report.querySelector("main")?.textContent).toContain("Running Workbench");
+  expect(report.querySelector("main")?.textContent).toContain("Workbench executable");
   const dom = parseDOM(await page.text()).window.document;
+  expect(dom.querySelector(`a[href="${base}/status"]`)).toBeNull();
   const style = dom.querySelector("link[rel=stylesheet]")?.getAttribute("href");
   const client = dom.querySelector("script[src]")?.getAttribute("src");
   expect(style).toMatch(new RegExp(`^${mounted}/assets/style\\.css`));
@@ -97,6 +106,18 @@ test("a project routes through its verified revision with matching assets and re
   const reviews = hub.url + mounted + "/reviews?scope=demo";
   const oldTab = await browse(reviews);
   expect(oldTab.status).toBe(200);
+  const csrf = parseDOM(await oldTab.clone().text()).window.document.querySelector<HTMLInputElement>(
+    'input[name="csrf"]',
+  )?.value;
+  if (!csrf) throw new Error("Missing review session token");
+  const choice = await browse(hub.url + mounted + "/actions/comparison-choice", {
+    method: "POST",
+    body: new URLSearchParams({ csrf, mode: "split", destination: "/reviews?scope=demo" }),
+    redirect: "manual",
+  });
+  expect(choice.status).toBe(303);
+  expect(choice.headers.get("location")).toBe(mounted + "/reviews?scope=demo");
+  expect(choice.headers.get("set-cookie")).toContain("workbench-layout=split;");
   const changed = { ...pin, revision: "d".repeat(40) };
   setConfiguration(root, "tool.revision", changed.revision);
   expect((await browse(hub.url + style)).status).toBe(409);
@@ -130,9 +151,17 @@ test("a project routes through its verified revision with matching assets and re
   setConfiguration(root, "tool.revision", unsupportedPin.revision);
   const incompatible = writeManagedWorkbench(unsupportedPin, "");
   mkdirSync(join(incompatible.directory, "bundle"));
-  writeFileSync(join(incompatible.directory, "bundle/main.cjs"), "process.send({ protocol: 0 });\n");
+  // The service terminates this synthetic worker as soon as it sees the incompatible handshake.
+  writeFileSync(
+    join(incompatible.directory, "bundle/main.cjs"),
+    ['require("node:v8").stopCoverage();', 'process.on("message", () => {});', "process.send({ protocol: 0 });"].join(
+      "\n",
+    ) + "\n",
+  );
   const unsupported = await browse(hub.url + base + "/");
-  expect(unsupported.status).toBe(409);
-  expect(await unsupported.text()).toContain("project worker protocol");
+  expect(unsupported.status).toBe(200);
+  const unsupportedPage = parseDOM(await unsupported.text()).window.document;
+  expect(unsupportedPage.querySelector("h1")?.textContent).toBe("Project status");
+  expect(unsupportedPage.body.textContent).toContain("project worker protocol");
   expect(readFileSync(join(root, "workbench/config.toml"), "utf8")).toContain(unsupportedPin.revision);
 });

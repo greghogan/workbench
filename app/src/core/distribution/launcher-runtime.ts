@@ -1,4 +1,18 @@
 import { spawn } from "node:child_process";
+import { CacheBusy } from "../storage/cache-lock.js";
+
+/** Shell activation needs a short wait for admission to the tool cache. */
+export async function withDirenvCacheDeadline<T>(direnv: boolean, action: (waitMs?: number) => Promise<T>): Promise<T> {
+  try {
+    return await action(direnv ? 2000 : undefined);
+  } catch (error) {
+    if (direnv && error instanceof CacheBusy)
+      throw new Error("The Workbench tool cache is busy. Run 'direnv reload' when maintenance finishes.", {
+        cause: error,
+      });
+    throw error;
+  }
+}
 
 /** Keep ownership until a dispatched CLI exits, forwarding interruption to its cleanup handlers. */
 export async function launchProcess(
