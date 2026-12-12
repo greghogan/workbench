@@ -11,6 +11,12 @@ go run -mod=readonly ./cmd/count a banana
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+go test -mod=readonly ./...
+```
+
 ## Workbench workflow
 
 The Go reference uses gofmt, go vet, all Staticcheck checks, uncached tests, coverage, and the race detector on all
