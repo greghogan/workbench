@@ -243,7 +243,7 @@ type ProjectOption = {
   [Section in ProjectSection]: `${Section}.${Extract<keyof (typeof projectFields)[Section], string>}`;
 }[ProjectSection];
 
-export const defaultReviewPolicy = { changes: false, tasks: false, task_approvals: false, signed_commits: false };
+export const defaultReviewPolicy = { changes: true, tasks: true, task_approvals: true, signed_commits: false };
 
 type OptionDefault = { value: unknown } | { behavior: string };
 const value = <const T>(value: T) => ({ value });

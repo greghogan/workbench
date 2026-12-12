@@ -1,3 +1,4 @@
+import { PublicationBlocker, type ReviewFinding } from "../git/publication-blocker.js";
 import { isDeepStrictEqual } from "node:util";
 import { gitAncestor, gitRevision } from "../git/refs.js";
 import { withReceiptRetention } from "./review-retention.js";
@@ -18,13 +19,7 @@ import { BoundedState } from "../storage/bounded-state.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { readTaskQueue } from "../tasks/task-queue.js";
 import { readTaskDecisions } from "../tasks/task-decisions.js";
-import {
-  readTaskPlanApproval,
-  retainedAcceptancePlan,
-  taskDecisionEvidence,
-  taskDecisionsByReference,
-  taskPlanMatches,
-} from "../tasks/task-approvals.js";
+import { taskDecisionEvidence, taskDecisionsByReference } from "../tasks/task-approvals.js";
 import { treeTasks } from "../tasks/task-snapshot.js";
 
 export enum AgentReviewKind {
@@ -429,7 +424,9 @@ export function reviewPolicy(root: string, tree: string): ReviewPolicy {
   );
 }
 function decodeReviewPolicy(contents: Buffer | undefined): ReviewPolicy {
-  const config = contents ? parseToml(contents.toString()) : {};
+  // A parent predating adoption (including the empty tree) contributes no policy.
+  if (!contents) return { changes: false, tasks: false, task_approvals: false };
+  const config = parseToml(contents.toString());
   const value = record(config.review ?? {}, "Invalid review policy");
   for (const key of ["changes", "tasks", "task_approvals"])
     if (value[key] !== undefined && typeof value[key] !== "boolean")
@@ -489,7 +486,7 @@ export function checkAgentCommit(root: string, tree?: string, provisional = fals
         associated: new Set(associated),
         provisional,
       });
-      if (issues.length) throw new InvalidInput(issues.join("\n"));
+      if (issues.size) throw new InvalidInput([...issues.values()].map((issue) => issue.message).join("\n"));
     }
   });
 }
@@ -529,11 +526,20 @@ function taskDecisionIssues(
     only?: ReadonlySet<string> | undefined;
     provisional?: boolean;
   },
-): string[] {
+): Map<string, ReviewFinding> {
   const decisions = taskDecisionsByReference(readTaskDecisions(root));
-  const issues: string[] = [];
+  const issues = new Map<string, ReviewFinding>();
+  function report(task: string, reason: ReviewFinding["reason"], message: string, remedy: string) {
+    issues.set(task, { task, reason, message, remedy });
+  }
   for (const reference of associated)
-    if (!tasks.has(reference)) issues.push(`${reference}: associated task is missing from the reviewed snapshot.`);
+    if (!tasks.has(reference))
+      report(
+        reference,
+        "missing-task",
+        `${reference}: associated task is missing from the reviewed snapshot.`,
+        "Restore the task record or correct the review association.",
+      );
   for (const [reference, task] of tasks) {
     if (only && !only.has(reference)) continue;
     const prior = previous.get(reference);
@@ -542,43 +548,66 @@ function taskDecisionIssues(
     if (!associatedTask && (!decided || (prior?.digest === task.digest && prior.workDigest === task.workDigest)))
       continue;
     if (!decided) {
-      issues.push(`${reference}: approve the plan for the associated implementation.`);
+      report(
+        reference,
+        "approval",
+        `${reference}: approve the plan for the associated implementation.`,
+        "Review and approve the plan.",
+      );
       continue;
     }
     if (associatedTask && publishing && task.status !== "Accepted") {
-      issues.push(`${reference}: human acceptance is required before publishing implementation.`);
+      report(
+        reference,
+        "acceptance",
+        `${reference}: human acceptance is required before publishing implementation.`,
+        "Review and accept the outcome.",
+      );
       continue;
     }
-    const { approval, latest, latestAccepted, accepted, acceptanceUnavailable } = taskDecisionEvidence(
-      root,
-      decisions.get(reference) ?? [],
-      task.digest,
-      task.outcome,
-    );
-    const plan = task.planScope();
-    const approvedPlan = approval ? readTaskPlanApproval(root, approval) : undefined;
-    if (approval?.source === "developer-requested-review" && !taskPlanMatches(plan, approvedPlan)) {
-      issues.push(`${reference}: the project review scope changed; obtain approval of the revised plan.`);
+    const { approval, latest, latestAccepted, accepted, acceptanceUnavailable, snapshot, matches, approvedScope } =
+      taskDecisionEvidence(root, decisions.get(reference) ?? [], task.digest, task.outcome, task.planScope);
+    if (approval?.source === "developer-requested-review" && !approvedScope) {
+      report(
+        reference,
+        "scope",
+        `${reference}: the project review scope changed; obtain approval of the revised plan.`,
+        "Review and approve the revised plan.",
+      );
       continue;
     }
-    const authorized = latest?.status === "Accepted" ? retainedAcceptancePlan(root, latest) : approvedPlan;
-    const samePriorPlan = prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === plan;
-    const renewedPlan =
-      provisional && prior?.status === "Accepted" && latest === approval && taskPlanMatches(plan, approvedPlan);
-    if (
-      !latestAccepted &&
-      (authorized ? !taskPlanMatches(plan, authorized) : !samePriorPlan && approval?.digest !== task.digest)
-    ) {
-      issues.push(
+    const samePriorPlan =
+      prior && ["Approved", "Accepted"].includes(prior.status) && prior.planScope() === task.planScope();
+    const renewedPlan = provisional && prior?.status === "Accepted" && latest === approval && approvedScope;
+    if (task.status === "Accepted" && !latest) {
+      report(
+        reference,
+        "missing-evidence",
+        `${reference}: the accepted task has no recorded human decision. Use 'workbench task accept ${reference}' or Accept outcome on the task page to review the delivered work.`,
+        "Review and accept the current outcome.",
+      );
+    } else if (!latestAccepted && (snapshot ? !matches : !samePriorPlan && approval?.digest !== task.digest)) {
+      report(
+        reference,
+        "approval",
         `${reference}: human plan approval is required for the current version; use 'workbench task approve' or the task page.`,
+        "Review and approve the current plan.",
       );
     } else if (publishing && task.status !== "Accepted") {
-      issues.push(`${reference}: human acceptance is required before publishing implementation.`);
+      report(
+        reference,
+        "acceptance",
+        `${reference}: human acceptance is required before publishing implementation.`,
+        "Review and accept the outcome.",
+      );
     } else if (task.status === "Accepted" && !accepted && !renewedPlan) {
-      issues.push(
+      report(
+        reference,
+        acceptanceUnavailable ? "missing-evidence" : "outdated-outcome",
         acceptanceUnavailable
           ? `${reference}: previous human acceptance evidence is unavailable. Review the current outcome.`
           : `${reference}: human acceptance does not cover the current task record and its supporting files. Review the current outcome.`,
+        "Review and accept the current outcome.",
       );
     }
   }
@@ -651,29 +680,57 @@ export function checkAgentPublication(
     selectedTasks = tasksAt(tree),
     associated = new Set(finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), tasksAt(base), selectedTasks));
   if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
-  const applicable = taskReviews.filter((entry) => entry.tasks.some((task) => associated.has(task)));
-  const requiredTrees = new Set(applicable.flatMap(({ tree, base }) => [tree, base]));
-  // The outgoing range already provides most receipt trees. Consult older history only for the remaining evidence.
-  for (const identity of ancestors) requiredTrees.delete(identity);
-  requiredTrees.delete(base);
-  requiredTrees.delete(empty);
-  if (requiredTrees.size)
-    for (const identity of git(root, ["log", "--no-show-signature", "--format=%T", tip]).split("\n")) {
-      if (requiredTrees.delete(identity)) ancestors.add(identity);
-      if (!requiredTrees.size) break;
-    }
-  const covers = (entry: AgentReview, reference: string) => {
-    if (
-      !entry.tasks.includes(reference) ||
-      !ancestors.has(entry.tree) ||
-      (!ancestors.has(entry.base) && entry.base !== base && entry.base !== empty)
-    )
-      return false;
-    return tasksAt(entry.tree).get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest;
-  };
-  const uncovered = [...associated].filter((reference) => !applicable.some((entry) => covers(entry, reference)));
   const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
-  const issues =
+  const uncovered = new Set(policy.tasks && !wholeSnapshotReviewed ? associated : []);
+  // Both trees must be reachable, but a rewrite or merge can change their
+  // traversal order. Index each missing tree before walking older history.
+  const waiting = new Map<string, AgentReview[]>();
+  const needsBase = (entry: AgentReview) => entry.base !== base && entry.base !== empty && !ancestors.has(entry.base);
+  const credit = (entry: AgentReview) => {
+    for (const reference of entry.tasks)
+      if (
+        uncovered.has(reference) &&
+        tasksAt(entry.tree).get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest
+      )
+        uncovered.delete(reference);
+  };
+  for (const entry of taskReviews) {
+    if (!entry.tasks.some((task) => uncovered.has(task))) continue;
+    const missing = new Set<string>();
+    if (!ancestors.has(entry.tree)) missing.add(entry.tree);
+    if (needsBase(entry)) missing.add(entry.base);
+    if (!missing.size) credit(entry);
+    for (const tree of missing) {
+      const entries = waiting.get(tree) ?? [];
+      entries.push(entry);
+      waiting.set(tree, entries);
+    }
+  }
+
+  // Git normally supplies both boundaries in the outgoing range. Page older
+  // history only if a task still depends on evidence from before that range.
+  for (let skip = 0, limit = 128; waiting.size && uncovered.size; skip += limit, limit = Math.min(limit * 2, 8192)) {
+    const page = git(root, [
+      "log",
+      "--no-show-signature",
+      "--format=%T",
+      "--skip=" + String(skip),
+      "--max-count=" + String(limit),
+      tip,
+    ])
+      .trim()
+      .split("\n");
+    for (const tree of page) {
+      const entries = waiting.get(tree);
+      if (!entries) continue;
+      waiting.delete(tree);
+      ancestors.add(tree);
+      for (const entry of entries) if (ancestors.has(entry.tree) && !needsBase(entry)) credit(entry);
+      if (!uncovered.size) break;
+    }
+    if (page.length < limit) break;
+  }
+  const decisions =
     policy.task_approvals || finalizingTasks?.size
       ? taskDecisionIssues(root, {
           tasks: selectedTasks,
@@ -682,14 +739,39 @@ export function checkAgentPublication(
           publishing: true,
           only: finalizingTasks,
         })
-      : [];
-  if (policy.tasks && !wholeSnapshotReviewed && (!associated.size || uncovered.length))
+      : new Map<string, ReviewFinding>();
+  // The destination may lack tasks that have no pending local receipt.
+  const findings = [...decisions.values()];
+  const issues = findings.map((issue) => issue.message);
+  const blockedTasks = new Set(decisions.keys());
+  const commands: string[] = [];
+  if (policy.tasks && !wholeSnapshotReviewed && (!associated.size || uncovered.size)) {
+    const start = newDestination ? (base === empty ? empty : (boundary ?? base)) : remote;
+    const command = `workbench review task --base ${start} --commit ${tip}`;
+    commands.push(command);
+    for (const task of uncovered.size ? uncovered : [undefined])
+      findings.push({
+        reason: "accumulated-review",
+        ...(task ? { task } : {}),
+        message: "Accumulated work review is required.",
+        remedy: command,
+      });
+    for (const reference of uncovered) blockedTasks.add(reference);
     issues.push(
-      uncovered.length
-        ? `Accumulated work review is required for ${uncovered.join(", ")}; review the delivered task and record workbench review task --base <start-revision> --record.`
-        : "Accumulated work review is required for the outgoing snapshot. Record workbench review task --base <remote-or-start-revision> --record after reviewing the combined work; task records are optional.",
+      uncovered.size
+        ? `Accumulated work review is required for ${[...uncovered].join(", ")}. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification.`
+        : `Accumulated work review is required for the outgoing snapshot. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification. Task records are optional.`,
     );
-  if (issues.length) throw new InvalidInput(issues.join("\n"));
+  }
+  if (issues.length)
+    throw new PublicationBlocker({
+      kind: "review",
+      findings,
+      message: issues.join("\n"),
+      commits: [tip],
+      tasks: [...blockedTasks],
+      commands,
+    });
 }
 
 /** Exact parent/tree evidence survives commit-ID rewrites, but never a changed project snapshot. */

@@ -1,3 +1,4 @@
+import { reviewStagedFixture } from "../../../fixtures/review-units.mts";
 import { expect, test } from "vitest";
 import { nativeCheckBackend } from "../../../../src/core/execution/checks/check-isolation.ts";
 import { git } from "../../../fixtures/adoption.mjs";
@@ -20,6 +21,7 @@ test.skipIf(process.platform === "win32")(
       outcome: "fresh",
       inputScope: { mode: "whole-project", reason: "No input groups for Launcher" },
     });
+    reviewStagedFixture(root);
     const hook = runHook();
     expect(hook.status, hook.stdout + hook.stderr).toBe(0);
     if (scopedExecution) expect(hook.stderr).toContain("Reusing 1 successful checks; 0 run fresh");
@@ -27,6 +29,7 @@ test.skipIf(process.platform === "win32")(
     write("launcher/[fixtures]/added.txt", "valid");
     git(root, "--literal-pathspecs", "add", "launcher/[fixtures]/added.txt");
     write("launcher/[fixtures]/added.txt", "unstaged");
+    reviewStagedFixture(root);
     const fresh = runHook();
     expect(fresh.status, fresh.stdout + fresh.stderr).toBe(0);
     expect(fresh.stderr).not.toContain("Reusing 1 successful checks; 0 run fresh");

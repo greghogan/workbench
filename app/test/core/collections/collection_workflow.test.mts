@@ -1,3 +1,4 @@
+import { reviewStagedFixture } from "../../fixtures/review-units.mts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -16,11 +17,13 @@ test("a consumer adopts, clones offline, fetches, and reconciles a collection", 
   expect(git(root, "ls-files", "--stage")).toBe("");
   git(root, "add", ".");
   approve(root);
+  reviewStagedFixture(root);
   const unstagedLink = gate(root);
   expect(unstagedLink.status).not.toBe(0);
   expect(unstagedLink.stderr).toMatch(/staged gitlink/);
   cli(root, "collection", "stage");
   approve(root);
+  reviewStagedFixture(root);
   const staged = gate(root);
   expect(staged.status, staged.stdout + staged.stderr).toBe(0);
   git(root, "commit", "-qm", "Adopt collection fixture");
@@ -60,6 +63,7 @@ test("a consumer adopts, clones offline, fetches, and reconciles a collection", 
   await validate(clone);
   cli(clone, "collection", "stage", "company");
   git(clone, "add", ".");
+  reviewStagedFixture(clone);
   git(clone, "commit", "-qm", "Reconcile collection fixture");
   expect(git(clone, "ls-tree", "HEAD", ".workbench/collections/company")).toBe(
     `160000 commit ${next.commit}\t.workbench/collections/company`,

@@ -1,3 +1,3 @@
 # Task map
 
-No unfinished tasks.
+- [workbench-app:TSK-J](tasks/TSK-0J.md): Git publication readiness (Approved)
