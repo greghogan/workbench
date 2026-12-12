@@ -122,6 +122,19 @@ test("the correct version without a matching artifact receipt still selects the 
   expect(launchProcess).toHaveBeenCalledOnce();
 });
 
+test("direnv uses a verified cached runtime without acquiring tools", async () => {
+  const f = fixture();
+  await expect(restartWithStartupRuntime(f.directory, true)).rejects.toThrow(/workbench --version/);
+  expect(launchProcess).not.toHaveBeenCalled();
+
+  mkdirSync(dirname(f.executable), { recursive: true });
+  writeFileSync(f.executable, "");
+  writeFileSync(join(f.installation, ".workbench-artifact"), f.asset.sha256);
+  expect(await restartWithStartupRuntime(f.directory, true)).toBe(true);
+  expect(launchProcess).toHaveBeenCalledWith(f.executable, expect.any(Array));
+  expect(installAsset).not.toHaveBeenCalled();
+});
+
 test("an invalid runtime at the selected destination fails instead of repeatedly restarting", async () => {
   const f = fixture();
   f.asset.bin = process.platform === "win32" ? "." : "bin";

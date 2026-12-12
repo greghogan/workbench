@@ -825,7 +825,7 @@ test("a keyboard focus move during a batch request prevents eviction of the focu
   expect(web.document.querySelector('[data-record-id="demo:TSK-B3"]')).toBeNull();
 });
 
-test("source branches retain disclosure state across refresh and support keyboard traversal", async () => {
+test("source branches retain disclosure state across navigation and support keyboard traversal", async () => {
   const web = fixture("<p>Records</p>");
   web.close();
   const source = web.document.createElement("nav");
@@ -855,6 +855,20 @@ test("source branches retain disclosure state across refresh and support keyboar
   expect(nested?.hidden).toBe(true);
   controller.refresh();
   expect(nested?.hidden).toBe(true);
+
+  controller.close();
+  const nextSource = source.cloneNode(true) as HTMLElement;
+  const nextToggle = nextSource.querySelector<HTMLButtonElement>('[data-source-toggle="constructor"]');
+  const nextChildren = nextSource.querySelector<HTMLUListElement>("#child-children");
+  if (!nextToggle || !nextChildren) throw new Error("Missing child source fixtures");
+  nextToggle.dataset.sourceActive = "true";
+  nextToggle.setAttribute("aria-expanded", "true");
+  nextChildren.hidden = false;
+  source.replaceWith(nextSource);
+  const nextController = startSourceNavigation(new BrowserSession(web.window as unknown as Window & typeof globalThis));
+  resources.push({ close: nextController.close });
+  expect(nextToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(nextChildren.hidden).toBe(true);
 });
 
 test("the collection management link and child sources participate in keyboard navigation", async () => {

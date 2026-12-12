@@ -5,7 +5,6 @@ export function startSourceNavigation(session: BrowserSession): { refresh: () =>
   const { browser, document } = session;
   const key = `workbench:source-branches:${document.body.dataset.projectBase ?? ""}`;
   const saved = new Map<string, boolean>();
-  let initialized = false;
   try {
     const value: unknown = JSON.parse(browser.sessionStorage.getItem(key) ?? "{}");
     if (value && typeof value === "object" && !Array.isArray(value))
@@ -29,14 +28,13 @@ export function startSourceNavigation(session: BrowserSession): { refresh: () =>
   const refresh = () => {
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-source-toggle]")) {
       button.hidden = false;
+      // Reveal the selected source by default and preserve any explicit disclosure choice.
       expand(
         button,
-        (!initialized && button.dataset.sourceActive === "true") ||
-          (saved.get(button.dataset.sourceToggle ?? "") ??
-            (button.dataset.sourceActive === "true" || button.dataset.sourceDefault === "true")),
+        saved.get(button.dataset.sourceToggle ?? "") ??
+          (button.dataset.sourceActive === "true" || button.dataset.sourceDefault === "true"),
       );
     }
-    initialized = true;
   };
   const clicked = (event: MouseEvent) => {
     const button =

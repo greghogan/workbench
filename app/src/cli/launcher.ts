@@ -3,7 +3,12 @@ import { projectPaths } from "../core/projects/project-paths.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { minimumCliNode, supportsCliNode } from "../core/distribution/node-runtimes.mjs";
+import {
+  minimumCliNode,
+  supportsCliNode,
+  supportsBootstrapNode,
+  minimumBootstrapNode,
+} from "../core/distribution/node-runtimes.mjs";
 import { diagnosticOptions } from "../core/diagnostics/diagnostic-contract.mjs";
 import { clipped, formatDiagnosticMessage } from "../core/diagnostics/diagnostic-text.mjs";
 import { writeDiagnosticText } from "../core/diagnostics/diagnostics.mjs";
@@ -21,8 +26,8 @@ import {
   readToolPin,
   toolProjectRoot,
 } from "../core/distribution/launcher-identity.js";
-import { ownsStartupRuntime } from "../core/distribution/launcher-runtime.js";
-import { projectRegistration, Registration } from "../core/projects/project-registry.js";
+import { ownsStartupRuntime, withDirenvCacheDeadline } from "../core/distribution/launcher-runtime.js";
+import { savedRegistration, Registration } from "../core/projects/project-registry.js";
 import { projectRegistrationTarget } from "../core/projects/project-registration.js";
 import { enableRuntimeCompileCache } from "../core/storage/node-compile-cache.js";
 import {
@@ -41,36 +46,41 @@ export function formatFailure(error: unknown): string {
 
 export { minimumCliNode } from "../core/distribution/node-runtimes.mjs";
 
-/** Shared diagnostic options must not change which executable an install command selects. */
-export function launcherCommand(args: readonly string[]): string | undefined {
+/** Drop only recognized global options, including their values. Arguments
+ * after a separator belong to the invoked tool, even if they look like help. */
+export function launcherArguments(args: readonly string[]) {
+  const flags: string[] = [];
+  let commandIndex = -1;
   for (let index = 0; index < args.length; index++) {
     const argument = args[index];
-    if (argument === "--plain" || argument === "--no-plain" || argument === "--no-pager") continue;
-    const specification = diagnosticOptions.find(
-      (option) => argument === option.flag || argument?.startsWith(`${option.flag}=`),
-    );
-    if (specification) {
-      if (argument === specification.flag) index++;
+    if (argument === undefined || argument === "--") break;
+    if (["--plain", "--no-plain", "--no-pager"].includes(argument)) continue;
+    const spec = diagnosticOptions.find((option) => argument === option.flag || argument.startsWith(option.flag + "="));
+    if (spec) {
+      if (argument === spec.flag) index++;
       continue;
     }
-    return argument;
+    if (commandIndex === -1) commandIndex = index;
+    flags.push(argument);
   }
-  return undefined;
+  const [command, child] = flags;
+  const help =
+    !args.includes("--") &&
+    ["--help", "-h", "--help-all"].includes(flags.at(-1) ?? "") &&
+    flags.slice(0, -1).every((arg) => !arg.startsWith("-"));
+  return { command, child, flags, commandIndex, help };
 }
 
 /** Dispatch before the CLI parses options; a user-installed launcher always has a default pin. */
 export async function launch(args: string[], defaultPin?: ToolPin, distribution?: string): Promise<void> {
-  const version = process.versions.node.split(".").map(Number);
-  const atLeast = (major: number, minor: number, patch: number) =>
-    (version[0] ?? 0) > major ||
-    (version[0] === major && ((version[1] ?? 0) > minor || (version[1] === minor && (version[2] ?? 0) >= patch)));
-  if (!atLeast(18, 20, 8)) throw new Error("Node.js 18.20.8 or newer is required to bootstrap Workbench");
+  if (!supportsBootstrapNode(process.versions.node))
+    throw new Error(`Node.js ${minimumBootstrapNode} or newer is required to bootstrap Workbench`);
   const own = distribution ? executingToolPin(distribution) : undefined;
   if (own) process.env.WORKBENCH_EXECUTING_SPEC = toolSpecification(own);
   const root = toolProjectRoot();
-  const command = launcherCommand(args);
-  if (command === "install" && args.includes("--pin")) {
-    const options = args.slice(args.indexOf(command) + 1).filter((value) => value !== "--pin");
+  const { command, child, flags, commandIndex, help } = launcherArguments(args);
+  if (command === "install" && flags.includes("--pin")) {
+    const options = args.slice(commandIndex + 1).filter((value) => value !== "--pin");
     const usage =
       "Use 'workbench install --pin [--revision COMMIT] --archive FILE' or 'workbench install --pin [--revision COMMIT] --build'.";
     if (options.includes("--help") || options.includes("-h")) {
@@ -103,23 +113,20 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     }
     return;
   }
-  const child = command ? launcherCommand(args.slice(args.indexOf(command) + 1)) : undefined;
   const recovery = integrationRecovery(command ?? "", {
-    abort: args.includes("--abort"),
-    status: args.includes("--status"),
+    abort: flags.includes("--abort"),
+    status: flags.includes("--status"),
   });
-  const flags = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
   const admission = commandAdmission([command, child].filter(Boolean).join(" "), (flag) => flags.includes("--" + flag));
+  const direnv = command === "paths" && flags.includes("--direnv");
   // Discovery must remain available to repair a missing pin. Keep operation arguments opaque.
   const inspection =
     !command ||
-    (["--help", "-h", "--help-all"].includes(args.at(-1) ?? "") &&
-      args.slice(0, -1).every((arg) => !arg.startsWith("-") || arg === "--plain" || arg === "--no-plain")) ||
+    help ||
     (command === "config" && (!child || child === "get" || (child === "--json" && args.at(-1) === "--json")));
   const projectCommand = !admission.launcher && !inspection;
   // An installed push guard uses the same executable that installed it even when checking another revision.
   const pinnedDispatch = command !== "push-publication-check" || !distribution;
-  const help = args.some((argument) => ["--help", "-h", "--help-all"].includes(argument));
   const selectPin = root && projectCommand && !recovery && pinnedDispatch;
   const configuration =
     root && (selectPin || (command === "executable" && args.includes("--selection") && !help))
@@ -131,9 +138,9 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
   if (
     command === "executable" &&
     args.includes("--selection") &&
-    !help
+    !args.some((argument) => ["--help", "-h", "--help-all"].includes(argument))
   ) {
-    if (args.slice(args.indexOf(command) + 1).some((argument) => !["--selection", "--json"].includes(argument)))
+    if (args.slice(commandIndex + 1).some((argument) => !["--selection", "--json"].includes(argument)))
       throw new Error("Use workbench executable --selection [--json]");
     const details = executionDetails(pin, own);
     const installed = distribution && details.selection !== "pinned";
@@ -176,9 +183,9 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
       );
     if (ownsStartupRuntime()) {
       const { default: bootstrap } = (await import(pathToFileURL(join(distribution, "bundle/bootstrap.cjs")).href)) as {
-        default: { restartWithStartupRuntime: (distribution: string) => Promise<boolean> };
+        default: { restartWithStartupRuntime: (distribution: string, direnv?: boolean) => Promise<boolean> };
       };
-      if (await bootstrap.restartWithStartupRuntime(distribution)) return;
+      if (await bootstrap.restartWithStartupRuntime(distribution, direnv)) return;
     }
     throw new Error(`the selected environment requires Node.js ${minimumCliNode} or newer to run the Workbench CLI`);
   }
@@ -186,10 +193,13 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
     const spec = toolSpecification(pin);
     const executing = specificationPin(process.env.WORKBENCH_EXECUTING_SPEC);
     if (!distribution || executionSelection(pin, executing) !== "current") {
-      await dispatchWorkbench(spec, args, undefined, process.env, undefined, {
-        keepDefault: !!defaultPin && sameToolPin(defaultPin, pin),
-        installedOnly: admission.inspection,
-      });
+      await withDirenvCacheDeadline(direnv, (cacheWaitMs) =>
+        dispatchWorkbench(spec, args, undefined, process.env, undefined, {
+          keepDefault: !!defaultPin && sameToolPin(defaultPin, pin),
+          installedOnly: admission.inspection || direnv,
+          ...(cacheWaitMs === undefined ? {} : { cacheWaitMs }),
+        }),
+      );
       return;
     }
   }
@@ -205,7 +215,7 @@ export async function launch(args: string[], defaultPin?: ToolPin, distribution?
       await approveProjectRegistration(registration);
     else if (
       registration &&
-      projectRegistration(registration) === Registration.Declined &&
+      savedRegistration(registration) === Registration.Declined &&
       command !== "complete" &&
       !admission.internal
     ) {

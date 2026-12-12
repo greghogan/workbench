@@ -9,7 +9,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, basename } from "node:path";
 import { hiddenValue } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
-import { startProjectHub, projectHubEnvironment } from "../../../src/server/projects/project-hub.ts";
+import { projectHubEnvironment } from "../../../src/server/projects/hub-environment.ts";
+import { startProjectHub } from "../../../src/server/projects/project-hub.ts";
 import {
   registerConsumingProject,
   registeredProjectGroups,
@@ -97,10 +98,13 @@ test("record bookmarks cold-load across service restarts and checkout relocation
   const root = await project(),
     id = projectIdentity(root),
     web = await start();
+  expect((await browse(web.url + `/projects/${id}/status`)).status).toBe(404);
   const bookmark = `/projects/${id}/records/demo:ADR-0`;
   const view = await browse(web.url + bookmark);
   expect(view.status).toBe(200);
-  expect(await view.text()).toContain("Keep files authoritative");
+  const viewDocument = parseDOM(await view.text()).window.document;
+  expect(viewDocument.body.textContent).toContain("Keep files authoritative");
+  expect(viewDocument.querySelector(`a[href="/projects/${id}/status"]`)).toBeNull();
   expect((await browse(web.url + `/p/${id}/record?id=demo:ADR-0`)).status).toBe(404);
   expect((await browse(web.url + `/projects/${id}/record?id=demo:ADR-0`)).status).toBe(404);
   expect((await browse(web.url + bookmark + "?id=demo:ADR-0")).status).toBe(400);
@@ -128,6 +132,40 @@ test("record bookmarks cold-load across service restarts and checkout relocation
   expect((await browse(restarted.url + bookmark)).status).toBe(200);
 });
 
+test("the project home serves Project status when the workspace cannot open", async () => {
+  const invalid = await project(),
+    unavailable = await project(),
+    missingPin = await project();
+  writeFileSync(join(invalid, "workbench/config.toml"), "[invalid\n");
+  rmSync(join(unavailable, "workbench/projects.toml"));
+  const pinnedConfig = join(missingPin, "workbench/config.toml");
+  writeFileSync(
+    pinnedConfig,
+    readFileSync(pinnedConfig, "utf8").replace(/^revision .+$/m, `revision = "${"b".repeat(40)}"`),
+  );
+  const web = await start();
+  const dashboard = parseDOM(await (await browse(web.url + "/projects")).text()).window.document;
+  expect(dashboard.querySelector(`a[href="/projects/${projectIdentity(unavailable)}/"]`)).not.toBeNull();
+  expect(dashboard.querySelector('a[href$="/status"]')).toBeNull();
+
+  for (const root of [invalid, unavailable, missingPin]) {
+    const base = `/projects/${projectIdentity(root)}`;
+    const response = await browse(web.url + base + "/");
+    expect(response.status).toBe(200);
+    const document = parseDOM(await response.text()).window.document;
+    expect(document.querySelector("h1")?.textContent).toBe("Project status");
+    const retry = document.querySelector('nav[aria-label="Project"] a');
+    expect(retry?.textContent).toBe("Retry project");
+    expect(retry?.getAttribute("href")).toBe(base + "/");
+    expect(document.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
+    expect(
+      document.querySelector('[data-project-status-state="unknown"], [data-project-status-state="action"]')
+        ?.textContent,
+    ).toBeTruthy();
+    if (root === missingPin) expect(document.body.textContent).toContain("(not installed)");
+  }
+});
+
 test("linked worktrees share one dashboard entry while retaining independent navigation and cache ownership", async () => {
   const main = await project(),
     independent = await project(),
@@ -143,8 +181,9 @@ test("linked worktrees share one dashboard entry while retaining independent nav
     ).window.document;
   const dashboard = render("projects"),
     mainLink = dashboard.querySelector(`a[href="/projects/${projectIdentity(main)}/"]`),
-    worktrees = mainLink?.closest("tr")?.querySelector("details");
+    worktrees = mainLink?.closest("tr")?.querySelector<HTMLDetailsElement>("details[data-worktree-list]");
   expect(dashboard.querySelectorAll("tr")).toHaveLength(2);
+  expect(dashboard.querySelector('a[href$="/status"]')).toBeNull();
   expect(worktrees?.open).toBe(false);
   expect(worktrees?.querySelector(`a[href="/projects/${projectIdentity(checkout)}/"]`)?.textContent).toBe(
     basename(checkout),

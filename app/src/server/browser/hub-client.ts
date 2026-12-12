@@ -1,13 +1,12 @@
+import { hubCacheCells } from "./hub-cache-cells.js";
+import { visibleStream, refreshSchedule } from "./page-lifecycle.js";
 import { ResponseProblem, responseProblem } from "../http/response-problem.js";
-import type { CacheMeasurement } from "../cache/size-protocol.js";
 import type { Browser } from "./browser-session.js";
-import { cacheQuantity } from "../cache/cache-quantity.js";
 import {
   decodeInventoryPatch as decodePatch,
   decodeProjectCacheSize,
   isInventorySection,
   type InventoryPatch,
-  type ProjectCacheSizeUpdate,
 } from "../cache/inventory-protocol.js";
 import { decodeCacheMeasurement as decodeSize } from "../cache/size-protocol.js";
 import { startPinUpstream } from "./pin-upstream-client.js";
@@ -37,14 +36,14 @@ export function startHubUpdates(browser: Browser): () => void {
   const eventsUrl = document.body.dataset.eventsUrl;
   if (!eventsUrl) {
     notify(new ResponseProblem("Cache updates are unavailable. Refresh this page to reconnect."));
-    return () => undefined;
+    return () => {
+      controller.abort();
+    };
   }
-  const events = new browser.EventSource(eventsUrl);
+  let events: EventSource | undefined;
   const stopPreviews = startCachePreviews(browser);
   let failures = 0;
-  const sizes = new Map<string, CacheMeasurement>();
-  const projectSizes = new Map<string, ProjectCacheSizeUpdate>();
-  let inventoryRevision = 0;
+  const cells = hubCacheCells(browser, stopped, notify);
   const reviewCounts = new Map<string, ReviewCountUpdate>();
   const reviewLinks = new Map<string, Set<HTMLElement>>();
   function showReviewCount(value: ReviewCountUpdate) {
@@ -80,104 +79,16 @@ export function startHubUpdates(browser: Browser): () => void {
       else showReviewCount(value);
     }
   }
-  const memberships = new Map<HTMLElement, string[]>();
-  const cellsByDirectory = new Map<string, Set<HTMLElement>>();
-  const cellsById = new Map<string, HTMLElement>();
-  const changedDirectories = new Set<string>();
-  let frame: number | undefined;
-  function indexCells() {
-    memberships.clear();
-    cellsByDirectory.clear();
-    cellsById.clear();
-    for (const cell of document.querySelectorAll<HTMLElement>("[data-cache-cell]")) {
-      if (cell.dataset.cacheCell) cellsById.set(cell.dataset.cacheCell, cell);
-      if (cell.dataset.cacheMembers === undefined) continue;
-      const members: unknown = JSON.parse(cell.dataset.cacheMembers);
-      if (!Array.isArray(members) || !members.every((member: unknown) => typeof member === "string")) continue;
-      memberships.set(cell, members);
-      for (const member of members) {
-        const cells = cellsByDirectory.get(member) ?? new Set<HTMLElement>();
-        cells.add(cell);
-        cellsByDirectory.set(member, cells);
-      }
-    }
-  }
-  function scheduleSizes() {
-    if (stopped() || frame !== undefined) return;
-    frame = browser.requestAnimationFrame(() => {
-      frame = undefined;
-      const affected = new Set<HTMLElement>();
-      for (const directory of changedDirectories)
-        for (const cell of cellsByDirectory.get(directory) ?? []) affected.add(cell);
-      changedDirectories.clear();
-      updateSizes(affected);
-    });
-  }
   let reading = false,
     queued = false,
-    timer: number | undefined,
     deferred: InventoryPatch | undefined;
   let connection = 0,
     activeRead: AbortController | undefined;
-  const content = () => document.querySelector<HTMLElement>("[data-cache-content]");
-  function remember(values: CacheMeasurement[]) {
-    for (const size of values) {
-      const old = sizes.get(size.id);
-      if (old?.measuredAt && size.measuredAt && Date.parse(old.measuredAt) > Date.parse(size.measuredAt)) continue;
-      if (
-        old &&
-        old.bytes === size.bytes &&
-        old.state === size.state &&
-        old.measuredAt === size.measuredAt &&
-        old.problem === size.problem
-      )
-        continue;
-      changedDirectories.add(size.id);
-      sizes.set(
-        size.id,
-        size.bytes === undefined && old?.bytes !== undefined
-          ? { ...size, bytes: old.bytes, ...(old.measuredAt ? { measuredAt: old.measuredAt } : {}) }
-          : size,
-      );
-    }
-  }
-  indexCells();
   indexReviews();
-  try {
-    const initial: unknown = JSON.parse(content()?.dataset.cacheSizes ?? "[]");
-    if (!Array.isArray(initial)) throw new Error("Invalid initial cache measurements");
-    remember(initial.map((value) => decodeSize(value)));
-  } catch {
-    notify(new ResponseProblem("Initial cache measurements could not be read. Refresh this page to retry."));
-  }
-  function updateSizes(cells: Iterable<HTMLElement> = memberships.keys()) {
-    for (const cell of cells) {
-      if (cell.dataset.cacheUncertain === "true") continue;
-      const members = memberships.get(cell);
-      if (!members) continue;
-      const value = cacheQuantity(true, sizes, members, Number(cell.dataset.cacheExtraBytes ?? 0));
-      if (value.pending) continue;
-      const label = cell.querySelector("a") ?? cell;
-      if (label.textContent !== value.text) label.textContent = value.text;
-      cell.title = value.title;
-      delete cell.dataset.cachePending;
-    }
-  }
-  function showProjectSize(update: ProjectCacheSizeUpdate) {
-    const preview = update.cell.replace(/-(owned|eligible|retained|tools|shared)$/, "-preview-$1");
-    for (const id of [update.cell, preview]) {
-      const cell = cellsById.get(id);
-      if (!cell) continue;
-      const label = cell.querySelector("a") ?? cell;
-      if (label.textContent !== update.text) label.textContent = update.text;
-      cell.title = update.title;
-      delete cell.dataset.cachePending;
-    }
-  }
   function publish(patch: InventoryPatch) {
-    const current = content();
+    const current = cells.content();
     if (!current || stopped()) return;
-    remember(patch.sizes);
+    cells.remember(patch.sizes);
     let postponed = false;
     for (const target of current.querySelectorAll<HTMLElement>("[data-cache-rows]")) {
       const section = target.dataset.cacheRows ?? "";
@@ -199,11 +110,11 @@ export function startHubUpdates(browser: Browser): () => void {
           target.append(row);
           continue;
         }
-        const cells = new Map(
+        const priorCells = new Map(
           [...before.querySelectorAll<HTMLElement>("[data-cache-cell]")].map((cell) => [cell.dataset.cacheCell, cell]),
         );
         for (const next of row.querySelectorAll<HTMLElement>("[data-cache-cell]")) {
-          const cell = cells.get(next.dataset.cacheCell);
+          const cell = priorCells.get(next.dataset.cacheCell);
           if (!cell) continue;
           cell.title = next.title;
           for (const name of ["cacheMembers", "cacheExtraBytes", "cacheUncertain"] as const) {
@@ -262,14 +173,8 @@ export function startHubUpdates(browser: Browser): () => void {
       }
     }
     current.dataset.cacheRefreshing = String(patch.refreshing);
-    indexCells();
+    cells.reconcile(patch);
     indexReviews();
-    for (const directory of sizes.keys()) if (!cellsByDirectory.has(directory)) sizes.delete(directory);
-    updateSizes();
-    inventoryRevision = Math.max(inventoryRevision, patch.revision ?? 0);
-    for (const [cell, value] of projectSizes)
-      if (value.revision <= inventoryRevision) projectSizes.delete(cell);
-      else showProjectSize(value);
     deferred = postponed ? patch : undefined;
   }
   async function refresh() {
@@ -283,7 +188,7 @@ export function startHubUpdates(browser: Browser): () => void {
     const cancellation = new browser.AbortController();
     activeRead = cancellation;
     try {
-      const inventoryUrl = content()?.dataset.inventoryUrl;
+      const inventoryUrl = cells.content()?.dataset.inventoryUrl;
       if (!inventoryUrl)
         throw new ResponseProblem("Cache update location is unavailable. Refresh this page to reconnect.");
       const url = new URL(inventoryUrl, browser.location.href);
@@ -308,6 +213,7 @@ export function startHubUpdates(browser: Browser): () => void {
           ? error
           : new ResponseProblem("Cache update response is invalid. Refresh this page to reconnect.");
       failures++;
+      if (problem.transient && !queued) invalidation.retry(failures);
       if (!problem.transient || failures >= 3) notify(problem);
     } finally {
       if (activeRead === cancellation) activeRead = undefined;
@@ -318,95 +224,98 @@ export function startHubUpdates(browser: Browser): () => void {
       }
     }
   }
-  let awaitingVisibility = false;
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (awaitingVisibility) schedule();
-    },
-    { signal: controller.signal },
-  );
+  const invalidation = refreshSchedule(browser, () => void refresh());
+  function disconnect() {
+    events?.close();
+    events = undefined;
+    connection++;
+    activeRead?.abort();
+    invalidation.cancel();
+    queued = false;
+  }
   function schedule() {
-    awaitingVisibility = document.visibilityState === "hidden";
-    if (awaitingVisibility) return;
-    if (stopped() || timer !== undefined) return;
-    timer = browser.setTimeout(() => {
-      timer = undefined;
-      void refresh();
-    }, 100);
+    invalidation.request();
   }
   const focusChanged = () => {
     if (deferred) publish(deferred);
   };
   const stop = () => {
     stopPreviews();
+    cells.close();
     controller.abort();
-    activeRead?.abort();
-    events.close();
-    if (timer !== undefined) browser.clearTimeout(timer);
-    if (frame !== undefined) browser.cancelAnimationFrame(frame);
+    stopVisibility();
+    disconnect();
+
     document.removeEventListener("focusout", focusChanged);
   };
-  events.addEventListener("inventory", schedule);
-  events.addEventListener("image-builds", (event) => {
-    const panel = document.querySelector<HTMLElement>("[data-image-builds]");
-    const list = panel?.querySelector("ul");
-    if (!panel || !list) return;
-    let values: unknown;
-    try {
-      values = JSON.parse((event as MessageEvent<string>).data);
-    } catch {
-      return;
+  function connect(url: string) {
+    const stream = new browser.EventSource(url);
+    function listen(name: string, receive: (event: Event) => void) {
+      stream.addEventListener(name, (event) => {
+        if (events === stream) receive(event);
+      });
     }
-    if (!Array.isArray(values) || !values.every((label: unknown) => typeof label === "string")) return;
-    list.replaceChildren(
-      ...values.map((label: string) => {
-        const item = document.createElement("li");
-        item.textContent = label;
-        return item;
-      }),
-    );
-    panel.hidden = !values.length;
-  });
-  events.addEventListener("open", () => {
-    connection++;
-    activeRead?.abort();
-    deferred = undefined;
-    inventoryRevision = 0;
-    projectSizes.clear();
-    reviewCounts.clear();
-    for (const links of reviewLinks.values()) for (const link of links) link.dataset.reviewRevision = "0";
-    schedule();
-  });
-  events.addEventListener("reviews", (event) => {
-    try {
-      const value = decodeReviewCount(JSON.parse((event as MessageEvent<string>).data) as unknown);
-      if (reviewLinks.has(value.id)) showReviewCount(value);
-    } catch {
+    listen("inventory", schedule);
+    listen("image-builds", (event) => {
+      const panel = document.querySelector<HTMLElement>("[data-image-builds]");
+      const list = panel?.querySelector("ul");
+      if (!panel || !list) return;
+      let values: unknown;
+      try {
+        values = JSON.parse((event as MessageEvent<string>).data);
+      } catch {
+        return;
+      }
+      if (!Array.isArray(values) || !values.every((label: unknown) => typeof label === "string")) return;
+      list.replaceChildren(
+        ...values.map((label: string) => {
+          const item = document.createElement("li");
+          item.textContent = label;
+          return item;
+        }),
+      );
+      panel.hidden = !values.length;
+    });
+    listen("open", () => {
+      connection++;
+      activeRead?.abort();
+      deferred = undefined;
+      cells.reconnect();
+      reviewCounts.clear();
+      for (const links of reviewLinks.values()) for (const link of links) link.dataset.reviewRevision = "0";
       schedule();
-    }
-  });
-  events.addEventListener("size", (event) => {
-    try {
-      const value: unknown = JSON.parse((event as MessageEvent<string>).data);
-      const measurement = decodeSize(value);
-      if (!cellsByDirectory.has(measurement.id)) return;
-      remember([measurement]);
-      scheduleSizes();
-    } catch {
-      schedule();
-    }
-  });
-  events.addEventListener("project-size", (event) => {
-    try {
-      const value = decodeProjectCacheSize(JSON.parse((event as MessageEvent<string>).data) as unknown);
-      const last = projectSizes.get(value.cell)?.revision ?? inventoryRevision;
-      if (value.revision <= last) return;
-      projectSizes.set(value.cell, value);
-      showProjectSize(value);
-    } catch {
-      schedule();
-    }
+    });
+    listen("reviews", (event) => {
+      try {
+        const value = decodeReviewCount(JSON.parse((event as MessageEvent<string>).data) as unknown);
+        if (reviewLinks.has(value.id)) showReviewCount(value);
+      } catch {
+        schedule();
+      }
+    });
+    listen("size", (event) => {
+      try {
+        const value: unknown = JSON.parse((event as MessageEvent<string>).data);
+        cells.measure(decodeSize(value));
+      } catch {
+        schedule();
+      }
+    });
+    listen("project-size", (event) => {
+      try {
+        cells.measureProject(decodeProjectCacheSize(JSON.parse((event as MessageEvent<string>).data) as unknown));
+      } catch {
+        schedule();
+      }
+    });
+    return stream;
+  }
+  const stopVisibility = visibleStream(browser, {
+    pause: disconnect,
+    resume() {
+      if (!events) events = connect(eventsUrl);
+      else invalidation.resume();
+    },
   });
   document.addEventListener("focusout", focusChanged);
   return stop;
