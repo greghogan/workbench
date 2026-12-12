@@ -456,6 +456,15 @@ export function readGitPaths(
   const key = objectId.test(tree) ? JSON.stringify([resolve(root), tree, recursive, paths]) : undefined;
   const cached = key && trees.get(key);
   if (cached) return cached;
+  if (recursive && key) {
+    const captured = trees.get(JSON.stringify([resolve(root), tree]));
+    if (captured)
+      return new Map(
+        [...captured].filter(([path]) =>
+          paths.some((prefix) => path === prefix || path.startsWith(prefix.replace(/\/$/, "") + "/")),
+        ),
+      );
+  }
   const entries = treeEntries(
     gitBytes(root, [
       "--literal-pathspecs",
@@ -495,7 +504,13 @@ export class GitSnapshot {
   private retained = 0;
   constructor(
     readonly root: string,
-    options: { staged?: boolean; tree?: string; base?: string; deltas?: readonly GitDelta[] } = {},
+    options: {
+      staged?: boolean;
+      tree?: string;
+      base?: string;
+      deltas?: readonly GitDelta[];
+      committedPaths?: readonly string[];
+    } = {},
   ) {
     this.targetTree = options.tree;
     const head =
@@ -503,7 +518,11 @@ export class GitSnapshot {
         ? headAt(root)
         : "";
     this.head = options.base ?? head;
-    this.committed = this.head ? readGitTree(root, this.head) : new Map<string, GitEntry>();
+    this.committed = !this.head
+      ? new Map<string, GitEntry>()
+      : options.committedPaths
+        ? readGitPaths(root, this.head, options.committedPaths, true)
+        : readGitTree(root, this.head);
     let deltas = options.deltas;
     if (!options.deltas && options.staged !== false) {
       const fields = gitBytes(root, [

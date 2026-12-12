@@ -1,3 +1,4 @@
+import { projectPaths } from "../projects/project-paths.js";
 import { acceptedComparisonDigests } from "./review-authority.js";
 import { projectArchive, readProjectRecordFile } from "../records/archive-store.js";
 import { retainedAcknowledgments, withReceiptRetention } from "./review-retention.js";
@@ -112,12 +113,13 @@ function inspectReview(
   snapshot: GitSnapshot,
   hashWorking: (file: string, algorithm: string, read: () => string) => string,
   merge?: { tree: string; parents: readonly string[] },
+  paths?: readonly string[],
 ) {
   const changes: ReviewChange[] = [];
   const working = source === ReviewSource.Working;
   const trees = working
     ? snapshot.head
-      ? [new RecordTree(root, snapshot.head, snapshot)]
+      ? [new RecordTree(root, snapshot.head, snapshot, paths)]
       : []
     : proposedRecordTrees(root, snapshot);
   const parentTrees = merge?.parents.map((parent) => reviewGit(root, ["rev-parse", `${parent}^{tree}`]).trim());
@@ -161,14 +163,17 @@ function inspectReview(
     const algorithm = sha256 ? "sha256" : "sha1";
     const zero = "0".repeat(algorithm === "sha256" ? 64 : 40);
     const headTree = trees[0];
-    for (const path of currentArchive?.files.keys() ?? []) {
+    const roots = paths ?? protectedRecordPaths(allScopes, allCollections);
+    const included = (path: string) =>
+      !paths || paths.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
+    const archivedPaths = [...(currentArchive?.files.keys() ?? [])].filter(included);
+    for (const path of archivedPaths) {
       if (!allScopes.some((scope) => path.startsWith(`${scope === "." ? "" : scope + "/"}workbench/`)))
         throw new InvalidInput(`Archived scope is not registered: ${path}`);
     }
-    const roots = protectedRecordPaths(allScopes, allCollections);
     const candidates = new Set([
       ...trees.flatMap((tree) => [...tree.entries.keys()]),
-      ...(currentArchive?.files.keys() ?? []),
+      ...archivedPaths,
       ...(roots.length
         ? reviewGit(root, [
             "--literal-pathspecs",
@@ -191,6 +196,7 @@ function inspectReview(
       throw new Error("cannot inspect Git file mode policy");
     const fileMode = modeConfig.status === 0 ? modeConfig.stdout.trim() === "true" : process.platform !== "win32";
     for (const path of candidates) {
+      if (!included(path)) continue;
       const locations = [...trees.map((tree) => tree.classify(path)), classifyRecordPath(path, scopes, collections)];
       if (!locations.some((location) => location.protected)) continue;
       if (!reviewRequired(path)) continue;
@@ -385,6 +391,27 @@ export function reviewStatus(
       source,
       ...(statusFor ?? reviewChangeStatus(root, pending.receipt))(pending.changes),
     };
+  });
+}
+
+/** Project Status only needs the working charter and configured collection review comparisons. */
+export function selectedWorkingReviews(root: string, paths: readonly string[]) {
+  return withRepositoryReads(() => {
+    const snapshot = new GitSnapshot(root, {
+      staged: false,
+      committedPaths: [...paths, projectPaths.projects, projectPaths.config, projectPaths.state],
+    });
+    if (!paths.length) return { head: snapshot.head, changes: [] };
+    const pending = inspectReview(
+      root,
+      ReviewSource.Working,
+      snapshot,
+      (_file, _algorithm, read) => read(),
+      undefined,
+      paths,
+    );
+    const changes = pending.changes.length ? reviewChangeStatus(root, pending.receipt)(pending.changes).changes : [];
+    return { head: snapshot.head, changes };
   });
 }
 
