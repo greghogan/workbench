@@ -18,7 +18,15 @@ export async function dispatchWorkbench(
   cwd?: string,
   environment: NodeJS.ProcessEnv = process.env,
   distribution?: string,
-  { keepDefault = false, installedOnly = false }: { keepDefault?: boolean; installedOnly?: boolean } = {},
+  {
+    keepDefault = false,
+    installedOnly = false,
+    cacheWaitMs,
+  }: {
+    keepDefault?: boolean;
+    installedOnly?: boolean;
+    cacheWaitMs?: number;
+  } = {},
 ): Promise<void> {
   const pin = specificationPin(specification);
   if (!pin) throw new Error("Invalid pinned Workbench specification");
@@ -44,25 +52,29 @@ export async function dispatchWorkbench(
         `Workbench launcher handoff did not converge for revision ${pin.revision} from ${pin.repository}`,
       );
     env.WORKBENCH_LAUNCH_CHAIN = specification;
-    await withToolCacheUseAsync(async () => {
-      let installed = managedWorkbench(pin);
-      if (!installed && installedOnly)
-        throw new Error(
-          "Pinned Workbench " +
-            pin.revision +
-            " is not installed. Run workbench install --pin --archive FILE or workbench install --pin --build before inspection.",
-        );
-      if (!installed) {
-        writeDiagnosticText(`workbench: acquiring signed Workbench revision ${pin.revision}`);
-        installed = await installManagedWorkbench(
-          pin,
-          (scratch) => findWorkbenchArchive(pin, scratch, cancellation.signal),
-          cancellation.signal,
-        );
-      }
-      if (keepDefault && !installedOnly && !keptCacheAssets().has(directory)) keepCacheAsset(directory, true);
-      await launchProcess(process.execPath, [installed.entry, ...args], { env, ...(cwd ? { cwd } : {}) });
-    }, [{ tool: "workbench", version: pin.revision, directory }]);
+    await withToolCacheUseAsync(
+      async () => {
+        let installed = managedWorkbench(pin);
+        if (!installed && installedOnly)
+          throw new Error(
+            "Pinned Workbench " +
+              pin.revision +
+              " is not installed. Run workbench install --pin --archive FILE or workbench install --pin --build before inspection.",
+          );
+        if (!installed) {
+          writeDiagnosticText(`workbench: acquiring signed Workbench revision ${pin.revision}`);
+          installed = await installManagedWorkbench(
+            pin,
+            (scratch) => findWorkbenchArchive(pin, scratch, cancellation.signal),
+            cancellation.signal,
+          );
+        }
+        if (keepDefault && !installedOnly && !keptCacheAssets().has(directory)) keepCacheAsset(directory, true);
+        await launchProcess(process.execPath, [installed.entry, ...args], { env, ...(cwd ? { cwd } : {}) });
+      },
+      [{ tool: "workbench", version: pin.revision, directory }],
+      cacheWaitMs,
+    );
   } finally {
     cancellation.close();
   }

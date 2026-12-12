@@ -29,6 +29,9 @@ import { pageDocument } from "./page-document.js";
 import type { ProjectReviewCount } from "../projects/project-reviews.js";
 import { cacheOperations } from "../../core/storage/cache-operation-contract.js";
 import { systemSignOutPath } from "../http/browser-auth.js";
+import type { SetupFinding } from "../../core/projects/project-status.js";
+import { projectBase } from "../projects/project-mounts.js";
+import { redact } from "../../core/diagnostics/diagnostics.mjs";
 
 export const hubLayout = (
   title: string,
@@ -40,10 +43,12 @@ export const hubLayout = (
     builds?: string[];
     buildOwner?: string;
     cacheSection?: "pins";
+    project?: string;
   } = {},
 ): string =>
   pageDocument({
     title,
+    ...(options.project ? { project: options.project } : {}),
     interactive: options.interactive ?? true,
     attributes: {
       "data-project-hub": "",
@@ -106,6 +111,47 @@ export const hubLayout = (
       </div>
     ),
   });
+
+export function projectStatusPage(
+  project: RegisteredProject,
+  findings: readonly SetupFinding[],
+  problem: string,
+): string {
+  const base = projectBase(project.id);
+  const label = { action: "Needs attention", unknown: "Unknown", current: "Current", optional: "Optional" };
+  return hubLayout(
+    "Project status",
+    <>
+      <nav class="project-status-navigation" aria-label="Project">
+        <span>{project.name}</span>
+        <a href={base + "/"}>Retry project</a>
+      </nav>
+      <p class="file-path">{project.path}</p>
+      <p class="notice">{redact(problem)}</p>
+      <dl class="project-status-findings">
+        {(["action", "unknown", "current", "optional"] as const).flatMap((state) =>
+          findings
+            .filter((finding) => finding.state === state)
+            .map((finding) => (
+              <div class="project-status-finding" data-project-status-state={state}>
+                <dt>{finding.area}</dt>
+                <dd class={`badge project-status-${state}`}>{label[state]}</dd>
+                <dd>
+                  {redact(finding.detail)}
+                  {finding.next && (
+                    <div class="muted">
+                      {finding.actor === "developer" ? "Developer" : "Agent"} · {redact(finding.next)}
+                    </div>
+                  )}
+                </dd>
+              </div>
+            )),
+        )}
+      </dl>
+    </>,
+    { project: project.name, interactive: false },
+  );
+}
 const lines = (values: string[]): ComponentChildren =>
   values.map((value, index) => (
     <>
