@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="734" viewBox="0 0 1000 734" role="img" aria-labelledby="title desc">
+  <title id="title">Project status for the orchard checkout</title>
+  <desc id="desc">The orchard project opens to Project status because its pinned Workbench executable is missing. The page shows repair instructions, a Retry project link, and findings for the executable, charter, registration, checks, and Git hooks.</desc>
+  <rect width="1000" height="734" fill="#f5f6f8"/>
+  <rect x="24.5" y="32.5" width="951" height="669" rx="10" fill="#fff" stroke="#dce1e8"/>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#222b3d">
+    <path d="M25 105.5H975" stroke="#dce1e8"/>
+    <g transform="translate(65 54) scale(.94)" fill="none" stroke="#4358a8" stroke-linecap="round">
+      <path d="M6 5H3v22h3M26 5h3v22h-3" stroke-width="2"/>
+      <path d="m8 10 4 12 4-8 4 8 4-12" stroke-width="2.6" stroke-linejoin="round"/>
+    </g>
+    <text x="105" y="77" font-size="21" font-weight="650">Workbench</text>
+    <rect x="237.5" y="49.5" width="84" height="39" rx="7" fill="#fff" stroke="#dce1e8"/>
+    <rect x="330.5" y="49.5" width="79" height="39" rx="7" fill="#fff" stroke="#dce1e8"/>
+    <text x="251" y="74" font-weight="600">Projects</text>
+    <text x="345" y="74" font-weight="600">Caches</text>
+
+    <text x="49" y="164" font-size="29" font-weight="650">Project status</text>
+    <text x="49" y="197">orchard</text>
+    <text x="112" y="197" fill="#4358a8">Retry project</text>
+    <text x="49" y="229" font-family="monospace" font-size="13">/home/developer/orchard</text>
+    <rect x="49.5" y="250.5" width="901" height="73" rx="8" fill="#fff9e8" stroke="#d9be7d"/>
+    <g fill="#694800">
+      <text x="68" y="280">Workbench revision b427f10ad8c25be947f2a9ed625a78ef3c1d9ae0 is not installed. Use 'workbench install --pin --archive FILE' for a</text>
+      <text x="68" y="302">signed release. Use 'workbench install --pin --build' to build the exact source. Repository https://github.com/example/workbench.git</text>
+    </g>
+
+    <path d="M49 343.5H951 M49 435.5H951 M49 505.5H951 M49 554.5H951 M49 604.5H951" stroke="#dce1e8"/>
+    <g font-weight="650">
+      <text x="49" y="372">Workbench executable</text>
+      <text x="49" y="464">Charter · orchard</text>
+      <text x="49" y="534">Registration</text>
+      <text x="49" y="583">Checks</text>
+      <text x="49" y="633">Git hooks</text>
+    </g>
+    <g fill="#fff" stroke="#dce1e8">
+      <rect x="256.5" y="357.5" width="96" height="22" rx="11"/>
+      <rect x="256.5" y="449.5" width="96" height="22" rx="11"/>
+      <rect x="256.5" y="519.5" width="56" height="22" rx="11"/>
+      <rect x="256.5" y="568.5" width="56" height="22" rx="11"/>
+      <rect x="256.5" y="618.5" width="59" height="22" rx="11"/>
+    </g>
+    <g font-size="11">
+      <text x="266" y="372" fill="#96363d">Needs attention</text>
+      <text x="266" y="464" fill="#96363d">Needs attention</text>
+      <text x="266" y="534" fill="#166149">Current</text>
+      <text x="266" y="583" fill="#166149">Current</text>
+      <text x="266" y="633" fill="#566379">Optional</text>
+    </g>
+    <text x="365" y="372">b427f10ad8c25be947f2a9ed625a78ef3c1d9ae0 (not installed)</text>
+    <text x="365" y="394" fill="#566379">Developer · Install the selected release with workbench install --pin --archive FILE or</text>
+    <text x="365" y="416" fill="#566379">workbench install --pin --build.</text>
+    <text x="365" y="464">Awaiting confirmation</text>
+    <text x="365" y="486" fill="#566379">Developer · Confirm workbench/CHARTER.md in Reviews.</text>
+    <text x="365" y="534">registered</text>
+    <text x="365" y="583">Workbench documents only</text>
+    <text x="365" y="633">Default Git hooks</text>
+  </g>
+</svg>
