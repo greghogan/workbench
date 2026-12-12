@@ -11,6 +11,13 @@ gem build workbench-ruby-reference.gemspec
 
 The CLI prints `3`.
 
+Run the tests from this directory with
+
+```sh
+bundle install
+bundle exec rake test
+```
+
 ## Workbench workflow
 
 A standalone Ruby gem and byte-counting executable. `.ruby-version` pins development Ruby; the gemspec declares the

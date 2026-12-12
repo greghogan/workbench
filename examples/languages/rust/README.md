@@ -12,6 +12,12 @@ cargo run --locked -- 20 22
 
 The result is `42`.
 
+Run the tests from this directory with
+
+```sh
+cargo test --locked
+```
+
 ## Workbench workflow
 
 This standalone project is Workbench's executable reference for Rust configuration. It is not a registered Workbench
