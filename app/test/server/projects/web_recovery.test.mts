@@ -37,6 +37,11 @@ function inventory(events = true, row = '<td data-cache-cell="size">123 B</td>',
   });
   return {
     document: dom.window.document,
+    sources,
+    visibility: (state: string) => {
+      Object.defineProperty(dom.window.document, "visibilityState", { value: state, configurable: true });
+      dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    },
     fetch,
     event: (type: string, value: unknown) =>
       sources[0]?.dispatchEvent(new dom.window.MessageEvent(type, { data: JSON.stringify(value) })),
@@ -183,4 +188,42 @@ test("server recovery destinations survive workers and are followed by failed fo
   expect(dom.window.document.querySelector("#live-status a")?.textContent).toBe("Return to collections");
   expect(fetch).toHaveBeenCalledOnce();
   expect(dom.window.document.querySelector("button")?.disabled).toBe(false);
+});
+
+test("a single inventory interruption retries on visibility without more events and stops on invalid data", async () => {
+  vi.useFakeTimers();
+  const web = inventory();
+  web.fetch.mockRejectedValueOnce(new TypeError("interrupted")).mockResolvedValueOnce(new Response("{}"));
+  await web.update();
+  web.visibility("hidden");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(web.fetch).toHaveBeenCalledTimes(1);
+  web.visibility("visible");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(web.fetch).toHaveBeenCalledTimes(2);
+  expect(web.document.getElementById("inventory-status")?.hidden).toBe(false);
+});
+
+test("hidden indices drop idle subscriptions after the grace period and reconcile once on return", async () => {
+  vi.useFakeTimers();
+  const tabs = Array.from({ length: 3 }, () => inventory());
+  for (const tab of tabs) tab.visibility("hidden");
+  await vi.advanceTimersByTimeAsync(30_000);
+  for (const tab of tabs) {
+    expect((tab.sources[0] as { close?: unknown }).close).toHaveBeenCalledOnce();
+    expect(tab.fetch).not.toHaveBeenCalled();
+  }
+  const [tab] = tabs;
+  if (!tab) throw new Error("expected an index");
+  tab.fetch.mockResolvedValue(
+    new Response(JSON.stringify({ sections: {}, sizes: [], problems: [], refreshing: false })),
+  );
+  tab.visibility("visible");
+  expect(tab.sources).toHaveLength(2);
+  const browser = tab.document.defaultView;
+  if (!browser) throw new Error("missing window");
+  for (const type of ["open", "inventory"]) tab.sources[1]?.dispatchEvent(new browser.Event(type));
+  await vi.advanceTimersByTimeAsync(150);
+  await tab.update();
+  expect(tab.fetch).toHaveBeenCalledOnce();
 });

@@ -3,7 +3,7 @@ import { archiveInstallationEnvironment } from "../core/distribution/distributio
 interface Admission {
   launcher?: boolean;
   internal?: boolean;
-  inspection?: readonly string[];
+  inspection?: true | readonly string[];
   project?: boolean;
   registration?: boolean;
   policy?: boolean;
@@ -158,7 +158,7 @@ const commands: Record<string, Admission> = {
 
   prepare: { project: true, registration: true, policy: true, explicitRoot: true },
 
-  project: { launcher: true, explicitRoot: true },
+  project: { launcher: true, explicitRoot: true, children: { status: { inspection: true } } },
 
   rebase: { project: true, registration: true, policy: true },
 
@@ -247,7 +247,7 @@ export function commandAdmission(path: string, enabled?: (flag: string) => boole
   let selected = { ...base };
   for (let depth = 1; depth <= rest.length; depth++)
     selected = { ...selected, ...base.children?.[rest.slice(0, depth).join(" ")] };
-  const inspection = !!enabled && !!selected.inspection?.some(enabled);
+  const inspection = selected.inspection === true || (!!enabled && !!selected.inspection?.some(enabled));
   const installedUpdate = top === "update" && Boolean(process.env[archiveInstallationEnvironment]);
   return {
     launcher: selected.launcher === true,

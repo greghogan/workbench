@@ -35,7 +35,7 @@ import { planCICache } from "../core/execution/ci/ci-cache-plan.js";
 import { readConfig } from "../core/projects/project-configuration.js";
 import { distributionRoot, projectRoot } from "../core/projects/project-context.js";
 import { registrationRoot } from "../core/projects/project-registration.js";
-import { projectRegistration, Registration } from "../core/projects/project-registry.js";
+import { inspectProjectRegistration, projectRegistration, Registration } from "../core/projects/project-registry.js";
 import { checkDocExamples } from "../core/records/doc-examples.js";
 import { formatFiles } from "../core/records/formatting.js";
 import { syncMaps } from "../core/records/maps.js";
@@ -431,12 +431,11 @@ export function createCLI(root: string = projectRoot()) {
   configureCommandHelp(program, (command, visible) => {
     // Command usage includes [options] whenever a child has flags.
     for (const child of command.commands) presentationOptions(child);
-    if (
-      showFullHelp ||
-      activeCommand === "complete" ||
-      (hasCollectionProject(root) && projectRegistration(registrationRoot(root)) === Registration.Registered)
-    )
-      return visible;
+    if (showFullHelp || activeCommand === "complete") return visible;
+    if (hasCollectionProject(root)) {
+      const registration = inspectProjectRegistration(registrationRoot(root));
+      if (registration.state === Registration.Registered && !("error" in registration)) return visible;
+    }
     return visible.filter((child) => !commandAdmission(commandPath(child)).project);
   });
   function printAllHelp(): void {
