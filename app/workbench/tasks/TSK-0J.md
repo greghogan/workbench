@@ -25,7 +25,7 @@ exact updates selected by Git.
 
 - [x] Share publication eligibility inspection with Git hook enforcement.
 - [x] Report readiness, unresolved requirements and remedies in the CLI, JSON and hook diagnostics.
-- [ ] Integrate agent workflows and exercise publication across the supported Git histories and destinations.
+- [x] Integrate agent workflows and exercise publication across the supported Git histories and destinations.
 - [ ] Enforce opt-in serialized task delivery in readiness inspection and the Git hook.
 
 ## Verification
@@ -43,3 +43,6 @@ signatures. The hook stops on a refusal and retains authority over the actual up
 
 The status report identifies a local and destination ref, orders independent blockers and supplies exact review
 boundaries. Remote observation is explicit so an offline result identifies what remains uncertain.
+
+Agent workflows use the report before a push. Repository tests exercise tracked and unavailable destinations, temporary
+branches, tags and multiple push URLs.
