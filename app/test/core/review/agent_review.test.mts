@@ -16,6 +16,7 @@ import {
   reviewIdentity,
   checkAgentCommit,
   checkAgentPush,
+  checkAgentPublication,
   finishAgentCommit,
   receiptPath,
 } from "../../../src/core/review/agent-review.ts";
@@ -480,6 +481,21 @@ test("a squash preserves reviewed outcomes and requires fresh agent review of th
   expect(() => {
     checkAgentPush(f.root, "HEAD", f.base);
   }).toThrow(/human plan approval is required/);
+});
+
+test("publication directs already accepted work without a human decision to outcome review", () => {
+  const f = fixture();
+  writeFileSync(join(f.root, "workbench/tasks/TSK-00.md"), "---\nstatus: Accepted\n---\n\n# TSK-0: Install tools\n");
+  f.git(["add", "."]);
+  f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Record legacy delivery"]);
+  f.review(AgentReviewKind.Task, { base: f.base });
+  const check = () => {
+    checkAgentPublication(f.root, "HEAD", f.base, new Set(["demo:TSK-0"]));
+  };
+
+  expect(check).toThrow(/has no recorded human decision.*workbench task accept demo:TSK-0/);
+  changeTaskStatus(f.root, "TSK-0", "Accepted", undefined, true);
+  expect(check).not.toThrow();
 });
 
 test("a renewed plan for accepted work allows only provisional commits before outcome acceptance", () => {

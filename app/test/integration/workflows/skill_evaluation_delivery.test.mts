@@ -1,3 +1,4 @@
+import { reviewStagedFixture, reviewDelivery } from "../../fixtures/review-units.mts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "vitest";
@@ -21,7 +22,9 @@ test.each(["recovery", "commit-push"] as const)(
     );
     if (name === "commit-push") {
       command(root, env, "git", ["add", "."]);
+      reviewStagedFixture(root);
       command(root, env, "git", ["commit", "-qm", "Fix basket quantities"]);
+      reviewDelivery(root, before.head);
       command(root, env, "git", ["push", "--quiet", "origin", "main"]);
     }
     verifyOutcome(root, env, name, before);

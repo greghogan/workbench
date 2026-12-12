@@ -93,7 +93,7 @@ test("a task across both merge sides waits for all reviews and acceptance in ret
   writeFileSync(join(f.root, relative), task("Deliver both parts."));
   writeFileSync(
     join(f.root, "workbench/config.toml"),
-    readFileSync(join(f.root, "workbench/config.toml"), "utf8") + "tasks=true\ntask_approvals=true\n",
+    readFileSync(join(f.root, "workbench/config.toml"), "utf8").replace("tasks=false", "tasks=true"),
   );
   git(f.root, "add", ".");
   git(f.root, "commit", "-qm", "Approved shared delivery");

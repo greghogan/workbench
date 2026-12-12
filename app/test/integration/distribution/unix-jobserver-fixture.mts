@@ -78,6 +78,8 @@ revision = ${JSON.stringify(pin.revision)}
 wrap_width = 120
 [compatibility]
 required = false
+[review]
+changes = false
 [citations]
 library_dir = "library/citations"
 
@@ -166,6 +168,12 @@ command = ${JSON.stringify([...command, "offline"])}
     const first = launch("first", "a", firstHome, firstUid, firstGid);
     await first.wait(() => existsSync(first.started), "the first account to start a check");
     assert.equal(lstatSync(first.started).uid, Number(firstUid));
+    const cancelled = launch("cancelled", "d", secondHome, secondUid, secondGid);
+    await cancelled.wait(() => cancelled.diagnostics().includes("job limit"), "the cancellable request to queue");
+    cancelled.child.kill("SIGKILL");
+    assert.deepEqual(await cancelled.closed, [null, "SIGKILL"]);
+    assert.equal(existsSync(cancelled.started), false);
+    assert.equal(readdirSync(receipts).length, 1);
     const second = launch("second", "b", secondHome, secondUid, secondGid, "direct");
     await second.wait(() => second.diagnostics().includes("job limit"), "the second account to wait on the shared cap");
     assert.equal(existsSync(second.started), false);
@@ -176,6 +184,7 @@ command = ${JSON.stringify([...command, "offline"])}
     assert.equal(readdirSync(receipts).length, 1);
     writeFileSync(first.finish, "");
     await second.wait(() => existsSync(second.started), "the second account to acquire the recovered slot");
+    assert.equal(existsSync(cancelled.started), false);
     assert.equal(lstatSync(second.started).uid, Number(secondUid));
     writeFileSync(second.finish, "");
     assert.deepEqual(await second.closed, [0, null], second.diagnostics());
@@ -192,7 +201,7 @@ command = ${JSON.stringify([...command, "offline"])}
       "Verified offline check admission across two accounts and lease recovery after a launcher exits abruptly.",
     );
   } finally {
-    for (const label of ["first", "second", "staged"]) writeFileSync(join(markers, `${label}.finish`), "");
+    for (const label of ["first", "second", "staged", "cancelled"]) writeFileSync(join(markers, `${label}.finish`), "");
     for (const child of clients) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   }
 }

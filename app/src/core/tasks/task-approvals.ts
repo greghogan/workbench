@@ -126,7 +126,16 @@ export function taskDecisionEvidence(
   decisions: readonly TaskDecision[],
   digest: string,
   outcome: () => string,
+  plan: () => string,
+  recover?: (decision: TaskDecision) => TaskPlanApproval | undefined,
 ) {
+  // One decision may serve as both the latest acceptance and the comparison baseline.
+  const versions = new Map<TaskDecision, string | undefined>();
+  const version = (decision: TaskDecision) => {
+    if (!versions.has(decision)) versions.set(decision, acceptedTaskVersion(root, decision));
+    return versions.get(decision);
+  };
+  let current: string | undefined;
   let approval: TaskDecision | undefined;
   let acceptance: TaskDecision | undefined;
   let latest: TaskDecision | undefined;
@@ -137,13 +146,35 @@ export function taskDecisionEvidence(
       if (!approval || Date.parse(decision.updated) >= Date.parse(approval.updated)) approval = decision;
     } else {
       if (!acceptance || Date.parse(decision.updated) >= Date.parse(acceptance.updated)) acceptance = decision;
-      if (!accepted && decision.digest === digest) accepted = acceptedTaskVersion(root, decision) === outcome();
+      if (!accepted && decision.digest === digest) accepted = version(decision) === (current ??= outcome());
     }
   }
   const latestAccepted =
-    latest?.status === "Accepted" && latest.digest === digest && acceptedTaskVersion(root, latest) === outcome();
-  const acceptanceUnavailable = !!acceptance && !accepted && acceptedTaskVersion(root, acceptance) === undefined;
-  return { approval, acceptance, latest, accepted, latestAccepted, acceptanceUnavailable };
+    latest?.status === "Accepted" && latest.digest === digest && version(latest) === (current ?? outcome());
+  const acceptanceUnavailable = !!acceptance && !accepted && version(acceptance) === undefined;
+  const previous =
+    latest?.status === "Accepted" ? (recover ? recover(latest) : retainedAcceptancePlan(root, latest)) : undefined;
+  const decision = previous ? latest : approval;
+  const approved =
+    approval && (!previous || approval.source === "developer-requested-review")
+      ? readTaskPlanApproval(root, approval)
+      : undefined;
+  const snapshot = previous ?? approved;
+  const scope = snapshot ? plan() : undefined;
+  const matches = !!scope && taskPlanMatches(scope, snapshot);
+  const approvedScope = previous ? !!scope && taskPlanMatches(scope, approved) : matches;
+  return {
+    approval,
+    acceptance,
+    latest,
+    accepted,
+    latestAccepted,
+    acceptanceUnavailable,
+    decision,
+    snapshot,
+    matches,
+    approvedScope,
+  };
 }
 
 export function retainedAcceptancePlan(root: string, decision: TaskDecision): TaskPlanApproval | undefined {
@@ -202,17 +233,11 @@ export function attachTaskDecisions(
       enforce ? relevant : relevant.filter((decision) => decision.status === "Approved"),
       task.digest,
       () => outcome,
+      () => taskPlanApprovalDigest(task.contents, files),
+      (latest) =>
+        task.metadata.status === "Planned" ? undefined : taskReviewedVersion(root, task, latest, () => files),
     );
-    let decision = evidence.approval;
-    let snapshot: TaskPlanApproval | undefined;
-    if (task.metadata.status !== "Planned" && evidence.latest?.status === "Accepted") {
-      const reviewed = taskReviewedVersion(root, task, evidence.latest, readFiles);
-      if (reviewed) {
-        decision = evidence.latest;
-        snapshot = reviewed;
-      }
-    }
-    if (!snapshot && decision) snapshot = readTaskPlanApproval(root, decision);
+    const { decision, snapshot } = evidence;
     task.reviewDigest = outcome;
     task.planDigest = taskPlanDigest(task.contents, files);
     if (task.metadata.status === "Accepted" && evidence.acceptance && !evidence.accepted) {
@@ -224,7 +249,7 @@ export function attachTaskDecisions(
       at: snapshot.at,
       contents: snapshot.contents,
       ...(decision?.source ? { source: decision.source } : {}),
-      current: taskPlanMatches(taskPlanApprovalDigest(task.contents, files), snapshot),
+      current: evidence.matches,
       files: taskFileChanges(snapshot.files, files),
     };
   }

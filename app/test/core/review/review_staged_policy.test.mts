@@ -1,3 +1,9 @@
+import {
+  AgentReviewKind,
+  proposedAgentReview,
+  recordAgentReview,
+  reviewIdentity,
+} from "../../../src/core/review/agent-review.ts";
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
 import { promised } from "../../fixtures/promised.mjs";
 import { required } from "../../../src/core/runtime/invariants.ts";
@@ -186,6 +192,13 @@ test("commit message hooks use staged policy and configuration while preserving 
   );
   writeFileSync(decision, stagedDecision.replace("Use the scheduler.", "Unstaged policy."));
   expect(policyCompatibility(fixture.root).status).toBe("review-required");
+  const selected = { staged: true };
+  const staged = proposedAgentReview(fixture.root, AgentReviewKind.Changes, selected);
+  recordAgentReview(fixture.root, AgentReviewKind.Changes, selected, {
+    expected: reviewIdentity(staged),
+    summary: "Reviewed staged conventional policy",
+    verification: "Staged policy and protected records acknowledged",
+  });
   const message = "fix: preserve staged policy\n\n; ignored Git comment\n";
   const messageFile = join(fixture.root, ".git/COMMIT_EDITMSG");
   const scratch = join(fixture.root, ".git/message-scratch");
