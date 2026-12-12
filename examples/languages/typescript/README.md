@@ -12,6 +12,12 @@ node --input-type=module -e 'import { countByte } from "./build/src/arithmetic.j
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+pnpm test
+```
+
 ## Workbench workflow
 
 This small Node project demonstrates the TypeScript 7 compiler, strict type checking, a committed pnpm lockfile,
