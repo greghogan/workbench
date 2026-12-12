@@ -20,3 +20,6 @@ description: Implement an approved Workbench task or work through the local queu
 Report the verification and the next human decision. Continue in queue order when the developer asked to work
 through the queue and the next task is eligible. Human approval, outcome acceptance, and publication authorization
 remain separate.
+
+When preparing for publication, inspect `workbench pre-push --status` for the intended destination. Resolve each
+outstanding review against the reported revisions. Leave human decisions to the developer.
