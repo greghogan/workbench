@@ -12,6 +12,12 @@ java -cp build/classes org.example.workbench.Count 97 banana
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+mvn test
+```
+
 ## Starter checks
 
 Keep Maven plugins and coverage floors in `pom.xml`. The coverage variant runs the Maven tests with JaCoCo.
