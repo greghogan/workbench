@@ -13,6 +13,13 @@ cmake --build build/native --target count
 
 The result is `3`. The executable is `count.exe` on Windows.
 
+Run the tests from this directory with
+
+```sh
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure
+```
+
 ## Starter checks
 
 Keep formatting and lint policy in `.clang-format` and `.clang-tidy`. CMake selects the build targets and tests.
