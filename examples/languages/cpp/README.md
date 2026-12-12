@@ -13,6 +13,13 @@ cmake --build build/native --target count
 
 The result is `3`. The executable is `count.exe` on Windows.
 
+Run the tests from this directory with
+
+```sh
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure
+```
+
 ## Workbench workflow
 
 The C and C++ references use CMake/Ninja, strict compiler warnings, broad clang-tidy groups, LLVM coverage, and separate

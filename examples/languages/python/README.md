@@ -11,6 +11,12 @@ uv run --locked --no-dev python -c 'from workbench_python_reference.arithmetic i
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+uv run --locked pytest
+```
+
 ## Workbench workflow
 
 This project is Workbench's executable reference for Python configuration and owns its example profiles.

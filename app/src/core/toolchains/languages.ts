@@ -188,10 +188,12 @@ export function planLanguage(
       body = `${JSON.stringify(package_, null, 2)}\n`;
     }
     if (file === "README.md") {
+      const native = /^## Native build and run\n[\s\S]*?(?=^## )/m.exec(body.toString())?.[0].trim();
       const examples = body.toString().match(/```console\n[\s\S]*?\n```/g) ?? [];
       body =
         `# ${options.id ?? language.name}\n\nProject-owned ${language.name} starter. Adapt the source, manifests, and checks to your application.\n\n` +
-        `Install declared tools with \`workbench tools install --path ${quote(normalized)}\`, then run \`workbench check --path ${quote(normalized)}\`.\n\n` +
+        (native ? native + "\n\n" : "") +
+        `## Workbench workflow\n\nFrom the project root, run:\n\n\`\`\`sh\n${starterCommands(normalized).join("\n")}\n\`\`\`\n\n` +
         (examples.length ? `## Executable examples\n\n${examples.join("\n\n")}\n` : "");
     }
     const target = `${prefix}${destination}`;

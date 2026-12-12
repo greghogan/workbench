@@ -12,6 +12,12 @@ java -cp build/classes org.example.workbench.Count 97 banana
 
 The result is `3`.
 
+Run the tests from this directory with
+
+```sh
+mvn test
+```
+
 ## Workbench workflow
 
 A standalone Maven project with strict compiler warnings, Google Java Format through fmt, SpotBugs, JUnit, and JaCoCo.
