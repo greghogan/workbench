@@ -1,3 +1,3 @@
 # Task map
 
-No unfinished tasks.
+- [workbench-app:TSK-I](tasks/TSK-0I.md): Project readiness (Approved)
