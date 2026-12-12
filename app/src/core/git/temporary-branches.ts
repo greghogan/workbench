@@ -245,7 +245,16 @@ export function receiverBranchPolicy(
       }
     }
   }
-  return { temporaryBranchesAt, temporaryTracking, urlsByRemote, tracked: [...tracked.values()] };
+  function observedBranches(endpoint: string) {
+    const refs = new Map<string, string>();
+    for (const sources of trackingSources.values()) {
+      const [source] = sources;
+      if (sources.length === 1 && source?.receiver === endpoint && source.branch !== "HEAD")
+        refs.set(heads + source.branch, source.object);
+    }
+    return refs;
+  }
+  return { temporaryBranchesAt, temporaryTracking, urlsByRemote, observedBranches, tracked: [...tracked.values()] };
 }
 
 export function trackingBranchPolicy(root: string) {
