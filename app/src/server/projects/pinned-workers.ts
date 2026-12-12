@@ -179,6 +179,13 @@ export class PinnedWorkers {
     return selected && release ? { pin: selected, release } : undefined;
   }
 
+  /** The configured pin can change while an idle process for the last opened release still exists. */
+  workerRevision(id: string): string | undefined {
+    const release = this.projects.get(id);
+    const worker = release && this.workers.get(release);
+    return worker && !worker.stop.signal.aborted ? worker.revision : undefined;
+  }
+
   forget(id: string) {
     this.selectProject(id);
   }

@@ -65,7 +65,11 @@ export function ProjectCacheRow({
   return (
     <tr data-cache-row={id}>
       <td data-cache-cell={id + "-name"}>
-        {project.id && available ? <a href={projectBase(project.id) + "/"}>{project.name}</a> : project.name}
+        {project.id && (available || page === "projects") ? (
+          <a href={projectBase(project.id) + "/"}>{project.name}</a>
+        ) : (
+          project.name
+        )}
         {!available && badge("Unavailable")}
         <div class="file-path">{project.path}</div>
         {worktrees.length > 0 && (
@@ -76,15 +80,14 @@ export function ProjectCacheRow({
             <ul class="worktree-list">
               {worktrees.map((worktree) => (
                 <li>
-                  {worktree.id && worktree.available ? (
+                  {worktree.id ? (
                     <a href={projectBase(worktree.id) + "/"} title={worktree.path}>
                       {basename(worktree.path)}
                     </a>
                   ) : (
-                    <span title={worktree.path}>
-                      {basename(worktree.path)} {badge("Unavailable")}
-                    </span>
+                    <span title={worktree.path}>{basename(worktree.path)}</span>
                   )}
+                  {!worktree.available && badge("Unavailable")}
                   {" · "}
                   <a href={routeURL(Route.Caches, worktree.id ? { project: worktree.id } : { owner: worktree.path })}>
                     Cache

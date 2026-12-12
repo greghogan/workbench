@@ -74,7 +74,7 @@ test("indexed ownership and version families agree with independent catalog scan
     second = resolve("fixture/second"),
     unlisted = resolve("fixture/unlisted");
   const projects: RegisteredProject[] = [first, second].map((path, i) => ({
-    id: String(i),
+    id: i.toString(16).padStart(24, "0"),
     path,
     name: path,
     state: "registered",

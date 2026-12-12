@@ -4,6 +4,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parentPort, Worker } from "node:worker_threads";
 import {
+  projectRegistration,
+  Registration,
   registeredProjects,
   decodeProjectRegistry,
   type RegisteredProject,
@@ -25,31 +27,42 @@ export function availableProjects(view: ProjectDirectoryView): RegisteredProject
 export function serveProjectDirectoryWorker(): void {
   const port = parentPort;
   if (!port) throw new Error("Project directory requires a worker port");
+  // A missing or inaccessible checkout must not hide other projects in the selector.
+  const observed = (path: string) => {
+    try {
+      return inputStamp(path);
+    } catch {
+      return "unavailable";
+    }
+  };
   let cached: { value: ProjectDirectoryView; inputs: Map<string, string> } | undefined;
   port.on("message", () => {
     try {
-      if (!cached || ![...cached.inputs].every(([path, stamp]) => inputStamp(path) === stamp)) {
+      if (!cached || ![...cached.inputs].every(([path, stamp]) => observed(path) === stamp)) {
         const projects = registeredProjects().map((project) => ({ ...project, name: registeredProjectName(project) }));
-        const paths = new Set([
-          join(userDirectory("state"), "projects.json"),
-          ...projects.flatMap((project) => [
-            project.path,
-            join(project.path, projectPaths.projects),
-            join(project.path, ".git"),
-          ]),
-        ]);
+        const registry = join(userDirectory("state"), "projects.json");
+        const paths = new Set([registry, ...projects.map((project) => join(project.path, projectPaths.projects))]);
         const groups = registeredProjectGroups(projects, (path) => {
           paths.add(path);
         });
+        const available = projects.filter((project) => {
+          try {
+            return (
+              existsSync(join(project.path, projectPaths.projects)) &&
+              projectRegistration(project.path, (path) => paths.add(path)) === Registration.Registered
+            );
+          } catch {
+            return false;
+          }
+        });
+        const inputs = new Map([...paths].map((path) => [path, observed(path)]));
         cached = {
           value: {
             projects,
             groups,
-            available: projects
-              .filter((project) => existsSync(join(project.path, projectPaths.projects)))
-              .map((project) => project.path),
+            available: available.map((project) => project.path),
           },
-          inputs: new Map([...paths].map((path) => [path, inputStamp(path)])),
+          inputs,
         };
       }
       port.postMessage(cached.value);
