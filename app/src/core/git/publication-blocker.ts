@@ -15,7 +15,7 @@ export interface ReviewFinding {
 }
 export interface PublicationIssue {
   findings?: ReviewFinding[];
-  kind: "review" | "finalization" | "signatures" | "destination";
+  kind: "review" | "finalization" | "signatures" | "destination" | "task-history";
   message: string;
   commits?: string[];
   tasks?: string[];

@@ -46,6 +46,7 @@ changes = true
 tasks = true
 task_approvals = true
 signed_commits = true
+serialized_tasks = true
 
 [commit]
 style = "conventional"

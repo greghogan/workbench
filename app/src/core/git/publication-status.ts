@@ -143,7 +143,7 @@ export async function publicationStatus(root: string, selection: PublicationSele
       issues.push({ kind: "destination", message: error.message });
     }
   }
-  const order = ["destination", "review", "finalization", "signatures"];
+  const order = ["destination", "task-history", "review", "finalization", "signatures"];
   issues.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return {
     remote,
