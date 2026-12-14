@@ -1,3 +1,4 @@
+import { onUnix, requires } from "../../fixtures/prerequisite.mts";
 import { userConfigPath } from "../../../src/core/configuration/user-config.ts";
 import { showConfiguration } from "../../../src/cli/configuration-output.ts";
 import { type ConfigScope, setConfiguration } from "../../../src/core/configuration/config-command.ts";
@@ -196,6 +197,7 @@ test("configuration reports built-in defaults and describes omitted contextual o
   const { env, ok, get, set, unset } = fixture();
   ok("setup-project", env.WORKBENCH_PROJECT_ROOT);
   expect(ok("config", "get", "review.signed_commits")).toBe("false");
+  expect(get("review.serialized_tasks")).toBe("false");
   expect(get("checks.allow_empty")).toBe("false");
   expect(get("checks.inputs")).toBe("[]");
   expect(get("records.archive_group_size")).toBe("1296");
@@ -442,58 +444,20 @@ test("commit styles and shared prefix restrictions round-trip through project co
   ok("commit", "check", message);
 });
 
-test.skipIf(process.platform === "win32")(
-  "Bash completion produces real config values through its installed function",
-  () => {
-    const { directory, env, ok } = fixture();
-    const script = join(directory, "completion.bash");
-    writeFileSync(script, ok("completion", "bash"));
-    const bin = join(directory, "bin");
-    mkdirSync(bin);
-    writeFileSync(join(bin, "workbench"), '#!/bin/sh\nexec "$NODE" "$CLI" "$@"\n', { mode: 0o755 });
-    const shell = spawnSync(
-      "bash",
-      [
-        "--noprofile",
-        "--norc",
-        "-c",
-        'source "$COMPLETION"; COMP_WORDS=(workbench config set storage.external ""); COMP_CWORD=4; _workbench_complete; printf "%s\\n" "${COMPREPLY[@]}"',
-      ],
-      {
-        env: {
-          ...env,
-          PATH: `${bin}${delimiter}${String(process.env.PATH)}`,
-          NODE: process.execPath,
-          CLI: resolve("bundle/main.cjs"),
-          COMPLETION: script,
-        },
-        encoding: "utf8",
-      },
-    );
-    expect(shell.status, shell.stderr).toBe(0);
-    expect(shell.stdout.trim()).toBe("false\ntrue");
-  },
-);
-
-test.skipIf(process.platform === "win32" || spawnSync("zsh", ["--version"]).status !== 0).each([
-  ["pre-", ["--", "pre-commit", "pre-push"]],
-  ["no-matching-command", ["unexpected-fallback"]],
-])("installed Zsh completion handles %s on its first autoload invocation", (prefix, expected) => {
+test("Bash completion produces real config values through its installed function", onUnix, () => {
   const { directory, env, ok } = fixture();
-  // Gate commands are visible only inside a registered project.
-  mkdirSync(join(env.WORKBENCH_PROJECT_ROOT, "workbench"));
-  writeFileSync(join(env.WORKBENCH_PROJECT_ROOT, "workbench/projects.toml"), '[[project]]\nid="fixture"\npath="."\n');
-  const completions = join(directory, "zsh");
-  ok("completion", "install", "zsh", "--directory", completions);
+  const script = join(directory, "completion.bash");
+  writeFileSync(script, ok("completion", "bash"));
   const bin = join(directory, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "workbench"), '#!/bin/sh\nexec "$NODE" "$CLI" "$@"\n', { mode: 0o755 });
   const shell = spawnSync(
-    "zsh",
+    "bash",
     [
-      "-f",
+      "--noprofile",
+      "--norc",
       "-c",
-      'fpath=("$COMPLETIONS" $fpath); autoload -Uz _workbench; words=(workbench "$PREFIX"); CURRENT=2; compadd() { print -l -- "$@"; }; _files() { print unexpected-fallback; }; _workbench',
+      'source "$COMPLETION"; COMP_WORDS=(workbench config set storage.external ""); COMP_CWORD=4; _workbench_complete; printf "%s\\n" "${COMPREPLY[@]}"',
     ],
     {
       env: {
@@ -501,15 +465,54 @@ test.skipIf(process.platform === "win32" || spawnSync("zsh", ["--version"]).stat
         PATH: `${bin}${delimiter}${String(process.env.PATH)}`,
         NODE: process.execPath,
         CLI: resolve("bundle/main.cjs"),
-        COMPLETIONS: completions,
-        PREFIX: prefix,
+        COMPLETION: script,
       },
       encoding: "utf8",
     },
   );
   expect(shell.status, shell.stderr).toBe(0);
-  expect(shell.stdout.trim().split("\n")).toEqual(expected);
+  expect(shell.stdout.trim()).toBe("false\ntrue");
 });
+
+test.each([
+  ["pre-", ["--", "pre-commit", "pre-push"]],
+  ["no-matching-command", ["unexpected-fallback"]],
+])(
+  "installed Zsh completion handles %s on its first autoload invocation",
+  requires("Zsh on Linux or macOS", process.platform !== "win32" && spawnSync("zsh", ["--version"]).status === 0),
+  (prefix, expected) => {
+    const { directory, env, ok } = fixture();
+    // Gate commands are visible only inside a registered project.
+    mkdirSync(join(env.WORKBENCH_PROJECT_ROOT, "workbench"));
+    writeFileSync(join(env.WORKBENCH_PROJECT_ROOT, "workbench/projects.toml"), '[[project]]\nid="fixture"\npath="."\n');
+    const completions = join(directory, "zsh");
+    ok("completion", "install", "zsh", "--directory", completions);
+    const bin = join(directory, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "workbench"), '#!/bin/sh\nexec "$NODE" "$CLI" "$@"\n', { mode: 0o755 });
+    const shell = spawnSync(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        'fpath=("$COMPLETIONS" $fpath); autoload -Uz _workbench; words=(workbench "$PREFIX"); CURRENT=2; compadd() { print -l -- "$@"; }; _files() { print unexpected-fallback; }; _workbench',
+      ],
+      {
+        env: {
+          ...env,
+          PATH: `${bin}${delimiter}${String(process.env.PATH)}`,
+          NODE: process.execPath,
+          CLI: resolve("bundle/main.cjs"),
+          COMPLETIONS: completions,
+          PREFIX: prefix,
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(shell.status, shell.stderr).toBe(0);
+    expect(shell.stdout.trim().split("\n")).toEqual(expected);
+  },
+);
 
 test("personal settings remain isolated from a newer release schema in the same account", () => {
   const { config, set, get } = fixture();
