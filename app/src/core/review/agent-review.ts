@@ -21,6 +21,7 @@ import { readTaskQueue } from "../tasks/task-queue.js";
 import { readTaskDecisions } from "../tasks/task-decisions.js";
 import { taskDecisionEvidence, taskDecisionsByReference } from "../tasks/task-approvals.js";
 import { treeTasks } from "../tasks/task-snapshot.js";
+import { checkSerializedTaskHistory } from "../git/serialized-tasks.js";
 
 export enum AgentReviewKind {
   Changes = "changes",
@@ -40,6 +41,7 @@ export interface ReviewPolicy {
   changes: boolean;
   tasks: boolean;
   task_approvals: boolean;
+  serialized_tasks: boolean;
 }
 const oid = (value: unknown) => {
   const text = string(value, "Missing Git tree identity");
@@ -425,10 +427,10 @@ export function reviewPolicy(root: string, tree: string): ReviewPolicy {
 }
 function decodeReviewPolicy(contents: Buffer | undefined): ReviewPolicy {
   // A parent predating adoption (including the empty tree) contributes no policy.
-  if (!contents) return { changes: false, tasks: false, task_approvals: false };
+  if (!contents) return { changes: false, tasks: false, task_approvals: false, serialized_tasks: false };
   const config = parseToml(contents.toString());
   const value = record(config.review ?? {}, "Invalid review policy");
-  for (const key of ["changes", "tasks", "task_approvals"])
+  for (const key of ["changes", "tasks", "task_approvals", "serialized_tasks"])
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       throw new InvalidInput(`Invalid review policy: ${key} must be a boolean`);
   return {
@@ -436,6 +438,8 @@ function decodeReviewPolicy(contents: Buffer | undefined): ReviewPolicy {
     tasks: typeof value.tasks === "boolean" ? value.tasks : defaultReviewPolicy.tasks,
     task_approvals:
       typeof value.task_approvals === "boolean" ? value.task_approvals : defaultReviewPolicy.task_approvals,
+    serialized_tasks:
+      typeof value.serialized_tasks === "boolean" ? value.serialized_tasks : defaultReviewPolicy.serialized_tasks,
   };
 }
 function loadReviewPolicies(root: string, trees: Iterable<string>, cache: Map<string, ReviewPolicy>): void {
@@ -498,13 +502,14 @@ function reviewContextPolicy(
 ): ReviewPolicy {
   const trees = [base, tree, ...(parentTrees?.slice(1) ?? [])];
   loadReviewPolicies(root, trees, cache);
-  const policy = { changes: false, tasks: false, task_approvals: false };
+  const policy = { changes: false, tasks: false, task_approvals: false, serialized_tasks: false };
   for (const tree of trees) {
     const other = cache.get(tree);
     if (!other) throw new Error("Review policy was not loaded");
     policy.changes ||= other.changes;
     policy.tasks ||= other.tasks;
     policy.task_approvals ||= other.task_approvals;
+    policy.serialized_tasks ||= other.serialized_tasks;
   }
   return policy;
 }
@@ -616,7 +621,7 @@ function taskDecisionIssues(
 export function checkAgentPush(root: string, tip: string, remote: string, published?: () => string[]): void {
   withRepositoryReads(() => {
     checkProvisionalPush(root, tip, remote);
-    checkAgentPublication(root, tip, remote, undefined, published);
+    checkAgentPublication(root, tip, remote, published ? { receiverCommits: published } : {});
   });
 }
 
@@ -624,8 +629,15 @@ export function checkAgentPublication(
   root: string,
   tip: string,
   remote: string,
-  finalizingTasks?: ReadonlySet<string>,
-  receiverCommits?: () => string[],
+  {
+    finalizingTasks,
+    receiverCommits,
+    assessTaskHistory,
+  }: {
+    finalizingTasks?: ReadonlySet<string>;
+    receiverCommits?: () => string[];
+    assessTaskHistory?: (check: () => void) => void;
+  } = {},
 ): void {
   const policies = new Map<string, ReviewPolicy>();
   const tree = reviewTree(root, tip),
@@ -633,7 +645,7 @@ export function checkAgentPublication(
   const published = newDestination ? (receiverCommits?.() ?? []) : [remote];
   const rows = git(
     root,
-    ["log", "--no-show-signature", "--format=%H %T %P", "--stdin"],
+    ["log", "--topo-order", "--no-show-signature", "--format=%H %T %P", "--stdin"],
     [tip, ...published.map((revision) => `^${revision}`)].join("\n") + "\n",
   )
     .split("\n")
@@ -658,8 +670,8 @@ export function checkAgentPublication(
     : reviewTree(root, remote);
   loadReviewPolicies(root, [base, tree, empty, ...knownTrees.values()], policies);
   const policy = reviewContextPolicy(root, { base, tree }, policies),
-    receipts = readReviews(root);
-  for (const { contents, parents } of rows) {
+    tasksAt = reviewTasks(root);
+  const commits = rows.map(({ commit, contents, parents }) => {
     const parentTrees = parents.map((parent) => knownTrees.get(parent) ?? reviewTree(root, parent));
     const required = reviewContextPolicy(
       root,
@@ -672,8 +684,12 @@ export function checkAgentPublication(
     );
     policy.tasks ||= required.tasks;
     policy.task_approvals ||= required.task_approvals;
-  }
-  const tasksAt = reviewTasks(root);
+    return { commit, contents, parentTrees, serialized: required.serialized_tasks };
+  });
+  assessTaskHistory?.(() => {
+    checkSerializedTaskHistory(commits, empty, tasksAt);
+  });
+  const receipts = readReviews(root);
   const taskReviews = receipts.filter((entry) => entry.kind === AgentReviewKind.Task),
     aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
     ancestors = new Set(knownTrees.values()),
@@ -684,15 +700,17 @@ export function checkAgentPublication(
   const uncovered = new Set(policy.tasks && !wholeSnapshotReviewed ? associated : []);
   // Both trees must be reachable, but a rewrite or merge can change their
   // traversal order. Index each missing tree before walking older history.
+  const changedWork = new Set<string>();
   const waiting = new Map<string, AgentReview[]>();
   const needsBase = (entry: AgentReview) => entry.base !== base && entry.base !== empty && !ancestors.has(entry.base);
   const credit = (entry: AgentReview) => {
-    for (const reference of entry.tasks)
-      if (
-        uncovered.has(reference) &&
-        tasksAt(entry.tree).get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest
-      )
-        uncovered.delete(reference);
+    const reviewed = tasksAt(entry.tree);
+    for (const reference of entry.tasks) {
+      const prior = reviewed.get(reference);
+      if (!prior || !uncovered.has(reference)) continue;
+      if (selectedTasks.get(reference)?.workDigest === prior.workDigest) uncovered.delete(reference);
+      else changedWork.add(reference);
+    }
   };
   for (const entry of taskReviews) {
     if (!entry.tasks.some((task) => uncovered.has(task))) continue;
@@ -730,6 +748,15 @@ export function checkAgentPublication(
     }
     if (page.length < limit) break;
   }
+  const unreachableEvidence = new Set<string>();
+  for (const pending of waiting.values())
+    for (const review of pending)
+      for (const task of review.tasks) if (uncovered.has(task)) unreachableEvidence.add(task);
+  function gap(reference: string) {
+    if (changedWork.has(reference)) return "the reviewed task or its supporting files changed";
+    if (unreachableEvidence.has(reference)) return "a review depends on a tree outside the outgoing ancestry";
+    return "no applicable review covers the delivery";
+  }
   const decisions =
     policy.task_approvals || finalizingTasks?.size
       ? taskDecisionIssues(root, {
@@ -753,7 +780,7 @@ export function checkAgentPublication(
       findings.push({
         reason: "accumulated-review",
         ...(task ? { task } : {}),
-        message: "Accumulated work review is required.",
+        message: task ? task + ": " + gap(task) + "." : "Accumulated work review is required.",
         remedy: command,
       });
     for (const reference of uncovered) blockedTasks.add(reference);
@@ -762,6 +789,14 @@ export function checkAgentPublication(
         ? `Accumulated work review is required for ${[...uncovered].join(", ")}. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification.`
         : `Accumulated work review is required for the outgoing snapshot. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification. Task records are optional.`,
     );
+
+    const range = newDestination
+      ? base === empty
+        ? "new destination, full snapshot"
+        : "new destination, shared boundary"
+      : "existing destination, remote tip";
+    issues.push("Review range (" + range + "): " + start + " to " + tip + ".");
+    for (const task of uncovered) issues.push(task + ": " + gap(task) + ".");
   }
   if (issues.length)
     throw new PublicationBlocker({

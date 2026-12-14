@@ -113,7 +113,10 @@ export function selectFinalization(root: string, tip: string, units: Unit[]) {
       )
         owners.add(reference);
     }
-    if (unit.pending) issues.push(`${String(unit.pending)} protected file(s) need human review`);
+    if (unit.pending)
+      issues.push(
+        `${String(unit.pending)} protected file(s) need human review: ${unit.pendingFiles.map((file) => file.path + " (" + file.action + ")").join(", ")}`,
+      );
     try {
       for (const reference of checkAgentUnit(root, unit)) owners.add(reference);
     } catch (error) {
@@ -167,7 +170,7 @@ export function selectFinalization(root: string, tip: string, units: Unit[]) {
     const partial = [...owners].find((owner) => [...(groups.get(owner) ?? [])].some((id) => !deliveries.has(id)));
     try {
       if (partial) throw new InvalidInput(`${partial}: wait for the complete accepted delivery`);
-      checkAgentPublication(root, revision, reviewBase(root, frontier, revision.length), owners);
+      checkAgentPublication(root, revision, reviewBase(root, frontier, revision.length), { finalizingTasks: owners });
       for (const id of remaining) selected.add(id);
     } catch (error) {
       for (const id of remaining) if (!failures.has(id)) failures.set(id, explanation(error));
