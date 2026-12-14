@@ -32,6 +32,7 @@
   evidence, and enforces local commit, outgoing-work review, and human task-decision requirements; pending agent
   receipts are replaced or consumed rather than retained as repository history. Branch task associations survive
   consumption and rebasing until publication is observed.
+- `src/core/git/serialized-tasks.ts`: Checks linear history and the order and grouping of outgoing task deliveries.
 - `src/core/records/record-creation.ts`: Reserve identities and publish formatted records with owned supporting files;
   task graph validation and publication share the task mutation lock.
 - `src/core/records/decision-record.ts`: Reads ADR metadata and validates reference ownership across body text and
@@ -80,7 +81,7 @@
 - `src/core/tasks/planning/work-plans.ts`, `src/core/tasks/planning/planning-read-model.ts`: Join personal plans and
   source tasks for workflow discovery, hierarchy, and readiness without adding drafts to committed record maps.
   Named-plan metadata also supports CLI search, browser references, and full-text discovery.
-- `src/core/tasks/task-approvals.ts`, `src/core/tasks/task-approval-store.ts`, `src/core/tasks/task-plan.ts`: Retain
+- `src/core/tasks/task-approvals.ts`, `src/core/tasks/supporting-file-changes.ts`, `src/core/tasks/task-approval-store.ts`, `src/core/tasks/task-plan.ts`: Retain
   exact human-approved plans and supporting files, separating approved scope from implementation accounts and progress.
 - `src/cli/task-plans.ts`, `src/server/views/plan-pages.tsx`: Present named-plan editing, approval comparisons,
   checkpoints, and recovery through the shared planning operations.

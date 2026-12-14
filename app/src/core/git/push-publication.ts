@@ -140,7 +140,10 @@ async function assessPublication(
         });
       const published = zeroRevision(trusted) ? await receiver() : [];
       assess(() => {
-        checkAgentPublication(root, commit, trusted, undefined, () => published);
+        checkAgentPublication(root, commit, trusted, {
+          receiverCommits: () => published,
+          assessTaskHistory: assess,
+        });
       });
       const signatures = pushSignatureCheck(root, commit, previous, trusted === previous);
       if (signatures) {
