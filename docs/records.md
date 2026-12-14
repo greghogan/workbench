@@ -818,6 +818,12 @@ and use the Workbench pre-push hook. The policy defaults to `false`. The hook us
 by `git push` and reports unsigned commits, expired or revoked keys, and other signature verification failures. Sign the
 unsigned history or resolve the reported Git signature issue, then retry `git push`.
 
+Set `review.serialized_tasks = true` to require linear outgoing history and consecutive delivery commits for each
+numbered task. A delivery commit updates an approved or accepted task's record or supporting files. Each delivery
+belongs to one task, and tasks are delivered in increasing ID order within each project. Commits outside a task
+delivery can sit between delivery groups. The policy defaults to `false` and starts at the commit that enables it.
+`workbench pre-push --status` and the Git hook both report violations for ordinary publication.
+
 Fold accepted task-state changes into their owning delivery before finalizing, rather than adding approval-only commits.
 For an earlier retained snapshot, agents may use `review task --commit REVISION --base START` after checking that
 revision in a disposable checkout. During integration, finalized Git history can carry a document review forward when

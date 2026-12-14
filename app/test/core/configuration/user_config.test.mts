@@ -196,6 +196,7 @@ test("configuration reports built-in defaults and describes omitted contextual o
   const { env, ok, get, set, unset } = fixture();
   ok("setup-project", env.WORKBENCH_PROJECT_ROOT);
   expect(ok("config", "get", "review.signed_commits")).toBe("false");
+  expect(get("review.serialized_tasks")).toBe("false");
   expect(get("checks.allow_empty")).toBe("false");
   expect(get("checks.inputs")).toBe("[]");
   expect(get("records.archive_group_size")).toBe("1296");
