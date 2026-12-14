@@ -198,7 +198,13 @@ export const projectFields = {
     toolchains: array(text),
     images: table({ native: text, nix: text, guix: text }),
   },
-  review: { changes: boolean, tasks: boolean, task_approvals: boolean, signed_commits: boolean },
+  review: {
+    changes: boolean,
+    tasks: boolean,
+    task_approvals: boolean,
+    serialized_tasks: boolean,
+    signed_commits: boolean,
+  },
   commit: {
     style: choice(...commitStyles),
     prefixes: commitPrefixes,
@@ -243,7 +249,13 @@ type ProjectOption = {
   [Section in ProjectSection]: `${Section}.${Extract<keyof (typeof projectFields)[Section], string>}`;
 }[ProjectSection];
 
-export const defaultReviewPolicy = { changes: true, tasks: true, task_approvals: true, signed_commits: false };
+export const defaultReviewPolicy = {
+  changes: true,
+  tasks: true,
+  task_approvals: true,
+  serialized_tasks: false,
+  signed_commits: false,
+};
 
 type OptionDefault = { value: unknown } | { behavior: string };
 const value = <const T>(value: T) => ({ value });
@@ -279,6 +291,7 @@ export const projectOptionDefaults = {
   "review.changes": value(defaultReviewPolicy.changes),
   "review.tasks": value(defaultReviewPolicy.tasks),
   "review.task_approvals": value(defaultReviewPolicy.task_approvals),
+  "review.serialized_tasks": value(defaultReviewPolicy.serialized_tasks),
   "review.signed_commits": value(defaultReviewPolicy.signed_commits),
   "commit.style": value<CommitStyle>("plain"),
   "commit.prefixes": behavior("Use the commit style's prefix rules"),

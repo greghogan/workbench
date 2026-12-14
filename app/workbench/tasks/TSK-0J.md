@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-J: Git publication readiness
@@ -26,7 +26,7 @@ exact updates selected by Git.
 - [x] Share publication eligibility inspection with Git hook enforcement.
 - [x] Report readiness, unresolved requirements and remedies in the CLI, JSON and hook diagnostics.
 - [x] Integrate agent workflows and exercise publication across the supported Git histories and destinations.
-- [ ] Enforce opt-in serialized task delivery in readiness inspection and the Git hook.
+- [x] Enforce opt-in serialized task delivery in readiness inspection and the Git hook.
 
 ## Verification
 
@@ -38,11 +38,11 @@ merge.
 
 ## Implementation account
 
-Inspection and enforcement share the publication rules for human decisions, accumulated review, provisional commits and
-signatures. The hook stops on a refusal and retains authority over the actual updates.
+Readiness and the Git hook share the eligibility rules for human decisions, accumulated review, provisional commits,
+signatures, and serialized delivery. They identify deliveries from the committed task records and supporting files.
+Serialized delivery uses the same outgoing range as review enforcement and reports the commits and tasks to reorder. The
+hook applies the rules to the updates Git actually selected.
 
-The status report identifies a local and destination ref, orders independent blockers and supplies exact review
-boundaries. Remote observation is explicit so an offline result identifies what remains uncertain.
-
-Agent workflows use the report before a push. Repository tests exercise tracked and unavailable destinations, temporary
-branches, tags and multiple push URLs.
+The CLI reports the selected local and destination refs, orders blockers, and gives exact review boundaries. It states
+which conclusions depend on contacting the receiver. Agent workflows use the report before publication, and repository
+tests cover tracked and unavailable destinations, temporary branches, tags, and multiple push URLs.
