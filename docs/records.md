@@ -210,21 +210,11 @@ Use these peer Markdown headings in this order by default. Include the sections 
 
 Frame the plan around the general problem and solution. Use representative examples when they clarify the desired
 behavior. Write the plan as it would read before work starts and keep progress and results in the implementation
-account. State decisions and their reasons directly. Identify human direction when it establishes authorization or
-explains a material constraint.
+account. State decisions and their reasons directly. Record approval through the task workflow.
 
-Keep unresolved recommendations distinct from agreed requirements. Record significant implementation decisions and their
-reasons, distinguishing agent choices from human direction and retaining important rejected or deferred alternatives.
-Include dates or other chronological context when they help explain a decision. Ordinary implementation choices within
-approved scope do not need separate human approval unless another decision requires it. A concise entry is sufficient,
-for example:
-
-> Agent decision (Model A, high): share one artifact manifest between exports and publication to keep identity
-> verification consistent. Separate manifests were rejected because they could disagree about the same output.
-
-Include known model and reasoning settings in the decision entry, using information supplied by the harness or
-delegation metadata. Omit unavailable details rather than guessing; identify multiple contributing models when relevant.
-Model changes and commit squashes alone do not require new entries.
+Keep unresolved recommendations distinct from agreed requirements. Record significant decisions, their reasons, and
+important rejected or deferred alternatives. Include dates when they help explain a decision. Record model and
+reasoning settings in the experiment protocol when needed to reproduce an experiment.
 
 When a choice changes, update the affected plan and briefly explain the change. At completion, describe the actual
 implementation, material departures from the plan, and verification results. Preserve significant reasoning, rather than
@@ -283,10 +273,10 @@ Use `task plan checkpoint service` to commit selected drafts together, or omit n
 through `task plan approve service --expected <digest>` or the browser also checkpoints the approved plan when storage
 is enabled. Approval retains the exact Markdown and supporting files even without planning storage. Inspect a supporting
 file with `task plan show service --file requirements.md`; `--approved` selects its approved version. `--output <path>`
-saves exact bytes to a new file and refuses to replace an existing file. Later changes are available through
-`task plan show service --diff` and the browser's Diff view. Renaming with
-`task plan rename service background-service --expected <digest>` updates saved relationships and queue references
-together. Related edits checkpoint together; unrelated drafts remain uncommitted.
+saves exact bytes to a new file and refuses to replace an existing file. Use `--output -` to stream the exact bytes to
+standard output. Later changes are available through `task plan show service --diff` and the browser's Diff view.
+Renaming with `task plan rename service background-service --expected <digest>` updates saved relationships and queue
+references together. Related edits checkpoint together; unrelated drafts remain uncommitted.
 
 Plans orders the backlog by Added date, oldest first. Approval appends work to the local queue. A task awaiting revised
 approval moves to Reviews and retains its queue position and completed work. `workbench queue --ready` lists eligible
@@ -830,6 +820,14 @@ To require trusted signatures on outgoing commits, set `signed_commits = true` u
 and use the Workbench pre-push hook. The policy defaults to `false`. The hook uses the destination and ref update supplied
 by `git push` and reports unsigned commits, expired or revoked keys, and other signature verification failures. Sign the
 unsigned history or resolve the reported Git signature issue, then retry `git push`.
+
+Set `review.serialized_tasks = true` to require linear outgoing history and consecutive delivery commits for each
+numbered task. A delivery commit updates an approved or accepted task's record or supporting files. Each delivery
+belongs to one task, and tasks are delivered in increasing ID order within each project. Commits outside a task
+delivery can sit between delivery groups. If a delivery checklist spans several outgoing commits, keep its approved plan
+and supporting files stable. Complete one more item in order in each subsequent delivery. Update the implementation
+account as work lands and record acceptance in the final delivery. The policy defaults to `false` and starts at the commit that enables it.
+`workbench pre-push --status` and the Git hook both report violations for ordinary publication.
 
 Fold accepted task-state changes into their owning delivery before finalizing, rather than adding approval-only commits.
 For an earlier retained snapshot, agents may use `review task --commit REVISION --base START` after checking that

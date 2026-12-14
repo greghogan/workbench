@@ -1,4 +1,5 @@
 import { publicationStatus } from "../../../src/core/git/publication-status.ts";
+import { checkPushPublication } from "../../../src/core/git/push-publication.ts";
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,7 +79,7 @@ function fixture() {
   };
   return { root, git, base, review };
 }
-function confirmPublication(f: ReturnType<typeof fixture>, revision: string): void {
+function confirmPublication(f: Pick<ReturnType<typeof fixture>, "root" | "git">, revision: string): void {
   const branch = f.git(["branch", "--show-current"]);
   f.git(["config", "remote.origin.url", f.root]);
   f.git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
@@ -492,7 +493,7 @@ test("publication directs already accepted work without a human decision to outc
   f.git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "Record legacy delivery"]);
   f.review(AgentReviewKind.Task, { base: f.base });
   const check = () => {
-    checkAgentPublication(f.root, "HEAD", f.base, new Set(["demo:TSK-0"]));
+    checkAgentPublication(f.root, "HEAD", f.base, { finalizingTasks: new Set(["demo:TSK-0"]) });
   };
 
   expect(check).toThrow(/has no recorded human decision.*workbench task accept demo:TSK-0/);
@@ -729,6 +730,9 @@ test("reviewing one task on the outgoing tree does not attest to another task's 
   expect(() => {
     checkAgentPush(f.root, "HEAD", f.base);
   }).toThrow(/Accumulated work review is required for demo:TSK-1/);
+  expect(() => {
+    checkAgentPush(f.root, "HEAD", f.base);
+  }).toThrow(/Review range .*remote tip.*[0-9a-f]+ to HEAD/);
 
   f.review(AgentReviewKind.Task, { base: f.base, tasks: ["demo:TSK-1"] });
   expect(() => {
@@ -759,7 +763,7 @@ test("older receipt boundaries may occur in either traversal order after a rewri
   const tip = commit(f.git(["write-tree"]), remote);
   // The accumulated review is covered. The independent human decision still blocks publication.
   expect(() => {
-    checkAgentPublication(f.root, tip, remote, new Set([task]));
+    checkAgentPublication(f.root, tip, remote, { finalizingTasks: new Set([task]) });
   }).toThrow(/^demo:TSK-0: human acceptance is required before publishing implementation\.$/);
 });
 
@@ -846,13 +850,137 @@ test("omitted review settings protect adopted work, while pre-adoption history c
   const path = "workbench/config.toml";
   git(["rm", "-q", path]);
   const policy = () => reviewPolicy(root, git(["write-tree"]));
-  expect(policy()).toEqual({ changes: false, tasks: false, task_approvals: false });
+  expect(policy()).toEqual({ changes: false, tasks: false, task_approvals: false, serialized_tasks: false });
   writeFileSync(join(root, path), "schema_version=1\n");
   git(["add", path]);
-  expect(policy()).toEqual({ changes: true, tasks: true, task_approvals: true });
+  expect(policy()).toEqual({ changes: true, tasks: true, task_approvals: true, serialized_tasks: false });
   writeFileSync(join(root, path), "[review]\ntasks=false\n");
   git(["add", path]);
-  expect(policy()).toEqual({ changes: true, tasks: false, task_approvals: true });
+  expect(policy()).toEqual({ changes: true, tasks: false, task_approvals: true, serialized_tasks: false });
+});
+
+test("serialized publication starts at activation and reports outgoing merges in inspection and enforcement", async () => {
+  const { git, root } = fixture();
+  const branch = git(["branch", "--show-current"]);
+  const commit = (name: string) => {
+    git(["-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", name]);
+    return git(["rev-parse", "HEAD"]);
+  };
+  const merge = (name: string) => {
+    git(["switch", "-qc", name]);
+    commit(name);
+    git(["switch", "-q", branch]);
+    git(["-c", "core.hooksPath=/dev/null", "merge", "--no-ff", "-m", "Merge " + name, name]);
+    return git(["rev-parse", "HEAD"]);
+  };
+  const writePolicy = (enabled: boolean) => {
+    writeFileSync(
+      join(root, "workbench/config.toml"),
+      `[review]\nchanges=false\ntasks=false\ntask_approvals=false\nserialized_tasks=${String(enabled)}\n`,
+    );
+    git(["add", "workbench/config.toml"]);
+    return commit(enabled ? "Enable serialization" : "Leave serialization disabled");
+  };
+  const published = writePolicy(false);
+  confirmPublication({ root, git }, published);
+  merge("before-activation");
+  expect((await publicationStatus(root)).issues).toEqual([]);
+
+  writePolicy(true);
+  expect((await publicationStatus(root)).issues).toEqual([]);
+  const tip = merge("after-activation");
+  writePolicy(false);
+  const report = await publicationStatus(root);
+  expect(report.issues).toEqual([expect.objectContaining({ kind: "task-history", commits: [tip] })]);
+  expect(report.issues[0]?.message).toContain("is a merge");
+  const ref = "refs/heads/" + branch;
+  await expect(
+    checkPushPublication(root, [{ localRef: ref, remoteRef: ref, tip, previous: published }], root),
+  ).rejects.toThrow(report.issues[0]?.message ?? "Expected a task history blocker");
+
+  confirmPublication({ root, git }, tip);
+  expect((await publicationStatus(root)).issues).toEqual([]);
+});
+
+test("serialized publication groups deliveries and orders task numbers within each project", async () => {
+  const { git, root } = fixture();
+  const commit = (name: string) => {
+    git(["add", "."]);
+    git(["-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", name]);
+    return git(["rev-parse", "HEAD"]);
+  };
+  const task = (path: string, number: string, text: string, status = "Approved") => {
+    const directory = join(root, path, "workbench/tasks");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      join(directory, `TSK-${number.padStart(2, "0")}.md`),
+      `---\nstatus: ${status}\n---\n\n# TSK-${number}: Task\n\n${text}\n`,
+    );
+  };
+  writeFileSync(
+    join(root, "workbench/config.toml"),
+    "[review]\nchanges=false\ntasks=false\ntask_approvals=false\nserialized_tasks=true\n",
+  );
+  const projects = join(root, "workbench/projects.toml");
+  writeFileSync(projects, readFileSync(projects, "utf8") + '[[project]]\nid="sub"\npath="sub"\n');
+  const published = commit("Enable serialization");
+  confirmPublication({ root, git }, published);
+
+  const step = (a: string, b: string) => "## Delivery checklist\n\n- [" + a + "] Prepare.\n- [" + b + "] Verify.\n";
+  task(".", "A", step("x", "x"));
+  const skipped = commit("Skip the first delivery");
+  expect((await publicationStatus(root)).issues[0]?.commits).toEqual([skipped]);
+  git(["reset", "--hard", published]);
+  task(".", "A", step("x", " "));
+  commit("First delivery");
+  task(".", "A", step("x", "x").replace("Verify.", "New scope."));
+  const drift = commit("Replace the approved checklist");
+  expect((await publicationStatus(root)).issues[0]?.commits).toEqual([drift]);
+  git(["reset", "--hard", published]);
+  task(".", "A", step("x", " "));
+  commit("Prepare");
+  task(".", "A", step("x", "x") + "\n## Implementation account\n\nBoth steps verified.");
+  commit("Deliver");
+  expect((await publicationStatus(root)).issues).toEqual([]);
+  git(["reset", "--hard", published]);
+
+  task(".", "A", "First step");
+  const first = commit("Start A");
+  task(".", "A", "Second step");
+  const last = commit("Finish A");
+  task("sub", "0", "Deliver subproject task");
+  const sub = commit("Deliver subproject task");
+  expect((await publicationStatus(root)).issues).toEqual([]);
+  task(".", "A", "Third step");
+  const repeated = commit("Resume A");
+  expect((await publicationStatus(root)).issues).toEqual([
+    expect.objectContaining({ kind: "task-history", tasks: ["demo:TSK-A"], commits: [repeated, last] }),
+  ]);
+
+  git(["reset", "--hard", sub]);
+  task(".", "9", "Older task");
+  const older = commit("Deliver task 9");
+  expect((await publicationStatus(root)).issues).toEqual([
+    expect.objectContaining({ kind: "task-history", tasks: ["demo:TSK-9", "demo:TSK-A"], commits: [older, last] }),
+  ]);
+
+  git(["reset", "--hard", first]);
+  const taskless = commit("Standalone maintenance");
+  task(".", "A", "Continue A");
+  const interrupted = commit("Continue task A");
+  expect((await publicationStatus(root)).issues[0]?.commits).toEqual([interrupted, first]);
+
+  git(["reset", "--hard", taskless]);
+  task(".", "A", "First step", "Accepted");
+  task(".", "B", "Deliver a different task");
+  commit("Record acceptance and deliver B");
+  expect((await publicationStatus(root)).issues).toEqual([]);
+  task(".", "C", "New task");
+  task("sub", "1", "Another new task");
+  const mixed = commit("Deliver two tasks");
+  const issues = (await publicationStatus(root)).issues;
+  expect(issues).toEqual([expect.objectContaining({ kind: "task-history", commits: [mixed] })]);
+  expect(issues[0]?.tasks?.toSorted()).toEqual(["demo:TSK-C", "sub:TSK-1"]);
 });
 test("default push selection distinguishes upstream, automatic setup, forks and an unfetched destination", async () => {
   const { root, git } = fixture();

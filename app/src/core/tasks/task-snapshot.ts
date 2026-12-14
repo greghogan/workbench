@@ -45,7 +45,7 @@ function snapshotSupportingFiles(root: string, prefix: string, files: [string, G
   });
 }
 
-interface SnapshotTask {
+export interface SnapshotTask {
   path: string;
   contents: string;
   status: string;

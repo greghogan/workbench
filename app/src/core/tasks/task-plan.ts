@@ -178,3 +178,9 @@ export function taskDeliveryShape(contents: string) {
       .replace(/^status: (?:Approved|Accepted)$/m, "status:"),
   };
 }
+
+/** Compare delivery scope and attachments independently of recorded progress. */
+export function taskDeliveryVersion(task: { contents: string; files: () => PlanFiles }) {
+  const { text, checked } = taskDeliveryShape(task.contents);
+  return { plan: JSON.stringify([text, task.files()]), checked };
+}
