@@ -1,3 +1,4 @@
+import { pendingCommitReviews } from "../review/review-units.js";
 import { spawnSync } from "node:child_process";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { gitRevision } from "./refs.js";
@@ -143,7 +144,18 @@ export async function publicationStatus(root: string, selection: PublicationSele
       issues.push({ kind: "destination", message: error.message });
     }
   }
-  const order = ["destination", "review", "finalization", "signatures"];
+  for (const issue of issues) {
+    if (issue.kind !== "finalization" || !issue.commits?.length) continue;
+    const commits = new Set(issue.commits);
+    issue.pendingFiles = pendingCommitReviews(root, tip, (revision, error) => {
+      unknown.push(`Unable to inspect protected files at ${revision}: ${String(error)}`);
+    })
+      .filter((unit) => commits.has(unit.revision))
+      .flatMap((unit) => unit.pendingFiles.map((file) => ({ revision: unit.revision, ...file })));
+    for (const file of issue.pendingFiles)
+      issue.message += `\n  ${file.revision.slice(0, 12)}  ${file.path}  ${file.action}`;
+  }
+  const order = ["destination", "task-history", "review", "finalization", "signatures"];
   issues.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return {
     remote,
