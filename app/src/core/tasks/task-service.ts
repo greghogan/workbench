@@ -1,7 +1,8 @@
+import { taskPlanApprovalDigest } from "./task-plan.js";
 import { canceledContents } from "./planning/plan-disposition.js";
 import { readWorkGraph } from "./planning/work-plans.js";
 import { taskVerification } from "./task-implementations.js";
-import { retainTaskPlanApproval, readTaskPlanApproval, taskPlanFiles, taskReviewVersion } from "./task-approvals.js";
+import { retainTaskPlanApproval, matchingTaskApproval, taskPlanFiles, taskReviewVersion } from "./task-approvals.js";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { taskOutcomeDigest, taskOutcomeVerificationApplies, treeTasks } from "./task-snapshot.js";
@@ -143,13 +144,13 @@ function transitionTask(
       throw new InvalidInput(
         "Human confirmation is required for task approval or acceptance; use the interactive task command or the task page",
       );
-    const priorApproval = active.find(
-        (decision) => decision.reference === task.reference && decision.status === "Approved",
+    const reviewedApproval = matchingTaskApproval(
+        root,
+        active.filter((decision) => decision.reference === task.reference),
+        taskPlanApprovalDigest(task.contents, taskPlanFiles(root, task)),
       ),
-      priorPlan =
-        status === "Approved" && task.metadata.status === status && priorApproval
-          ? readTaskPlanApproval(root, priorApproval)
-          : undefined;
+      priorApproval = reviewedApproval?.decision,
+      priorPlan = reviewedApproval?.matches ? reviewedApproval.snapshot : undefined;
     if (
       source &&
       (task.metadata.status !== "Planned" ||
@@ -234,18 +235,23 @@ function transitionTask(
         root,
         task.reference,
         (before) => {
+          const approvals = before.filter((decision) => decision.status === "Approved" && !decision.comparisonOnly);
+          const revoking = status === "Planned" || status === "Canceled";
+          // A scope rename can merge approvals for distinct plans in sibling worktrees.
+          const changingApproval = revoking || status === "Approved";
+          const superseded =
+            changingApproval && reviewedApproval?.matches
+              ? approvals.find(({ snapshot }) => snapshot === priorApproval?.snapshot)
+              : changingApproval && approvals.length === 1
+                ? approvals[0]
+                : undefined;
           const after = before.filter(
             (decision) =>
               (decision.status === "Accepted" &&
                 (renewPlan || decision.outcome !== undefined || decision.tree !== undefined)) ||
-              (status === "Accepted" && decision.status === "Approved"),
+              (decision.status === "Approved" && decision !== superseded),
           );
-          if (status === "Planned" || status === "Canceled") {
-            const lastApproval = before
-              .filter((decision) => decision.status === "Approved" && !!decision.snapshot)
-              .at(-1);
-            if (lastApproval) after.push({ ...lastApproval, comparisonOnly: true });
-          }
+          if (revoking && superseded?.snapshot) after.push({ ...superseded, comparisonOnly: true });
           if ((enforce || humanReviewed || source) && (status === "Approved" || status === "Accepted")) {
             const updated = new Date().toISOString(),
               reviewed = changes.find((change) => change.path === task.path)?.contents ?? contents,

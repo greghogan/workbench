@@ -5,12 +5,11 @@ import { withCacheLocksSync } from "../../storage/cache-lock.js";
 import { InvalidInput, StateConflict } from "../../runtime/input-errors.js";
 import { planningCheckouts } from "./planning-retention.js";
 import { readTaskGraph } from "../task-model.js";
-import { changeTaskQueue, readTaskQueue, taskQueuePath } from "../task-queue.js";
+import { changeTaskQueue, readTaskQueue, ensureTaskQueuePath } from "../task-queue.js";
 import { preparePlanDraftUpdates, savePlanDraft } from "./planning-operations.js";
-import { readPlan, readPlans } from "./planning-store.js";
+import { findCapturedPlan, planningWork, readPlan, readPlans } from "./planning-store.js";
 import {
   discardPlanClaim,
-  planClaim,
   preparePlanOperation,
   readPlanOperations,
   removePlanOperation,
@@ -58,12 +57,13 @@ export function cancelPlan(root: string, identity: PlanIdentity, expected: strin
   return result;
 }
 function inspectPlanDeletion(root: string, identity: PlanIdentity, checkouts = planningCheckouts(root)) {
-  const plans = readPlans(root);
+  const { captured, claims } = planningWork(root);
+  const plans = readPlans(root, undefined, captured);
   const view = plans.find(({ reference }) => reference === identity.reference);
   if (!view) throw new InvalidInput("Plan not found");
-  const reviewTargets = planReviewTargets(view.reference, view.entries.keys());
+  const reviewTargets = planReviewTargets(view.reference, view.entries);
   const reviews = planReviewImpact(checkouts, reviewTargets);
-  const claim = planClaim(root, identity.reference),
+  const claim = claims.get(identity.reference),
     // The execution graph can already translate a saved reference to its implementation task.
     incoming = [
       ...readTaskGraph(root)
@@ -116,9 +116,9 @@ function finishDeletion(root: string, stored: StoredPlanOperation, checkouts: re
   const recovery = `refs/workbench/recovery/plan-deletion/${operation.id}/${scope}/${name}`;
   if (gitRevision(root, recovery) !== operation.payload.tree)
     throw new StateConflict("The retained plan deletion snapshot is unavailable");
-  if (readPlans(root).some((plan) => plan.reference === reference))
+  if (findCapturedPlan(root, { scope, name, reference }))
     throw new StateConflict("The saved plan still exists. Reconcile its Git references before resuming deletion.");
-  const targets = planReviewTargets(reference, readGitTree(root, operation.payload.tree).keys());
+  const targets = planReviewTargets(reference, readGitTree(root, operation.payload.tree));
   for (const checkout of checkouts)
     new DocumentReviewStore(checkout).retirePlan(targets, "retired-plan:" + operation.id);
   removePlanOperation(root, stored);
@@ -153,37 +153,34 @@ export function deletePlan(root: string, identity: PlanIdentity, expected: strin
       }
       if (operations.some(({ operation }) => !operation.completed))
         throw new StateConflict("Finish the pending planning operation with workbench task plan recover");
-      return withCacheLocksSync(
-        checkouts.map((checkout) => taskQueuePath(checkout, true)),
-        () => {
-          const { view, claim, digest, problems } = inspectPlanDeletion(root, identity, checkouts);
-          if (digest !== expected) throw new StateConflict("Plan deletion changed; inspect it again");
-          if (problems.length) throw new StateConflict(problems.join("\n"));
-          const id = randomUUID();
-          const recovery = `refs/workbench/recovery/plan-deletion/${id}/${identity.scope}/${identity.name}`;
-          const commands = preparePlanDraftUpdates(
-            root,
-            [{ identity, expected: view.digest }],
-            claim?.operation.ref,
-            operations,
-          );
-          if (claim) commands.push(...discardPlanClaim(root, claim, recovery));
-          const stored = preparePlanOperation(
-            root,
-            {
-              version: 1,
-              id,
-              kind: "delete",
-              ...captureCheckoutOwner(root),
-              completed: false,
-              payload: { reference: view.reference, expected, tree: view.tree },
-            },
-            new Map(),
-          );
-          transaction(root, [`create ${recovery} ${view.tree}`, `create ${stored.ref} ${stored.tree}`, ...commands]);
-          return finishDeletion(root, stored, checkouts);
-        },
-      );
+      return withCacheLocksSync(checkouts.map(ensureTaskQueuePath), () => {
+        const { view, claim, digest, problems } = inspectPlanDeletion(root, identity, checkouts);
+        if (digest !== expected) throw new StateConflict("Plan deletion changed; inspect it again");
+        if (problems.length) throw new StateConflict(problems.join("\n"));
+        const id = randomUUID();
+        const recovery = `refs/workbench/recovery/plan-deletion/${id}/${identity.scope}/${identity.name}`;
+        const commands = preparePlanDraftUpdates(
+          root,
+          [{ identity, expected: view.digest }],
+          claim?.operation.ref,
+          operations,
+        );
+        if (claim) commands.push(...discardPlanClaim(root, claim, recovery));
+        const stored = preparePlanOperation(
+          root,
+          {
+            version: 1,
+            id,
+            kind: "delete",
+            ...captureCheckoutOwner(root),
+            completed: false,
+            payload: { reference: view.reference, expected, tree: view.tree },
+          },
+          new Map(),
+        );
+        transaction(root, [`create ${recovery} ${view.tree}`, `create ${stored.ref} ${stored.tree}`, ...commands]);
+        return finishDeletion(root, stored, checkouts);
+      });
     },
     "plan-operation",
   );

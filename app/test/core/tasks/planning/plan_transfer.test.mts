@@ -1,9 +1,11 @@
+import { required } from "../../../../src/core/runtime/invariants.ts";
 import { afterEach, expect, test, vi } from "vitest";
 import { join } from "node:path";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { webFixture } from "../../../fixtures/web.mjs";
 import { git, distribution } from "../../../fixtures/adoption.mjs";
-import { planIdentity } from "../../../../src/core/tasks/planning/plan-model.ts";
+import { planningPaths, planIdentity } from "../../../../src/core/tasks/planning/plan-model.ts";
 import {
   configurePlanning,
   savePlanDraft,
@@ -20,6 +22,12 @@ import { changeTaskQueue, readTaskQueue } from "../../../../src/core/tasks/task-
 import { readTaskGraph } from "../../../../src/core/tasks/task-model.ts";
 import { readWorkGraph } from "../../../../src/core/tasks/planning/work-plans.ts";
 import { readTaskDecisions } from "../../../../src/core/tasks/task-decisions.ts";
+import { registerConsumingProject } from "../../../../src/core/projects/project-registration.ts";
+import {
+  inspectProjectRelocation,
+  relocateConsumingProject,
+} from "../../../../src/core/projects/project-relocation.ts";
+import { DocumentReviewStore, documentReviewKey } from "../../../../src/core/review/document-reviews.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -241,6 +249,72 @@ test("a rewritten implementation base still retires the matching plan with its a
   expect(finishPlanTransfers(root)).toEqual(["demo:TSK-0"]);
   expect(readPlans(root)).toEqual([]);
   expect(readPlanOperations(root)).toEqual([]);
+});
+
+test("a transfer follows its checkout across relocation and protects dependencies on the saved source name", async () => {
+  const root = fixture();
+  const state = mkdtempSync(join(tmpdir(), "workbench-transfer-relocation-state-"));
+  const moved = root + "-moved";
+  roots.push(state, moved);
+  vi.stubEnv("WORKBENCH_STATE_HOME", state);
+  await registerConsumingProject(root);
+  approved(root);
+  const dependent = planIdentity("demo", "dependent");
+  const body = `---\nstatus: Planned\ndepends_on: [${service.reference}]\n---\n\n# Dependent\n\nNeeds the service.\n`;
+  savePlanDraft(root, dependent, body);
+  expect(await startPlan(root, service.reference)).toBe("demo:TSK-0");
+  expect(planDeletion(root, service).problems).toContain(
+    `Preserve incoming relationships first: ${dependent.reference}`,
+  );
+
+  renameSync(root, moved);
+  await relocateConsumingProject(root, moved, inspectProjectRelocation(root, moved).digest);
+  stageImplementation(moved, "TSK-00");
+  git(moved, "commit", "-qm", "Deliver the plan");
+  expect(finishPlanTransfers(moved)).toEqual(["demo:TSK-0"]);
+  expect(readPlans(moved).map(({ reference }) => reference)).toEqual([dependent.reference]);
+  expect(readPlan(moved, dependent).contents).toContain("demo:TSK-0");
+});
+
+test("plan recover preserves the owning checkout's review and a deleted name starts a fresh review", () => {
+  const root = fixture(false);
+  const linked = root + "-linked";
+  roots.push(linked);
+  git(root, "worktree", "add", "-qb", "review-branch", linked);
+  const body = "---\nstatus: Planned\n---\n\n# A plan\n\nReview this approach.\n";
+  const view = savePlanDraft(root, service, body);
+  const after = planIdentity("demo", "new-service");
+  const reviews = new DocumentReviewStore(root);
+  const version = {
+    unit: "plan",
+    target: service.reference,
+    instance: required(view.entries.get(planningPaths.instance), "Expected a plan creation identity").oid,
+    contents: view.contents,
+    title: "A plan",
+    scope: "demo",
+    collection: "",
+    location: "/plans/" + service.reference,
+    seen: Date.now(),
+  };
+  const review = reviews.begin(version);
+  expect(() =>
+    renamePlan(root, service, after, view.digest, {
+      onApplied: () => {
+        throw new Error("Interrupted");
+      },
+    }),
+  ).toThrow("Interrupted");
+  const operation = readPlanOperations(root)[0];
+  if (!operation) throw new Error("Missing plan rename");
+  expect(() => resumePlanRename(linked, operation.operation.id)).toThrow(/Recover this plan rename in/);
+  expect(resumePlanRename(root, operation.operation.id)).toBe(after.reference);
+  const renamed = { ...version, target: after.reference };
+  expect(reviews.draft(documentReviewKey(renamed))?.id).toBe(review.id);
+  deletePlan(root, after, planDeletion(root, after).digest);
+  expect(reviews.draft(documentReviewKey(renamed))).toBeUndefined();
+  const recreated = savePlanDraft(root, after, body);
+  const instance = required(recreated.entries.get(planningPaths.instance), "Expected a plan creation identity").oid;
+  expect(reviews.begin({ ...renamed, instance }).id).not.toBe(review.id);
 });
 
 test("renaming a queued plan preserves its approval and relationships through recovery and transfer", async () => {

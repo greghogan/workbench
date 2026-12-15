@@ -97,7 +97,11 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
           const claim = claims.get(view.reference);
           return {
             view,
-            status: claim ? "Transfer recorded" : view.document?.metadata.status,
+            status: claim
+              ? claim.selected
+                ? "Transfer recorded"
+                : "Transferred as context"
+              : view.document?.metadata.status,
             problem: claim
               ? `Saved link to ${claim.task}. ${claim.operation.operation.completed ? "Preview deletion if this draft is redundant." : "Recover the interrupted transfer."}`
               : view.problem,

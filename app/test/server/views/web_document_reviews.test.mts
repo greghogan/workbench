@@ -372,7 +372,7 @@ test("a renamed plan keeps its reading baseline and stays in Plans", async () =>
   expect(plan.querySelector('h2 + .panel [data-record-id="demo:ADR-0"]')).not.toBeNull();
   renamePlan(root, before, after, readPlan(root, before).digest);
   await web.monitor.reconcileAfterChange();
-  const renamedPlan = "/plans/" + encodeURIComponent(after.reference);
+  const renamedPlan = "/plans/demo:plan%2Flistener";
   const unchanged = parseDOM((await readWebPage(web, renamedPlan)).html).window.document;
   expect(unchanged.querySelector("main")?.textContent).toContain("No changes since the last review.");
   expect(unchanged.querySelector('h2 + .panel [data-record-id="demo:ADR-0"]')).not.toBeNull();
