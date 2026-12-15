@@ -1,5 +1,7 @@
+import { ciCheckoutRetirement } from "../../../src/core/projects/ci-checkout-retirement.ts";
+import { git } from "../../fixtures/adoption.mjs";
 import { afterEach, expect, test, vi } from "vitest";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cacheProjectFixture } from "../../fixtures/cache-project.mjs";
 import {
@@ -7,8 +9,9 @@ import {
   applyProjectCachePlan,
   projectRetirement,
   retireProject,
+  retiredCIRegistrations,
 } from "../../../src/core/projects/project-cache.ts";
-import { projectRegistration, Registration } from "../../../src/core/projects/project-registry.ts";
+import { projectRegistration, registerProject, Registration } from "../../../src/core/projects/project-registry.ts";
 const builderIssues = vi.hoisted(() => [] as string[]);
 vi.mock("../../../src/core/storage/builder-cache.ts", async (original) => ({
   ...(await original<typeof import("../../../src/core/storage/builder-cache.ts")>()),
@@ -31,6 +34,24 @@ test("retiring a checkout preserves its build evidence even when cache inventory
   expect(projectRegistration(root)).toBe(Registration.Declined);
   expect(existsSync(result.directory)).toBe(true);
 });
+test("only a recovered CI checkout with matching ownership is offered for temporary retirement", async () => {
+  const f = cacheProjectFixture();
+  fixtures.push(f);
+  const temporary = f.project("temporary");
+  const missing = f.project("missing");
+  git(temporary, "init", "-q");
+  registerProject(temporary, "temporary");
+  const retain = ciCheckoutRetirement(temporary);
+  expect(retain).toBeTypeOf("function");
+  rmSync(temporary, { recursive: true });
+  rmSync(missing, { recursive: true });
+  retain?.();
+  expect(retiredCIRegistrations().map(({ project }) => project)).toEqual([temporary]);
+  expect(() => projectRetirement(missing, true)).toThrow("No completed local CI recovery");
+  await retireProject(temporary, projectRetirement(temporary, true).digest, true);
+  expect(retiredCIRegistrations()).toEqual([]);
+});
+
 test.each(["builders", "references"])(
   "unavailable %s inventory preserves registration and owned caches during removal",
   async (component) => {

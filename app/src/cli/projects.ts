@@ -6,12 +6,10 @@ import {
   projectCachePlan,
   projectRetirement,
   retireProject,
+  retiredCIRegistrations,
 } from "../core/projects/project-cache.js";
-import {
-  registerConsumingProject,
-  registeredProjectName,
-  relocateConsumingProject,
-} from "../core/projects/project-registration.js";
+import { registerConsumingProject, registeredProjectName } from "../core/projects/project-registration.js";
+import { inspectProjectRelocation, relocateConsumingProject } from "../core/projects/project-relocation.js";
 import { recoverProjectRegistry, registeredProjects } from "../core/projects/project-registry.js";
 import { formatBytes } from "../core/runtime/byte-size.js";
 import { processCancellation } from "../core/runtime/owned-child.mjs";
@@ -24,6 +22,40 @@ import { resolve } from "node:path";
 import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
+
+interface ProjectMigrationOptions {
+  json?: boolean;
+  apply?: boolean;
+  expected?: string;
+}
+
+async function confirmProjectMigration(
+  plan: { digest: string },
+  options: ProjectMigrationOptions,
+  describe: () => void,
+): Promise<boolean> {
+  if (options.apply) {
+    if (options.expected !== plan.digest) throw new Error("Supply --expected with the current preview's exact digest");
+    return true;
+  }
+  if (options.expected) throw new Error("--expected requires --apply");
+  if (options.json) {
+    console.log(JSON.stringify(plan, null, 2));
+    return false;
+  }
+  describe();
+  console.log(`Preview SHA-256: ${plan.digest}`);
+  if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+    console.log("Use --apply --expected DIGEST after reviewing the preview.");
+    return false;
+  }
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(?:es)?$/i.test((await input.question("Apply this project change? [y/N] ")).trim());
+  } finally {
+    input.close();
+  }
+}
 
 /** Reuse the hub's bounded inspection workers while preserving registry order. */
 async function inspectProjects(paths: string[]): Promise<ProjectStatus[]> {
@@ -104,13 +136,27 @@ export function registerProjectCommands(program: Command): void {
   project
     .command("relocate")
     .description("Update registration after moving a checkout, preserving its identity and local task queue")
-    .argument("<previous-path>", "Previous checkout directory, which must now be absent")
+    .argument("<source>", "Saved project name, previous path, or registration ID")
     .argument("<path>", "Moved Workbench checkout")
-    .action(async (previous: string, path: string) => {
+    .option("--json", "Print the relocation preview as JSON")
+    .option("--apply", "Apply the reviewed relocation")
+    .option("--expected <digest>", "Exact digest of the relocation preview")
+    .action(async (source: string, path: string, options: ProjectMigrationOptions) => {
+      const plan = inspectProjectRelocation(source, path);
+      if (
+        !(await confirmProjectMigration(plan, options, () => {
+          console.log(
+            `Move registration ${plan.registration} from ${JSON.stringify(plan.previous)} to ${JSON.stringify(plan.destination)}.`,
+          );
+          console.log(`Root scope: ${plan.oldScope} → ${plan.newScope}`);
+        }))
+      )
+        return;
       const cancellation = processCancellation();
       try {
-        await relocateConsumingProject(previous, path, cancellation.signal);
-        console.log(`Updated project location to ${path}.`);
+        await relocateConsumingProject(source, path, plan.digest, cancellation.signal);
+        if (options.json) console.log(JSON.stringify({ ...plan, applied: true }, null, 2));
+        else console.log(`Updated project location to ${JSON.stringify(plan.destination)}.`);
       } finally {
         cancellation.close();
       }
@@ -125,27 +171,43 @@ export function registerProjectCommands(program: Command): void {
   project
     .command("retire")
     .description("Unregister a checkout and retain its caches and evidence")
-    .argument("<path>", "Project directory, including a missing checkout")
+    .argument("[path]", "Project directory, including a missing checkout")
+    .option("--temporary", "Require proof of completed local CI recovery")
     .option("--json", "Print the retirement plan")
     .option("--apply", "Apply the reviewed retirement")
     .option("--digest <sha256>", "Exact digest of the retirement plan")
-    .action(async (path: string, options: { json?: boolean; apply?: boolean; digest?: string }) => {
-      const { project, digest } = projectRetirement(path);
-      if (options.apply) {
-        if (!options.digest) throw new Error("Supply --digest with the reviewed retirement plan");
-        await retireProject(project, options.digest);
-      }
-      if (options.json) console.log(JSON.stringify({ project, digest, applied: options.apply === true }, null, 2));
-      else if (options.apply) console.log(`Retired ${project}. Caches and evidence retained.`);
-      else
-        console.log(
-          `Retire ${project} and retain its caches and evidence.\n\nReview SHA-256: ${digest}\nUse --apply --digest SHA256 after review.`,
-        );
-    });
+    .action(
+      async (
+        path: string | undefined,
+        options: { json?: boolean; apply?: boolean; digest?: string; temporary?: boolean },
+      ) => {
+        if (!path) {
+          if (!options.temporary || options.apply)
+            throw new Error("Choose a project path or list candidates with --temporary");
+          const candidates = retiredCIRegistrations();
+          if (options.json) console.log(JSON.stringify(candidates, null, 2));
+          else if (!candidates.length) console.log("No recovered local CI registrations.");
+          else for (const { project, digest } of candidates) console.log(project + "\nReview SHA-256: " + digest);
+          return;
+        }
+        const { project, digest } = projectRetirement(path, options.temporary);
+        if (options.apply) {
+          if (!options.digest) throw new Error("Supply --digest with the reviewed retirement plan");
+          await retireProject(project, options.digest, options.temporary);
+        }
+        if (options.json) console.log(JSON.stringify({ project, digest, applied: options.apply === true }, null, 2));
+        else if (options.apply) console.log(`Retired ${project}. Caches and evidence retained.`);
+        else
+          console.log(
+            `Retire ${project} and retain its caches and evidence.\n\nReview SHA-256: ${digest}\nUse --apply --digest SHA256 after review.`,
+          );
+      },
+    );
   project
     .command("remove")
     .description("Verify and remove owned project caches, then remove registration")
-    .argument("<path>", "Project directory, including a missing checkout")
+    .argument("[path]", "Project directory, including a missing checkout")
+    .option("--temporary", "Require proof of completed local CI recovery")
     .option("--json", "Print the reviewed removal plan")
     .option("--apply", "Apply removal after reviewing the plan")
     .option("--digest <sha256>", "Exact digest of the reviewed removal plan")

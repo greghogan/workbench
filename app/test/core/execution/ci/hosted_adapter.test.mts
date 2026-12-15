@@ -166,23 +166,6 @@ test("the hosted planner emits executable configuration and retained matrix evid
     );
     expect(readFileSync(summary, "utf8")).toContain("Every configured root is checked");
     mkdirSync(join(root, "bin"));
-    // An unavailable image should fail its consumers without losing the other platforms.
-    const unavailable = { platform: "linux-x64", profile: "native-toolchain", failure: "Missing from the registry" };
-    writeFileSync(
-      join(root, "bin/workbench.mjs"),
-      `import {writeFileSync} from "node:fs";
-if(process.argv[2]==="ci-image-plan")writeFileSync(process.argv.at(-1),JSON.stringify({"linux-x64":[${JSON.stringify(unavailable)}]}));
-else console.log(${JSON.stringify(JSON.stringify(matrix))});`,
-    );
-    const resolved = planCI({ RUNNER_TEMP: root, GITHUB_OUTPUT: join(root, "partial") }, root, true);
-    expect(resolved.native.include.find((row) => row.os === "linux" && row.architecture === "x64")?.images).toEqual([
-      unavailable,
-    ]);
-    expect(
-      resolved.native.include
-        .filter((row) => row.os !== "linux")
-        .every((row) => Array.isArray(row.images) && row.images.length === 0),
-    ).toBe(true);
     for (const os of ["linux", "macos", "windows"]) {
       const include = matrix.native.include.filter((target) => target.os === os);
       const selected = {

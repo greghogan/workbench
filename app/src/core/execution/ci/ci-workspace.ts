@@ -1,3 +1,4 @@
+import { ciCheckoutRetirement } from "../../projects/ci-checkout-retirement.js";
 import { copyPreparedRuntime, materializeDistribution } from "../../distribution/runtime-distribution.js";
 import { gitEnvironment } from "../../distribution/update-git.js";
 import { buildStorageSettings } from "../../artifacts/builds.js";
@@ -500,6 +501,7 @@ export class CIWorkspace {
             : undefined;
           const workspaces = [...[...names].map((name) => join(jobs, name)), join(checkout, "source")];
           for (const workspace of workspaces) assertNoCIJobOwner(workspace);
+          const retirements = token ? workspaces.flatMap((workspace) => ciCheckoutRetirement(workspace) ?? []) : [];
           const dockerWorkspaces = workspaces.filter(
             (workspace) =>
               existsSync(workspaceMarker(workspace)) ||
@@ -510,6 +512,7 @@ export class CIWorkspace {
           if (dockerWorkspaces.length) await verifyDockerDaemon(daemon);
           for (const workspace of dockerWorkspaces) await removeCIContainers(workspace);
           await removeOwnedTreeAsync(checkout);
+          for (const record of retirements) record();
           await removeOwnedTreeAsync(owners);
           for (const name of ["docker", "image", "runtime"])
             await rm(join(temporary, name), { force: true, recursive: true });

@@ -1,4 +1,5 @@
-import { registerConsumingProject, relocateConsumingProject } from "../../../src/core/projects/project-registration.ts";
+import { registerConsumingProject } from "../../../src/core/projects/project-registration.ts";
+import { inspectProjectRelocation, relocateConsumingProject } from "../../../src/core/projects/project-relocation.ts";
 import { projectIdentity } from "../../../src/core/projects/project-registry.ts";
 import { Command } from "commander";
 import { spawnSync } from "node:child_process";
@@ -270,7 +271,7 @@ test("relocating a repository preserves queue, historical implementation evidenc
     moved = root + "-moved";
   roots.push(moved);
   renameSync(original, moved);
-  await relocateConsumingProject(original, moved);
+  await relocateConsumingProject(original, moved, inspectProjectRelocation(original, moved).digest);
   expect(projectIdentity(moved)).toBe(id);
   expect(readTaskQueue(moved)).toEqual(queue);
   expect(readTaskDecisions(moved)).toEqual(decisions);

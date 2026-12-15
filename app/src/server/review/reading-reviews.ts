@@ -51,7 +51,6 @@ export function agentInstruction(selection: string | CommentScope, root: string)
 export type ReadingReviewResult =
   | { kind: "draft"; key: string; comments: DocumentComment[]; mode?: { id: string; version: string } | null }
   | { kind: "submitted"; instruction?: string; redirect: string }
-  | { kind: "inspect"; comments: DocumentComment[] }
   | { kind: "closed" };
 
 export class ReadingReviews {
@@ -187,11 +186,6 @@ export class ReadingReviews {
       key = form.get("key") ?? "",
       draftId = form.get("draft") ?? "",
       token = form.get("token") ?? "";
-    if (action === "inspect") return { kind: "inspect", comments: this.store.editable(draftId).comments };
-    if (action === "revise") {
-      const revised = this.store.revise(draftId, form.getAll("note"));
-      return this.submitted(revised, revised.destination?.location ?? revised.version.location, workflow);
-    }
     if (action === "close") {
       this.store.close(draftId);
       return { kind: "closed" };
@@ -257,13 +251,6 @@ export class ReadingReviews {
     if ("draftComments" in result) return { kind: "draft", key, comments: result.draftComments };
     const presented = this.versions.get(token);
     const location = presented && documentReviewKey(presented) === key ? presented.location : result.version.location;
-    return this.submitted(result, location, workflow);
-  }
-  private submitted(
-    result: ReturnType<DocumentReviewStore["get"]>,
-    location: string,
-    workflow: typeof readingWorkflow,
-  ): ReadingReviewResult {
     const source = new URL(location, "http://workbench.invalid").searchParams;
     const scope = source.get("scope");
     const collection = source.get("collection") ?? result.version.collection;

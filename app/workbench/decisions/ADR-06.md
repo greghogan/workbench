@@ -17,10 +17,7 @@ decision in place. A new record without a baseline is presented in full. Deletio
 comparisons retain full document context in both layouts and compare words independently of paragraph reflow.
 
 Commit-file inspection presents source-line changes with expandable surrounding context, including for Markdown files.
-Show the complete experiment against its approved protocol when that version can be verified. A single confirmation
-covers the experiment and its listed attachment changes. Preserve a separate acknowledgment for each changed file. Show
-the change, size, and text line count for each attachment. Allow inspection in place, identify omitted content in
-bounded previews, and offer the full file. If the set or contents change before confirmation, require a fresh review.
+Record review retains its complete-document presentation and acknowledgment requirements.
 
 Both presentations preserve the contents and ordering of each compared version. When detailed matching is unavailable,
 present both complete versions with unmatched content explicitly identified.

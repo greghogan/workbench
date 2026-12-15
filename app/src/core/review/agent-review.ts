@@ -377,9 +377,8 @@ function pendingTasks(root: string, tip?: string): string[] {
     ),
   ];
 }
-export function finishAgentCommit(root: string, expected?: string): void {
+export function finishAgentCommit(root: string): void {
   const head = reviewHead(root);
-  if (expected !== undefined && head?.revision !== expected) throw new Error("HEAD changed after the commit was saved");
   if (!head) return;
   const retained = retainedChangeContexts(root);
   const { tree: committed, revision: tip } = head,

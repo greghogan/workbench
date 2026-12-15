@@ -135,11 +135,6 @@ its `gnupg/` directory as the publisher's GnuPG home. Workbench selects this key
 match the project's settings. Otherwise GnuPG uses its ordinary home. Unlock signing keys through the GnuPG agent.
 Image publication checks key availability before exporting the image. The agent may still prompt when signing.
 
-When a scheduler holds resources until every descendant exits, start the signing agent before requesting the hold.
-Use `gpgconf --homedir "$GNUPGHOME" --launch gpg-agent` with the same keyring that will sign the image. For a private
-keyring created for one job, arrange `gpgconf --homedir "$GNUPGHOME" --kill gpg-agent` on exit before removing the
-keyring. Leave shared agents running.
-
 Set `PRIMARY_FINGERPRINT` from the first command's output. Record which subkey will sign releases and which will
 sign toolchain imports. Retain the primary key, encrypted backups, and revocation material offline. Provision each
 signing machine with only its own secret subkey. When rotating or revoking a subkey, publish the updated certificate,

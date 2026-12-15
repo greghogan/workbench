@@ -144,8 +144,7 @@ interface SubmissionTransaction {
   state: DocumentReviewState;
   review: SubmittedDocumentReview;
 }
-type ReviewTransaction =
-  SubmissionTransaction | MoveTransaction | { closed: SubmittedDocumentReview; replacement?: SubmittedDocumentReview };
+type ReviewTransaction = SubmissionTransaction | MoveTransaction | { closed: SubmittedDocumentReview };
 
 export type ReviewTarget = Pick<ReviewDocumentVersion, "unit" | "target" | "instance">;
 export const documentReviewKey = ({ unit, target, instance }: ReviewTarget) =>
@@ -324,11 +323,7 @@ function transaction(value: unknown): ReviewTransaction | undefined {
   if (value.closed !== undefined) {
     const closed = submission(value.closed);
     if (closed.closed === undefined) throw new InvalidInput("Pending review was not closed");
-    if (value.replacement === undefined) return { closed };
-    const replacement = submission(value.replacement);
-    if (replacement.closed || replacement.id === closed.id || !replacement.comments.length)
-      throw new InvalidInput("Invalid review revision");
-    return { closed, replacement };
+    return { closed };
   }
   if (!validString(value.key, 64) || !hashPattern.test(value.key))
     throw new InvalidInput("Invalid pending document review submission");
@@ -484,7 +479,6 @@ export class DocumentReviewStore {
   }
   private finish(pending: ReviewTransaction): void {
     if ("closed" in pending) {
-      if (pending.replacement) this.writeSubmission(pending.replacement);
       this.writeSubmission(pending.closed);
       rmSync(this.entryPath(pending.closed.id, true), { force: true });
       rmSync(this.summaryPath(pending.closed.id), { force: true });
@@ -756,36 +750,6 @@ export class DocumentReviewStore {
       }
     }
     throw new StateConflict("Open reviews changed while loading. Refresh the list.");
-  }
-  editable(id: string) {
-    const review = this.get(id);
-    if (review.closed || !review.comments.length)
-      throw new StateConflict("This review is closed. Refresh the list to see open reviews.");
-    return review;
-  }
-  revise(id: string, notes: string[]): SubmittedDocumentReview {
-    return this.change(() => {
-      const review = this.editable(id);
-      if (notes.length !== review.comments.length || notes.some((note) => !note.trim() || !validString(note, 8192)))
-        throw new InvalidInput("Each comment needs 1 to 8192 characters.");
-      const comments = review.comments.map((comment, index) => ({ ...comment, text: (notes[index] ?? "").trim() }));
-      if (commentListVersion(comments) === commentListVersion(review.comments)) return review;
-
-      // A delayed acknowledgment of the old instructions must not close the revision.
-      // Retain the original anchors without moving the document's reading baseline.
-      const now = new Date().toISOString();
-      const replacement: SubmittedDocumentReview = {
-        id: randomUUID(),
-        version: review.version,
-        ...(review.destination ? { destination: review.destination } : {}),
-        comments,
-        submitted: now,
-      };
-      const pending = { closed: { ...review, closed: now }, replacement };
-      this.journal.write(pending);
-      this.finish(pending);
-      return replacement;
-    });
   }
   close(id: string): void {
     this.change(() => {

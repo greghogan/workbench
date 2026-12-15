@@ -172,9 +172,7 @@ project scope.
 - **Plans** lists the backlog, oldest first by Added date. Open a plan and choose **Request approval** under **Show plan
   actions** to send it to Reviews. **Return to Plans** defers a first request. You can also approve directly from the
   backlog.
-- **Work** shows the local execution queue, progress, and prerequisites. Use the row controls to reorder tasks and experiments together.
-  Approved experiments stay in Work through execution. A changed protocol needs renewed approval and keeps its place.
-  Recording a result removes the experiment from Work and sends its outcome to Reviews.
+- **Work** shows the local execution queue, progress, and prerequisites. Move tasks up or down with the row controls.
   Agents claim work and record progress through the CLI, as directed in chat.
 - **Reviews** shows **Awaiting approval** first and **Awaiting acceptance** second. A revised task retains its queue
   position while awaiting approval. Each task outcome group lists pending documents before the outcome. Standalone
@@ -328,10 +326,7 @@ the review preview size limit. Retained commit reviews use images from their rec
 Submitting a backlog plan review returns you to Plans. Other document reviews return to Reviews. Submitting with
 comments copies a single-line instruction to paste into your agent chat. **Awaiting agent** at the top of each page
 can copy an individual instruction or all open
-instructions in the selected scope, including when the initial copy fails. Use **Open review** to read
-comments and original passages even when the document shows no changes. **Cancel** discards edits. **Submit review**
-replaces changed comments and copies a new instruction. Send it to the agent. Addressing the old ID leaves the new
-review open. Use **Withdraw review** to remove a submitted
+instructions in the selected scope, including when the initial copy fails. Use **Close review** to remove a submitted
 entry from the open list while keeping it retrievable by ID. A single-review instruction includes the actual ID in
 both commands. **Copy all instructions** uses `workbench review comments --all` with the page's workflow and project
 or collection scope. It reads the open reviews when run in that checkout, including reviews on later pages. Use

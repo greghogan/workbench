@@ -62,7 +62,6 @@ function startPage(
     },
     sources.refresh,
   );
-  const closeAttachments = startAttachments(session);
   const closeReferences = startReferencePreviews(session);
   const closeCards = startCardNavigation(session);
   return () => {
@@ -78,7 +77,6 @@ function startPage(
     forms.close();
     closeReading();
     gutters.close();
-    closeAttachments();
     closeReferences();
     closeCards();
     diagrams.close();
@@ -104,24 +102,3 @@ export function startBrowser(browser: Browser): () => void {
   };
 }
 if (typeof window !== "undefined") startBrowser(window);
-
-function startAttachments({ browser, document }: BrowserSession) {
-  const toggleAttachment = (event: MouseEvent) => {
-    if (!(event.target instanceof browser.Element)) return;
-    const row = event.target.closest<HTMLElement>("[data-attachment-row]");
-    const pane = row?.nextElementSibling;
-    if (!row || !(pane instanceof browser.HTMLElement)) return;
-    const open = pane.hidden;
-    const top = row.getBoundingClientRect().top;
-    for (const other of document.querySelectorAll<HTMLElement>("[data-attachment-row]")) {
-      const preview = other.nextElementSibling;
-      if (preview instanceof browser.HTMLElement) preview.hidden = other !== row || !open;
-      other.querySelector("button")?.setAttribute("aria-expanded", String(other === row && open));
-    }
-    browser.scrollBy(0, row.getBoundingClientRect().top - top);
-  };
-  document.addEventListener("click", toggleAttachment);
-  return () => {
-    document.removeEventListener("click", toggleAttachment);
-  };
-}
