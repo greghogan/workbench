@@ -373,7 +373,7 @@ files show contents and offer downloads for binary inspection.
 
 Record links use canonical scoped IDs: `/projects/PROJECT_ID/records/workbench:ADR-0` opens the record and its `/review`
 subresource opens review. Supporting files use `/files?path=...`, and citation documents use `/document?source=...`.
-Project identities are assigned at registration and survive `workbench project relocate PREVIOUS_PATH NEW_PATH` after
+Project identities are assigned at registration and survive `workbench project relocate SOURCE NEW_PATH` after
 moving a checkout. Cold navigation and reload require no preceding dashboard visit. Explicit presentation choices,
 including `layout=unified`, remain in links; omitting a choice means following the current default. Background event,
 review-status, and inventory locations are supplied by the page rather than derived by browser controllers. Supporting
