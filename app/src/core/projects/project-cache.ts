@@ -1,3 +1,4 @@
+import { recoveredCICheckout } from "./ci-checkout-retirement.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
@@ -174,19 +175,27 @@ export async function applyProjectCachePlan(reviewed: ProjectCachePlan, remove =
   }
 }
 
-export function projectRetirement(path: string) {
+export function retiredCIRegistrations() {
+  return projectRegistrySnapshot().projects.flatMap((entry) =>
+    recoveredCICheckout(entry) ? [projectRetirement(entry.path, true)] : [],
+  );
+}
+
+export function projectRetirement(path: string, temporary = false) {
   const project = canonicalProject(path);
   const entry = projectRegistrySnapshot().atPath(project);
   if (entry?.state !== "registered") throw new StateConflict("Select a registered checkout to retire");
+  if (temporary && !recoveredCICheckout(entry))
+    throw new StateConflict("No completed local CI recovery proves ownership of this checkout");
   const registration = JSON.stringify(entry);
   const digest = createHash("sha256")
-    .update(JSON.stringify(["retire", registration]))
+    .update(JSON.stringify(temporary ? ["retire-ci", registration] : ["retire", registration]))
     .digest("hex");
   return { project, name: entry.name, registration, digest };
 }
 
-export async function retireProject(path: string, expected: string): Promise<void> {
-  const reviewed = projectRetirement(path);
+export async function retireProject(path: string, expected: string, temporary = false): Promise<void> {
+  const reviewed = projectRetirement(path, temporary);
   if (expected !== reviewed.digest)
     throw new StateConflict("Project registration changed; inspect a fresh retirement plan");
   const gate = checkCoordinationDirectory(reviewed.project);
@@ -194,6 +203,8 @@ export async function retireProject(path: string, expected: string): Promise<voi
   if (!owner) throw new StateConflict("Project checks are active or need recovery; registration was preserved");
   try {
     await withProjectRegistryWrite(() => {
+      if (projectRetirement(path, temporary).digest !== expected)
+        throw new StateConflict("Project registration changed; inspect a fresh retirement plan");
       declineProject(reviewed.project, reviewed.name, reviewed.registration);
     });
   } finally {
