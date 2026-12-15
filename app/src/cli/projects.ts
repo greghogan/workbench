@@ -10,6 +10,13 @@ import {
 } from "../core/projects/project-cache.js";
 import { registerConsumingProject, registeredProjectName } from "../core/projects/project-registration.js";
 import { inspectProjectRelocation, relocateConsumingProject } from "../core/projects/project-relocation.js";
+import {
+  inspectProjectRenameEdits,
+  recoverProjectRename,
+  renameProjectScope,
+  type ProjectRenamePreview,
+} from "../core/projects/project-rename.js";
+import { repositoryLayout } from "../core/git/refs.js";
 import { recoverProjectRegistry, registeredProjects } from "../core/projects/project-registry.js";
 import { formatBytes } from "../core/runtime/byte-size.js";
 import { processCancellation } from "../core/runtime/owned-child.mjs";
@@ -22,11 +29,80 @@ import { resolve } from "node:path";
 import { dispatchWorkbench } from "../core/distribution/launcher-acquisition.js";
 import { executingToolPin, readToolPin } from "../core/distribution/launcher-identity.js";
 import { sameToolPin, toolSpecification } from "../core/toolchains/tool-pin.js";
+import { createTwoFilesPatch } from "diff";
+import { safeOutput } from "../core/diagnostics/terminal-output.js";
 
 interface ProjectMigrationOptions {
   json?: boolean;
   apply?: boolean;
   expected?: string;
+  rename?: string;
+  diff?: boolean;
+}
+
+function describeRename(plan: ProjectRenamePreview): void {
+  console.log(`${plan.repair ? "Repair project scope" : "Rename project scope"} ${plan.oldScope} → ${plan.newScope}`);
+  console.log(`Checkout: ${JSON.stringify(plan.previous)} → ${JSON.stringify(plan.destination)}`);
+  for (const path of plan.files) console.log(`Update: ${JSON.stringify(path)}`);
+  if (plan.generated.length) console.log("Refresh generated maps and agent context.");
+  for (const path of plan.staged) console.log(`Staged changes retained: ${JSON.stringify(path)}`);
+  for (const path of plan.externalReferences) console.log(`References to review: ${JSON.stringify(path)}`);
+  for (const path of plan.linked) console.log(`Linked worktree retains ${plan.oldScope}: ${JSON.stringify(path)}`);
+  for (const reference of plan.plans) console.log(`Move plan: ${reference}`);
+  for (const reference of plan.queued) console.log(`Update queue selection: ${reference}`);
+  for (const reference of plan.pending) console.log(`Update publication association: ${reference}`);
+}
+
+async function runRename(
+  root: string,
+  before: string | undefined,
+  after: string,
+  options: ProjectMigrationOptions,
+  selector?: string,
+): Promise<void> {
+  if (options.apply) {
+    if (!options.expected) throw new Error("Supply --expected with the current preview's exact digest");
+    const cancellation = processCancellation();
+    try {
+      const plan = await renameProjectScope(root, before, after, options.expected, selector, cancellation.signal);
+      if (options.json) console.log(JSON.stringify({ ...plan, applied: true }, null, 2));
+      else console.log(`Updated project scope ${after}. Review the working-tree changes before committing.`);
+    } finally {
+      cancellation.close();
+    }
+    return;
+  }
+  const { preview: plan, edits } = inspectProjectRenameEdits(root, before, after, selector);
+  const preview = options.diff
+    ? {
+        ...plan,
+        diff: edits
+          .map(({ path, before, contents }) =>
+            createTwoFilesPatch(
+              before === undefined ? "/dev/null" : "a/" + path,
+              "b/" + path,
+              before === undefined ? "" : Buffer.from(before, "base64").toString(),
+              Buffer.from(contents, "base64").toString(),
+            ),
+          )
+          .join(""),
+      }
+    : plan;
+  if (
+    !(await confirmProjectMigration(preview, options, () => {
+      describeRename(plan);
+      if ("diff" in preview) console.log(safeOutput(preview.diff));
+    }))
+  )
+    return;
+  const cancellation = processCancellation();
+  try {
+    await renameProjectScope(plan.destination, plan.oldScope, after, plan.digest, selector, cancellation.signal);
+    if (options.json) console.log(JSON.stringify({ ...plan, applied: true }, null, 2));
+    else console.log(`Updated project scope ${after}. Review the working-tree changes before committing.`);
+  } finally {
+    cancellation.close();
+  }
 }
 
 async function confirmProjectMigration(
@@ -141,7 +217,11 @@ export function registerProjectCommands(program: Command): void {
     .option("--json", "Print the relocation preview as JSON")
     .option("--apply", "Apply the reviewed relocation")
     .option("--expected <digest>", "Exact digest of the relocation preview")
+    .option("--rename <id>", "Rename the root scope during relocation")
+    .option("--diff", "Show repository edits when renaming")
     .action(async (source: string, path: string, options: ProjectMigrationOptions) => {
+      if (options.rename !== undefined) return runRename(path, undefined, options.rename, options, source);
+      if (options.diff) throw new Error("--diff requires --rename");
       const plan = inspectProjectRelocation(source, path);
       if (
         !(await confirmProjectMigration(plan, options, () => {
@@ -162,11 +242,33 @@ export function registerProjectCommands(program: Command): void {
       }
     });
   project
+    .command("rename")
+    .description("Rename a project scope and preserve its task and review history")
+    .argument("<old-id>", "Current or former scope ID")
+    .argument("<new-id>", "Replacement scope ID")
+    .option("--json", "Print the rename preview as JSON")
+    .option("--apply", "Apply the reviewed rename")
+    .option("--expected <digest>", "Exact digest of the rename preview")
+    .option("--diff", "Show the proposed repository edits")
+    .action((before: string, after: string, options: ProjectMigrationOptions) =>
+      runRename(projectRoot(), before, after, options),
+    );
+  project
     .command("recover")
-    .description("Release a registry metadata lock only when its local writer is provably gone")
-    .action(() => {
-      recoverProjectRegistry();
-      console.log("Abandoned registry lock recovered.");
+    .description("Recover an interrupted project rename or an abandoned registry lock")
+    .action(async () => {
+      const root = projectRoot();
+      const cancellation = processCancellation();
+      try {
+        if (repositoryLayout(root, process.env, true) && (await recoverProjectRename(root, cancellation.signal))) {
+          console.log("Project rename recovered. Review the working-tree changes before committing.");
+          return;
+        }
+        recoverProjectRegistry();
+        console.log("Abandoned registry lock recovered.");
+      } finally {
+        cancellation.close();
+      }
     });
   project
     .command("retire")

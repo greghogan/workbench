@@ -325,11 +325,11 @@ export function createCLI(root: string = projectRoot()) {
         if (!options.all && (options.project || options.collection || options.workflow))
           throw new InvalidInput("--project, --collection, and --workflow require --all");
         if (options.project && options.collection) throw new InvalidInput("Select either --project or --collection");
+        const { openCommentIds, writeReviews } = await import("./review-comments.js");
         if (options.all) {
-          const { openCommentIds } = await import("./review-comments.js");
           ids = openCommentIds(root, store, options);
         }
-        console.log(JSON.stringify(store.getMany(ids), null, 2));
+        await writeReviews(store, ids, Boolean(options.all));
       },
     );
   review

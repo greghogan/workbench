@@ -1,3 +1,9 @@
+import { appendFileSync, createReadStream, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createOwnedScratch } from "../core/runtime/owned-scratch.mjs";
 import { readProjects, selectProject } from "../core/projects/project-configuration.js";
 import { ProjectHierarchy } from "../core/projects/project-hierarchy.js";
 import type { DocumentReviewStore } from "../core/review/document-reviews.js";
@@ -18,7 +24,7 @@ export function openCommentIds(
   const scopeIds = scopes && new Set(scopes.map(({ id }) => id));
   let readiness: TaskReadiness | undefined;
   return selectReviewComments(
-    store.openSummaries().reviews,
+    store.openSummaries(true).reviews,
     (scope, owner) => (collection ? owner === collection : !scopeIds || (!owner && scopeIds.has(scope))),
     workflow,
     (id) => {
@@ -28,4 +34,30 @@ export function openCommentIds(
       return task !== undefined && taskLifecycle(task, readiness.entries.get(id)) === TaskLifecycle.Planned;
     },
   ).map(({ id }) => id);
+}
+
+export async function writeReviews(
+  store: DocumentReviewStore,
+  ids: readonly string[],
+  openOnly: boolean,
+  output: NodeJS.WritableStream = process.stdout,
+) {
+  if (!ids.length) {
+    await pipeline(Readable.from(["[]\n"]), output, { end: false });
+    return;
+  }
+  const scratch = createOwnedScratch(tmpdir(), "workbench-review-output");
+  try {
+    const path = join(scratch.directory, "reviews.json");
+    writeFileSync(path, "[", { flag: "wx", mode: 0o600 });
+    let count = 0;
+    store.visit(ids, openOnly, (review) => {
+      appendFileSync(path, (count === 0 ? "\n" : ",\n") + JSON.stringify(review, null, 2).replace(/^/gm, "  "));
+      count++;
+    });
+    appendFileSync(path, count === 0 ? "]\n" : "\n]\n");
+    await pipeline(createReadStream(path), output, { end: false });
+  } finally {
+    scratch.release();
+  }
 }

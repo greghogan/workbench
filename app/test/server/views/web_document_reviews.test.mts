@@ -46,8 +46,8 @@ test("copied instructions use a review ID or describe the live selection", () =>
   }
 });
 
-function reviewFields(html: string) {
-  const form = parseDOM(html).window.document.querySelector<HTMLFormElement>("[data-reading-form]");
+function reviewFields(html: string, document = parseDOM(html).window.document) {
+  const form = document.querySelector<HTMLFormElement>("[data-reading-form]");
   expect(form, /<main[\s\S]*?<\/main>/.exec(html)?.at(0)?.slice(0, 1500) ?? html.slice(0, 600)).not.toBeNull();
   const fields = Object.fromEntries(
     [...(form?.querySelectorAll("input") ?? [])].map((input) => [input.name, input.value]),
@@ -71,10 +71,10 @@ test("a stale draft saves the presented version and survives a listener restart"
   const start = await postWebForm(web, action, { ...reviewFields(page.html), operation: "start" });
   expect(start.status).toBe(200);
   page = await readWebPage(web, adr);
-  const fields = reviewFields(page.html);
+  const active = parseDOM(page.html).window.document;
+  const fields = reviewFields(page.html, active);
   const id = required(fields.draft, "Missing draft ID");
   expect(await start.json()).toMatchObject({ mode: { id, version: fields.version } });
-  const active = parseDOM(page.html).window.document;
   expect(active.querySelector("[hidden] form[data-review]")).not.toBeNull();
   const posted = {
     ...fields,
@@ -85,7 +85,8 @@ test("a stale draft saves the presented version and survives a listener restart"
   expect((await postWebForm(web, action, posted)).status).toBe(200);
   expect((await postWebForm(web, action, { ...fields, operation: "clear" })).status).toBe(409);
   expect((await postWebForm(web, action, { ...fields, operation: "submit" })).status).toBe(409);
-  const commented = parseDOM((await readWebPage(web, adr)).html).window.document;
+  const afterComment = await readWebPage(web, adr);
+  const commented = parseDOM(afterComment.html).window.document;
   const commentId = required(
     commented.querySelector<HTMLButtonElement>("button[name=remove_comment]")?.value,
     "Missing comment ID",
@@ -93,7 +94,7 @@ test("a stale draft saves the presented version and survives a listener restart"
   expect((await postWebForm(web, action, { ...fields, remove_comment: commentId })).status).toBe(409);
   const edited = { edit_comment: commentId, edited_comment: "Explain the original first version." };
   expect((await postWebForm(web, action, { ...fields, ...edited })).status).toBe(409);
-  const added = reviewFields((await readWebPage(web, adr)).html);
+  const added = reviewFields(afterComment.html, commented);
   expect((await postWebForm(web, action, { ...added, ...edited })).status).toBe(200);
   const secondADR = "/records/demo:ADR-1/review";
   writeFileSync(join(root, "workbench/decisions/ADR-01.md"), "---\nsummary: Another policy.\n---\n\n# ADR-1: Policy\n");
@@ -324,7 +325,7 @@ test("reads the live scoped list across pages and filters Plans separately from 
   expect(openCommentIds(root, store, { project: "child", workflow: "reviews" }).toSorted()).toEqual(
     [...open, added].toSorted(),
   );
-  expect(store.getMany([closed, descendant]).map(({ id }) => id)).toEqual([closed, descendant]);
+  expect([closed, descendant].map((id) => store.get(id).id)).toEqual([closed, descendant]);
 }, 20_000);
 
 test("reading the previous version of a supporting document leaves the current version unread", async () => {
@@ -396,7 +397,7 @@ test("a renamed plan keeps its reading baseline and stays in Plans", async () =>
   expect(plan.querySelector('h2 + .panel [data-record-id="demo:ADR-0"]')).not.toBeNull();
   renamePlan(root, before, after, readPlan(root, before).digest);
   await web.monitor.reconcileAfterChange();
-  const renamedPlan = "/plans/" + encodeURIComponent(after.reference);
+  const renamedPlan = "/plans/demo:plan%2Flistener";
   const unchanged = parseDOM((await readWebPage(web, renamedPlan)).html).window.document;
   expect(unchanged.querySelector("main")?.textContent).toContain("No changes since the last review.");
   expect(unchanged.querySelector('h2 + .panel [data-record-id="demo:ADR-0"]')).not.toBeNull();

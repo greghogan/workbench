@@ -174,18 +174,20 @@ management remain available. Separate Git worktrees register separately.
 Before moving a checkout, run `workbench project add PATH` to save its registration ID in its Git worktree metadata.
 After the move, run `workbench project relocate SOURCE NEW_PATH`. Select the previous path, a unique saved name, or the
 registration ID from `workbench project --json`. The destination must carry that registration's marker, and the previous
-path must be absent.
+path must be absent. A fresh clone at the former path needs its own registration. Project Status reports a missing or
+mismatched marker when that path still belongs to the original checkout.
 
 Review the displayed source, destination, and scope before confirming. In automation, use `--json` to inspect the
-preview and `--apply --expected DIGEST` to apply it. Relocation preserves the browser registration, task queue, and
-review state through the checkout's local ID. Linked worktrees share task decisions and implementation evidence
-through a separate repository ID. Both IDs live in private Git metadata. Git commits and fresh clones carry neither ID.
-Existing build caches keep their original ownership.
+preview and `--apply --expected DIGEST` to apply it. Relocation preserves the browser registration, task queue, document
+reviews, and planning transfers through the checkout's local ID. Linked worktrees share task decisions and
+implementation evidence through a separate repository ID. Both IDs are ordinary local files under Git's metadata
+directory. The registration stores the current path and the last registered scope. Existing build caches keep their
+original ownership.
 
 `workbench project remove PATH --json` prepares the combined cache cleanup and removal plan. After reviewing its
 SHA-256, use `workbench project remove PATH --apply --digest SHA256`. An interactive removal also offers confirmation.
-To unregister a checkout and retain its logs and build evidence, preview with `workbench project retire PATH --json`
-and apply with `workbench project retire PATH --apply --digest SHA256`. Retained files follow their usual retention policy.
+To unregister a checkout and retain its logs and build evidence, preview with `workbench project retire PATH --json` and
+apply with `workbench project retire PATH --apply --digest SHA256`. Retained files follow their usual retention policy.
 `workbench project retire --temporary` lists registrations backed by completed local CI recovery. To retire one,
 include `--temporary` with its path and reviewed digest.
 
@@ -195,6 +197,23 @@ until explicitly added again. The [browser dashboard](web.md) offers the same re
 
 The personal index is distinct from `workbench/projects.toml`, which declares record scopes and language roots inside
 one checkout. Those narrower record scopes are **subprojects**:
+
+Use `workbench project rename OLD_ID NEW_ID` to change a root or subproject scope ID in the current checkout. Add
+`--rename NEW_ID` to `workbench project relocate SOURCE NEW_PATH` to rename the root while updating its registration.
+Both commands show a preview. For automation, review `--json` and apply with `--apply --expected DIGEST`.
+
+The rename updates Workbench references and generated maps in the working tree. Add `--diff` to see the proposed file
+changes. The preview lists affected staged paths, external references to review, and linked worktrees that still declare
+the previous ID. Their branches keep their own scope names. Clear affected named plans from linked worktree queues
+before changing their shared planning references. Finish any affected transfers or delete their redundant saved drafts
+after resolving incoming relationships. Pending draft deletions remain eligible for checkpointing after the rename.
+Review the edits through the normal workflow before committing.
+
+If the scope already changed, run the same rename command to reconcile local associations. Workbench checks retained Git
+evidence before moving those associations. A rename back to a former scope retains earlier decisions when Git history ties
+both names to the same task. Review and implementation receipts preserve the original reviewed version, so
+a content change can still require review. After an interruption, run `workbench project recover` from the destination
+checkout.
 
 Register a subproject interactively with `workbench subproject add`, or noninteractively with:
 
