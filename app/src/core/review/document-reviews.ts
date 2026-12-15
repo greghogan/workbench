@@ -1,9 +1,11 @@
+import { retargetReviewResource } from "./review-workflow.js";
+import { checkoutRegistrationPath } from "../projects/checkout-identity.js";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { BoundedState } from "../storage/bounded-state.js";
 import { withCacheLockSync } from "../storage/cache-lock.js";
-import { checkoutStateId } from "../projects/project-registry.js";
+import { checkoutStateId, ensureCheckoutStateId } from "../projects/project-registry.js";
 import { userDirectory } from "../storage/storage.js";
 import { InvalidInput, MissingResource, StateConflict } from "../runtime/input-errors.js";
 import { isRecord } from "../runtime/values.mjs";
@@ -16,9 +18,18 @@ const idPattern = /^[0-9a-f-]{36}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 export const reviewHash = (text: string) => createHash("sha256").update(text).digest("hex");
 
+export function renamedReviewLocation(location: string, before: string, after: string): string {
+  return retargetReviewResource(
+    location,
+    (identity) => (identity.startsWith(before + ":") ? after + identity.slice(before.length) : identity),
+    [before, after],
+  );
+}
+
 export interface ReviewDocumentVersion {
   unit: string;
   target: string;
+  instance?: string;
   title: string;
   scope: string;
   collection: string;
@@ -69,7 +80,7 @@ interface SubmittedDocumentReview {
   comments: DocumentComment[];
   submitted: string;
   closed?: string;
-  destination?: { target: string; location: string };
+  destination?: { target: string; location: string; scope?: string };
 }
 export interface OpenDocumentReview {
   id: string;
@@ -84,7 +95,7 @@ function openSummary({ id, version, comments, submitted, destination }: Submitte
   return {
     id,
     title: version.title,
-    scope: version.scope,
+    scope: destination?.scope ?? version.scope,
     collection: version.collection,
     location: destination?.location ?? version.location,
     count: comments.length,
@@ -124,8 +135,9 @@ interface SubmissionTransaction {
 }
 type ReviewTransaction = SubmissionTransaction | MoveTransaction | { closed: SubmittedDocumentReview };
 
-export const documentReviewKey = (version: Pick<ReviewDocumentVersion, "unit" | "target">) =>
-  reviewHash(JSON.stringify([version.unit, version.target]));
+export type ReviewTarget = Pick<ReviewDocumentVersion, "unit" | "target" | "instance">;
+export const documentReviewKey = ({ unit, target, instance }: ReviewTarget) =>
+  reviewHash(JSON.stringify(instance ? [unit, target, instance] : [unit, target]));
 export const readingVersion = (
   version: Pick<ReviewDocumentVersion, "contents" | "previous" | "attachments" | "previousOnly">,
 ) => reviewHash(JSON.stringify([version.contents, version.previous, version.attachments, version.previousOnly]));
@@ -148,6 +160,8 @@ function versionMetadata(value: Record<string, unknown>): boolean {
   return (
     validString(value.unit, 2048) &&
     validString(value.target, 4096) &&
+    (value.instance === undefined ||
+      (typeof value.instance === "string" && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(value.instance))) &&
     validString(value.title, 4096) &&
     validString(value.scope, 1024) &&
     validString(value.collection, 1024) &&
@@ -235,8 +249,12 @@ function decode(input: unknown): DocumentReviews {
   return input as unknown as DocumentReviews;
 }
 
-export const documentReviewStatePath = (root: string, create = false): string =>
-  join(userDirectory("state"), "document-reviews", checkoutStateId(root, create) + ".json");
+const reviewStatePath = (id: string) => join(userDirectory("state"), "document-reviews", id + ".json");
+export function documentReviewStatePath(root: string): string | undefined {
+  const id = checkoutStateId(root);
+  return id ? reviewStatePath(id) : undefined;
+}
+export const ensureDocumentReviewStatePath = (root: string) => reviewStatePath(ensureCheckoutStateId(root));
 
 function draftState(value: unknown): DocumentReviewState {
   if (!isRecord(value)) throw new InvalidInput("Invalid document review state");
@@ -280,6 +298,7 @@ function submission(value: unknown): SubmittedDocumentReview {
       (!isRecord(value.destination) ||
         !validString(value.destination.target, 4096) ||
         !validString(value.destination.location, 8192) ||
+        (value.destination.scope !== undefined && !validString(value.destination.scope, 1024)) ||
         !/^\/(?!\/)/.test(value.destination.location) ||
         value.destination.location.includes("\\")))
   )
@@ -310,7 +329,6 @@ function transaction(value: unknown): ReviewTransaction | undefined {
   return { key: value.key, state, review };
 }
 
-type ReviewTarget = Pick<ReviewDocumentVersion, "unit" | "target">;
 interface ReviewMove {
   before: ReviewTarget;
   after: ReviewTarget;
@@ -328,11 +346,16 @@ export class DocumentReviewStore {
   constructor(private readonly root: string) {}
 
   private directoryPath?: string;
-  private get directory(): string {
+  private existingDirectory(): string | undefined {
     if (this.directoryPath) return this.directoryPath;
-    const path = documentReviewStatePath(this.root).slice(0, -".json".length);
-    if (existsSync(path)) this.directoryPath = path;
+    const path = documentReviewStatePath(this.root)?.slice(0, -".json".length);
+    if (path && existsSync(path)) this.directoryPath = path;
     return path;
+  }
+  private get directory(): string {
+    const directory = this.existingDirectory();
+    if (!directory) throw new InvalidInput("Local document review state is unavailable");
+    return directory;
   }
   private get journalPath(): string {
     return join(this.directory, "pending.json");
@@ -418,7 +441,7 @@ export class DocumentReviewStore {
     );
   }
   private change<T>(apply: () => T): T {
-    const directory = (this.directoryPath ??= documentReviewStatePath(this.root, true).slice(0, -".json".length));
+    const directory = (this.directoryPath ??= ensureDocumentReviewStatePath(this.root).slice(0, -".json".length));
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     return withCacheLockSync(join(directory, "store"), () => {
       const pending = this.journal.read();
@@ -442,15 +465,17 @@ export class DocumentReviewStore {
     rmSync(this.journalPath);
   }
   private recover(): void {
-    if (existsSync(this.journalPath) || existsSync(this.directory + ".json")) this.change(() => undefined);
+    const directory = this.existingDirectory();
+    if (directory && (existsSync(join(directory, "pending.json")) || existsSync(directory + ".json")))
+      this.change(() => undefined);
   }
   draft(key: string): DocumentDraft | undefined {
     this.recover();
-    return hashPattern.test(key) ? this.document(key).read().draft : undefined;
+    return this.existingDirectory() && hashPattern.test(key) ? this.document(key).read().draft : undefined;
   }
   presentation(key: string, confirmedAt?: string) {
     this.recover();
-    const { draft, baseline } = this.document(key).read();
+    const { draft, baseline } = this.existingDirectory() ? this.document(key).read() : {};
     return {
       draft,
       baseline: baseline && (!confirmedAt || baseline.seen > Date.parse(confirmedAt)) ? baseline : undefined,
@@ -458,6 +483,7 @@ export class DocumentReviewStore {
   }
   checkRekeys(moves: readonly ReviewMove[]): void {
     this.recover();
+    if (!this.existingDirectory()) return;
     for (const { before, after } of moves) {
       const oldKey = documentReviewKey(before);
       const newKey = documentReviewKey(after);
@@ -469,19 +495,27 @@ export class DocumentReviewStore {
     }
   }
 
-  planImpact(targets: readonly string[]) {
+  planImpact(targets: readonly ReviewTarget[]) {
     this.recover();
-    const documents = targets.flatMap((target) => {
-      const state = this.document(documentReviewKey({ unit: "plan", target })).read();
+    if (!this.existingDirectory()) return { documents: [], submitted: [] };
+    const documents = targets.flatMap((identity) => {
+      const state = this.document(documentReviewKey(identity)).read();
       if (!state.draft && !state.baseline) return [];
       return [
-        { target, draft: !!state.draft, baseline: !!state.baseline, revision: reviewHash(JSON.stringify(state)) },
+        {
+          target: identity.target,
+          draft: !!state.draft,
+          baseline: !!state.baseline,
+          revision: reviewHash(JSON.stringify(state)),
+        },
       ];
     });
-    const selected = new Set(targets);
+    const selected = new Set(targets.map(documentReviewKey));
     const submitted = this.open()
-      .filter(
-        (review) => review.version.unit === "plan" && selected.has(review.destination?.target ?? review.version.target),
+      .filter((review) =>
+        selected.has(
+          documentReviewKey({ ...review.version, target: review.destination?.target ?? review.version.target }),
+        ),
       )
       .map(({ id }) => id);
     return { documents, submitted };
@@ -489,7 +523,7 @@ export class DocumentReviewStore {
 
   rekeyAll(moves: readonly ReviewMove[]): void {
     this.recover();
-    if (!moves.length || !existsSync(this.directory)) return;
+    if (!moves.length || !this.existingDirectory()) return;
     this.change(() => {
       this.checkRekeys(moves);
       const byTarget = new Map(moves.map((move) => [documentReviewKey(move.before), move]));
@@ -540,11 +574,11 @@ export class DocumentReviewStore {
     });
   }
 
-  retirePlan(targets: readonly string[], archive: string): void {
+  retirePlan(targets: readonly ReviewTarget[], archive: string): void {
     this.rekeyAll(
       targets.map((target) => ({
-        before: { unit: "plan", target },
-        after: { unit: archive, target: archive + "/" + target },
+        before: target,
+        after: { ...target, unit: archive, target: archive + "/" + target.target },
         location: (previous, id) => {
           const pathname = new URL(previous, "http://workbench.invalid").pathname;
           const plans = /\/plans(?:\/|$)/.exec(pathname);
@@ -553,6 +587,38 @@ export class DocumentReviewStore {
         },
       })),
     );
+  }
+
+  /** Retarget open discussions while keeping their original review versions readable. */
+  renameScope(before: string, after: string, location: (previous: string) => string): void {
+    this.change(() => {
+      for (const review of this.open()) {
+        if ((review.destination?.scope ?? review.version.scope) !== before || review.version.collection) continue;
+        this.writeSubmission({
+          ...review,
+          destination: {
+            target: review.destination?.target ?? review.version.target,
+            location: location(review.destination?.location ?? review.version.location),
+            scope: after,
+          },
+        });
+      }
+      const directory = join(this.directory, "documents");
+      if (!existsSync(directory)) return;
+      for (const file of readdirSync(directory)) {
+        const key = file.slice(0, -5);
+        if (!file.endsWith(".json") || !hashPattern.test(key)) continue;
+        const document = this.document(key);
+        const state = document.read();
+        const draft = state.draft;
+        if (!draft || draft.version.collection || draft.version.scope !== before) continue;
+        const version = draft.version;
+        document.write({
+          ...state,
+          draft: { ...draft, version: { ...version, scope: after, location: location(version.location) } },
+        });
+      }
+    });
   }
 
   begin(
@@ -647,6 +713,7 @@ export class DocumentReviewStore {
     return review;
   }
   private lookup(id: string): SubmittedDocumentReview | undefined {
+    if (!this.existingDirectory()) return undefined;
     const history = this.entry(id, false);
     return history.read() ?? this.entry(id, true).read() ?? history.read();
   }
@@ -668,7 +735,9 @@ export class DocumentReviewStore {
       .sort((a, b) => a.submitted.localeCompare(b.submitted) || a.id.localeCompare(b.id));
   }
   private openIds(): string[] {
-    const path = join(this.directory, "open");
+    const directory = this.existingDirectory();
+    if (!directory) return [];
+    const path = join(directory, "open");
     if (!existsSync(path)) return [];
     return readdirSync(path)
       .filter((file) => file.endsWith(".json"))
@@ -676,7 +745,12 @@ export class DocumentReviewStore {
       .filter((id) => idPattern.test(id));
   }
   openInputs(): string[] {
-    return [join(this.directory, "open"), this.journalPath];
+    const directory = this.existingDirectory();
+    const registration = checkoutRegistrationPath(this.root);
+    return [
+      ...(registration ? [registration] : []),
+      ...(directory ? [join(directory, "open"), join(directory, "pending.json")] : []),
+    ];
   }
   openRevision(): string {
     return JSON.stringify(this.openInputs().map((path) => inputStamp(path)));

@@ -1,8 +1,13 @@
-import { gitWorktrees } from "../../git/worktrees.js";
-import { readCheckoutId } from "../../projects/checkout-identity.js";
-import { captureCheckoutOwner, decodeCheckoutOwner, ownedByCheckout, type CheckoutOwner } from "../../projects/checkout-owner.js";
 import { maintainPlanning } from "./planning-retention.js";
 import { gitRevision, validateBranch } from "../../git/refs.js";
+import { gitWorktrees } from "../../git/worktrees.js";
+import { readCheckoutId } from "../../projects/checkout-identity.js";
+import {
+  captureCheckoutOwner,
+  decodeCheckoutOwner,
+  ownedByCheckout,
+  type CheckoutOwner,
+} from "../../projects/checkout-owner.js";
 
 import {
   readDraftGroups,
