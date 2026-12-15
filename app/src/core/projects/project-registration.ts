@@ -1,14 +1,13 @@
-import { checkoutMetadataDirectory } from "./checkout-identity.js";
 import { existsSync, realpathSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { readBoundedFile } from "../runtime/file-reads.js";
+import { checkoutMetadataDirectory } from "./checkout-identity.js";
 import { readProjects } from "./project-configuration.js";
 import { projectName } from "./project-hierarchy.js";
 import {
   canonicalProject,
   projectPathComparison,
   registerProject,
-  relocateProject,
   withProjectRegistryWrite,
   type RegisteredProject,
 } from "./project-registry.js";
@@ -29,19 +28,12 @@ export function projectRegistrationTarget(root: string): string | undefined {
   if (owner && canonicalProject(owner) !== canonicalProject(root)) return canonicalProject(owner);
   return undefined;
 }
+
 export async function registerConsumingProject(root: string, signal?: AbortSignal): Promise<void> {
   await withProjectRegistryWrite(() => {
     root = canonicalProject(root);
     const project = readProjects(root)[0];
     registerProject(root, project ? projectName(project) : basename(root), project?.id);
-    refreshProjectRequirements(root);
-  }, signal);
-}
-export async function relocateConsumingProject(previous: string, root: string, signal?: AbortSignal): Promise<void> {
-  await withProjectRegistryWrite(() => {
-    root = canonicalProject(root);
-    const project = readProjects(root)[0];
-    relocateProject(previous, root, project ? projectName(project) : basename(root));
     refreshProjectRequirements(root);
   }, signal);
 }

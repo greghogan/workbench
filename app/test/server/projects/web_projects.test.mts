@@ -10,11 +10,8 @@ import { join, basename } from "node:path";
 import { hiddenValue } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { startProjectHub, projectHubEnvironment } from "../../../src/server/projects/project-hub.ts";
-import {
-  registerConsumingProject,
-  registeredProjectGroups,
-  relocateConsumingProject,
-} from "../../../src/core/projects/project-registration.ts";
+import { registerConsumingProject, registeredProjectGroups } from "../../../src/core/projects/project-registration.ts";
+import { inspectProjectRelocation, relocateConsumingProject } from "../../../src/core/projects/project-relocation.ts";
 import {
   registeredProjects,
   projectIdentity,
@@ -115,7 +112,7 @@ test("record bookmarks cold-load across service restarts and checkout relocation
   const moved = root + "-moved";
   renameSync(root, moved);
   roots.push(moved);
-  await relocateConsumingProject(root, moved);
+  await relocateConsumingProject(root, moved, inspectProjectRelocation(root, moved).digest);
   if (relocateWhileServing) {
     expect((await browse(web.url + bookmark)).status).toBe(200);
     await web.close();
