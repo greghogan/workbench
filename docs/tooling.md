@@ -899,3 +899,17 @@ files under those directories. Each native operation resolves one SDK descriptor
 compiler binaries, headers, runtime libraries, SDK headers/libraries, and SDK tools. That identity separates build and
 vcpkg cache reuse after servicing, including STL or Windows library changes. Discovery uses the operation's supplied
 host environment and reports missing components without installing or updating Visual Studio globally.
+
+### Inspect a stalled installation
+
+A lock timeout reports the directory and observed owner state. Use `workbench cache recover PATH` for inspection.
+On Linux with procfs available, an owner receipt also distinguishes a live writer from an unrelated process that reused
+the same PID. Inconsistent or inaccessible identity information cannot authorize automatic removal. Preserve ambiguous
+locks until you have established that no installation or preparation owns them.
+
+### Inspect idle service activity
+
+Use isolated registrations for four disposable checkouts. Compare the idle hub, the projects listing and one or four
+open project streams. Let initial indexing finish, hold the streams open and inspect file observations and child Git
+processes alongside the service metrics. Count children that finish during the interval. A later process snapshot can
+miss them. Read syscall counts describe logical activity. Use mount statistics when investigating remote storage.

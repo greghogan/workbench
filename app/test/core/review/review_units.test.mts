@@ -89,6 +89,38 @@ test("cached comparisons follow the current Git directory without inheriting ano
   expect(committedReview(f.root, revision).pending).toBe(0);
 });
 
+test("matching task text uses the supporting tree to disambiguate identities", () => {
+  const f = fixture(),
+    previous = "workbench/tasks/TSK-00",
+    next = "workbench/tasks/TSK-01",
+    contents = "---\nstatus: Approved\n---\n\n# TSK-0: Deliver a tool\n\nImplement the approved tool.\n";
+  mkdirSync(join(f.root, previous), { recursive: true });
+  writeFileSync(join(f.root, previous + ".md"), contents);
+  writeFileSync(join(f.root, previous, "context.txt"), "Supporting context\n");
+  git(f.root, "add", "workbench/tasks");
+  const before = f.commit("Use demo:TSK-0 for this work.");
+  renameSync(join(f.root, previous), join(f.root, next));
+  renameSync(join(f.root, previous + ".md"), join(f.root, next + ".md"));
+  writeFileSync(join(f.root, next + ".md"), contents.replace("TSK-0", "TSK-1"));
+  writeFileSync(join(f.root, f.path), readFileSync(join(f.root, f.path), "utf8").replace("demo:TSK-0", "demo:TSK-1"));
+  const unrelated = join(f.root, "workbench/tasks/TSK-02");
+  mkdirSync(unrelated);
+  writeFileSync(unrelated + ".md", contents.replace("TSK-0", "TSK-2"));
+  writeFileSync(join(unrelated, "context.txt"), "Different context\n");
+  git(f.root, "add", ".");
+  git(f.root, "commit", "--amend", "--no-edit", "-q");
+  const after = git(f.root, "rev-parse", "HEAD");
+  expect(() => {
+    reconcileTaskIdentities(f.root, before, after);
+  }).not.toThrow();
+  writeFileSync(join(unrelated, "context.txt"), "Supporting context\n");
+  git(f.root, "add", ".");
+  git(f.root, "commit", "--amend", "--no-edit", "-q");
+  expect(() => {
+    reconcileTaskIdentities(f.root, before, git(f.root, "rev-parse", "HEAD"));
+  }).toThrow(/Ambiguous task identity/);
+});
+
 test("mechanical renumbering preserves actual plan and document approval, including supporting files", () => {
   const f = fixture(),
     previous = "workbench/tasks/TSK-00",

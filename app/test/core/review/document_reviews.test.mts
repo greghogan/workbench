@@ -1,12 +1,15 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { Writable } from "node:stream";
+import { writeReviews } from "../../../src/cli/review-comments.ts";
 import { expect, test } from "vitest";
 import {
   DocumentReviewStore,
+  DraftConflict,
   changeComments,
   commentListVersion,
   documentReviewKey,
-  documentReviewStatePath,
+  ensureDocumentReviewStatePath,
   readingVersion,
   reviewHash,
 } from "../../../src/core/review/document-reviews.ts";
@@ -25,7 +28,7 @@ test("comment edits preserve earlier revisions, including comments without store
 
 const fixture = webServers();
 
-test("migrates prior reviews and recovers a partially published submission", () => {
+test("migrates prior reviews and recovers a partially published submission", async () => {
   const root = fixture.project();
   const version = {
     unit: "working",
@@ -45,7 +48,7 @@ test("migrates prior reviews and recovers a partially published submission", () 
     submitted: "2026-01-01T00:00:00.000Z",
     comments: [{ text: "A retained comment.", version: reviewHash(version.contents) }],
   };
-  const legacy = documentReviewStatePath(root, true);
+  const legacy = ensureDocumentReviewStatePath(root);
   mkdirSync(dirname(legacy), { recursive: true });
   writeFileSync(
     legacy,
@@ -81,9 +84,47 @@ test("migrates prior reviews and recovers a partially published submission", () 
       { action: "submit", comments: [] },
     ),
   ).toThrow(/already used/);
+  const directory = join(legacy.slice(0, -5), "open");
+  const summary = join(directory, id + ".summary");
+  writeFileSync(summary, "{broken");
+  rmSync(join(directory, draft.id + ".summary"), { force: true });
+  expect(restored.openSummaries().reviews).toHaveLength(2);
+  expect(JSON.parse(readFileSync(summary, "utf8"))).toMatchObject({ id, count: 1 });
+  const saved = JSON.parse(readFileSync(summary, "utf8")) as Record<string, unknown>;
+  writeFileSync(summary, JSON.stringify({ ...saved, scope: "different" }));
+  expect(new DocumentReviewStore(root).openSummaries().reviews.find((row) => row.id === id)?.scope).toBe("demo");
   restored.close(id);
+  const open: string[] = [];
+  restored.visit([id, draft.id], true, (review) => open.push(review.id));
+  expect(open).toEqual([draft.id]);
   expect(restored.open().map((item) => item.id)).toEqual([draft.id]);
-  expect(restored.getMany([id, draft.id]).map((item) => item.id)).toEqual([id, draft.id]);
+  expect([id, draft.id].map((key) => restored.get(key).id)).toEqual([id, draft.id]);
+
+  const output: string[] = [];
+  const sink = new Writable({
+    highWaterMark: 1,
+    write(chunk: Buffer, _encoding, done) {
+      setImmediate(() => {
+        output.push(chunk.toString());
+        done();
+      });
+    },
+  });
+  await writeReviews(restored, [id, draft.id], true, sink);
+  expect(JSON.parse(output.join(""))).toEqual([restored.get(draft.id)]);
+  expect(sink.writableEnded).toBe(false);
+  output.length = 0;
+  const missing = "00000000-0000-4000-8000-000000000000";
+  await expect(writeReviews(restored, [id, missing], false, sink)).rejects.toThrow(JSON.stringify(root));
+  expect(output).toEqual([]);
+  const original = join(directory, draft.id + ".json");
+  writeFileSync(original, "incomplete");
+  rmSync(join(directory, draft.id + ".summary"));
+  expect(() => new DocumentReviewStore(root).openSummaries()).toThrow(draft.id);
+  expect(readFileSync(original, "utf8")).toBe("incomplete");
+  await expect(writeReviews(restored, [id, draft.id], false, sink)).rejects.toThrow();
+  expect(output).toEqual([]);
+  sink.end();
 });
 
 test("replays an interrupted draft move exactly once", () => {
@@ -103,7 +144,7 @@ test("replays an interrupted draft move exactly once", () => {
   const from = documentReviewKey(old),
     key = documentReviewKey(next);
   const draft = store.begin(old);
-  const directory = documentReviewStatePath(root).slice(0, -5);
+  const directory = ensureDocumentReviewStatePath(root).slice(0, -5);
   const state = { draft: { ...draft, version: next } };
   writeFileSync(join(directory, "pending.json"), JSON.stringify({ from, key, state }));
   writeFileSync(join(directory, "documents", key + ".json"), JSON.stringify(state));
@@ -113,4 +154,47 @@ test("replays an interrupted draft move exactly once", () => {
   expect(reopened.draft(key)).toEqual(state.draft);
   expect(reopened.draft(from)).toBeUndefined();
   expect(reopened.begin(old).id).not.toBe(draft.id);
+});
+
+test("retries a lost draft reply only when the requested effect is already present", () => {
+  const store = new DocumentReviewStore(fixture.project());
+  const version = {
+    unit: "working",
+    target: "demo:ADR-0",
+    title: "Decision",
+    scope: "demo",
+    collection: "",
+    location: "/records/demo:ADR-0",
+    contents: "A paragraph.",
+    seen: 100,
+  };
+  const key = documentReviewKey(version);
+  const { id } = store.begin(version);
+  const current = () => ({
+    id,
+    version: readingVersion(version),
+    commentsVersion: commentListVersion(store.draft(key)?.comments ?? []),
+  });
+  const original = current();
+  const add = { action: "add", comments: [{ text: "Question", version: reviewHash(version.contents) }] } as const;
+  const added = store.update(key, original, add);
+  expect(store.update(key, original, add)).toEqual(added);
+  const comment = store.draft(key)?.comments[0]?.id;
+  if (!comment) throw new Error("Expected a permanent comment identity");
+  const beforeEdit = current();
+  const edit = { action: "edit", comment, text: "Revised" } as const;
+  const edited = store.update(key, beforeEdit, edit);
+  expect(store.update(key, beforeEdit, edit)).toEqual(edited);
+  expect(() => store.update(key, beforeEdit, { ...edit, text: "Different" })).toThrow(DraftConflict);
+  expect(store.draft(key)?.comments.map((entry) => entry.text)).toEqual(["Revised"]);
+  const beforeRemove = current();
+  const remove = { action: "remove", comment } as const;
+  store.update(key, beforeRemove, remove);
+  expect(store.update(key, beforeRemove, remove)).toEqual({ draftComments: [] });
+  const beforeClear = current();
+  store.update(key, beforeClear, { action: "clear" });
+  store.update(key, beforeClear, { action: "clear" });
+  const replacement = store.begin(version);
+  expect(() => store.update(key, beforeClear, { action: "clear" })).toThrow("draft changed");
+  expect(store.draft(key)).toEqual(replacement);
 });

@@ -651,3 +651,24 @@ On Linux, run `workbench check --extended --role oci-host-import` with Docker, G
 Set `WORKBENCH_OCI_TEST_BIN` to an absolute directory if those programs are outside standard locations.
 The check uses Workbench's pinned ORAS and a digest-pinned registry listening on loopback. It verifies the signed image
 digest after mirroring and across export compressions, and tests loading an untagged image.
+
+## Reviewing a release candidate
+
+Run `node scripts/maintenance/tooling-diff.mts [BASE]` from the checkout root to group changed generated helpers
+under their edited sources. Standalone edits and deletions stay visible. Check tooling parity once for the candidate
+with `node scripts/build-tooling.mts --check`. Inspect the full diff and any new files before recording review.
+
+`node scripts/maintenance/audit-history.mjs` checks delivery history. Use `--compare REVISION` to compare each task and
+delivery position with an earlier linear history. The report distinguishes a changed tree from a rewritten commit
+with the same tree and flags changes in position. Its evidence inventory distinguishes an exact
+commit, a matching tree and missing evidence. To require a particular previously executed check set, use
+`node scripts/maintenance/audit-history.mjs --require-passed SCOPE evidence.json`. Evidence for another check set,
+a cancellation or a failed run cannot establish a passing gate. Each row supplies the complete Git commit ID, tree,
+scope and result. A changed tree needs new evidence. Use
+`--boundaries` to list the pre-task revisions and the first and last delivery of each task. This filters the report
+after the complete audit. Required passing evidence still applies to every commit.
+
+For an offline rollout rehearsal, use the trusted previous distribution as `WORKBENCH_TEST_PRIOR_PACKAGE` when running
+the executable update and pinned project tests. The tests create fresh language starters and a separate managed cache,
+exercise the candidate updater, check the application tree for unintended edits and rehearse mixed-version routing.
+A prior package is executable code. Select one whose identity you have already verified.

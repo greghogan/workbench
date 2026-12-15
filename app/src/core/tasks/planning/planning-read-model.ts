@@ -1,9 +1,11 @@
+import { taskFileChanges, type SupportingFileChange } from "../supporting-file-changes.js";
 import type { BrowserRecord } from "../../records/record-service.js";
 import { markdownExcerpt } from "../../records/markdown-excerpt.js";
 import type { TaskStatus } from "../../records/record-document.js";
 import { planningPaths, planPrefix } from "./plan-model.js";
 import { readPlans, type PlanView } from "./planning-store.js";
 import { planClaims, type PlanClaim, type StoredPlanOperation } from "./plan-operation-store.js";
+import { checkoutOwnerLocation } from "../../projects/checkout-owner.js";
 
 export interface PlanningRecord {
   reference: string;
@@ -15,6 +17,7 @@ export interface PlanningRecord {
   digest: string;
   status: TaskStatus;
   addedAt?: string;
+  instance?: string;
   parent?: string;
   dependencies: string[];
   problem?: string;
@@ -23,7 +26,7 @@ export interface PlanningRecord {
   implementation?: { task: string; checkout: string; pending: boolean };
   approval?: { at: string; contents: string; current: boolean; files: PlanningRecord["files"] };
   files: { name: string; executable: boolean; oid: string }[];
-  changedFiles: { name: string; change: "added" | "changed" | "removed" }[];
+  changedFiles: SupportingFileChange[];
 }
 export function planningRecord(view: PlanView, claim?: PlanClaim): PlanningRecord {
   const supportingFiles = (entries: PlanView["entries"]) =>
@@ -35,24 +38,15 @@ export function planningRecord(view: PlanView, claim?: PlanClaim): PlanningRecor
         oid: entry.oid,
       }));
   const files = supportingFiles(view.entries);
+  const instance = view.entries.get(planningPaths.instance)?.oid;
   const approvedFiles = view.approval ? supportingFiles(view.approval.entries) : [];
-  const previous = new Map(approvedFiles.map((file) => [file.name, file]));
-  const current = new Map(files.map((file) => [file.name, file]));
-  const changedFiles = [...new Set([...previous.keys(), ...current.keys()])]
-    .sort()
-    .flatMap((name): PlanningRecord["changedFiles"] => {
-      const before = previous.get(name),
-        after = current.get(name);
-      if (!before) return [{ name, change: "added" }];
-      if (!after) return [{ name, change: "removed" }];
-      return before.oid !== after.oid || before.executable !== after.executable ? [{ name, change: "changed" }] : [];
-    });
+  const changedFiles = taskFileChanges(approvedFiles, files, (file) => file.oid);
   return {
     ...(claim
       ? {
           implementation: {
             task: claim.task,
-            checkout: claim.operation.operation.checkout,
+            checkout: checkoutOwnerLocation(claim.operation.operation),
             pending: !claim.operation.operation.completed,
           },
         }
@@ -64,6 +58,7 @@ export function planningRecord(view: PlanView, claim?: PlanClaim): PlanningRecor
     summary: markdownExcerpt(view.document?.body ?? "", ["Overview", "Review summary"]),
     contents: view.contents,
     digest: view.digest,
+    ...(instance ? { instance } : {}),
     status: view.document?.metadata.status ?? "Planned",
     ...(view.document?.metadata.added_at ? { addedAt: view.document.metadata.added_at } : {}),
     ...(view.document?.metadata.parent ? { parent: view.document.metadata.parent } : {}),

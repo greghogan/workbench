@@ -31,11 +31,7 @@ import type { PlanningRecord } from "../../core/tasks/planning/planning-read-mod
 
 const attachmentBlobs = (files: PlanningRecord["files"]) => new Map(files.map(({ name, oid }) => [name, oid]));
 
-export function planPage(
-  context: ViewContext,
-  parameters: RouteQuery<typeof Route.Plan>,
-  draft?: { contents: string; expected: string; error: string },
-): string {
+function planPageModel(context: ViewContext, parameters: RouteQuery<typeof Route.Plan>) {
   const plan = context.index.snapshot.tasks.plans.find((plan) => plan.reference === parameters.id);
   if (!plan) throw new WebError(404, "Plan not found");
   if (plan.implementation && parameters.view === "edit")
@@ -53,88 +49,135 @@ export function planPage(
   const cancelLabel = planActions ? "Cancel plan" : "Cancel task";
   const workflow = navigation.phase ? navigation.parents : [workflowParent(context, Route.Plans)];
   const parents = [...workflow, { label: plan.title, href: back }];
-  if (parameters.view === "cancel") {
-    if (plan.implementation || plan.status === "Canceled" || plan.problem || plan.conflict)
-      throw new WebError(409, "This plan cannot be canceled in its current state");
-    return shell(
-      context,
-      cancelLabel,
-      active,
-      <>
-        <p>{plan.title}</p>
-        {mutationForm({
-          action: Route.PlanCancel,
-          context,
-          csrf: context.csrf,
-          class: "form-grid task-cancel",
-          fields: { reference: plan.reference, expected: plan.digest },
-          children: (controls) => (
-            <>
-              {controls.area("reason", {
-                id: "plan-cancellation",
-                label: "Reason (optional)",
-                value: "",
-                required: false,
-                maxLength: 16384,
-              })}
-              {confirmationActions("Confirm cancellation", back)}
-            </>
-          ),
-        })}
-      </>,
-      { parents },
-    );
-  }
-  if (parameters.view === "delete") {
-    const proposal = planDeletion(context.root, parsePlanReference(plan.reference));
-    return shell(
-      context,
-      "Delete plan",
-      active,
-      <>
-        <p>{proposal.title}</p>
-        <ul>
-          {proposal.files
-            .filter((path) => path === planningPaths.document || path.startsWith(planningPaths.files))
-            .map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-        </ul>
-        {proposal.reviews.length > 0 && (
+
+  return { plan, location, back, navigation, state, problem, active, planActions, cancelLabel, parents, workflow };
+}
+function cancelPlanPage(
+  context: ViewContext,
+  { plan, parents, cancelLabel, active, back }: ReturnType<typeof planPageModel>,
+) {
+  if (plan.implementation || plan.status === "Canceled" || plan.problem || plan.conflict)
+    throw new WebError(409, "This plan cannot be canceled in its current state");
+  return shell(
+    context,
+    cancelLabel,
+    active,
+    <>
+      <p>{plan.title}</p>
+      {mutationForm({
+        action: Route.PlanCancel,
+        context,
+        csrf: context.csrf,
+        class: "form-grid task-cancel",
+        fields: { reference: plan.reference, expected: plan.digest },
+        children: (controls) => (
           <>
-            <h2>Review history retained</h2>
-            <ul>
-              {proposal.reviews.map(({ checkout, drafts, comparisons, submitted }) => (
-                <li key={checkout}>
-                  {checkout} · {drafts.length} {drafts.length === 1 ? "draft" : "drafts"}, {comparisons.length}{" "}
-                  {comparisons.length === 1 ? "comparison" : "comparisons"}, {submitted.length}{" "}
-                  {submitted.length === 1 ? "open submission" : "open submissions"}
-                </li>
-              ))}
-            </ul>
+            {controls.area("reason", {
+              id: "plan-cancellation",
+              label: "Reason (optional)",
+              value: "",
+              required: false,
+              maxLength: 16384,
+            })}
+            {confirmationActions("Confirm cancellation", back)}
           </>
-        )}
-        {proposal.problems.length ? (
+        ),
+      })}
+    </>,
+    { parents },
+  );
+}
+
+function deletePlanPage(context: ViewContext, { plan, parents, active, back }: ReturnType<typeof planPageModel>) {
+  const proposal = planDeletion(context.root, parsePlanReference(plan.reference));
+  return shell(
+    context,
+    "Delete plan",
+    active,
+    <>
+      <p>{proposal.title}</p>
+      <ul>
+        {proposal.files
+          .filter((path) => path === planningPaths.document || path.startsWith(planningPaths.files))
+          .map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+      </ul>
+      {proposal.reviews.length > 0 && (
+        <>
+          <h2>Review history retained</h2>
           <ul>
-            {proposal.problems.map((problem) => (
-              <li key={problem}>{problem}</li>
+            {proposal.reviews.map(({ checkout, drafts, comparisons, submitted }) => (
+              <li key={checkout}>
+                {checkout} · {drafts.length} {drafts.length === 1 ? "draft" : "drafts"}, {comparisons.length}{" "}
+                {comparisons.length === 1 ? "comparison" : "comparisons"}, {submitted.length}{" "}
+                {submitted.length === 1 ? "open submission" : "open submissions"}
+              </li>
             ))}
           </ul>
-        ) : (
-          mutationForm({
-            action: Route.PlanDelete,
-            context,
-            csrf: context.csrf,
-            class: "task-cancel",
-            fields: { reference: plan.reference, expected: proposal.digest },
-            children: () => confirmationActions("Confirm deletion", back),
-          })
-        )}
-        {proposal.problems.length > 0 && linkButton("Back", back, true)}
-      </>,
-      { parents },
-    );
+        </>
+      )}
+      {proposal.problems.length ? (
+        <ul>
+          {proposal.problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      ) : (
+        mutationForm({
+          action: Route.PlanDelete,
+          context,
+          csrf: context.csrf,
+          class: "task-cancel",
+          fields: { reference: plan.reference, expected: proposal.digest },
+          children: () => confirmationActions("Confirm deletion", back),
+        })
+      )}
+      {proposal.problems.length > 0 && linkButton("Back", back, true)}
+    </>,
+    { parents },
+  );
+}
+
+function remainingPlanFiles(
+  root: string,
+  plan: PlanningRecord,
+  fileBlobs: Map<string, string>,
+  approvedBlobs: Map<string, string>,
+  renderedImages: RenderedImages,
+) {
+  const shownChanges = new Map<string, string[]>();
+  for (const { name, change } of plan.changedFiles) {
+    const before = approvedBlobs.get(name),
+      after = fileBlobs.get(name);
+    if (showsImageChange(renderedImages, name, change, before, after))
+      shownChanges.set(
+        name,
+        [before, after].filter((oid) => oid !== undefined),
+      );
   }
+  if (shownChanges.size) {
+    try {
+      const sizes = historyBlobSizes(root, [...new Set([...shownChanges.values()].flat())]);
+      for (const [name, oids] of shownChanges)
+        if (oids.some((oid) => (sizes.get(oid) ?? Infinity) > previewLimit)) shownChanges.delete(name);
+    } catch {
+      // Keep the download links if an inline preview could not be verified.
+      shownChanges.clear();
+    }
+  }
+  return plan.changedFiles.filter(({ name }) => !shownChanges.has(name));
+}
+
+export function planPage(
+  context: ViewContext,
+  parameters: RouteQuery<typeof Route.Plan>,
+  draft?: { contents: string; expected: string; error: string },
+): string {
+  const model = planPageModel(context, parameters);
+  if (parameters.view === "cancel") return cancelPlanPage(context, model);
+  if (parameters.view === "delete") return deletePlanPage(context, model);
+  const { plan, location, back, navigation, state, problem, active, planActions, cancelLabel, workflow } = model;
   const related = referencedRecords(plan.contents, context.index.references);
   const fileBlobs = attachmentBlobs(plan.files);
   const attachments = Object.fromEntries(fileBlobs);
@@ -143,6 +186,7 @@ export function planPage(
     {
       unit: "plan",
       target: plan.reference,
+      ...(plan.instance ? { instance: plan.instance } : {}),
       title: plan.title,
       scope: plan.scope,
       collection: "",
@@ -235,27 +279,7 @@ export function planPage(
             split,
           );
   } else body = markdown(plan.contents, record, context.index.references, plan.title);
-  const shownChanges = new Map<string, string[]>();
-  for (const { name, change } of plan.changedFiles) {
-    const before = approvedBlobs.get(name),
-      after = fileBlobs.get(name);
-    if (showsImageChange(renderedImages, name, change, before, after))
-      shownChanges.set(
-        name,
-        [before, after].filter((oid) => oid !== undefined),
-      );
-  }
-  if (shownChanges.size) {
-    try {
-      const sizes = historyBlobSizes(context.root, [...new Set([...shownChanges.values()].flat())]);
-      for (const [name, oids] of shownChanges)
-        if (oids.some((oid) => (sizes.get(oid) ?? Infinity) > previewLimit)) shownChanges.delete(name);
-    } catch {
-      // Keep the download links if an inline preview could not be verified.
-      shownChanges.clear();
-    }
-  }
-  const fileChanges = plan.changedFiles.filter(({ name }) => !shownChanges.has(name));
+  const fileChanges = remainingPlanFiles(context.root, plan, fileBlobs, approvedBlobs, renderedImages);
   return shell(
     context,
     plan.title,
@@ -488,6 +512,7 @@ export function planFilePage(
       ? readingReview(context, {
           unit: "plan",
           target: id + "/" + path,
+          ...(plan?.instance ? { instance: plan.instance } : {}),
           title: path,
           scope: plan?.scope ?? context.scope,
           collection: "",

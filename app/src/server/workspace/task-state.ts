@@ -1,4 +1,7 @@
-import { readTaskDecisionHistory } from "../../core/tasks/task-decisions.js";
+import { taskStateInputs } from "../../core/tasks/task-project-state.js";
+import { treeTasks, observeTaskVerifications } from "../../core/tasks/task-snapshot.js";
+import { readTaskQueue, taskQueuePath } from "../../core/tasks/task-queue.js";
+import { readTaskDecisionHistory, taskDecisionPath } from "../../core/tasks/task-decisions.js";
 import { WeightedCache } from "../../core/storage/weighted-cache.js";
 import { retainedBytes } from "../../core/runtime/retained-bytes.js";
 import {
@@ -9,8 +12,7 @@ import {
   type TaskRecord,
 } from "../../core/tasks/task-model.js";
 import { attachTaskDecisions, latestTaskReviews, taskPlanFiles } from "../../core/tasks/task-approvals.js";
-import { attachTaskImplementations } from "../../core/tasks/task-implementations.js";
-import { treeTasks } from "../../core/tasks/task-snapshot.js";
+import { attachTaskImplementations, taskImplementationPath } from "../../core/tasks/task-implementations.js";
 
 export interface TaskInput {
   reference: string;
@@ -85,7 +87,12 @@ export function applyRetainedDeliveries(tasks: readonly TaskRecord[], deliveries
 const taskMetadata = new WeightedCache<ReturnType<typeof taskDocument>>(8 * 1024 ** 2);
 
 /** Summaries and open workspaces use the same task errors, approval versions, and implementation evidence. */
-export function taskRecordState(root: string, inputs: readonly TaskInput[], readFiles = taskPlanFiles) {
+export function taskRecordState(
+  root: string,
+  inputs: readonly TaskInput[],
+  observe: (path: string) => void,
+  readFiles = taskPlanFiles,
+) {
   const records: TaskRecord[] = [],
     errors = new Map<string, string>();
   let problem = "";
@@ -125,5 +132,15 @@ export function taskRecordState(root: string, inputs: readonly TaskInput[], read
   } catch (error) {
     problem = error instanceof Error ? error.message : String(error);
   }
-  return { records, errors, problem, reviews };
+  const queue = readTaskQueue(root);
+  if (!problem) observeTaskVerifications(root, records, queue.entries, observe);
+  return { records, errors, problem, reviews, queue };
+}
+
+export function observeTaskState(root: string, observe: (path: string) => void) {
+  const queue = taskQueuePath(root);
+  const decisions = taskDecisionPath(root);
+  for (const path of [...taskStateInputs(root), queue, decisions, taskImplementationPath(root)])
+    if (path) observe(path);
+  return { queue, decisions };
 }

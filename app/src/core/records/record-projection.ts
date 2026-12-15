@@ -5,7 +5,7 @@ import { recordProjectsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { record } from "../runtime/values.mjs";
-import { TaskGraph, parseTask } from "../tasks/task-model.js";
+import { TaskGraph, taskDocument, taskInProjects } from "../tasks/task-structure.js";
 import { readArchiveIndex, type InventoryRecord } from "./archive-store.js";
 import { classifyRecordPath } from "./staged-records.js";
 import { normalizedNumber, compareRecordNumbers } from "./record-identity.js";
@@ -84,7 +84,11 @@ export function projectedRecordMaps(root: string, tree: string): Map<string, Buf
           body = contents.get(item.file.path);
         if (!project || !body) throw new InvalidInput("Missing projected task scope or contents");
         return {
-          ...parseTask(root, `${project.id}:TSK-${item.file.number}`, item.file.path, body.toString(), projects),
+          ...taskInProjects(
+            projects,
+            taskDocument(`${project.id}:TSK-${item.file.number}`, item.file.path, body.toString()),
+            body.toString(),
+          ),
           ...(item.file.archive ? { archived: true } : {}),
         };
       }),

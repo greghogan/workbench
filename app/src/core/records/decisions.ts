@@ -50,10 +50,16 @@ export function decisionScopes(root: string, includeLocal = true, selection?: Co
   );
 }
 
-function inspectDecisionScopes(root: string, includeLocal: boolean, selection?: CollectionSelection): DecisionScope[] {
+export function inspectDecisionScopes(
+  root: string,
+  includeLocal: boolean,
+  selection?: CollectionSelection,
+  projects?: ReturnType<typeof readProjects>,
+  contents?: ReadonlyMap<string, string>,
+): DecisionScope[] {
   const scopes: DecisionScope[] = [];
   if (hasCollectionProject(root)) {
-    for (const project of readProjects(root)) {
+    for (const project of projects ?? readProjects(root)) {
       const directory = rootOf(root, project);
       scopes.push({
         project,
@@ -61,7 +67,9 @@ function inspectDecisionScopes(root: string, includeLocal: boolean, selection?: 
         recordsDirectory: join(directory, "workbench"),
         shared: false,
         appliesTo: [project.path],
-        decisions: scan(directory, "ADR").map((record) => readDecision(project, record.number, record.path)),
+        decisions: scan(directory, "ADR").map((record) =>
+          readDecision(project, record.number, record.path, contents?.get(record.path)),
+        ),
       });
     }
   }

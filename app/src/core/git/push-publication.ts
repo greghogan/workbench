@@ -1,7 +1,7 @@
 import { PublicationBlocker, type PublicationIssue } from "./publication-blocker.js";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 import { checkProvisionalPush } from "./commit-history.js";
-import { checkAgentPublication } from "../review/agent-review.js";
+import { checkAgentPublication, publicationSnapshot } from "../review/agent-review.js";
 import { parseReceiverCommitRefs, pushSignatureCheck, receiverPublicationCommits } from "./push-signatures.js";
 import { observeReceiverOwned } from "./receiver-observation.js";
 import { gitRevision } from "./refs.js";
@@ -124,6 +124,7 @@ async function assessPublication(
       return known;
     };
     const checked = new Set<string>();
+    const snapshot = publicationSnapshot(root);
     for (const { commit, previous, remoteRef } of outgoing) {
       const trusted =
         remoteRef.startsWith("refs/heads/") &&
@@ -143,6 +144,7 @@ async function assessPublication(
         checkAgentPublication(root, commit, trusted, {
           receiverCommits: () => published,
           assessTaskHistory: assess,
+          snapshot,
         });
       });
       const signatures = pushSignatureCheck(root, commit, previous, trusted === previous);

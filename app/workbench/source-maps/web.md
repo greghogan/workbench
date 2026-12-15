@@ -15,7 +15,7 @@ shipped-browser workflows exercise the assembled interface separately from domai
 - `src/server/views/task-history.tsx`, `src/server/views/history-page.tsx`, `src/server/views/code-difference.tsx`:
   Present task-linked deliveries and immutable file comparisons during outcome acceptance, sharing exact-version
   document review rendering without granting acknowledgment through inspection.
-- `src/server/projects/project-hub.ts`, `src/server/projects/hub-lifecycle.ts`, `src/server/views/hub-pages.tsx`,
+- `src/server/projects/project-hub.ts`, `src/server/projects/hub-polling.ts`, `src/server/projects/hub-lifecycle.ts`, `src/server/views/hub-pages.tsx`,
   `src/server/routes/project-paths.ts`, `src/server/projects/project-mounts.ts`: Serve project navigation and cache
   maintenance through one local origin, with scoped routes, typed renderers, resource admission, idle view eviction, and
   draining shutdown. The hub serves registered project setup independently of workspace startup.
@@ -30,7 +30,7 @@ shipped-browser workflows exercise the assembled interface separately from domai
   inert images, and preserve readable source during failure and review.
 - `src/server/browser/card-client.ts`: Add card navigation while preserving ordinary links, text selection, and
   controls.
-- `src/server/browser/hub-client.ts`: Refresh asynchronously calculated cache inventory without replacing navigation or
+- `src/server/browser/hub-client.ts`, `src/server/browser/hub-cache-cells.ts`: Refresh asynchronously calculated cache inventory without replacing navigation or
   drafts.
 - `src/server/demo/demonstration.ts`, `src/server/demo/demonstration-story.ts`, `src/server/projects/demo-service.ts`:
   Assemble a disposable consuming project from packaged, readable demonstration data.
@@ -38,7 +38,7 @@ shipped-browser workflows exercise the assembled interface separately from domai
   navigation and own accessible branch disclosure.
 - `src/server/review/review-worker.ts`: Owns off-listener approval validation and receipt publication; admitted work
   drains before shutdown completes.
-- `src/server/http/server.ts`: Owns the loopback listener, request boundaries, browser actions, live connections, and
+- `src/server/http/server.ts`, `src/server/http/web-listener.ts`: Owns the loopback listener, request boundaries, browser actions, live connections, and
   shutdown.
 - `src/server/review/review-versions.ts`: Retains bounded immutable presentations so browser acknowledgments identify
   the shown version even after a disk edit, independently of the current workspace snapshot.

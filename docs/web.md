@@ -49,6 +49,9 @@ is open, then for `server.project_idle_seconds` (default: 1800). Dashboard polli
 inactivity, only the compact summary remains; later dashboard reads validate it in a background worker. Idle views can
 be released earlier to make room for another project.
 
+Cache directories report logical file sizes. Hard links can count more than once, and sparse files can occupy less
+disk space. Removing a cache may therefore free less space than the displayed total.
+
 Hover, focus, or select a cache size to open its breakdown: **Owned**, **Eligible**, **Retained**, **Tools**,
 **Shared**, and **Images**. Escape dismisses the popup. **Cache details** opens the complete cache page. The size shown
 in the table is the project-owned filesystem estimate; shared tools and logical images remain separate quantities.
@@ -307,15 +310,16 @@ the original passage. Working and planned SVGs linked from a document can be kep
 the review preview size limit. Retained commit reviews use images from their recorded Git revisions.
 
 Submitting a backlog plan review returns you to Plans. Other document reviews return to Reviews. Submitting with
-comments copies a single-line instruction to paste into your agent chat. **Awaiting agent** at the top of each page
-can copy an individual instruction or all open
-instructions in the selected scope, including when the initial copy fails. Use **Close review** to remove a submitted
-entry from the open list while keeping it retrievable by ID. A single-review instruction includes the actual ID in
-both commands. **Copy all instructions** uses `workbench review comments --all` with the page's workflow and project
-or collection scope. It reads the open reviews when run in that checkout, including reviews on later pages. Use
-`--project ID` for a project and its descendants or `--collection ID` for a collection. `--workflow plans` or
-`--workflow reviews` selects one page. With no filters, `--all` reads both pages across the checkout. The agent marks
-addressed reviews individually by ID.
+comments copies a single-line instruction to paste into your agent chat. Workbench looks up each requested review ID in
+the current checkout. If any ID is missing, the command names the checkout it searched and returns no comments.
+**Awaiting agent** at the top of each page can copy an individual instruction or all open instructions in the selected
+scope, including when the initial copy fails. Use **Close review** to remove a submitted entry from the open list while
+keeping it retrievable by ID. A single-review instruction includes the actual ID in both commands. **Copy all
+instructions** uses `workbench review comments --all --checkout ID` with the page's workflow and project or collection
+scope. The CLI checks the checkout ID before listing open reviews, including reviews on later pages. Use `--project ID`
+for a project and its descendants or `--collection ID` for a collection. `--workflow plans` or `--workflow reviews`
+selects one page. With no filters, `--all` reads both pages across the checkout. The agent marks addressed reviews
+individually by ID.
 
 ## Edit charters and decisions
 
@@ -381,7 +385,7 @@ files show contents and offer downloads for binary inspection.
 
 Record links use canonical scoped IDs: `/projects/PROJECT_ID/records/workbench:ADR-0` opens the record and its `/review`
 subresource opens review. Supporting files use `/files?path=...`, and citation documents use `/document?source=...`.
-Project identities are assigned at registration and survive `workbench project relocate PREVIOUS_PATH NEW_PATH` after
+Project identities are assigned at registration and survive `workbench project relocate SOURCE NEW_PATH` after
 moving a checkout. Cold navigation and reload require no preceding dashboard visit. Explicit presentation choices,
 including `layout=unified`, remain in links; omitting a choice means following the current default. Background event,
 review-status, and inventory locations are supplied by the page rather than derived by browser controllers. Supporting

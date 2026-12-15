@@ -4,15 +4,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parentPort, Worker } from "node:worker_threads";
 import {
-  projectRegistration,
-  Registration,
+  inspectRegisteredCheckout,
+  projectRegistryPath,
   registeredProjects,
   decodeProjectRegistry,
   type RegisteredProject,
 } from "../../core/projects/project-registry.js";
 import { registeredProjectGroups, registeredProjectName } from "../../core/projects/project-registration.js";
 import { inputStamp } from "../../core/runtime/file-identity.js";
-import { userDirectory } from "../../core/storage/storage.js";
 import { decodeWorkerFailure, workerFailure } from "../http/error-response.js";
 
 export interface ProjectDirectoryView {
@@ -40,21 +39,16 @@ export function serveProjectDirectoryWorker(): void {
     try {
       if (!cached || ![...cached.inputs].every(([path, stamp]) => observed(path) === stamp)) {
         const projects = registeredProjects().map((project) => ({ ...project, name: registeredProjectName(project) }));
-        const registry = join(userDirectory("state"), "projects.json");
+        const registry = projectRegistryPath();
         const paths = new Set([registry, ...projects.map((project) => join(project.path, projectPaths.projects))]);
         const groups = registeredProjectGroups(projects, (path) => {
           paths.add(path);
         });
-        const available = projects.filter((project) => {
-          try {
-            return (
-              existsSync(join(project.path, projectPaths.projects)) &&
-              projectRegistration(project.path, (path) => paths.add(path)) === Registration.Registered
-            );
-          } catch {
-            return false;
-          }
-        });
+        const available = projects.filter(
+          (project) =>
+            existsSync(join(project.path, projectPaths.projects)) &&
+            !("error" in inspectRegisteredCheckout(project.path, project, (path) => paths.add(path))),
+        );
         const inputs = new Map([...paths].map((path) => [path, observed(path)]));
         cached = {
           value: {
@@ -117,6 +111,7 @@ function decode(input: unknown): ProjectDirectoryView {
 export class ProjectDirectory {
   private worker: Worker | undefined;
   private pending: Promise<ProjectDirectoryView> | undefined;
+  private pendingRevision = 0;
   private settle: { resolve: (value: ProjectDirectoryView) => void; reject: (error: Error) => void } | undefined;
   private closed = false;
   constructor(private readonly bundle: string) {}
@@ -140,14 +135,39 @@ export class ProjectDirectory {
     });
     return worker;
   }
-  read(): Promise<ProjectDirectoryView> {
+  private revision = 0;
+  private snapshot?: { at: number; view: ProjectDirectoryView } | undefined;
+
+  invalidate() {
+    this.revision++;
+    this.snapshot = undefined;
+  }
+
+  read(mode: "fresh" | "page" | "subscription" = "fresh"): Promise<ProjectDirectoryView> {
+    const maxAge = mode === "subscription" ? 30_000 : mode === "page" ? 1000 : 0;
     if (this.closed) return Promise.reject(new Error("Project directory is stopping"));
-    if (this.pending) return this.pending;
+    if (this.pending) {
+      if (this.pendingRevision === this.revision) return this.pending;
+      // A registration changed during discovery. Wait for the worker's reply before
+      // issuing another request so the old reply cannot settle the new request.
+      return this.pending.then(() => this.read(mode));
+    }
+    // Request handlers can force discovery. A clock correction must never extend the snapshot lifetime.
+    const age = this.snapshot ? Date.now() - this.snapshot.at : -1;
+    if (this.snapshot && age >= 0 && age < maxAge) return Promise.resolve(this.snapshot.view);
     const worker = (this.worker ??= this.start());
+    const revision = this.revision;
     const pending = new Promise<ProjectDirectoryView>((resolve, reject) => {
-      this.settle = { resolve, reject };
+      this.settle = {
+        resolve: (view) => {
+          if (this.revision === revision) this.snapshot = { at: Date.now(), view };
+          resolve(view);
+        },
+        reject,
+      };
       worker.postMessage(true);
     });
+    this.pendingRevision = revision;
     this.pending = pending;
     void pending
       .finally(() => {

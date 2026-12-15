@@ -1,3 +1,4 @@
+import { checkoutStateId } from "../../core/projects/project-registry.js";
 import { workbenchCommand } from "../../core/distribution/launcher-identity.js";
 import {
   DocumentReviewStore,
@@ -19,7 +20,12 @@ import { ownedFileBytes } from "../../core/collections/collection-files.js";
 import { readGitObjects } from "../../core/git/git-snapshot.js";
 import { isSvg } from "../documents/document-image.js";
 import { posix } from "node:path";
-import { reviewWorkflow, type ReviewWorkflow } from "../../core/review/review-workflow.js";
+import {
+  commentArguments,
+  reviewWorkflow,
+  type ReviewWorkflow,
+  type CommentSelection,
+} from "../../core/review/review-workflow.js";
 import { markdownImages } from "../../core/records/markdown-links.js";
 
 export type ReadingWorkflow = `/${ReviewWorkflow}`;
@@ -31,20 +37,21 @@ export function readingWorkflow(location: string, isBacklog?: (id: string) => bo
 const inlineImageBudget = 512 * 1024;
 
 export function agentInstruction(
-  selection: string | { project?: string; collection?: string; workflow: ReadingWorkflow },
+  selection: string | (Pick<CommentSelection, "project" | "collection"> & { workflow: ReadingWorkflow }),
   root: string,
 ): string {
   const launcher = workbenchCommand(root);
-  const prefix = launcher === "workbench" ? "Read" : "From the project root, read";
   const command = launcher + " review comments ";
   if (typeof selection === "string")
-    return `${prefix} my comments with \`${command}${selection}\`, reply in chat, then run \`${launcher} review addressed ${selection}\`.`;
-  const scope = selection.collection
-    ? ` --collection ${selection.collection}`
-    : selection.project
-      ? ` --project ${selection.project}`
-      : "";
-  return `${prefix} my comments with \`${command}--all${scope} --workflow ${selection.workflow.slice(1)}\`, reply in chat, then mark each review addressed with \`${launcher} review addressed REVIEW-ID\` using the IDs from the output.`;
+    return `Read my comments with \`${command}${selection}\`, reply in chat, then run \`${launcher} review addressed ${selection}\`.`;
+  const checkout = checkoutStateId(root);
+  if (!checkout) throw new StateConflict("The checkout containing these reviews is no longer registered");
+  const args = commentArguments({
+    ...selection,
+    checkout,
+    workflow: selection.workflow === "/plans" ? "plans" : "reviews",
+  }).join(" ");
+  return `Read my comments with \`${command}${args}\`, reply in chat, then mark each review addressed with \`${launcher} review addressed REVIEW-ID\` using the IDs from the output.`;
 }
 
 export type ReadingReviewResult =
@@ -63,8 +70,8 @@ export class ReadingReviews {
   presentation(document: Pick<ReviewDocumentVersion, "unit" | "target">, confirmedAt?: string) {
     return this.store.presentation(documentReviewKey(document), confirmedAt);
   }
-  retainedImage(unit: string, target: string, path: string, digest: string): Buffer | undefined {
-    const key = documentReviewKey({ unit, target });
+  retainedImage(unit: string, target: string, path: string, digest: string, instance?: string): Buffer | undefined {
+    const key = documentReviewKey({ unit, target, ...(instance ? { instance } : {}) });
     const { baseline, draft } = this.store.presentation(key);
     for (const saved of [baseline, draft?.version]) {
       if (saved?.attachments?.[path] !== digest) continue;
@@ -171,7 +178,7 @@ export class ReadingReviews {
     const token = reviewHash(JSON.stringify([seen, version]));
     const images = this.capturedImages(version);
     const captured = { ...version, seen, ...(images ? { images } : {}) };
-    this.versions.set(token, captured, retainedBytes(captured) + 4096);
+    if (!this.versions.set(token, captured, retainedBytes(captured) + 4096)) return;
     return { token, ...(images ? { images } : {}) };
   }
   private version(token: string, key: string): ReviewDocumentVersion {

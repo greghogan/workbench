@@ -1,3 +1,4 @@
+import { checkoutStateId, ensureCheckoutStateId } from "../../../src/core/projects/project-registry.ts";
 import { ReadingReviews, agentInstruction } from "../../../src/server/review/reading-reviews.ts";
 import { initRefFormat } from "../../fixtures/ref-recovery.mts";
 import { openCommentIds } from "../../../src/cli/review-comments.ts";
@@ -28,17 +29,18 @@ test("copied instructions use a review ID or describe the live selection", () =>
   const root = fixture.project();
   mkdirSync(join(root, "bin"), { recursive: true });
   writeFileSync(join(root, "bin/workbench.mjs"), "");
+  const checkout = ensureCheckoutStateId(root);
   expect(agentInstruction("first", root)).toBe(
-    "Read my comments with `workbench review comments first`, reply in chat, then run `workbench review addressed first`.",
+    `Read my comments with \`workbench review comments first\`, reply in chat, then run \`workbench review addressed first\`.`,
   );
   expect(agentInstruction({ project: "child", workflow: "/plans" }, root)).toBe(
-    "Read my comments with `workbench review comments --all --project child --workflow plans`, reply in chat, then mark each review addressed with `workbench review addressed REVIEW-ID` using the IDs from the output.",
+    `Read my comments with \`workbench review comments --all --checkout ${checkout} --project child --workflow plans\`, reply in chat, then mark each review addressed with \`workbench review addressed REVIEW-ID\` using the IDs from the output.`,
   );
   const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
   process.env.WORKBENCH_DISTRIBUTION_ROOT = root;
   try {
     expect(agentInstruction("first", root)).toContain(
-      "From the project root, read my comments with `./bin/workbench review comments first`, reply in chat, then run `./bin/workbench review addressed first`",
+      "Read my comments with `./bin/workbench review comments first`, reply in chat, then run `./bin/workbench review addressed first`",
     );
   } finally {
     if (distribution === undefined) delete process.env.WORKBENCH_DISTRIBUTION_ROOT;
@@ -46,8 +48,8 @@ test("copied instructions use a review ID or describe the live selection", () =>
   }
 });
 
-function reviewFields(html: string) {
-  const form = parseDOM(html).window.document.querySelector<HTMLFormElement>("[data-reading-form]");
+function reviewFields(html: string, document = parseDOM(html).window.document) {
+  const form = document.querySelector<HTMLFormElement>("[data-reading-form]");
   expect(form, /<main[\s\S]*?<\/main>/.exec(html)?.at(0)?.slice(0, 1500) ?? html.slice(0, 600)).not.toBeNull();
   const fields = Object.fromEntries(
     [...(form?.querySelectorAll("input") ?? [])].map((input) => [input.name, input.value]),
@@ -71,10 +73,10 @@ test("a stale draft saves the presented version and survives a listener restart"
   const start = await postWebForm(web, action, { ...reviewFields(page.html), operation: "start" });
   expect(start.status).toBe(200);
   page = await readWebPage(web, adr);
-  const fields = reviewFields(page.html);
+  const active = parseDOM(page.html).window.document;
+  const fields = reviewFields(page.html, active);
   const id = required(fields.draft, "Missing draft ID");
   expect(await start.json()).toMatchObject({ mode: { id, version: fields.version } });
-  const active = parseDOM(page.html).window.document;
   expect(active.querySelector("[hidden] form[data-review]")).not.toBeNull();
   const posted = {
     ...fields,
@@ -85,7 +87,8 @@ test("a stale draft saves the presented version and survives a listener restart"
   expect((await postWebForm(web, action, posted)).status).toBe(200);
   expect((await postWebForm(web, action, { ...fields, operation: "clear" })).status).toBe(409);
   expect((await postWebForm(web, action, { ...fields, operation: "submit" })).status).toBe(409);
-  const commented = parseDOM((await readWebPage(web, adr)).html).window.document;
+  const afterComment = await readWebPage(web, adr);
+  const commented = parseDOM(afterComment.html).window.document;
   const commentId = required(
     commented.querySelector<HTMLButtonElement>("button[name=remove_comment]")?.value,
     "Missing comment ID",
@@ -93,7 +96,7 @@ test("a stale draft saves the presented version and survives a listener restart"
   expect((await postWebForm(web, action, { ...fields, remove_comment: commentId })).status).toBe(409);
   const edited = { edit_comment: commentId, edited_comment: "Explain the original first version." };
   expect((await postWebForm(web, action, { ...fields, ...edited })).status).toBe(409);
-  const added = reviewFields((await readWebPage(web, adr)).html);
+  const added = reviewFields(afterComment.html, commented);
   expect((await postWebForm(web, action, { ...added, ...edited })).status).toBe(200);
   const secondADR = "/records/demo:ADR-1/review";
   writeFileSync(join(root, "workbench/decisions/ADR-01.md"), "---\nsummary: Another policy.\n---\n\n# ADR-1: Policy\n");
@@ -302,29 +305,36 @@ test("reads the live scoped list across pages and filters Plans separately from 
   const closed = submit("Closed review", "child", "/");
   store.close(closed);
   const web = await fixture.start(root);
+  const checkout = checkoutStateId(root);
+  if (!checkout) throw new Error("Submitted reviews must identify the owning checkout");
   const main = parseDOM((await readWebPage(web, "/reviews?scope=child")).html).window.document;
   const list = main.querySelector('[aria-label="Awaiting agent"]');
   expect(list?.querySelectorAll("[data-task-node]").length).toBeLessThan(open.length);
   expect(list?.querySelector(".reading-instructions button")?.getAttribute("data-reading-copy")).toContain(
-    "workbench review comments --all --project child --workflow reviews",
+    `workbench review comments --all --checkout ${checkout} --project child --workflow reviews`,
   );
   expect(openCommentIds(root, store, { project: "child", workflow: "reviews" }).toSorted()).toEqual(
     [...open, descendant].toSorted(),
   );
   expect(openCommentIds(root, store, { project: "child", workflow: "plans" })).toEqual([plan]);
-  expect(openCommentIds(root, store).toSorted()).toEqual([...open, descendant, plan, unrelated].toSorted());
+  expect(() => openCommentIds(root, store, { checkout: "another-checkout", project: "missing" })).toThrow(
+    "different checkout",
+  );
+  expect(openCommentIds(root, store, { checkout: ensureCheckoutStateId(root) }).toSorted()).toEqual(
+    [...open, descendant, plan, unrelated].toSorted(),
+  );
   const collection = submit("Rules review", "rules", "/", "rules");
   submit("Other collection", "other", "/", "other");
   expect(openCommentIds(root, store, { collection: "rules", workflow: "reviews" })).toEqual([collection]);
   expect(agentInstruction({ collection: "rules", workflow: "/reviews" }, root)).toContain(
-    "workbench review comments --all --collection rules --workflow reviews",
+    `workbench review comments --all --checkout ${checkout} --collection rules --workflow reviews`,
   );
   store.close(descendant);
   const added = submit("Later review", "nested", "/");
   expect(openCommentIds(root, store, { project: "child", workflow: "reviews" }).toSorted()).toEqual(
     [...open, added].toSorted(),
   );
-  expect(store.getMany([closed, descendant]).map(({ id }) => id)).toEqual([closed, descendant]);
+  expect([closed, descendant].map((id) => store.get(id).id)).toEqual([closed, descendant]);
 }, 20_000);
 
 test("reading the previous version of a supporting document leaves the current version unread", async () => {

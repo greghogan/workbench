@@ -355,6 +355,39 @@ test("fresh inventory requests can publish metadata while the owned size scan co
   await tasks.close();
 });
 
+test("different projects share forced discovery and only remeasure the additional checkout", async () => {
+  const tasks = new CacheTasks(distribution),
+    inventories = inventoryService(tasks);
+  const calls = vi.spyOn(tasks, "run");
+  const first = inventories.read({ refresh: "sizes", priority: "/first" });
+  const second = inventories.read({ refresh: "sizes", priority: "/second" });
+  expect(inventories.read({ refresh: "sizes", priority: "/second" })).toBe(second);
+  const data = emptyInventory();
+  for (const checkout of ["/first", "/second", "/unrelated"]) {
+    const directory = join(state, checkout);
+    data.inventory.entries.push({
+      kind: "builds",
+      directory,
+      bytes: 1,
+      identity: { checkout, root: ".", environment: "native", fingerprint: "fixture" },
+    });
+    data.sizes.push({ directory, state: "ready", bytes: 1, measuredAt: new Date().toISOString() });
+  }
+  workers[0]?.emit("message", { value: data });
+  workers[0]?.emit("exit", 0);
+  await Promise.all([first, second]);
+  await vi.waitFor(() => {
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
+  expect(calls.mock.calls.map(([task]) => task)).toEqual([
+    { kind: "inventory", priority: "/first", force: true },
+    { kind: "measure", directory: join(state, "/second"), force: true },
+  ]);
+  workers[1]?.emit("message", { value: { size: data.sizes[1] } });
+  workers[1]?.emit("exit", 0);
+  await tasks.close();
+});
+
 test("forced remeasurement replaces an older scan rather than reusing already-published metadata", async () => {
   const tasks = new CacheTasks(distribution),
     inventories = inventoryService(tasks);

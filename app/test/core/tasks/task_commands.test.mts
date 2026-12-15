@@ -133,7 +133,8 @@ test("CLI supporting-file edits and rename use inspected versions and preserve q
   const input = join(root, "plan-input.md"),
     asset = join(root, "requirements.txt");
   writeFileSync(input, "---\nstatus: Planned\n---\n\n# Future service\n");
-  writeFileSync(asset, "Service requirements.\n");
+  const bytes = Buffer.from([0, 255, 10]);
+  writeFileSync(asset, bytes);
   const created = JSON.parse(await command("task", "plan", "create", "service", "--file", input, "--json")) as {
     digest: string;
   };
@@ -143,7 +144,11 @@ test("CLI supporting-file edits and rename use inspected versions and preserve q
   expect(attached.files).toEqual(["files/requirements.txt"]);
   const exported = join(root, "exported-requirements.txt");
   await command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", exported);
-  expect(readFileSync(exported)).toEqual(readFileSync(asset));
+  expect(readFileSync(exported)).toEqual(bytes);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  expect(await command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", "-")).toBe("");
+  expect(stdout.mock.calls).toEqual([[bytes]]);
+  stdout.mockRestore();
   await expect(
     command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", exported),
   ).rejects.toThrow(/exist/i);
