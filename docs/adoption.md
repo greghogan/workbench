@@ -171,15 +171,24 @@ the checkout. Interactive project commands ask once when a checkout is unfamilia
 Declining blocks project commands and gives a reminder of the manual add command. Help and personal project/cache
 management remain available. Separate Git worktrees register separately.
 
-After moving a checkout, run `workbench project relocate PREVIOUS_PATH NEW_PATH` instead of adding it as a new project.
-The previous directory must be absent and the destination must not have another registration. Relocation preserves the
-registered identity, browser links, local task queue, and historical task implementation evidence. Verification retains
-its original checkout provenance. Relocation does not move project files or transfer old build caches.
+Before moving a checkout, run `workbench project add PATH` to save its registration ID in its Git worktree metadata.
+After the move, run `workbench project relocate SOURCE NEW_PATH`. Select the previous path, a unique saved name, or the
+registration ID from `workbench project --json`. The destination must carry that registration's marker, and the previous
+path must be absent.
+
+Review the displayed source, destination, and scope before confirming. In automation, use `--json` to inspect the
+preview and `--apply --expected DIGEST` to apply it. Relocation preserves the browser registration, task queue, and
+review state through the checkout's local ID. Linked worktrees share task decisions and implementation evidence
+through a separate repository ID. Both IDs live in private Git metadata. Git commits and fresh clones carry neither ID.
+Existing build caches keep their original ownership.
 
 `workbench project remove PATH --json` prepares the combined cache cleanup and removal plan. After reviewing its
 SHA-256, use `workbench project remove PATH --apply --digest SHA256`. An interactive removal also offers confirmation.
 To unregister a checkout and retain its logs and build evidence, preview with `workbench project retire PATH --json`
 and apply with `workbench project retire PATH --apply --digest SHA256`. Retained files follow their usual retention policy.
+`workbench project retire --temporary` lists registrations backed by completed local CI recovery. To retire one,
+include `--temporary` with its path and reviewed digest.
+
 Removal rechecks ownership and the reviewed state, preserves source files and protected shared tools, and only removes
 registration after eligible private caches are gone. Failures preserve registration. A removed project remains declined
 until explicitly added again. The [browser dashboard](web.md) offers the same reviewed workflow.

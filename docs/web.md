@@ -49,6 +49,9 @@ is open, then for `server.project_idle_seconds` (default: 1800). Dashboard polli
 inactivity, only the compact summary remains; later dashboard reads validate it in a background worker. Idle views can
 be released earlier to make room for another project.
 
+Cache directories report logical file sizes. Hard links can count more than once, and sparse files can occupy less
+disk space. Removing a cache may therefore free less space than the displayed total.
+
 Hover, focus, or select a cache size to open its breakdown: **Owned**, **Eligible**, **Retained**, **Tools**,
 **Shared**, and **Images**. Escape dismisses the popup. **Cache details** opens the complete cache page. The size shown
 in the table is the project-owned filesystem estimate; shared tools and logical images remain separate quantities.
@@ -373,7 +376,7 @@ files show contents and offer downloads for binary inspection.
 
 Record links use canonical scoped IDs: `/projects/PROJECT_ID/records/workbench:ADR-0` opens the record and its `/review`
 subresource opens review. Supporting files use `/files?path=...`, and citation documents use `/document?source=...`.
-Project identities are assigned at registration and survive `workbench project relocate PREVIOUS_PATH NEW_PATH` after
+Project identities are assigned at registration and survive `workbench project relocate SOURCE NEW_PATH` after
 moving a checkout. Cold navigation and reload require no preceding dashboard visit. Explicit presentation choices,
 including `layout=unified`, remain in links; omitting a choice means following the current default. Background event,
 review-status, and inventory locations are supplied by the page rather than derived by browser controllers. Supporting
