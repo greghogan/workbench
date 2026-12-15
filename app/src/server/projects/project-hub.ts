@@ -1,5 +1,6 @@
+import { hubPolling } from "./hub-polling.js";
 import { projectDispatch } from "./project-dispatch.js";
-import { eventStream, heartbeatInterval, keepalive } from "../http/event-stream.js";
+import { eventStream } from "../http/event-stream.js";
 import { cacheSpaceLines } from "../../core/storage/cache-prune-space.js";
 import { routeURL } from "../routes/locations.js";
 import { withProjectPaths } from "../routes/project-paths.js";
@@ -17,7 +18,9 @@ import {
 import { WorkerGeneration } from "../workspace/worker-generation.js";
 import {
   knownRoute,
+  isHubAction,
   routeContracts,
+  allowsMethod,
   cleanBrowserLocation,
   decodeRoute,
   routeOperation,
@@ -44,7 +47,7 @@ import { imageHash } from "../../core/artifacts/image-contract.js";
 import { refreshPinUpstream } from "../../core/toolchains/pin-upstream.js";
 import { toolchainRelease } from "../cache/toolchain-release.js";
 import { toolchainPinsPage } from "../views/toolchain-pins.js";
-import { activeImageBuilds } from "../../core/artifacts/image-build-progress.js";
+import { imageBuildSubscriptions } from "./image-build-subscriptions.js";
 import { serveAsset } from "../http/asset-response.js";
 import type { CacheProgress } from "../cache/cache-inventory.js";
 import { CacheTasks, type CacheTask } from "../cache/cache-worker.js";
@@ -52,7 +55,7 @@ import { startDemonstrationService } from "./demo-service.js";
 import { errorResponse, isCanceledRead } from "../http/error-response.js";
 import { shutdownPhase } from "../http/service-shutdown.js";
 import { WebError } from "../http/errors.js";
-import { readForm, requestOrigin, secureResponse, send } from "../http/http.js";
+import { readForm, requestOrigin, requestSignIn, secureResponse, send } from "../http/http.js";
 import { HubLifecycle, ProjectViews } from "./hub-lifecycle.js";
 import { ProjectReviews } from "./project-reviews.js";
 import { ProjectDirectory, availableProjects, type ProjectDirectoryView } from "./project-directory.js";
@@ -81,6 +84,61 @@ interface Pending {
   space?: string[];
   bytes: number | undefined;
 }
+function cleanupPreviews() {
+  const pending = new Map<string, Pending>();
+  const prepare = (proposal: Omit<Pending, "expires">) => {
+    for (const [token, value] of pending) if (value.expires < Date.now()) pending.delete(token);
+    if (pending.size >= 16)
+      throw new WebError(503, "Too many pending cleanup plans; finish one before preparing another");
+    const token = randomBytes(24).toString("hex");
+    pending.set(token, { ...proposal, expires: Date.now() + 5 * 60 * 1000 });
+    return token;
+  };
+  return {
+    prepare,
+    task: (token: string) => pending.get(token)?.task,
+    requireProposal(token: string) {
+      const proposal = pending.get(token);
+      if (!proposal || proposal.expires < Date.now())
+        throw new WebError(409, "Cleanup plan expired; prepare a new preview", {
+          recovery: { href: routeURL(Route.Caches, {}), label: "Return to caches" },
+        });
+      return proposal;
+    },
+    consume(token: string) {
+      pending.delete(token);
+    },
+  };
+}
+
+function demonstrationSession(distribution: string, generation: WorkerGeneration) {
+  const demoCancellation = new AbortController();
+  let demo: Awaited<ReturnType<typeof startDemonstrationService>> | undefined;
+  let demoStarting: Promise<Awaited<ReturnType<typeof startDemonstrationService>>> | undefined;
+  const open = async () => {
+    if (demo?.available) return demo;
+    // Share one startup or restart, including any failure, among concurrent readers.
+    const existing = demo;
+    demoStarting ??= (
+      existing
+        ? existing.restart().then(() => existing)
+        : startDemonstrationService(distribution, demoCancellation.signal, generation)
+    ).finally(() => {
+      demoStarting = undefined;
+    });
+    demo = await demoStarting;
+    return demo;
+  };
+  return {
+    open,
+    cancel: () => {
+      demoCancellation.abort();
+    },
+    close: () => demo?.close(),
+    info: () => (demo ? { root: demo.root, source: demo.source } : undefined),
+  };
+}
+
 export async function startProjectHub(
   distribution: string,
   options: {
@@ -115,15 +173,17 @@ export async function startProjectHub(
       pinnedRevision,
     ),
     lifecycle = new HubLifecycle();
-  const demoCancellation = new AbortController();
-  const pending = new Map<string, Pending>();
+  const demo = demonstrationSession(distribution, generation);
+  const cleanup = cleanupPreviews();
   const inventories = new InventoryService(() => tasks, metrics);
-  const inventory = (fresh = false) => inventories.read({ refresh: fresh ? "metadata" : "cached" });
   const directory = new ProjectDirectory(generation.workerPath);
-  const currentProjects = async (data: Pick<InventoryView, "projects" | "issues">): Promise<ProjectDirectoryView> => {
+  const currentProjects = async (
+    data: Pick<InventoryView, "projects" | "issues">,
+    refresh = false,
+  ): Promise<ProjectDirectoryView> => {
     const started = performance.now();
     try {
-      return await directory.read();
+      return await directory.read(refresh ? "fresh" : "page");
     } catch (error) {
       data.issues = [
         ...data.issues,
@@ -143,19 +203,18 @@ export async function startProjectHub(
     }
   };
   const invalidate = () => {
+    directory.invalidate();
     inventories.invalidate();
     overview.invalidate();
   };
-  let demo: Awaited<ReturnType<typeof startDemonstrationService>> | undefined;
-  let demoStarting: Promise<Awaited<ReturnType<typeof startDemonstrationService>>> | undefined;
   const clients = new Map<ServerResponse, "projects" | "caches">();
   let revision = 0;
-  const buildClients = new Map<ServerResponse, { scope: string; last?: string }>();
   function disconnect(response: ServerResponse) {
     clients.delete(response);
-    buildClients.delete(response);
+    builds.disconnect(response);
   }
   const { openStream, sendEvent } = eventStream(metrics, disconnect);
+  const builds = imageBuildSubscriptions(sendEvent);
   const emit = (message: string, view?: "projects" | "caches") => {
     revision++;
     for (const [response, selected] of clients) if (!view || selected === view) sendEvent(response, message);
@@ -195,83 +254,16 @@ export async function startProjectHub(
     undefined,
     metrics,
   );
-  // Workspace/Reviews clients do not subscribe; scoped cache pages inspect only their checkout.
-  const buildReads = new Map<string, Promise<string[]>>();
-  function imageBuilds(scope = "all"): Promise<string[]> {
-    const existing = buildReads.get(scope);
-    if (existing) return existing;
-    const read = activeImageBuilds(scope === "all" ? undefined : scope)
-      .catch((error: unknown) => {
-        diagnostic(
-          LogLevel.Warn,
-          DiagnosticOperation.WorkspaceRefresh,
-          DiagnosticOutcome.Failed,
-          { operation: "inspect active image builds" },
-          error,
-        );
-        return [];
-      })
-      .finally(() => {
-        buildReads.delete(scope);
-      });
-    buildReads.set(scope, read);
-    return read;
-  }
-  async function sendBuilds(response: ServerResponse) {
-    const client = buildClients.get(response);
-    if (!client) return;
-    const current = JSON.stringify(await imageBuilds(client.scope));
-    if (!response.destroyed && current !== client.last) {
-      sendEvent(response, `event: image-builds\ndata: ${current}\n\n`);
-      client.last = current;
-    }
-  }
-  const heartbeat = setInterval(() => {
-    for (const response of clients.keys()) sendEvent(response, keepalive);
-    if (clients.size && !lifecycle.closing) {
-      for (const client of buildClients.keys()) void sendBuilds(client);
-      const activeViews = new Set(clients.values());
-      if (activeViews.has("caches")) void inventory().catch(() => undefined);
-      if (!activeViews.has("projects")) return;
-      overview.read();
-      void directory
-        .read()
-        .then((metadata) => {
-          reviews.read(availableProjects(metadata));
-        })
-        .catch((error: unknown) => {
-          diagnostic(
-            LogLevel.Warn,
-            DiagnosticOperation.WorkspaceRefresh,
-            DiagnosticOutcome.Failed,
-            { operation: "project review summaries" },
-            error,
-          );
-        });
-    }
-  }, heartbeatInterval);
-  heartbeat.unref();
-  const prepare = (proposal: Omit<Pending, "expires">) => {
-    for (const [token, value] of pending) if (value.expires < Date.now()) pending.delete(token);
-    if (pending.size >= 16)
-      throw new WebError(503, "Too many pending cleanup plans; finish one before preparing another");
-    const token = randomBytes(24).toString("hex");
-    pending.set(token, { ...proposal, expires: Date.now() + 5 * 60 * 1000 });
-    return token;
-  };
-  const startDemo = async () => {
-    if (demo) {
-      if (!demo.available) await demo.restart();
-      return demo;
-    }
-    demoStarting ??= startDemonstrationService(distribution, demoCancellation.signal, generation);
-    try {
-      demo = await demoStarting;
-      return demo;
-    } finally {
-      demoStarting = undefined;
-    }
-  };
+  const stopPolling = hubPolling(
+    clients,
+    sendEvent,
+    builds,
+    directory,
+    reviews,
+    overview,
+    inventories,
+    () => lifecycle.closing,
+  );
   const redirect = (response: ServerResponse, path: string) => {
     response.writeHead(303, { location: path });
     response.end();
@@ -299,127 +291,130 @@ export async function startProjectHub(
     clients.set(response, view);
     if (!openStream(response, `event: inventory\ndata: ${String(revision)}\n\n`)) return;
     if (scope && (scope === "all" || /^[a-f0-9]{64}$/.test(scope))) {
-      buildClients.set(response, { scope });
-      await sendBuilds(response);
+      await builds.subscribe(response, scope);
     }
-    if (view === "caches") void inventory().catch(() => undefined);
+    if (view === "caches") void inventories.read().catch(() => undefined);
     else overview.read();
   }
 
-  async function applyHubAction(url: URL, form: URLSearchParams, response: ServerResponse) {
-    if (url.pathname === Route.ProjectAdd) {
-      await tasks.run({ kind: "register", path: form.get("path") ?? "" });
-      invalidate();
-      redirect(response, "/projects");
-      return;
-    }
-    if (url.pathname === Route.Demonstration) {
-      await startDemo();
-      redirect(response, demonstrationBase + "/");
-      return;
-    }
-    if (url.pathname === Route.CacheKeep) {
-      const identity = form.get("identity") ?? "";
-      await tasks.run({ kind: "keep", identity, keep: form.get("keep") === "yes" });
-      invalidate();
-      redirect(response, "/caches");
-      return;
-    }
-    if (url.pathname === Route.CachePrepare || url.pathname === Route.ProjectRemove) {
-      const project = registeredProjects().find((entry) => entry.id === form.get("project"));
-      const path = project?.path ?? form.get("unlisted") ?? "";
-      if (!path) throw new WebError(400, "Choose a project");
-      if (url.pathname === Route.ProjectRemove && !project) throw new WebError(404, "Registered project not found");
-      if (!project && !(await inventory(true)).inventory.entries.some((entry) => entry.identity.checkout === path))
-        throw new WebError(404, "Unlisted cache owner is not in the inventory");
-      const plan = await tasks.run({ kind: "project", path, root: form.get("root") ?? "" });
-      const remove = url.pathname === Route.ProjectRemove;
-      const token = prepare({
-        task: { kind: "apply", plan, remove },
-        title: remove ? `Remove ${project?.name ?? path}` : "Clear project caches",
-        bytes: plan.bytes,
-        space: [
-          ...(remove && plan.blocked.length
-            ? ["Project removal is blocked. The estimates below apply to clearing eligible caches separately."]
-            : []),
-          ...cacheSpaceLines(plan.space),
-        ],
-        items: [
-          ...plan.reports.flatMap((report) =>
-            report.entries.map(
-              (entry) => `${entry.directory}${entry.blockedBy ? ` · protected: ${entry.blockedBy}` : ""}`,
-            ),
-          ),
-          ...plan.reports.flatMap((report) => [
-            ...(report.builders?.entries ?? []).map((entry) => `Builder ${entry.key}`),
-            ...(report.images?.entries ?? []).map((entry) => `Image ${entry.reference}`),
-          ]),
-          ...plan.blocked.map((entry) => `Protected: ${entry}`),
-        ],
-      });
-      redirect(response, `/cleanup?token=${token}`);
-      return;
-    }
-    if (url.pathname === Route.CacheUnused) {
-      const plan = await tasks.run({ kind: "assets" });
-      const token = prepare({
-        task: { kind: "assets", digest: plan.digest },
-        title: "Prune unused shared assets",
-        bytes: plan.bytes,
-        items: plan.entries.map((entry) => `${entry.tool} ${entry.version} · ${entry.directory}`),
-      });
-      redirect(response, `/cleanup?token=${token}`);
-      return;
-    }
-    if (url.pathname === Route.CacheRecover) {
-      const { entry } = await tasks.run({ kind: "recover", directory: form.get("directory") ?? "" });
-      if (entry.state === "active") throw new WebError(409, "Cache operation is active");
-      const token = prepare({
-        task: { kind: "recover", directory: entry.directory, digest: entry.digest },
-        title: entry.state === "uncertain" ? "Delete uncertain cache files" : "Finish interrupted cache cleanup",
-        bytes: entry.bytes,
-        items: [
-          entry.directory,
-          ...(entry.target ? [`Destination: ${entry.target}`] : []),
-          ...(entry.problem ? [entry.problem] : []),
-        ],
-      });
-      redirect(response, `/cleanup?token=${token}`);
-      return;
-    }
-    if (url.pathname === Route.CleanupApply) {
-      const token = form.get("token") ?? "",
-        proposal = pending.get(token);
-      if (!proposal || proposal.expires < Date.now())
-        throw new WebError(409, "Cleanup plan expired; prepare a new preview", {
-          recovery: { href: routeURL(Route.Caches, {}), label: "Return to caches" },
-        });
-      if (form.get("reviewed") !== "yes") throw new WebError(400, "Confirm the reviewed cleanup plan");
-      let releaseView: (() => void) | undefined;
-      if (proposal.task.kind === "apply" && proposal.task.remove) {
-        const selectedProject = projectRegistrySnapshot().atPath(proposal.task.plan.project);
-        if (selectedProject) {
-          pinnedWorkers?.forget(selectedProject.id);
-          releaseView = await views.remove(selectedProject.id);
-        }
-      }
-      try {
-        await tasks.run(proposal.task, undefined, undefined, () => {
-          pending.delete(token);
-        });
-      } finally {
-        releaseView?.();
+  async function applyHubAction(route: Route | "unknown", form: URLSearchParams, response: ServerResponse) {
+    if (!isHubAction(route)) throw new WebError(404, "Action not found");
+    switch (route) {
+      case Route.ProjectAdd: {
+        await tasks.run({ kind: "register", path: form.get("path") ?? "" });
         invalidate();
-        const priority = proposal.task.kind === "apply" ? proposal.task.plan.project : undefined;
-        if ([...clients.values()].includes("caches"))
-          void inventories.read({ refresh: "metadata", priority }).catch(() => undefined);
-        overview.read();
+        redirect(response, "/projects");
+        return;
       }
-      redirect(response, "/projects");
-      return;
+      case Route.Demonstration: {
+        await demo.open();
+        redirect(response, demonstrationBase + "/");
+        return;
+      }
+      case Route.CacheKeep: {
+        const identity = form.get("identity") ?? "";
+        await tasks.run({ kind: "keep", identity, keep: form.get("keep") === "yes" });
+        invalidate();
+        redirect(response, "/caches");
+        return;
+      }
+      case Route.CachePrepare:
+      case Route.ProjectRemove: {
+        const project = registeredProjects().find((entry) => entry.id === form.get("project"));
+        const path = project?.path ?? form.get("unlisted") ?? "";
+        if (!path) throw new WebError(400, "Choose a project");
+        if (route === Route.ProjectRemove && !project) throw new WebError(404, "Registered project not found");
+        if (
+          !project &&
+          !(await inventories.read({ refresh: "metadata" })).inventory.entries.some(
+            (entry) => entry.identity.checkout === path,
+          )
+        )
+          throw new WebError(404, "Unlisted cache owner is not in the inventory");
+        const plan = await tasks.run({ kind: "project", path, root: form.get("root") ?? "" });
+        const remove = route === Route.ProjectRemove;
+        const token = cleanup.prepare({
+          task: { kind: "apply", plan, remove },
+          title: remove ? `Remove ${project?.name ?? path}` : "Clear project caches",
+          bytes: plan.bytes,
+          space: [
+            ...(remove && plan.blocked.length
+              ? ["Project removal is blocked. The estimates below apply to clearing eligible caches separately."]
+              : []),
+            ...cacheSpaceLines(plan.space),
+          ],
+          items: [
+            ...plan.reports.flatMap((report) =>
+              report.entries.map(
+                (entry) => `${entry.directory}${entry.blockedBy ? ` · protected: ${entry.blockedBy}` : ""}`,
+              ),
+            ),
+            ...plan.reports.flatMap((report) => [
+              ...(report.builders?.entries ?? []).map((entry) => `Builder ${entry.key}`),
+              ...(report.images?.entries ?? []).map((entry) => `Image ${entry.reference}`),
+            ]),
+            ...plan.blocked.map((entry) => `Protected: ${entry}`),
+          ],
+        });
+        redirect(response, `/cleanup?token=${token}`);
+        return;
+      }
+      case Route.CacheUnused: {
+        const plan = await tasks.run({ kind: "assets" });
+        const token = cleanup.prepare({
+          task: { kind: "assets", digest: plan.digest },
+          title: "Prune unused shared assets",
+          bytes: plan.bytes,
+          items: plan.entries.map((entry) => `${entry.tool} ${entry.version} · ${entry.directory}`),
+        });
+        redirect(response, `/cleanup?token=${token}`);
+        return;
+      }
+      case Route.CacheRecover: {
+        const { entry } = await tasks.run({ kind: "recover", directory: form.get("directory") ?? "" });
+        if (entry.state === "active") throw new WebError(409, "Cache operation is active");
+        const token = cleanup.prepare({
+          task: { kind: "recover", directory: entry.directory, digest: entry.digest },
+          title: entry.state === "uncertain" ? "Delete uncertain cache files" : "Finish interrupted cache cleanup",
+          bytes: entry.bytes,
+          items: [
+            entry.directory,
+            ...(entry.target ? [`Destination: ${entry.target}`] : []),
+            ...(entry.problem ? [entry.problem] : []),
+          ],
+        });
+        redirect(response, `/cleanup?token=${token}`);
+        return;
+      }
+      case Route.CleanupApply: {
+        const token = form.get("token") ?? "",
+          proposal = cleanup.requireProposal(token);
+        if (form.get("reviewed") !== "yes") throw new WebError(400, "Confirm the reviewed cleanup plan");
+        let releaseView: (() => void) | undefined;
+        if (proposal.task.kind === "apply" && proposal.task.remove) {
+          const selectedProject = projectRegistrySnapshot().atPath(proposal.task.plan.project);
+          if (selectedProject) {
+            pinnedWorkers?.forget(selectedProject.id);
+            releaseView = await views.remove(selectedProject.id);
+          }
+        }
+        try {
+          await tasks.run(proposal.task, undefined, undefined, () => {
+            cleanup.consume(token);
+          });
+        } finally {
+          releaseView?.();
+          invalidate();
+          const priority = proposal.task.kind === "apply" ? proposal.task.plan.project : undefined;
+          if ([...clients.values()].includes("caches"))
+            void inventories.read({ refresh: "metadata", priority }).catch(() => undefined);
+          overview.read();
+        }
+        redirect(response, "/projects");
+        return;
+      }
     }
-    send(response, 404, "text/plain", "Action not found");
-    return;
+    route satisfies never;
   }
   async function renderHubPage(
     decoded: ReturnType<typeof decodeRoute> | undefined,
@@ -429,11 +424,7 @@ export async function startProjectHub(
     if (decoded?.route === Route.Cleanup) {
       const query = decoded.query;
       const token = query.token ?? "",
-        proposal = pending.get(token);
-      if (!proposal || proposal.expires < Date.now())
-        throw new WebError(409, "Cleanup plan expired; prepare a new preview", {
-          recovery: { href: routeURL(Route.Caches, {}), label: "Return to caches" },
-        });
+        proposal = cleanup.requireProposal(token);
       send(response, 200, "text/html", cleanupPage(proposal, csrf, token));
       return;
     }
@@ -475,15 +466,9 @@ export async function startProjectHub(
       return;
     }
     const query = decoded?.route === Route.Caches || decoded?.route === Route.Projects ? decoded.query : {};
-    const priority =
-      decoded?.route === Route.Caches
-        ? (registeredProjects().find((project) => project.id === decoded.query.project)?.path ??
-          decoded.query.owner ??
-          undefined)
-        : undefined;
     if (url.pathname === Route.Charters || url.pathname === Route.Projects) {
       const data = overview.read(query.refresh !== undefined);
-      const metadata = await currentProjects(data);
+      const metadata = await currentProjects(data, query.refresh !== undefined);
       send(
         response,
         200,
@@ -492,21 +477,29 @@ export async function startProjectHub(
           data,
           metadata.projects,
           csrf,
-          reviews.read(availableProjects(metadata)),
+          reviews.read(availableProjects(metadata), true),
           metadata,
           !!options.worker,
-          await imageBuilds(),
+          await builds.read(),
         ),
       );
       return;
     }
     if (decoded?.route === Route.Caches) {
       const query = decoded.query;
+      const project = decoded.query.project;
+      // A project-specific scan needs the directory before measurement. Keep the discovery
+      // issue with this response and use the inventory fallback when the registry is unavailable.
+      const initial: Pick<InventoryView, "projects" | "issues"> = { projects: [], issues: [] };
+      const selection = project ? await currentProjects(initial, query.refresh !== undefined) : undefined;
+      const priority = selection?.projects.find((entry) => entry.id === project)?.path ?? query.owner;
       const data = await inventories.read({
         refresh: query["refresh-sizes"] !== undefined ? "sizes" : query.refresh !== undefined ? "metadata" : "cached",
         priority,
       });
-      const metadata = await currentProjects(data),
+      if (initial.issues.length) data.issues = [...data.issues, ...initial.issues];
+      const metadata =
+          selection && !initial.issues.length ? selection : await currentProjects(data, query.refresh !== undefined),
         projects = metadata.projects;
       const owner = projects.find((entry) => entry.id === query.project)?.path ?? query.owner;
       send(
@@ -524,7 +517,7 @@ export async function startProjectHub(
           {
             active: "caches",
             ...(owner ? { buildOwner: owner } : {}),
-            builds: await imageBuilds(owner ? imageHash(owner) : undefined),
+            builds: await builds.read(owner ? imageHash(owner) : undefined),
           },
         ),
       );
@@ -551,8 +544,7 @@ export async function startProjectHub(
       if (url.origin !== origin) throw new WebError(400, "Request URL is outside this service");
       if (!authorized(request.headers.authorization)) {
         if (options.worker) throw new WebError(403, "Worker connection is unauthorized");
-        response.setHeader("www-authenticate", 'Basic realm="Workbench", charset="UTF-8"');
-        send(response, 401, "text/plain", "Enter the sign-in credential printed by workbench serve.\n");
+        requestSignIn(response);
         return;
       }
       Reflect.deleteProperty(request.headers, "authorization");
@@ -561,7 +553,7 @@ export async function startProjectHub(
         return;
       }
       if (url.pathname.startsWith(demonstrationBase + "/")) {
-        const application = await startDemo();
+        const application = await demo.open();
         const original = request.url;
         request.url = url.pathname.slice(demonstrationBase.length) + url.search;
         try {
@@ -574,7 +566,7 @@ export async function startProjectHub(
       const route = knownRoute(url.pathname);
       if (route !== "unknown") {
         const contract = routeContracts[route];
-        if (!contract.methods.includes(request.method ?? "")) {
+        if (!allowsMethod(contract, request.method)) {
           response.setHeader("allow", contract.methods.join(", "));
           send(response, 405, "text/plain", "Method not allowed.");
           return;
@@ -644,7 +636,7 @@ export async function startProjectHub(
       if (request.method === "GET" && decoded?.route === Route.Inventory) {
         const query = decoded.query;
         const observedRevision = revision;
-        const data = query.view === "caches" ? await inventory() : overview.read();
+        const data = query.view === "caches" ? await inventories.read() : overview.read();
         const metadata = await currentProjects(data),
           projects = metadata.projects;
         const owner = projects.find((entry) => entry.id === query.project)?.path ?? query.owner;
@@ -670,7 +662,7 @@ export async function startProjectHub(
           send(response, 403, "text/plain", "Invalid browser session; refresh this page");
           return;
         }
-        const proposed = pending.get(form.get("token") ?? "")?.task;
+        const proposed = cleanup.task(form.get("token") ?? "");
         const resource =
           url.pathname === Route.Demonstration
             ? "demonstration"
@@ -685,7 +677,7 @@ export async function startProjectHub(
         mutation = true;
         operation = routeOperation(url.pathname);
         diagnostic(LogLevel.Info, DiagnosticOperation.WebAction, DiagnosticOutcome.Requested, { requestId, operation });
-        await applyHubAction(url, form, response);
+        await applyHubAction(route, form, response);
         return;
       }
       if (request.method !== "GET") {
@@ -748,10 +740,10 @@ export async function startProjectHub(
     }
   };
   try {
-    if (options.demo) await startDemo();
+    if (options.demo) await demo.open();
   } catch (error) {
     lifecycle.stop();
-    clearInterval(heartbeat);
+    stopPolling();
     unsubscribe();
     inventories.close();
     overview.close();
@@ -761,7 +753,7 @@ export async function startProjectHub(
         () => reviews.close(),
         () => directory.close(),
         () => views.close(),
-        () => demo?.close(),
+        demo.close,
         () => {
           generation.close();
         },
@@ -777,7 +769,7 @@ export async function startProjectHub(
     else await listenPrivate(server, host, port);
   } catch (error) {
     lifecycle.stop();
-    clearInterval(heartbeat);
+    stopPolling();
     unsubscribe();
     inventories.close();
     overview.close();
@@ -787,7 +779,7 @@ export async function startProjectHub(
         () => reviews.close(),
         () => directory.close(),
         () => views.close(),
-        () => demo?.close(),
+        demo.close,
         () => {
           generation.close();
         },
@@ -820,8 +812,8 @@ export async function startProjectHub(
           "Stopping the server after admitted actions finish",
         );
       lifecycle.stop();
-      demoCancellation.abort();
-      clearInterval(heartbeat);
+      demo.cancel();
+      stopPolling();
       unsubscribe();
       inventories.close();
       overview.close();
@@ -836,7 +828,7 @@ export async function startProjectHub(
         ["project directory", () => directory.close()],
         ["project views", () => views.close()],
         ["pinned project workers", () => pinnedWorkers?.close()],
-        ["demonstration", () => demo?.close()],
+        ["demonstration", demo.close],
         [
           "event streams",
           () => {
@@ -891,7 +883,7 @@ export async function startProjectHub(
     server: transport,
     close,
     signIn: { username: authentication.username, password: authentication.password },
-    demonstration: () => (demo ? { root: demo.root, source: demo.source } : undefined),
+    demonstration: demo.info,
     url:
       typeof address === "string"
         ? address

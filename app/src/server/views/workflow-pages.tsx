@@ -202,7 +202,8 @@ export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): 
                       <p>
                         {status && badge(status)}{" "}
                         {blockers.some((blocker) => blocker.kind !== TaskBlockerKind.Verification) && badge("Blocked")}{" "}
-                        {ready.has(entry.reference) && badge(taskStarted(entry) ? "Ready to resume" : "Ready")}
+                        {ready.has(entry.reference) && badge(taskStarted(entry) ? "Ready to resume" : "Ready")}{" "}
+                        {entry.nextAction}
                       </p>
                       {blockers.length > 0 && (
                         <ul>

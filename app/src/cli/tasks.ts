@@ -1,3 +1,4 @@
+import { taskFileChanges } from "../core/tasks/supporting-file-changes.js";
 import { runGate } from "../core/execution/checks/check-gates.js";
 import { workingReviewTree } from "../core/git/git-snapshot.js";
 import { CheckState } from "../core/diagnostics/diagnostics.mjs";
@@ -18,12 +19,7 @@ import type { TaskRecord } from "../core/tasks/task-model.js";
 import { readTaskGraph, taskReference, type TaskNode } from "../core/tasks/task-model.js";
 import { inspectTaskQueue, type TaskBlocker, TaskReadiness, type QueueChange } from "../core/tasks/task-queue.js";
 import { authorizeProjectReview, changeTaskStatus, replanTask } from "../core/tasks/task-service.js";
-import {
-  latestTaskReviews,
-  taskFileChanges,
-  taskPlanFiles,
-  taskReviewedVersion,
-} from "../core/tasks/task-approvals.js";
+import { latestTaskReviews, taskPlanFiles, taskReviewedVersion } from "../core/tasks/task-approvals.js";
 import { registerCommand } from "./commands.js";
 
 interface TaskOptions {
@@ -120,7 +116,7 @@ export function registerTaskCommands(program: Command, root: string): void {
         const prior = decision && taskReviewedVersion(root, task, decision);
         if (!prior) throw new InvalidInput("The previous task review contents are unavailable");
         console.log(createPatch(task.reference, prior.contents, task.contents));
-        for (const file of taskFileChanges(prior.files, taskPlanFiles(root, task)))
+        for (const file of taskFileChanges(prior.files, taskPlanFiles(root, task), (file) => file.contents))
           console.log(`${file.change}: ${file.name}`);
         return;
       }
@@ -246,15 +242,16 @@ export function registerTaskCommands(program: Command, root: string): void {
     if (options.json) console.log(JSON.stringify({ ...state, startedReference, entries }, null, 2));
     else {
       if (startedReference) console.log("Started " + startedReference);
-      console.log(`Local queue (${safeOutput(path)})`);
+      console.log(path ? `Local queue (${safeOutput(path)})` : "Local queue");
       console.log(
         terminalTable(
-          ["ORDER", "TASK", "LOCAL", "TITLE", "WORK", "ACCEPTANCE"],
+          ["ORDER", "TASK", "LOCAL", "TITLE", "NEXT ACTION", "WORK", "ACCEPTANCE"],
           entries.map((entry) => [
             String(entry.position),
             entry.reference,
             entry.state,
             entry.title,
+            entry.nextAction,
             entry.ready ? "Ready" : entry.blockers.map((item) => item.message).join("; "),
             entry.acceptanceReady === undefined
               ? ""

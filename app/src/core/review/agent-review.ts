@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { commitVersion } from "./review-units.js";
 import { checkProvisionalPush, pendingMergeParents, retainedProvisionalCommits } from "../git/commit-history.js";
-import { gitBytes, readGitObjects, stagedReviewTree, workingReviewTree } from "../git/git-snapshot.js";
+import { gitBytes, readCommitTrees, readGitObjects, stagedReviewTree, workingReviewTree } from "../git/git-snapshot.js";
 import { repositoryLocation, withRepositoryReads } from "../git/repository-reads.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record, records, string, strings } from "../runtime/values.mjs";
@@ -20,7 +20,7 @@ import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { readTaskQueue } from "../tasks/task-queue.js";
 import { readTaskDecisions } from "../tasks/task-decisions.js";
 import { taskDecisionEvidence, taskDecisionsByReference } from "../tasks/task-approvals.js";
-import { treeTasks } from "../tasks/task-snapshot.js";
+import { tasksByLogicalPath, treeTasks } from "../tasks/task-snapshot.js";
 import { checkSerializedTaskHistory } from "../git/serialized-tasks.js";
 
 export enum AgentReviewKind {
@@ -119,6 +119,9 @@ function reviewTasks(root: string) {
     let tasks = snapshots.get(tree);
     if (!tasks) {
       tasks = treeTasks(root, tree);
+      // A serialized push advances by one tree per delivery. Keep adjacent
+      // snapshots and a baseline without retaining every historical task body.
+      if (snapshots.size >= 3) snapshots.delete(snapshots.keys().next().value ?? "");
       snapshots.set(tree, tasks);
     }
     return tasks;
@@ -352,6 +355,35 @@ function workScope(root: string): string {
   if (result.status === 1) return "detached";
   throw new InvalidInput("Cannot identify current work scope");
 }
+export function pendingTaskAssociation(root: string) {
+  const selected = store(receiptPath(root))
+    .read()
+    .pending.find((entry) => entry.scope === workScope(root));
+  return {
+    tasks: selected?.tasks ?? [],
+    tip: selected?.tip,
+    digest: createHash("sha256")
+      .update(JSON.stringify(selected ?? null))
+      .digest("hex"),
+  };
+}
+
+export function renamePendingTaskAssociations(
+  root: string,
+  mapping: ReadonlyMap<string, string>,
+  expected: string,
+): void {
+  const scope = workScope(root);
+  withReviewState(root, (state, target) => {
+    const selected = state.pending.find((entry) => entry.scope === scope);
+    if (!selected?.tasks.some((reference) => mapping.has(reference))) return;
+    if (createHash("sha256").update(JSON.stringify(selected)).digest("hex") !== expected)
+      throw new StateConflict("Pending publication associations changed during project rename");
+    selected.tasks = [...new Set(selected.tasks.map((reference) => mapping.get(reference) ?? reference))].sort();
+    target.write(state);
+  });
+}
+
 function pendingTasks(root: string, tip?: string): string[] {
   const state = store(receiptPath(root)).read();
   if (!tip) return state.pending.find((entry) => entry.scope === workScope(root))?.tasks ?? [];
@@ -625,23 +657,37 @@ export function checkAgentPush(root: string, tip: string, remote: string, publis
   });
 }
 
-export function checkAgentPublication(
+function publicationReviewRange(
+  newDestination: boolean,
+  base: string,
+  empty: string,
+  boundary: string | undefined,
+  remote: string,
+  tip: string,
+) {
+  const start = newDestination ? (base === empty ? empty : (boundary ?? base)) : remote;
+  const command = `workbench review task --base ${start} --commit ${tip}`;
+  const range = newDestination
+    ? base === empty
+      ? "new destination, full snapshot"
+      : "new destination, shared boundary"
+    : "existing destination, remote tip";
+  return { command, range, start };
+}
+
+/** Only immutable tree contents and repository policy are shared by this invocation's branch ranges. */
+export function publicationSnapshot(root: string) {
+  return { policies: new Map<string, ReviewPolicy>(), tasksAt: reviewTasks(root) };
+}
+
+function outgoingHistory(
   root: string,
   tip: string,
   remote: string,
-  {
-    finalizingTasks,
-    receiverCommits,
-    assessTaskHistory,
-  }: {
-    finalizingTasks?: ReadonlySet<string>;
-    receiverCommits?: () => string[];
-    assessTaskHistory?: (check: () => void) => void;
-  } = {},
-): void {
-  const policies = new Map<string, ReviewPolicy>();
-  const tree = reviewTree(root, tip),
-    newDestination = /^0+$/.test(remote);
+  receiverCommits: (() => string[]) | undefined,
+  policies: Map<string, ReviewPolicy>,
+) {
+  const newDestination = /^0+$/.test(remote);
   const published = newDestination ? (receiverCommits?.() ?? []) : [remote];
   const rows = git(
     root,
@@ -655,10 +701,13 @@ export function checkAgentPublication(
       if (!commit || !contents) throw new InvalidInput("Invalid outgoing Git history");
       return { commit, contents: oid(contents), parents };
     });
-  if (!rows.length) return;
+  const tree = rows[0]?.contents;
+  if (!tree) return undefined;
   const knownTrees = new Map(rows.map((row) => [row.commit, row.contents]));
   const frontier = [...new Set(rows.flatMap((row) => row.parents.filter((parent) => !knownTrees.has(parent))))];
-  for (const parent of frontier) knownTrees.set(parent, reviewTree(root, parent));
+  // Resolve the shared boundary of a merge in a single Git read.
+  const boundaryTrees = readCommitTrees(root, frontier);
+  for (const parent of frontier) knownTrees.set(parent, boundaryTrees.get(parent) ?? reviewTree(root, parent));
   const empty = emptyReviewTree(root);
   // A single published boundary proves the complete outgoing range. A disconnected or
   // multi-parent frontier can still be reviewed against the complete tree.
@@ -667,10 +716,9 @@ export function checkAgentPublication(
     ? frontier.length === 1 && boundary && rows.every(({ parents }) => parents.length > 0)
       ? (knownTrees.get(boundary) ?? empty)
       : empty
-    : reviewTree(root, remote);
+    : (knownTrees.get(remote) ?? reviewTree(root, remote));
   loadReviewPolicies(root, [base, tree, empty, ...knownTrees.values()], policies);
-  const policy = reviewContextPolicy(root, { base, tree }, policies),
-    tasksAt = reviewTasks(root);
+  const policy = reviewContextPolicy(root, { base, tree }, policies);
   const commits = rows.map(({ commit, contents, parents }) => {
     const parentTrees = parents.map((parent) => knownTrees.get(parent) ?? reviewTree(root, parent));
     const required = reviewContextPolicy(
@@ -686,34 +734,49 @@ export function checkAgentPublication(
     policy.task_approvals ||= required.task_approvals;
     return { commit, contents, parentTrees, serialized: required.serialized_tasks };
   });
-  assessTaskHistory?.(() => {
-    checkSerializedTaskHistory(commits, empty, tasksAt);
-  });
-  const receipts = readReviews(root);
-  const taskReviews = receipts.filter((entry) => entry.kind === AgentReviewKind.Task),
-    aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
-    ancestors = new Set(knownTrees.values()),
-    selectedTasks = tasksAt(tree),
-    associated = new Set(finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), tasksAt(base), selectedTasks));
-  if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
-  const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
-  const uncovered = new Set(policy.tasks && !wholeSnapshotReviewed ? associated : []);
+  return { tree, base, empty, boundary, newDestination, knownTrees, policy, commits };
+}
+
+/** Restrict older-history reads to receipts that could still cover a missing delivery. */
+function creditTaskReceipts(
+  root: string,
+  tip: string,
+  taskReviews: AgentReview[],
+  tasksAt: ReturnType<typeof reviewTasks>,
+  base: string,
+  empty: string,
+  ancestors: Set<string>,
+  uncovered: Set<string>,
+  selectedTasks: ReturnType<typeof treeTasks>,
+) {
+  const selectedByPath = tasksByLogicalPath(selectedTasks);
   // Both trees must be reachable, but a rewrite or merge can change their
   // traversal order. Index each missing tree before walking older history.
   const changedWork = new Set<string>();
+  const latest = new Map<string, AgentReview>();
   const waiting = new Map<string, AgentReview[]>();
   const needsBase = (entry: AgentReview) => entry.base !== base && entry.base !== empty && !ancestors.has(entry.base);
+  const numbers = new Set([...uncovered].map((reference) => reference.split(":")[1]));
   const credit = (entry: AgentReview) => {
     const reviewed = tasksAt(entry.tree);
     for (const reference of entry.tasks) {
       const prior = reviewed.get(reference);
-      if (!prior || !uncovered.has(reference)) continue;
-      if (selectedTasks.get(reference)?.workDigest === prior.workDigest) uncovered.delete(reference);
-      else changedWork.add(reference);
+      if (!prior) continue;
+      // A scope rename retains the task's record path. Credit the original receipt only for exact reviewed work.
+      const current = selectedByPath.get(prior.path);
+      if (current) {
+        if (current.task.workDigest === prior.workDigest) uncovered.delete(current.reference);
+        else changedWork.add(current.reference);
+      }
     }
   };
   for (const entry of taskReviews) {
-    if (!entry.tasks.some((task) => uncovered.has(task))) continue;
+    if (!uncovered.size) break;
+    if (!entry.tasks.some((reference) => numbers.has(reference.split(":")[1]))) continue;
+    for (const reference of entry.tasks) {
+      if (uncovered.has(reference) && entry.reviewed > (latest.get(reference)?.reviewed ?? ""))
+        latest.set(reference, entry);
+    }
     const missing = new Set<string>();
     if (!ancestors.has(entry.tree)) missing.add(entry.tree);
     if (needsBase(entry)) missing.add(entry.base);
@@ -752,11 +815,57 @@ export function checkAgentPublication(
   for (const pending of waiting.values())
     for (const review of pending)
       for (const task of review.tasks) if (uncovered.has(task)) unreachableEvidence.add(task);
-  function gap(reference: string) {
-    if (changedWork.has(reference)) return "the reviewed task or its supporting files changed";
-    if (unreachableEvidence.has(reference)) return "a review depends on a tree outside the outgoing ancestry";
+  return (reference: string) => {
+    const reason = changedWork.has(reference)
+      ? "the reviewed task or its supporting files changed"
+      : unreachableEvidence.has(reference)
+        ? "a review depends on a tree outside the outgoing ancestry"
+        : undefined;
+    if (reason) {
+      const old = latest.get(reference)?.tree;
+      // Detached receipt trees may already have been pruned. A diagnostic
+      // comparison can explain a rewrite, but never grants publication credit.
+      if (old && gitRevision(root, old + "^{tree}") === old)
+        return reason + ". Compare the last reviewed snapshot with git diff " + old + " " + tip + " --";
+      return reason;
+    }
     return "no applicable review covers the delivery";
-  }
+  };
+}
+
+export function checkAgentPublication(
+  root: string,
+  tip: string,
+  remote: string,
+  {
+    finalizingTasks,
+    receiverCommits,
+    assessTaskHistory,
+    snapshot = publicationSnapshot(root),
+  }: {
+    snapshot?: ReturnType<typeof publicationSnapshot>;
+    finalizingTasks?: ReadonlySet<string>;
+    receiverCommits?: () => string[];
+    assessTaskHistory?: (check: () => void) => void;
+  } = {},
+): void {
+  const { policies, tasksAt } = snapshot;
+  const rangeInfo = outgoingHistory(root, tip, remote, receiverCommits, policies);
+  if (!rangeInfo) return;
+  const { tree, base, empty, boundary, newDestination, knownTrees, policy, commits } = rangeInfo;
+  assessTaskHistory?.(() => {
+    checkSerializedTaskHistory(commits, empty, tasksAt);
+  });
+  const receipts = readReviews(root);
+  const taskReviews = receipts.filter((entry) => entry.kind === AgentReviewKind.Task),
+    aggregate = taskReviews.filter((entry) => entry.tree === tree && entry.base === base),
+    ancestors = new Set(knownTrees.values()),
+    selectedTasks = tasksAt(tree),
+    associated = new Set(finalizingTasks ?? unpublishedTasks(pendingTasks(root, tip), tasksAt(base), selectedTasks));
+  if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
+  const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
+  const uncovered = new Set(policy.tasks && !wholeSnapshotReviewed ? associated : []);
+  const gap = creditTaskReceipts(root, tip, taskReviews, tasksAt, base, empty, ancestors, uncovered, selectedTasks);
   const decisions =
     policy.task_approvals || finalizingTasks?.size
       ? taskDecisionIssues(root, {
@@ -773,30 +882,23 @@ export function checkAgentPublication(
   const blockedTasks = new Set(decisions.keys());
   const commands: string[] = [];
   if (policy.tasks && !wholeSnapshotReviewed && (!associated.size || uncovered.size)) {
-    const start = newDestination ? (base === empty ? empty : (boundary ?? base)) : remote;
-    const command = `workbench review task --base ${start} --commit ${tip}`;
+    const { command, range, start } = publicationReviewRange(newDestination, base, empty, boundary, remote, tip);
     commands.push(command);
-    for (const task of uncovered.size ? uncovered : [undefined])
-      findings.push({
-        reason: "accumulated-review",
-        ...(task ? { task } : {}),
-        message: task ? task + ": " + gap(task) + "." : "Accumulated work review is required.",
-        remedy: command,
-      });
-    for (const reference of uncovered) blockedTasks.add(reference);
+    const missing = [...uncovered].map((task) => {
+      blockedTasks.add(task);
+      const message = task + ": " + gap(task) + ".";
+      findings.push({ reason: "accumulated-review", task, message, remedy: command });
+      return message;
+    });
+    const subject = uncovered.size ? [...uncovered].join(", ") : "the outgoing snapshot";
+    if (!uncovered.size)
+      findings.push({ reason: "accumulated-review", message: "Accumulated work review is required.", remedy: command });
     issues.push(
-      uncovered.size
-        ? `Accumulated work review is required for ${[...uncovered].join(", ")}. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification.`
-        : `Accumulated work review is required for the outgoing snapshot. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification. Task records are optional.`,
+      `Accumulated work review is required for ${subject}. Inspect ${command}. After review, repeat with --record, --expected, --summary and --verification.` +
+        (uncovered.size ? "" : " Task records are optional."),
+      "Review range (" + range + "): " + start + " to " + tip + ".",
+      ...missing,
     );
-
-    const range = newDestination
-      ? base === empty
-        ? "new destination, full snapshot"
-        : "new destination, shared boundary"
-      : "existing destination, remote tip";
-    issues.push("Review range (" + range + "): " + start + " to " + tip + ".");
-    for (const task of uncovered) issues.push(task + ": " + gap(task) + ".");
   }
   if (issues.length)
     throw new PublicationBlocker({

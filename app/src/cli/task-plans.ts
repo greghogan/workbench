@@ -97,7 +97,11 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
           const claim = claims.get(view.reference);
           return {
             view,
-            status: claim ? "Transfer recorded" : view.document?.metadata.status,
+            status: claim
+              ? claim.selected
+                ? "Transfer recorded"
+                : "Transferred as context"
+              : view.document?.metadata.status,
             problem: claim
               ? `Saved link to ${claim.task}. ${claim.operation.operation.completed ? "Preview deletion if this draft is redundant." : "Recover the interrupted transfer."}`
               : view.problem,
@@ -168,7 +172,7 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
     .option("--diff", "Show changes since the retained approval")
     .option("--file <path>", "Read a supporting file")
     .option("--approved", "Read the retained approved version")
-    .option("--output <path>", "Save exact contents to a new file")
+    .option("--output <path>", "Write exact contents to a new file or use - for stdout")
     .action(
       (
         value: string,
@@ -186,7 +190,8 @@ export function registerTaskPlanCommands(tasks: Command, root: string): void {
           if (!entry) throw new InvalidInput("Supporting file not found");
           const bytes = readGitObjects(root, [entry.oid], 8 * 1024 * 1024).get(entry.oid);
           if (!bytes) throw new InvalidInput("Plan contents are unavailable");
-          if (options.output) {
+          if (options.output === "-") process.stdout.write(bytes);
+          else if (options.output) {
             writeFileSync(options.output, bytes, { flag: "wx", mode: entry.mode === "100755" ? 0o700 : 0o600 });
             console.log(
               command.optsWithGlobals<PlanOptions>().json

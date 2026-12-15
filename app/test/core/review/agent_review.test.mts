@@ -1,3 +1,4 @@
+import { repositoryTemplate } from "../../fixtures/git-template.mts";
 import { publicationStatus } from "../../../src/core/git/publication-status.ts";
 import { checkPushPublication } from "../../../src/core/git/push-publication.ts";
 import { fixtureToolTable } from "../../fixtures/project-pin.mts";
@@ -41,11 +42,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
   for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "workbench-agent-review-"));
-  temporary.push(root);
-  vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
-  const git = (args: string[]) => gitBytes(root, args).toString().trim();
+const copyBaseline = repositoryTemplate();
+function seedReview(root: string) {
+  const git = (args: string[]) => gitBytes(root, args);
   git(["init"]);
   git(["config", "user.name", "Test"]);
   git(["config", "user.email", "test@example.invalid"]);
@@ -59,6 +58,14 @@ function fixture() {
   writeFileSync(join(root, "source.ts"), "export const value=1;\n");
   git(["add", "."]);
   git(["-c", "core.hooksPath=/dev/null", "commit", "-m", "baseline"]);
+}
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "workbench-agent-review-"));
+  temporary.push(root);
+  vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
+  const git = (args: string[]) => gitBytes(root, args).toString().trim();
+  copyBaseline(root, undefined, seedReview);
   const base = git(["rev-parse", "HEAD"]);
   const review = (
     kind = AgentReviewKind.Changes,
@@ -599,7 +606,7 @@ test("delegated work can use uncommitted project approval without inheriting exe
     });
   };
   expect(taskDecisionPath(checkout)).toBe(taskDecisionPath(f.root));
-  expect(existsSync(taskQueuePath(checkout))).toBe(false);
+  expect(taskQueuePath(checkout) !== undefined && existsSync(taskQueuePath(checkout) ?? "")).toBe(false);
   command(["add", "."]);
   review();
   checkAgentCommit(checkout);
@@ -623,7 +630,7 @@ test("delegated work can use uncommitted project approval without inheriting exe
   }).toThrow(/acceptance does not cover/);
   changeTaskStatus(checkout, "TSK-0", "Accepted", undefined, true);
   checkAgentPush(checkout, "HEAD", baseline);
-  expect(existsSync(taskQueuePath(checkout))).toBe(false);
+  expect(taskQueuePath(checkout) !== undefined && existsSync(taskQueuePath(checkout) ?? "")).toBe(false);
 
   // Accepting the delegated outcome preserves the parent's previously accepted version.
   f.git(["add", "."]);

@@ -9,21 +9,28 @@ import {
 export { decodeTaskDecisionChange, type TaskDecision, type TaskDecisionChange } from "./task-decision-state.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record, records } from "../runtime/values.mjs";
 import { BoundedState } from "../storage/bounded-state.js";
 import { taskProjectStateFile, taskRepositoryDirectory } from "./task-project-state.js";
-import { repositoryStateId } from "../git/local-identity.js";
-import { checkoutStateId, projectPathKey } from "../projects/project-registry.js";
+import { ensureRepositoryStateId, repositoryStateId } from "../git/local-identity.js";
+import { checkoutStateId, ensureCheckoutStateId } from "../projects/project-registry.js";
 
 const decisionPaths = new AsyncLocalStorage<Map<string, string>>();
-export function taskDecisionPath(root: string, create = false): string {
+export function taskDecisionPath(root: string): string | undefined {
   const pinned = decisionPaths.getStore()?.get(resolve(root));
   if (pinned) return pinned;
   const repository = taskRepositoryDirectory(root);
-  const id = repository
-    ? (repositoryStateId(repository, create) ?? "uninitialized-" + projectPathKey(repository))
-    : checkoutStateId(root, create);
+  const id = repository ? repositoryStateId(repository) : checkoutStateId(root);
+  return id ? taskProjectStateFile(id, "task-decisions") : undefined;
+}
+
+export function ensureTaskDecisionPath(root: string): string {
+  const pinned = decisionPaths.getStore()?.get(resolve(root));
+  if (pinned) return pinned;
+  const repository = taskRepositoryDirectory(root);
+  const id = repository ? ensureRepositoryStateId(repository) : ensureCheckoutStateId(root);
   return taskProjectStateFile(id, "task-decisions");
 }
 
@@ -54,7 +61,8 @@ function store(path: string) {
 }
 
 export function readTaskDecisionStates(root: string): readonly TaskDecisionState[] {
-  return store(taskDecisionPath(root)).read().tasks;
+  const path = taskDecisionPath(root);
+  return path ? store(path).read().tasks : [];
 }
 export function readTaskDecisions(root: string, states = readTaskDecisionStates(root)): TaskDecision[] {
   return states.flatMap((task) => task.decisions).filter((decision) => !decision.comparisonOnly);
@@ -62,6 +70,59 @@ export function readTaskDecisions(root: string, states = readTaskDecisionStates(
 
 export function readTaskDecisionHistory(root: string): TaskDecision[] {
   return readTaskDecisionStates(root).flatMap((task) => task.decisions);
+}
+
+/** Keep branch-local decisions and recognize a previously copied decision as proof of shared history. */
+export function renamedTaskDecisions(
+  root: string,
+  mapping: ReadonlyMap<string, string>,
+  sameRetainedTask: (before: string, after: string) => boolean,
+  publish = false,
+) {
+  const path = taskDecisionPath(root);
+  if (!path) return [];
+  const target = store(path);
+  const state = target.read();
+  const existing = new Map(state.tasks.map((item) => [item.reference, item]));
+  const changes: { before: TaskDecisionState | undefined; after: TaskDecisionState }[] = [];
+  for (const item of state.tasks) {
+    const reference = mapping.get(item.reference);
+    if (!reference || !item.decisions.length) continue;
+    const decisions = item.decisions.map(({ recordedReference, ...decision }) => {
+      const origin = recordedReference ?? decision.reference;
+      return { ...decision, reference, ...(origin === reference ? {} : { recordedReference: origin }) };
+    });
+    const prior = existing.get(reference);
+    const merged = new Map(prior?.decisions.map((decision) => [decisionIdentity(decision), decision]));
+    const proof = (decision: TaskDecision) => ({ ...decision, comparisonOnly: undefined });
+    if (
+      prior &&
+      !decisions.some((decision) => {
+        const previous = merged.get(decisionIdentity(decision));
+        return previous && isDeepStrictEqual(proof(previous), proof(decision));
+      }) &&
+      !sameRetainedTask(item.reference, reference)
+    )
+      throw new StateConflict(`${reference}: different human decisions already exist for the new scope`);
+    for (const decision of decisions) {
+      const key = decisionIdentity(decision);
+      const previous = merged.get(key);
+      if (previous && !isDeepStrictEqual(proof(previous), proof(decision)))
+        throw new StateConflict(`${reference}: conflicting decisions exist for the same reviewed version`);
+      merged.set(
+        key,
+        previous?.comparisonOnly || decision.comparisonOnly ? { ...decision, comparisonOnly: true } : decision,
+      );
+    }
+    const next = [...merged.values()];
+    if (prior && isDeepStrictEqual(prior.decisions, next)) continue;
+    const revision = prior ? Math.max(prior.revision, item.revision) + 1 : item.revision;
+    const after = decodeState({ reference, revision, decisions: next });
+    changes.push({ before: prior, after });
+    existing.set(reference, after);
+  }
+  if (publish && changes.length) target.write({ ...state, tasks: [...existing.values()] });
+  return changes;
 }
 
 /** A revision remains even after revocation, so recovery cannot restore a superseded approval. */
@@ -90,16 +151,14 @@ function applied(current: TaskDecisionState | undefined, change: TaskDecisionCha
 }
 export function decisionChangeApplied(root: string, change: TaskDecisionChange): boolean {
   return applied(
-    store(taskDecisionPath(root))
-      .read()
-      .tasks.find((task) => task.reference === change.reference),
+    readTaskDecisionStates(root).find((task) => task.reference === change.reference),
     change,
   );
 }
 
 /** The task lock protects publication; recovery merges only the affected task's decision revision. */
 export function applyTaskDecisionChange(root: string, change: TaskDecisionChange): void {
-  const target = store(taskDecisionPath(root, true)),
+  const target = store(ensureTaskDecisionPath(root)),
     data = target.read(),
     current = data.tasks.find((task) => task.reference === change.reference);
   if (applied(current, change)) return;

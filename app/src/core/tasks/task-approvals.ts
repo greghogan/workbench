@@ -1,8 +1,15 @@
+import { taskFileChanges, type SupportingFileChange } from "./supporting-file-changes.js";
 import { spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { relative } from "node:path";
 import { readConfig } from "../projects/project-configuration.js";
-import { taskDecisionPath, readTaskDecisions, readTaskDecisionHistory, type TaskDecision } from "./task-decisions.js";
+import {
+  ensureTaskDecisionPath,
+  taskDecisionPath,
+  readTaskDecisions,
+  readTaskDecisionHistory,
+  type TaskDecision,
+} from "./task-decisions.js";
 import {
   retainPlanApproval,
   readPlanApproval,
@@ -68,33 +75,18 @@ export function taskReviewVersion(root: string, task: Pick<TaskRecord, "path" | 
   return taskOutcomeDigest(task.contents, taskPlanFiles(root, task));
 }
 export const retainTaskPlanApproval = (root: string, snapshot: TaskPlanApproval): string =>
-  retainPlanApproval(taskDecisionPath(root, true), snapshot);
-export const readTaskPlanApproval = (root: string, decision: TaskDecision): TaskPlanApproval | undefined =>
-  readPlanApproval(taskDecisionPath(root), decision);
+  retainPlanApproval(ensureTaskDecisionPath(root), snapshot);
+export function readTaskPlanApproval(root: string, decision: TaskDecision): TaskPlanApproval | undefined {
+  const path = taskDecisionPath(root);
+  return path ? readPlanApproval(path, decision) : undefined;
+}
 
 export interface TaskApprovalView {
   at: string;
   contents: string;
   current: boolean;
   source?: TaskDecision["source"];
-  files: { name: string; change: "added" | "changed" | "removed" }[];
-}
-
-export function taskFileChanges(
-  beforeFiles: TaskPlanApproval["files"],
-  afterFiles: TaskPlanApproval["files"],
-): TaskApprovalView["files"] {
-  const previous = new Map(beforeFiles.map((file) => [file.name, file])),
-    current = new Map(afterFiles.map((file) => [file.name, file]));
-  return [...new Set([...previous.keys(), ...current.keys()])].sort().flatMap((name): TaskApprovalView["files"] => {
-    const before = previous.get(name),
-      after = current.get(name);
-    if (!before) return [{ name, change: "added" }];
-    if (!after) return [{ name, change: "removed" }];
-    return before.contents !== after.contents || before.executable !== after.executable
-      ? [{ name, change: "changed" }]
-      : [];
-  });
+  files: SupportingFileChange[];
 }
 
 export function latestTaskReviews(root: string, history = readTaskDecisionHistory(root)): Map<string, TaskDecision> {
@@ -121,6 +113,20 @@ export function taskDecisionsByReference(decisions: readonly TaskDecision[]): Ma
   return grouped;
 }
 
+/** A branch can use any active approval covering its exact plan and supporting files. */
+export function matchingTaskApproval(root: string, decisions: readonly TaskDecision[], scope: string) {
+  const approvals = decisions.filter((decision) => decision.status === "Approved" && !decision.comparisonOnly);
+  approvals.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+  let latest: { decision: TaskDecision; snapshot: TaskPlanApproval | undefined } | undefined;
+  for (const decision of approvals) {
+    const snapshot = readTaskPlanApproval(root, decision);
+    const observed = { decision, snapshot };
+    if (taskPlanMatches(scope, snapshot)) return { ...observed, matches: true };
+    latest ??= observed;
+  }
+  return latest && { ...latest, matches: false };
+}
+
 export function taskDecisionEvidence(
   root: string,
   decisions: readonly TaskDecision[],
@@ -136,15 +142,12 @@ export function taskDecisionEvidence(
     return versions.get(decision);
   };
   let current: string | undefined;
-  let approval: TaskDecision | undefined;
   let acceptance: TaskDecision | undefined;
   let latest: TaskDecision | undefined;
   let accepted = false;
   for (const decision of decisions) {
     if (!latest || Date.parse(decision.updated) >= Date.parse(latest.updated)) latest = decision;
-    if (decision.status === "Approved") {
-      if (!approval || Date.parse(decision.updated) >= Date.parse(approval.updated)) approval = decision;
-    } else {
+    if (decision.status === "Accepted") {
       if (!acceptance || Date.parse(decision.updated) >= Date.parse(acceptance.updated)) acceptance = decision;
       if (!accepted && decision.digest === digest) accepted = version(decision) === (current ??= outcome());
     }
@@ -154,15 +157,13 @@ export function taskDecisionEvidence(
   const acceptanceUnavailable = !!acceptance && !accepted && version(acceptance) === undefined;
   const previous =
     latest?.status === "Accepted" ? (recover ? recover(latest) : retainedAcceptancePlan(root, latest)) : undefined;
+  const scope = previous || decisions.some((decision) => decision.status === "Approved") ? plan() : undefined;
+  const approved = scope ? matchingTaskApproval(root, decisions, scope) : undefined;
+  const approval = approved?.decision;
   const decision = previous ? latest : approval;
-  const approved =
-    approval && (!previous || approval.source === "developer-requested-review")
-      ? readTaskPlanApproval(root, approval)
-      : undefined;
-  const snapshot = previous ?? approved;
-  const scope = snapshot ? plan() : undefined;
+  const snapshot = previous ?? approved?.snapshot;
   const matches = !!scope && taskPlanMatches(scope, snapshot);
-  const approvedScope = previous ? !!scope && taskPlanMatches(scope, approved) : matches;
+  const approvedScope = approved?.matches ?? false;
   return {
     approval,
     acceptance,
@@ -203,7 +204,8 @@ export function taskReviewedVersion(
   }
   const tree = decision.tree ?? gitRevision(root, "HEAD^{tree}");
   if (!tree) return;
-  const committed = treeTasks(root, tree, task.reference).get(task.reference);
+  const recordedReference = decision.recordedReference ?? task.reference;
+  const committed = treeTasks(root, tree, recordedReference).get(recordedReference);
   if (!committed) return;
   const contents =
     committed.status === "Accepted" ? committed.contents : replaceRecordStatus(committed.contents, "Accepted");
@@ -250,7 +252,7 @@ export function attachTaskDecisions(
       contents: snapshot.contents,
       ...(decision?.source ? { source: decision.source } : {}),
       current: evidence.matches,
-      files: taskFileChanges(snapshot.files, files),
+      files: taskFileChanges(snapshot.files, files, (file) => file.contents),
     };
   }
 }
