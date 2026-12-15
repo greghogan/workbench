@@ -1,4 +1,6 @@
-import { readTaskDecisionHistory } from "../../core/tasks/task-decisions.js";
+import { taskStateInputs } from "../../core/tasks/task-project-state.js";
+import { taskQueuePath } from "../../core/tasks/task-queue.js";
+import { readTaskDecisionHistory, taskDecisionPath } from "../../core/tasks/task-decisions.js";
 import { WeightedCache } from "../../core/storage/weighted-cache.js";
 import { retainedBytes } from "../../core/runtime/retained-bytes.js";
 import {
@@ -9,7 +11,7 @@ import {
   type TaskRecord,
 } from "../../core/tasks/task-model.js";
 import { attachTaskDecisions, latestTaskReviews, taskPlanFiles } from "../../core/tasks/task-approvals.js";
-import { attachTaskImplementations } from "../../core/tasks/task-implementations.js";
+import { attachTaskImplementations, taskImplementationPath } from "../../core/tasks/task-implementations.js";
 import { treeTasks } from "../../core/tasks/task-snapshot.js";
 
 export interface TaskInput {
@@ -126,4 +128,12 @@ export function taskRecordState(root: string, inputs: readonly TaskInput[], read
     problem = error instanceof Error ? error.message : String(error);
   }
   return { records, errors, problem, reviews };
+}
+
+export function observeTaskState(root: string, observe: (path: string) => void) {
+  const queue = taskQueuePath(root);
+  const decisions = taskDecisionPath(root);
+  for (const path of [...taskStateInputs(root), queue, decisions, taskImplementationPath(root)])
+    if (path) observe(path);
+  return { queue, decisions };
 }

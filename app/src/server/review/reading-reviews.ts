@@ -59,8 +59,8 @@ export class ReadingReviews {
   presentation(document: Pick<ReviewDocumentVersion, "unit" | "target">, confirmedAt?: string) {
     return this.store.presentation(documentReviewKey(document), confirmedAt);
   }
-  retainedImage(unit: string, target: string, path: string, digest: string): Buffer | undefined {
-    const key = documentReviewKey({ unit, target });
+  retainedImage(unit: string, target: string, path: string, digest: string, instance?: string): Buffer | undefined {
+    const key = documentReviewKey({ unit, target, ...(instance ? { instance } : {}) });
     const { baseline, draft } = this.store.presentation(key);
     for (const saved of [baseline, draft?.version]) {
       if (saved?.attachments?.[path] !== digest) continue;

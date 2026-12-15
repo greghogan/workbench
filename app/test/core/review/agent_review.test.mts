@@ -599,7 +599,7 @@ test("delegated work can use uncommitted project approval without inheriting exe
     });
   };
   expect(taskDecisionPath(checkout)).toBe(taskDecisionPath(f.root));
-  expect(existsSync(taskQueuePath(checkout))).toBe(false);
+  expect(taskQueuePath(checkout) !== undefined && existsSync(taskQueuePath(checkout) ?? "")).toBe(false);
   command(["add", "."]);
   review();
   checkAgentCommit(checkout);
@@ -623,7 +623,7 @@ test("delegated work can use uncommitted project approval without inheriting exe
   }).toThrow(/acceptance does not cover/);
   changeTaskStatus(checkout, "TSK-0", "Accepted", undefined, true);
   checkAgentPush(checkout, "HEAD", baseline);
-  expect(existsSync(taskQueuePath(checkout))).toBe(false);
+  expect(taskQueuePath(checkout) !== undefined && existsSync(taskQueuePath(checkout) ?? "")).toBe(false);
 
   // Accepting the delegated outcome preserves the parent's previously accepted version.
   f.git(["add", "."]);

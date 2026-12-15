@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-K: Rename projects and relocate checkouts
@@ -72,7 +72,7 @@ their snapshots. Scope mapping used to compare delivery history does not change 
 ## Delivery checklist
 
 - [x] Identify and relocate registered checkouts by name, previous path, or registration ID.
-- [ ] Rename a project ID in place or during relocation and preserve task and review continuity.
+- [x] Rename a project ID in place or during relocation and preserve task and review continuity.
 
 ## Implementing-agent detail
 
@@ -108,6 +108,16 @@ refs, and local state. Document checkout relocation, scope renaming, and the com
 
 ## Implementation account
 
-Each Git worktree stores its registration ID. Relocation resolves a saved name, path, or registration ID, checks the
-marker at the new location, and verifies the preview under the registry lock. The existing registration retains its
-browser address, queue, reviews, and transfer ownership.
+Each Git worktree stores its registration ID. Relocation resolves a saved name, path, or ID, checks the matching marker
+at the new location, and revalidates the preview under the registry lock. The existing registration keeps its browser
+address, queue, reviews, and ownership of ongoing transfers.
+
+A scope rename applies the reviewed edits to the working tree and migrates pending task associations, saved plans, and
+review links. Linked worktrees retain their scope declarations until their branches adopt the change. Workbench checks
+for conflicting decision history before applying files or refs. Returning to a former scope can preserve exact decisions
+for the same task when Git proves continuity. Original decisions and review snapshots remain tied to the contents
+reviewed. Serialized delivery uses the record path to preserve task order across the rename and identify changes limited
+to scoped references.
+
+Moves and renames share recovery. The recovery record keeps the expected versions of affected files, queue entries, and
+planning refs, so resuming from the owning checkout preserves intervening edits and stops on conflicts.

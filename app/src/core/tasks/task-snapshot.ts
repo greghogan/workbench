@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join, posix, resolve } from "node:path";
+import { extname, join, posix, relative, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { readGitObjects, readGitPaths, readGitTree, type GitEntry } from "../git/git-snapshot.js";
 import { gitAncestor, gitRevision } from "../git/refs.js";
@@ -7,6 +7,7 @@ import { recordProjectsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { logicalRecordEntries } from "../records/archive-store.js";
 import { recordDocument } from "../records/record-document.js";
+import { renameScopeReferences, scopeTextExtensions, scopeTextLimit } from "../records/scope-references.js";
 import { normalizedNumber, relativeRecordPath } from "../records/record-identity.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { retainedBytes } from "../runtime/retained-bytes.js";
@@ -51,10 +52,17 @@ interface SnapshotTask {
   status: string;
   digest: string;
   workDigest: string;
+  attachments: ReadonlyMap<string, GitEntry>;
+  renamedWorkDigest: (scopes: ReadonlyMap<string, string>, next: SnapshotTask) => string;
   mode: string;
   files: () => TaskPlanApproval["files"];
   planScope: () => string;
   outcome: () => string;
+}
+
+/** Scope renames preserve the canonical record path in each logical tree, including archived records. */
+export function tasksByLogicalPath<T extends { path: string }>(tasks: ReadonlyMap<string, T>) {
+  return new Map([...tasks].map(([reference, task]) => [task.path, { reference, task }]));
 }
 
 const snapshotScopes = new WeightedCache<ReturnType<typeof recordProjectsFromData>>(2 * 1024 * 1024);
@@ -126,13 +134,12 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
     const parsed = recordDocument("TSK", contents, path),
       prefix = path.slice(0, -3) + "/",
       files = attachments.get(path) ?? [],
-      workDigest = taskDigest(
+      work = (supporting = files) =>
         JSON.stringify([
           Object.fromEntries(Object.entries(parsed.metadata).filter(([key]) => key !== "status")),
           parsed.body,
-          files.map(([name, entry]) => [name, entry.mode, entry.oid]),
-        ]),
-      );
+          supporting.map(([name, entry]) => [name, entry.mode, entry.oid]),
+        ]);
     let supporting: TaskPlanApproval["files"] | undefined;
     const supportingFiles = () => {
       supporting ??= snapshotSupportingFiles(root, prefix, files);
@@ -143,7 +150,35 @@ export function treeTasks(root: string, tree: string, reference?: string): Map<s
       contents,
       status: parsed.metadata.status,
       digest: taskDigest(contents),
-      workDigest,
+      workDigest: taskDigest(work()),
+      attachments: new Map(files),
+      renamedWorkDigest: (scopes, next) => {
+        const changed = files.filter(
+          ([name, entry]) =>
+            next.attachments.has(name) &&
+            next.attachments.get(name)?.oid !== entry.oid &&
+            scopeTextExtensions.has(extname(name).toLowerCase()),
+        );
+        const objects = readGitObjects(
+          root,
+          changed.map(([, entry]) => entry.oid),
+          scopeTextLimit,
+          { omitOversized: true },
+        );
+        const supporting = files.map(([name, entry]): [string, GitEntry] => {
+          const previous = objects.get(entry.oid);
+          if (!previous || !scopeTextExtensions.has(extname(name).toLowerCase())) return [name, entry];
+          const text = previous.toString();
+          if (!Buffer.from(text).equals(previous) || text.includes("\0")) return [name, entry];
+          const renamed = Buffer.from(renameScopeReferences(text, scopes));
+          const oid = createHash(entry.oid.length === 40 ? "sha1" : "sha256")
+            .update(`blob ${String(renamed.length)}\0`)
+            .update(renamed)
+            .digest("hex");
+          return [name, { ...entry, oid }];
+        });
+        return taskDigest(renameScopeReferences(work(supporting), scopes));
+      },
       mode: entries.get(path)?.mode ?? "",
       files: supportingFiles,
       planScope: () => taskPlanApprovalDigest(contents, supportingFiles()),
@@ -158,9 +193,15 @@ function historicalVerification(root: string) {
   let head: string | undefined;
   const ancestors = new Map<string, boolean>();
   const outcomes = new Map<string, string | undefined>();
-  const outcome = (revision: string, reference: string) => {
-    const key = revision + ":" + reference;
-    if (!outcomes.has(key)) outcomes.set(key, treeTasks(root, revision, reference).get(reference)?.outcome());
+  const outcome = (revision: string, task: TaskRecord) => {
+    const path = relative(root, task.path).replaceAll("\\", "/");
+    const key = revision + ":" + task.reference + ":" + path;
+    if (!outcomes.has(key)) {
+      const direct = treeTasks(root, revision, task.reference).get(task.reference);
+      // A registered scope can change IDs. Historical evidence still has to describe the same record and bytes.
+      const record = direct?.path === path ? direct : tasksByLogicalPath(treeTasks(root, revision)).get(path)?.task;
+      outcomes.set(key, record?.outcome());
+    }
     return outcomes.get(key);
   };
   return (task: TaskRecord, baseline: string, tree: string) => {
@@ -168,12 +209,12 @@ function historicalVerification(root: string) {
     if (!head) return false;
     if (!ancestors.has(baseline)) ancestors.set(baseline, head === baseline || gitAncestor(root, baseline, head));
     if (!ancestors.get(baseline)) return false;
-    const delivered = outcome(tree, task.reference);
+    const delivered = outcome(tree, task);
     // Later source changes are allowed only when the reviewed outcome survives.
     return (
       !!delivered &&
       delivered === (task.reviewDigest ?? task.digest) &&
-      (head === baseline || outcome(head, task.reference) === delivered)
+      (head === baseline || outcome(head, task) === delivered)
     );
   };
 }
@@ -235,11 +276,12 @@ export function acceptedTaskVersion(root: string, decision: TaskDecision): strin
   if (decision.status !== "Accepted") return;
   if (decision.outcome) return decision.outcome;
   if (!decision.tree) return;
-  const key = JSON.stringify([resolve(root), decision.tree, decision.reference, decision.digest]);
+  const reference = decision.recordedReference ?? decision.reference;
+  const key = JSON.stringify([resolve(root), decision.tree, reference, decision.digest]);
   const cached = legacyOutcomes.get(key);
   if (cached) return cached;
   if (!gitRevision(root, `${decision.tree}^{tree}`)) return;
-  const recorded = treeTasks(root, decision.tree, decision.reference).get(decision.reference);
+  const recorded = treeTasks(root, decision.tree, reference).get(reference);
   if (recorded?.status !== "Accepted" || recorded.digest !== decision.digest) return;
   const outcome = recorded.outcome();
   legacyOutcomes.set(key, outcome, key.length * 2 + 256);

@@ -595,7 +595,13 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             );
             if (query.image !== undefined && query.download !== "1") {
               if (!isSvg(filePath)) throw new WebError(404, "Plan image is unavailable for preview");
-              const saved = readingReviews.retainedImage("plan", plan.reference, filePath, query.image);
+              const saved = readingReviews.retainedImage(
+                "plan",
+                plan.reference,
+                filePath,
+                query.image,
+                plan.entries.get(planningPaths.instance)?.oid,
+              );
               if (saved) {
                 sendSandboxedSvg(response, saved);
                 return;

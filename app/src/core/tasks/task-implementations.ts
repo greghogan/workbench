@@ -1,4 +1,5 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { join, relative, isAbsolute, posix } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse } from "smol-toml";
@@ -18,7 +19,7 @@ import {
   workingReviewTree,
   type GitEntry,
 } from "../git/git-snapshot.js";
-import { repositoryStateId } from "../git/local-identity.js";
+import { ensureRepositoryStateId, repositoryStateId } from "../git/local-identity.js";
 import { gitRevision } from "../git/refs.js";
 import { sameGitEntry } from "../git/tree-publication.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
@@ -47,9 +48,9 @@ const oid = (value: unknown): string => {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(result)) throw new InvalidInput("Invalid implementation snapshot");
   return result;
 };
-export function taskImplementationPath(root: string, create = false): string | undefined {
+export function taskImplementationPath(root: string): string | undefined {
   const repository = taskRepositoryDirectory(root);
-  const id = repository && repositoryStateId(repository, create);
+  const id = repository && repositoryStateId(repository);
   return id ? taskProjectStateFile(id, "task-implementations") : undefined;
 }
 interface ImplementationCatalogue {
@@ -104,6 +105,37 @@ function store(path: string) {
     () => ({ version: 1, entries: [] }),
   );
 }
+
+/** Inspect the same exact evidence that publication copies under the implementation lock. */
+export function renamedTaskImplementations(root: string, mapping: ReadonlyMap<string, string>, publish = false) {
+  const path = taskImplementationPath(root);
+  if (!path || !mapping.size || !existsSync(path)) return [];
+  const inspect = () => {
+    const target = store(path);
+    const data = target.read();
+    const identity = (entry: TaskImplementation) => JSON.stringify([entry.reference, entry.planDigest, entry.tree]);
+    const existing = new Map(data.entries.map((entry) => [identity(entry), entry]));
+    const additions: TaskImplementation[] = [];
+    for (const entry of data.entries) {
+      const reference = mapping.get(entry.reference);
+      if (!reference) continue;
+      const next = { ...entry, reference };
+      const key = identity(next);
+      const prior = existing.get(key);
+      if (prior) {
+        if (!isDeepStrictEqual(prior, next))
+          throw new StateConflict(`${reference}: conflicting implementation evidence for the new scope`);
+      } else {
+        additions.push(next);
+        existing.set(key, next);
+      }
+    }
+    if (publish && additions.length) target.write({ ...data, entries: [...data.entries, ...additions] });
+    return additions;
+  };
+  return publish ? withCacheLocksSync([path], inspect, { mutable: false }) : inspect();
+}
+
 export function recordTaskImplementation(
   root: string,
   task: TaskRecord,
@@ -111,8 +143,9 @@ export function recordTaskImplementation(
   startedFrom?: string,
   previous?: TaskQueueEntry["verification"],
 ): TaskQueueEntry["verification"] {
-  const path = taskImplementationPath(root, true);
-  if (!path) return undefined;
+  const repository = taskRepositoryDirectory(root);
+  if (!repository) return undefined;
+  const path = taskProjectStateFile(ensureRepositoryStateId(repository), "task-implementations");
   const head = gitRevision(root, "HEAD");
   const taskPath = relative(root, task.path).replaceAll("\\", "/");
   const readPaths = (args: string[]) => gitBytes(root, args).toString().split("\0").filter(Boolean);

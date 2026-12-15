@@ -18,7 +18,7 @@ import {
 } from "./project-registry.js";
 import { refreshProjectRequirements } from "./project-requirements.js";
 
-export function inspectProjectRelocation(selector: string, directory: string) {
+export function inspectProjectRelocation(selector: string, directory: string, renaming = false) {
   const registry = projectRegistrySnapshot();
   const destination = canonicalProject(directory);
   const exact = registry.byId.get(selector) ?? registry.atPath(selector);
@@ -50,7 +50,7 @@ export function inspectProjectRelocation(selector: string, directory: string) {
     );
   const [scope] = readProjects(destination);
   if (!scope) throw new InvalidInput("The destination has no root project declaration");
-  if (scope.id !== oldScope)
+  if (!renaming && scope.id !== oldScope)
     throw new StateConflict("The scope ID changed; reconcile it with workbench project rename");
   const preview = {
     registration: registered.id,
@@ -79,9 +79,10 @@ export async function relocateConsumingProject(
   root: string,
   expected: string,
   signal?: AbortSignal,
+  renaming = false,
 ): Promise<void> {
   await withProjectRegistryWrite(() => {
-    const plan = inspectProjectRelocation(selector, root);
+    const plan = inspectProjectRelocation(selector, root, renaming);
     if (plan.digest !== expected) throw new StateConflict("The relocation preview is stale; inspect it again");
     relocateProject(plan.previous, plan.destination, plan.name);
     refreshProjectRequirements(plan.destination);

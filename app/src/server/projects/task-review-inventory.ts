@@ -3,9 +3,7 @@ import { join } from "node:path";
 import { recordInventory, readInventoryRecords } from "../../core/records/archive-store.js";
 import { readProjects } from "../../core/projects/project-configuration.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
-import { taskDecisionPath } from "../../core/tasks/task-decisions.js";
-import { taskImplementationPath } from "../../core/tasks/task-implementations.js";
-import { readTaskQueue, taskQueuePath } from "../../core/tasks/task-queue.js";
+import { readTaskQueue } from "../../core/tasks/task-queue.js";
 import { taskLifecycle, TaskLifecycle } from "../../core/tasks/task-workflow.js";
 import { observeTaskVerifications } from "../../core/tasks/task-snapshot.js";
 import { gitRevision } from "../../core/git/refs.js";
@@ -15,7 +13,12 @@ import { planningInputs } from "../../core/tasks/planning/planning-inputs.js";
 import { readPlanningRecords } from "../../core/tasks/planning/planning-read-model.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
 import { readBoundedFile } from "../../core/runtime/file-reads.js";
-import { applyRetainedDeliveries, retainedDeliveries, taskRecordState } from "../workspace/task-state.js";
+import {
+  applyRetainedDeliveries,
+  observeTaskState,
+  retainedDeliveries,
+  taskRecordState,
+} from "../workspace/task-state.js";
 import { reviewTasksByPath, workingReviewTaskOwners } from "../review/task-review-groups.js";
 
 /** Observe mutable task inputs, including empty supporting directories; archived inputs remain pinned by project state. */
@@ -37,13 +40,10 @@ export function taskReviewInventory(root: string, observe: (path: string) => voi
         reference: `${project.id}:TSK-${file.number}`,
       }));
     });
-  observe(taskDecisionPath(root));
-  observe(taskQueuePath(root));
+  observeTaskState(root, observe);
   // Use one ref inventory for invalidation, transfer claims and draft contents.
   const planning = capturePlanning(root);
   for (const path of planningInputs(root, planning.refs.keys())) observe(path);
-  const implementations = taskImplementationPath(root);
-  if (implementations) observe(implementations);
   let archived: Map<string, Buffer> | undefined;
   const prepared = taskRecordState(
       root,

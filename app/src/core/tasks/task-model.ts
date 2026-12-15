@@ -164,13 +164,17 @@ function inspectTaskGraph(root: string, decisions?: TaskDecision[]): TaskGraph {
 }
 
 /** Maps require the current documents and their relationships, independent of local review evidence. */
-export function readTaskStructure(root: string): TaskGraph {
+export function readTaskStructure(
+  root: string,
+  projects?: ReturnType<typeof readProjects>,
+  edits?: ReadonlyMap<string, string>,
+): TaskGraph {
   return withRepositoryReads(() => {
-    const tasks = readProjects(root).flatMap((project) => {
+    const tasks = (projects ?? readProjects(root)).flatMap((project) => {
       const files = recordInventory(root, project.path, "TSK");
       const bodies = readInventoryRecords(root, files);
       return files.map((file) => {
-        const contents = bodies.get(file.path)?.toString("utf8");
+        const contents = edits?.get(file.path) ?? bodies.get(file.path)?.toString("utf8");
         if (contents === undefined) throw new MissingResource(`Missing task: ${file.path}`);
         return {
           ...parseTask(root, `${project.id}:TSK-${file.number}`, file.path, contents),
