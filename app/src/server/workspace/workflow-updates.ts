@@ -58,13 +58,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
       context.taskQueue.entries,
       context.taskQueue.digest,
       context.taskQueue.ready,
-      context.workflowWork.map((task) => [
-        task.reference,
-        task.title,
-        task.parent,
-        context.taskState(task.reference),
-        context.index.taskReadiness.blockers(task),
-      ]),
+      context.workflowWork.map((task) => [task.reference, task.title, task.parent, context.taskState(task.reference)]),
     ],
     reviews: () => [
       ...readingQueues(),
@@ -87,7 +81,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
         context.index.snapshot.tasks.problem,
         context.projects,
         context.sources,
-        context.selectedRecords.map((record) => record.type).sort(),
+        context.recordCounts,
         visible[page](),
       ]),
     ),

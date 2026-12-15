@@ -1,3 +1,4 @@
+import { reviewWorkflows, type CommentSelection } from "../core/review/review-workflow.js";
 import { InvalidInput } from "../core/runtime/input-errors.js";
 import { DocumentReviewStore } from "../core/review/document-reviews.js";
 import { projectPaths } from "../core/projects/project-paths.js";
@@ -321,31 +322,18 @@ export function createCLI(root: string = projectRoot()) {
     .option("--project <id>", "Limit --all to a project and its descendants")
     .option("--collection <id>", "Limit --all to a collection")
     .addOption(
-      new Option("--workflow <page>", "Limit --all to the selected workflow page").choices(["plans", "reviews"]),
+      new Option("--workflow <page>", "Limit --all to the selected workflow page").choices([...reviewWorkflows]),
     )
-    .action(
-      async (
-        ids: string[],
-        options: {
-          all?: boolean;
-          checkout?: string;
-          project?: string;
-          collection?: string;
-          workflow?: "plans" | "reviews";
-        },
-      ) => {
-        const store = new DocumentReviewStore(root);
-        if (Boolean(ids.length) === Boolean(options.all)) throw new InvalidInput("Supply either review IDs or --all");
-        if (!options.all && (options.checkout || options.project || options.collection || options.workflow))
-          throw new InvalidInput("--project, --collection, and --workflow require --all");
-        if (options.project && options.collection) throw new InvalidInput("Select either --project or --collection");
-        if (options.all) {
-          const { openCommentIds } = await import("./review-comments.js");
-          ids = openCommentIds(root, store, options);
-        }
-        console.log(JSON.stringify(store.getMany(ids), null, 2));
-      },
-    );
+    .action(async (ids: string[], options: CommentSelection & { all?: boolean }) => {
+      const store = new DocumentReviewStore(root);
+      if (Boolean(ids.length) === Boolean(options.all)) throw new InvalidInput("Supply either review IDs or --all");
+      if (options.checkout !== undefined && !options.all) throw new InvalidInput("--checkout requires --all");
+      if (!options.all && (options.project || options.collection || options.workflow))
+        throw new InvalidInput("--project, --collection, and --workflow require --all");
+      if (options.project && options.collection) throw new InvalidInput("Select either --project or --collection");
+      const { writeReviews } = await import("./review-comments.js");
+      await writeReviews(store, options.all ? { all: options } : { ids });
+    });
   review
     .command("addressed")
     .description("Mark a document review as addressed")
@@ -374,6 +362,7 @@ export function createCLI(root: string = projectRoot()) {
     .description("Format Markdown, JSON, or YAML; print a file, or use --write / --check")
     .argument("[path]", "Markdown, JSON, or YAML file path")
     .option("--all", "Format records across all registered project scopes")
+    .option("--checkout <id>", "Require --all to run in the specified checkout")
     .option("--project <id>", "Limit --all to one registered scope")
     .addOption(new Option("--write", "Update the file in place").conflicts("check"))
     .addOption(new Option("--check", "Fail if formatting would change the file").conflicts("write"))

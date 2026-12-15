@@ -141,6 +141,7 @@ export function removePlanOperation(root: string, stored: StoredPlanOperation): 
   gitBytes(root, ["update-ref", "-d", stored.ref, stored.tree]);
 }
 export interface PlanClaim {
+  destination?: string;
   operation: StoredPlanOperation;
   reference: string;
   task: string;
@@ -161,7 +162,13 @@ export function planClaims(
       if (!/^[a-z][a-z0-9_-]*:TSK-[0-9A-Z]+$/.test(task) || names.has(reference))
         throw new InvalidInput("Invalid or repeated implementation claim");
       names.add(reference);
-      claims.push({ operation: stored, reference, task, selected: task === stored.operation.payload.selectedTask });
+      claims.push({
+        operation: stored,
+        reference,
+        task,
+        destination: plan.path,
+        selected: task === stored.operation.payload.selectedTask,
+      });
     }
   }
   return claims;

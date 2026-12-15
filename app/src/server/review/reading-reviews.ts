@@ -23,9 +23,9 @@ import { isSvg } from "../documents/document-image.js";
 import { posix } from "node:path";
 import {
   commentArguments,
-  type CommentScope,
   reviewWorkflow,
   type ReviewWorkflow,
+  type CommentScope,
 } from "../../core/review/review-workflow.js";
 import { markdownImages } from "../../core/records/markdown-links.js";
 
@@ -42,7 +42,7 @@ export function agentInstruction(selection: string | CommentScope, root: string)
   const command = launcher + " review comments ";
   if (typeof selection === "string")
     return `Read my comments with \`${command}${selection}\`, reply in chat, then run \`${launcher} review addressed ${selection}\`.`;
-  const checkout = checkoutStateId(root, false);
+  const checkout = checkoutStateId(root);
   if (!checkout) throw new StateConflict("The checkout containing these reviews is no longer registered");
   const args = commentArguments({ ...selection, checkout }).join(" ");
   return `Read all comments from Plans and Reviews with \`${command}${args}\`, reply in chat for each review, and run \`${launcher} review addressed REVIEW-ID\` for each one you resolve. Tell me which reviews remain open and why.`;
@@ -64,8 +64,8 @@ export class ReadingReviews {
   presentation(document: Pick<ReviewDocumentVersion, "unit" | "target">, confirmedAt?: string) {
     return this.store.presentation(documentReviewKey(document), confirmedAt);
   }
-  retainedImage(unit: string, target: string, path: string, digest: string): Buffer | undefined {
-    const key = documentReviewKey({ unit, target });
+  retainedImage(unit: string, target: string, path: string, digest: string, instance?: string): Buffer | undefined {
+    const key = documentReviewKey({ unit, target, ...(instance ? { instance } : {}) });
     const { baseline, draft } = this.store.presentation(key);
     for (const saved of [baseline, draft?.version]) {
       if (saved?.attachments?.[path] !== digest) continue;
@@ -172,7 +172,7 @@ export class ReadingReviews {
     const token = reviewHash(JSON.stringify([seen, version]));
     const images = this.capturedImages(version);
     const captured = { ...version, seen, ...(images ? { images } : {}) };
-    this.versions.set(token, captured, retainedBytes(captured) + 4096);
+    if (!this.versions.set(token, captured, retainedBytes(captured) + 4096)) return;
     return { token, ...(images ? { images } : {}) };
   }
   private version(token: string, key: string): ReviewDocumentVersion {

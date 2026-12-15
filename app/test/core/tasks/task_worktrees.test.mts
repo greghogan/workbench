@@ -24,12 +24,12 @@ import { git } from "../../fixtures/adoption.mjs";
 import { workPage } from "../../../src/server/views/workflow-pages.tsx";
 import { reviewsPage } from "../../../src/server/views/review-list.tsx";
 import { parseDOM } from "../../fixtures/dom.mjs";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 
 const roots: string[] = [];
 let root: string, initial: string;
 beforeEach(() => {
-  root = webFixture();
+  root = recordProject();
   roots.push(root);
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
   mkdirSync(join(root, "workbench/tasks"));
@@ -152,7 +152,7 @@ test("edited plans, unrelated history, and independent repositories cannot borro
   const baseline = implement(),
     checkout = worktree(baseline),
     unrelated = worktree(initial),
-    independent = webFixture();
+    independent = recordProject();
   roots.push(independent);
   expect(readTaskGraph(unrelated).require("demo:TSK-0").implementation).toBeUndefined();
   expect(taskImplementationPath(independent)).not.toBe(taskImplementationPath(root));

@@ -19,6 +19,8 @@ export function workReference(root: string, value: string, project?: string): st
 export function planTransferMessage(task: TaskRecord): string | undefined {
   const transfer = task.planning?.implementation;
   if (!transfer) return;
+  if (transfer.missing)
+    return `Historical transfer to ${transfer.task} in ${transfer.checkout}. The task is missing from that checkout.`;
   const action = transfer.pending ? "Resume transfer to" : "Continue implementation as";
   return `${action} ${transfer.task} in ${transfer.checkout}`;
 }

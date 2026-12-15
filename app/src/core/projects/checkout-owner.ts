@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { checkoutRegistrationPath, isCheckoutId, readCheckoutId, type CheckoutId } from "./checkout-identity.js";
-import { canonicalProject, checkoutStateId, projectRegistrySnapshot } from "./project-registry.js";
+import { canonicalProject, ensureCheckoutStateId, projectRegistrySnapshot } from "./project-registry.js";
 
 export interface CheckoutOwner {
   checkoutId: CheckoutId;
@@ -13,7 +13,7 @@ export function captureCheckoutOwner(root: string): CheckoutOwner {
   const checkout = canonicalProject(root);
   const path = checkoutRegistrationPath(checkout);
   if (!path) throw new InvalidInput("This operation requires a Git checkout");
-  const checkoutId = checkoutStateId(checkout, true);
+  const checkoutId = ensureCheckoutStateId(checkout);
   if (!isCheckoutId(checkoutId)) throw new InvalidInput("This operation requires a Git checkout identity");
   return { checkoutId, checkout };
 }

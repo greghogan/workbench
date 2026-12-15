@@ -1,14 +1,10 @@
-import { TaskReadiness } from "../../core/tasks/task-queue.js";
-import { lstatSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { supportingFiles } from "../../core/records/record-service.js";
+import { taskPlanFiles } from "../../core/tasks/task-approvals.js";
 import { recordInventory, readInventoryRecords } from "../../core/records/archive-store.js";
 import { readProjects } from "../../core/projects/project-configuration.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
-import { taskDecisionPath } from "../../core/tasks/task-decisions.js";
-import { taskImplementationPath } from "../../core/tasks/task-implementations.js";
-import { readTaskQueue, taskQueuePath } from "../../core/tasks/task-queue.js";
-import { TaskLifecycle } from "../../core/tasks/task-workflow.js";
-import { observeTaskVerifications } from "../../core/tasks/task-snapshot.js";
+import { TaskReadiness } from "../../core/tasks/task-queue.js";
 import { gitRevision } from "../../core/git/refs.js";
 import { capturePlanning, readPlans } from "../../core/tasks/planning/planning-store.js";
 import { readPlanOperations } from "../../core/tasks/planning/plan-operation-store.js";
@@ -16,75 +12,78 @@ import { planningInputs } from "../../core/tasks/planning/planning-inputs.js";
 import { readPlanningRecords } from "../../core/tasks/planning/planning-read-model.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
 import { readBoundedFile } from "../../core/runtime/file-reads.js";
-import { applyRetainedDeliveries, retainedDeliveries, taskRecordState } from "../workspace/task-state.js";
-import { reviewTasksByPath } from "../review/task-review-groups.js";
+import {
+  applyRetainedDeliveries,
+  observeTaskState,
+  retainedDeliveries,
+  taskRecordState,
+} from "../workspace/task-state.js";
+import { taskReviewDecision, reviewTasksByPath } from "../review/task-review-groups.js";
 
 /** Observe mutable task inputs, including empty supporting directories; archived inputs remain pinned by project state. */
 export function taskReviewInventory(root: string, observe: (path: string) => void) {
-  const walk = (path: string) => {
-    observe(path);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory())
-      for (const item of readdirSync(path, { withFileTypes: true })) {
-        if (!item.isSymbolicLink()) walk(join(path, item.name));
-        else observe(join(path, item.name));
-      }
-  };
+  // The record scanner observes hierarchy directories. Capture supporting paths when reading
+  // the corresponding record so approval binding and invalidation share the same inventory.
+  const attachments = new Map<string, ReturnType<typeof supportingFiles>>();
   const projects = readProjects(root),
     files = projects.flatMap((project) => {
-      walk(join(root, project.path, "workbench/tasks"));
+      observe(join(root, project.path, "workbench/tasks"));
       observe(join(root, project.path, projectPaths.state));
-      return recordInventory(root, project.path, "TSK").map((file) => ({
-        ...file,
-        reference: `${project.id}:TSK-${file.number}`,
-      }));
+      return recordInventory(root, project.path, "TSK", undefined, observe).map((file) => {
+        if (!file.archive) {
+          observe(file.path);
+          const path = relative(root, file.path).replaceAll("\\", "/");
+          attachments.set(file.path, supportingFiles({ type: "TSK", directory: root, path }, observe));
+        }
+        return { ...file, reference: `${project.id}:TSK-${file.number}` };
+      });
     });
-  observe(taskDecisionPath(root));
-  observe(taskQueuePath(root));
+  observeTaskState(root, observe);
   // Use one ref inventory for invalidation, transfer claims and draft contents.
   const planning = capturePlanning(root);
   for (const path of planningInputs(root, planning.refs.keys())) observe(path);
-  const implementations = taskImplementationPath(root);
-  if (implementations) observe(implementations);
   let archived: Map<string, Buffer> | undefined;
   const prepared = taskRecordState(
-      root,
-      files.map((file) => ({
-        reference: file.reference,
-        path: file.path,
-        archived: !!file.archive,
-        archiveOid: file.archive?.entry.oid,
-        read: () => {
-          if (file.archive)
-            archived ??= readInventoryRecords(
-              root,
-              files.filter((entry) => entry.archive),
-            );
-          return (archived?.get(file.path) ?? readBoundedFile(file.path, 2 * 1024 * 1024, "task record")).toString();
-        },
-      })),
-    ),
-    queue = readTaskQueue(root);
+    root,
+    files.map((file) => ({
+      reference: file.reference,
+      path: file.path,
+      archived: !!file.archive,
+      archiveOid: file.archive?.entry.oid,
+      read: () => {
+        if (file.archive)
+          archived ??= readInventoryRecords(
+            root,
+            files.filter((entry) => entry.archive),
+          );
+        return (archived?.get(file.path) ?? readBoundedFile(file.path, 2 * 1024 * 1024, "task record")).toString();
+      },
+    })),
+    observe,
+    (repository, task) => taskPlanFiles(repository, task, attachments.get(task.path)),
+  );
+  // An incomplete graph cannot establish an empty queue. The hub retains the last
+  // confirmed count while individual record errors remain local to their records.
+  if (prepared.problem) throw new Error(prepared.problem);
   const graph = workGraph(
     prepared.records,
     readPlanningRecords(root, readPlanOperations(root, planning.refs), readPlans(root, undefined, planning)),
   );
-
-  const records = prepared.problem ? [] : graph.tasks;
-  const readiness = new TaskReadiness(graph, queue);
-  observeTaskVerifications(root, records, queue.entries, observe);
+  const records = graph.tasks;
+  const readiness = new TaskReadiness(graph, prepared.queue);
   const awaiting = records.filter((task) => !task.archived);
   const pendingApprovals = awaiting.filter((task) => task.metadata.status === "Planned" && !task.previouslyApproved);
   if (pendingApprovals.length) {
     const head = gitRevision(root, "HEAD");
     if (head) applyRetainedDeliveries(pendingApprovals, retainedDeliveries(root, head, pendingApprovals));
   }
-  const decisions = awaiting.map((task) => [task.reference, readiness.state(task).lifecycle] as const);
-  const outcomes = new Set(
-    decisions.filter(([, state]) => state === TaskLifecycle.AwaitingAcceptance).map(([id]) => id),
+  const decisions = awaiting.map(
+    (task) => [task.reference, taskReviewDecision(readiness.state(task).lifecycle)] as const,
   );
+  const outcomes = new Set(decisions.filter(([, state]) => state === "outcome").map(([id]) => id));
   return {
     byPath: reviewTasksByPath(root, records),
-    approvals: decisions.filter(([, state]) => state === TaskLifecycle.AwaitingApproval).length,
+    approvals: decisions.filter(([, state]) => state === "approval").length,
     outcomes,
   };
 }

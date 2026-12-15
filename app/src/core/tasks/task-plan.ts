@@ -1,3 +1,4 @@
+import { compareOrdinal } from "../runtime/invariants.js";
 import { createHash } from "node:crypto";
 import MarkdownIt from "markdown-it";
 import { parseProseRecord } from "../records/record-document.js";
@@ -180,7 +181,13 @@ export function taskDeliveryShape(contents: string) {
 }
 
 /** Compare delivery scope and attachments independently of recorded progress. */
-export function taskDeliveryVersion(task: { contents: string; files: () => PlanFiles }) {
+export function taskDeliveryVersion(task: {
+  contents: string;
+  attachments: ReadonlyMap<string, { mode: string; oid: string }>;
+}) {
   const { text, checked } = taskDeliveryShape(task.contents);
-  return { plan: JSON.stringify([text, task.files()]), checked };
+  const files = [...task.attachments]
+    .sort(([a], [b]) => compareOrdinal(a, b))
+    .map(([path, entry]) => [path, entry.mode, entry.oid]);
+  return { plan: JSON.stringify([text, files]), checked };
 }
