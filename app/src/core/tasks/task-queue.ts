@@ -1,3 +1,18 @@
+import {
+  taskLifecycle,
+  TaskLifecycle,
+  taskStarted,
+  taskDelivery,
+  taskNeedsPlanApproval,
+  verificationGuidance,
+} from "./task-workflow.js";
+export {
+  taskStarted,
+  taskDelivery,
+  taskNeedsPlanApproval,
+  staleVerificationReasons,
+  verificationGuidance,
+} from "./task-workflow.js";
 import { hasCurrentAcceptance } from "./task-decision-state.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import { withRepositoryReads } from "../git/repository-reads.js";
@@ -24,7 +39,7 @@ import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { syncRecordOutputs } from "../records/record-outputs.js";
 import { ownedPath } from "../runtime/paths.js";
 import { ProjectEdits } from "../projects/project-edits.js";
-import { checkoutStateId } from "../projects/project-registry.js";
+import { checkoutStateId, ensureCheckoutStateId } from "../projects/project-registry.js";
 import { userDirectory } from "../storage/storage.js";
 import { taskDigest, TaskGraph, type TaskRecord } from "./task-model.js";
 import { gitRevision } from "../git/refs.js";
@@ -36,22 +51,26 @@ import {
   applyTaskDecisionChange,
   decisionChangeApplied,
   decodeTaskDecisionChange,
-  taskDecisionPath,
+  ensureTaskDecisionPath,
   withTaskDecisionPath,
   type TaskDecisionChange,
 } from "./task-decisions.js";
 
 const queuePaths = new AsyncLocalStorage<Map<string, string>>();
-export function taskQueuePath(root: string, create = false): string {
-  return (
-    queuePaths.getStore()?.get(resolve(root)) ??
-    join(userDirectory("state"), "task-queues", checkoutStateId(root, create), "queue.json")
-  );
+const queuePath = (id: string) => join(userDirectory("state"), "task-queues", id, "queue.json");
+export function taskQueuePath(root: string): string | undefined {
+  const pinned = queuePaths.getStore()?.get(resolve(root));
+  if (pinned) return pinned;
+  const id = checkoutStateId(root);
+  return id ? queuePath(id) : undefined;
+}
+export function ensureTaskQueuePath(root: string): string {
+  return queuePaths.getStore()?.get(resolve(root)) ?? queuePath(ensureCheckoutStateId(root));
 }
 export function withTaskLock<T>(root: string, action: () => T): T {
   return withRepositoryReads(() => {
-    const path = taskQueuePath(root, true),
-      decisions = taskDecisionPath(root, true),
+    const path = ensureTaskQueuePath(root),
+      decisions = ensureTaskDecisionPath(root),
       directories = [path, decisions].sort();
     for (const directory of directories) {
       const lock = inspectCacheMetadataLock(directory);
@@ -71,34 +90,20 @@ export function withTaskLock<T>(root: string, action: () => T): T {
     );
   });
 }
-const store = (root: string, create = false) => {
-  const path = taskQueuePath(root, create);
-  return new BoundedState<TaskQueue>(
-    () => path,
-    4 * 1024 * 1024,
-    decodeQueue,
-    () => ({ version: 1, revision: 0, entries: [] }),
-  );
+const emptyQueue = (): TaskQueue => ({ version: 1, revision: 0, entries: [] });
+const store = (path: string) => {
+  return new BoundedState<TaskQueue>(() => path, 4 * 1024 * 1024, decodeQueue, emptyQueue);
 };
 export function readTaskQueue(root: string): TaskQueue {
-  return store(root).read();
+  const path = taskQueuePath(root);
+  return path ? store(path).read() : emptyQueue();
 }
 /** The caller holds withTaskLock across its read, validation, and publication. */
 export function writeTaskQueue(root: string, queue: TaskQueue): void {
-  store(root, true).write(queue);
+  store(ensureTaskQueuePath(root)).write(queue);
 }
 export function queueDigest(queue: TaskQueue): string {
   return taskDigest(JSON.stringify(queue));
-}
-export function taskStarted(entry?: TaskQueueEntry): boolean {
-  return !!entry && (entry.started === true || entry.state === TaskExecution.Active || !!entry.planDigest);
-}
-export function taskNeedsPlanApproval(task: TaskRecord): boolean {
-  return (
-    task.metadata.status === "Planned" ||
-    task.approval?.current === false ||
-    !!(task.planning && (!task.planning.approved || !!task.planning.problem || !!task.planning.implementation))
-  );
 }
 export const TaskBlockerKind = {
   State: "state",
@@ -122,30 +127,11 @@ export interface TaskDecisionProblem {
   message: string;
   acceptance?: AcceptanceBlocker[];
 }
-export const staleVerificationReasons = {
-  source: "The delivered source changed",
-  history: "The verified delivery is no longer in the current history",
-  record: "The task record or its supporting files changed",
-  unavailable: "The verified snapshot could not be read",
-} as const;
-
-export function verificationGuidance(reference: string, reason: string) {
-  return reason + "; reverify the task and run workbench queue implemented " + reference + " --evidence <result>";
-}
-
-export function taskDelivery(task: TaskRecord, entry?: TaskQueueEntry) {
-  const stale = task.verificationStale;
-  const reason = stale
-    ? staleVerificationReasons[stale]
-    : entry?.state === TaskExecution.Implemented && entry.planDigest !== task.planDigest
-      ? "The plan changed after verification"
-      : undefined;
-  const verified = !reason && (entry ? entry.state === TaskExecution.Implemented : !!task.implementation);
-  return {
-    reason,
-    verified,
-    awaitingAcceptance: verified || (!entry && !reason && task.acceptanceNeedsReview === true),
-  };
+function implementationApprovalIssue(task: TaskRecord, needsApproval: boolean) {
+  if (needsApproval) return planTransferMessage(task) ?? "Review and approve the current plan";
+  if (task.metadata.status !== "Approved" && !task.acceptanceNeedsReview)
+    return "Task is " + task.metadata.status.toLowerCase();
+  return undefined;
 }
 
 export class TaskReadiness {
@@ -161,27 +147,44 @@ export class TaskReadiness {
   ) {
     this.entries = new Map(queue.entries.map((entry) => [entry.reference, entry]));
   }
-  implemented(task: TaskRecord): boolean {
+  /** One decision for a snapshot. Recreate readiness inside the queue lock before writing. */
+  state(task: TaskRecord) {
     const entry = this.entries.get(task.reference);
-    return (
-      hasCurrentAcceptance(task) ||
-      ((task.metadata.status === "Approved" || task.acceptanceNeedsReview === true) &&
-        !taskNeedsPlanApproval(task) &&
-        taskDelivery(task, entry).verified)
-    );
+    const delivery = taskDelivery(task, entry);
+    const lifecycle = taskLifecycle(task, entry, delivery);
+    const reviewing = task.metadata.status === "Approved" || task.acceptanceNeedsReview === true;
+    const requiresApproval = taskNeedsPlanApproval(task);
+    const approvalIssue = implementationApprovalIssue(task, requiresApproval);
+    const implemented = hasCurrentAcceptance(task) || (reviewing && !requiresApproval && delivery.verified);
+    return { entry, delivery, lifecycle, reviewing, approvalIssue, requiresApproval, implemented };
   }
-  blockers(task: TaskRecord): TaskBlocker[] {
+  evaluate(task: TaskRecord) {
+    const state = this.state(task);
+    const { entry, delivery, lifecycle, reviewing } = state;
+    const blockers = this.blockers(task, state);
+    const acceptance = reviewing || delivery.awaitingAcceptance ? this.acceptanceProblem(task, delivery) : undefined;
+    const nextAction = () => {
+      if (lifecycle === TaskLifecycle.Accepted || lifecycle === TaskLifecycle.Finalized) return "Accepted";
+      if (lifecycle === TaskLifecycle.Canceled) return "Canceled";
+      if (state.requiresApproval) return planTransferMessage(task) ?? "Approve plan";
+      if (delivery.reason || (task.acceptanceNeedsReview && entry?.state === TaskExecution.Queued))
+        return "Reverify delivery";
+      if (delivery.awaitingAcceptance) return acceptance?.message ?? "Accept outcome";
+      if (entry?.state === TaskExecution.Active) return "Verify implementation";
+      if (entry?.state === TaskExecution.Blocked) return "Resolve blocker";
+      return taskStarted(entry) ? "Resume implementation" : "Start implementation";
+    };
+    return { ...state, blockers, acceptance, nextAction: nextAction() };
+  }
+
+  blockers(task: TaskRecord, { delivery, approvalIssue, entry } = this.state(task)): TaskBlocker[] {
     const reasons: TaskBlocker[] = [];
     const add = (kind: TaskBlocker["kind"], message: string, reference?: string) =>
       reasons.push({ kind, message, ...(reference ? { reference } : {}) });
     if (task.planning?.problem) add(TaskBlockerKind.State, task.planning.problem);
-    if ((task.planning || task.approval) && taskNeedsPlanApproval(task))
-      add(TaskBlockerKind.State, planTransferMessage(task) ?? "Review and approve the current plan");
-    if (task.metadata.status !== "Approved" && !task.acceptanceNeedsReview)
-      add(TaskBlockerKind.State, `Task is ${task.metadata.status.toLowerCase()}`);
+    if (approvalIssue) add(TaskBlockerKind.State, approvalIssue);
     if (hasCurrentAcceptance(task) || task.metadata.status === "Canceled") return reasons;
-    const entry = this.entries.get(task.reference);
-    const { reason, verified } = taskDelivery(task, entry);
+    const { reason, verified } = delivery;
     if (entry?.state === TaskExecution.Active) add(TaskBlockerKind.Active, "Already active");
     if (entry?.state === TaskExecution.Blocked) add(TaskBlockerKind.Blocked, entry.reason ?? "Blocked");
     if (reason)
@@ -198,7 +201,11 @@ export class TaskReadiness {
           ? `Implemented at ${task.implementation.baseline}; awaiting developer acceptance`
           : "Awaiting developer acceptance",
       );
-    return [...reasons, ...this.prerequisites(task, (dependency) => this.implemented(dependency))];
+    return [...reasons, ...this.implementationPrerequisites(task)];
+  }
+
+  implementationPrerequisites(task: TaskRecord): TaskBlocker[] {
+    return this.prerequisites(task, (dependency) => this.state(dependency).implemented);
   }
 
   private prerequisites(task: TaskRecord, satisfied: (task: TaskRecord) => boolean): TaskBlocker[] {
@@ -222,7 +229,10 @@ export class TaskReadiness {
     return reasons;
   }
 
-  acceptanceProblem(task: TaskRecord): TaskDecisionProblem | undefined {
+  acceptanceProblem(
+    task: TaskRecord,
+    delivery = taskDelivery(task, this.entries.get(task.reference)),
+  ): TaskDecisionProblem | undefined {
     const blockers = this.prerequisites(task, hasCurrentAcceptance);
     const acceptance: AcceptanceBlocker[] = blockers.map((blocker) => ({
       ...blocker,
@@ -240,7 +250,7 @@ export class TaskReadiness {
     if (!children.length) {
       if (taskNeedsPlanApproval(task))
         return { message: "Review and approve the current plan before accepting its outcome" };
-      const { reason } = taskDelivery(task, this.entries.get(task.reference));
+      const { reason } = delivery;
       if (reason) return { message: reason + ". Verify the task again before accepting it." };
     }
     if (acceptance.length) {
@@ -261,18 +271,18 @@ export function inspectQueue(readiness: TaskReadiness) {
   const queue = readiness.queue;
   const entries = queue.entries.map((entry, index) => {
     const task = readiness.graph.byReference.get(entry.reference);
-    const blockers = task
-      ? readiness.blockers(task)
-      : [{ kind: TaskBlockerKind.Missing, message: "Task record is missing" }];
-    const reviewing = task && (task.metadata.status === "Approved" || task.acceptanceNeedsReview);
-    const verificationProblem = reviewing && taskDelivery(task, entry).reason;
-    const acceptance = reviewing ? readiness.acceptanceProblem(task) : undefined;
+    const evaluation = task && readiness.evaluate(task);
+    const blockers = evaluation?.blockers ?? [{ kind: TaskBlockerKind.Missing, message: "Task record is missing" }];
+    const reviewing = evaluation?.reviewing;
+    const verificationProblem = reviewing && evaluation.delivery.reason;
+    const acceptance = evaluation?.acceptance;
     return {
       ...entry,
       position: index + 1,
       ...(verificationProblem ? { verificationProblem } : {}),
       title: task?.title ?? entry.reference,
       status: task?.metadata.status,
+      nextAction: evaluation?.nextAction ?? "Restore task record",
       ready: blockers.length === 0,
       blockers,
       ...(reviewing
@@ -390,19 +400,10 @@ export function changeTaskQueue(root: string, change: QueueChange, expected?: st
           )
             throw new StateConflict("Start the task before reporting it implemented");
           if (!change.detail?.trim()) throw new InvalidInput("Supply verification evidence for implemented work");
-          if ((task.metadata.status !== "Approved" && !task.acceptanceNeedsReview) || taskNeedsPlanApproval(task))
-            throw new StateConflict("Task approval was revoked during implementation");
-          const dependencies = new TaskReadiness(graph, {
-            ...queue,
-            entries: queue.entries.filter((item) => item !== entry),
-          })
-            .blockers(task)
-            .filter((blocker) =>
-              [TaskBlockerKind.Dependency, TaskBlockerKind.Child, TaskBlockerKind.Missing].some(
-                (kind) => kind === blocker.kind,
-              ),
-            )
-            .map((blocker) => blocker.message);
+          const readiness = new TaskReadiness(graph, queue);
+          const approval = readiness.state(task).approvalIssue;
+          if (approval) throw new StateConflict("Task approval was revoked during implementation: " + approval);
+          const dependencies = readiness.implementationPrerequisites(task).map((blocker) => blocker.message);
           if (dependencies.length) throw new StateConflict(dependencies.join("; "));
           entry.state = TaskExecution.Implemented;
           entry.evidence = change.detail.trim();
@@ -433,7 +434,7 @@ export function changeTaskQueue(root: string, change: QueueChange, expected?: st
       }
     }
     queue.revision++;
-    store(root).write(queue);
+    writeTaskQueue(root, queue);
     return queue;
   });
 }
@@ -514,8 +515,10 @@ export function recoverTaskTransition(root: string, queuePath: string): void {
     if (bytes !== file.after) edits.write(file.path, Buffer.from(file.after, "base64"), file.mode);
   }
   const queue = readTaskQueue(root),
-    digest = queueDigest(queue);
-  if (digest !== queueDigest(pending.before) && digest !== queueDigest(pending.after))
+    digest = queueDigest(queue),
+    before = queueDigest(pending.before),
+    after = queueDigest(pending.after);
+  if (digest !== before && digest !== after)
     throw new StateConflict(`Task queue changed during recovery; inspect ${path}`);
   started ||= pending.decisions !== undefined && decisionChangeApplied(root, pending.decisions);
   if (started) {
@@ -524,7 +527,7 @@ export function recoverTaskTransition(root: string, queuePath: string): void {
       root,
       pending.files.map((file) => file.path),
     );
-    if (queueDigest(pending.before) !== queueDigest(pending.after)) writeTaskQueue(root, pending.after);
+    if (digest !== after) writeTaskQueue(root, pending.after);
     if (pending.decisions) applyTaskDecisionChange(root, pending.decisions);
   }
   rmSync(path);
@@ -536,7 +539,7 @@ export function publishTaskTransition(
   after: TaskQueue,
   decisions?: TaskDecisionChange,
 ): void {
-  const path = taskQueuePath(root) + ".transition.json";
+  const path = ensureTaskQueuePath(root) + ".transition.json";
   journal(path).write({
     before,
     after,

@@ -37,15 +37,10 @@ import {
   type TaskQueue,
 } from "../task-queue.js";
 import { planningPaths, parsePlanReference } from "./plan-model.js";
-import { planningScopes, readPlan, readPlans, type PlanView } from "./planning-store.js";
+import { planningScopes, planningWork, readPlan, readPlans, type PlanView } from "./planning-store.js";
 import { planningRecord } from "./planning-read-model.js";
 import { workGraph, workReference } from "./work-plans.js";
-import {
-  planClaims,
-  readPlanOperations,
-  writePlanOperation,
-  type StoredPlanOperation,
-} from "./plan-operation-store.js";
+import { readPlanOperations, writePlanOperation, type StoredPlanOperation } from "./plan-operation-store.js";
 import { taskPlanDigest } from "../task-plan.js";
 import { required } from "../../runtime/invariants.js";
 import { captureCheckoutOwner, checkoutOwnerLocation, requireCheckoutOwner } from "../../projects/checkout-owner.js";
@@ -71,14 +66,15 @@ export function decodeTransfer(root: string, stored: StoredPlanOperation): Trans
 function exclusive<T>(root: string, action: () => T): T {
   return withRepositoryOperation(root, () => withTaskLock(root, action), "plan-operation");
 }
-function requireNoPending(root: string): readonly StoredPlanOperation[] {
-  const operations = readPlanOperations(root);
+function requireNoPending(root: string) {
+  const work = planningWork(root);
+  const { operations } = work;
   const pending = operations.find((entry) => !entry.operation.completed);
   if (pending)
     throw new StateConflict(
       `Recover the planning ${pending.operation.kind} in ${checkoutOwnerLocation(pending.operation)} before starting another`,
     );
-  return operations;
+  return work;
 }
 function sourceContents(view: PlanView, number: string, mapping: ReadonlyMap<string, string>): string {
   if (!view.document) throw new InvalidInput("The captured plan is incomplete");
@@ -106,16 +102,15 @@ export async function startPlan(
   options: { onRecorded?: () => void } = {},
 ): Promise<string> {
   const prepared = exclusive(root, () => {
-    const operations = requireNoPending(root);
+    const { captured, claims } = requireNoPending(root);
     parsePlanReference(reference);
-    const claims = new Map(planClaims(root, operations).map((claim) => [claim.reference, claim]));
     const claim = claims.get(reference);
     if (claim)
       throw new StateConflict(
         `Implementation already started as ${claim.task} in ${checkoutOwnerLocation(claim.operation.operation)}`,
       );
     const queue = readTaskQueue(root),
-      plansByReference = new Map(readPlans(root).map((view) => [view.reference, view])),
+      plansByReference = new Map(readPlans(root, undefined, captured).map((view) => [view.reference, view])),
       graph = workGraph(
         readTaskGraph(root).tasks,
         [...plansByReference.values()].map((view) => planningRecord(view, claims.get(view.reference))),
@@ -241,16 +236,16 @@ export async function startPlan(
   );
   const stored = exclusive(root, () => {
     requireCheckoutOwner(root, prepared.owner, "this transfer");
-    const operations = requireNoPending(root);
+    const { captured, claims } = requireNoPending(root);
     const queue = readTaskQueue(root);
     if (queueDigest(queue) !== queueDigest(prepared.queue))
       throw new StateConflict("Task queue changed while preparing implementation; retry without overwriting it");
-    const claimed = new Set(planClaims(root, operations).map(({ reference }) => reference));
     const current = readPlans(
       root,
       documents.map(({ view }) => view),
+      captured,
     );
-    if (documents.some(({ view }, index) => claimed.has(view.reference) || current[index]?.digest !== view.digest))
+    if (documents.some(({ view }, index) => claims.has(view.reference) || current[index]?.digest !== view.digest))
       throw new StateConflict("A plan changed or was claimed while preparing implementation");
     const blobs = writeReviewBlobs(
         root,

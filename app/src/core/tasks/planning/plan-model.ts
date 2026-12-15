@@ -136,6 +136,7 @@ export const planningPaths = {
   scopes: ".workbench/scopes.json",
   records: "plans/",
   document: "plan.md",
+  instance: ".instance",
   files: "files/",
   approved: ".approved/",
   approval: ".approval.json",

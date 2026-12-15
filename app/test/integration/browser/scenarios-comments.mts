@@ -4,6 +4,12 @@ import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 export function commentsScenarios({ page, root, base, git, workbench, waitForFixturePage }: ScenarioContext) {
+  // Exercise the exact arguments an agent receives. The test never invokes a shell.
+  function readCopiedComments(instruction: string) {
+    const args = /`(?:\.\/bin\/)?workbench (review comments [^`]+)`/.exec(instruction)?.[1];
+    assert(args, "The copied instruction includes one executable comment request");
+    return workbench(...args.split(" "));
+  }
   return [
     {
       name: BrowserScenario.Comments,
@@ -643,11 +649,9 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         const clipboard = await page.evaluate(() => navigator.clipboard.readText());
         const id = /workbench review comments ([0-9a-f-]{36})/.exec(clipboard)?.[1];
         assert(id, "The clipboard contains the submitted review ID");
-        assert.equal(
-          clipboard,
-          `Read my comments with \`workbench review comments ${id}\`, reply in chat, then run \`workbench review addressed ${id}\`.`,
-        );
-        const reviews = JSON.parse(workbench("review", "comments", id)) as {
+        assert(!clipboard.includes(JSON.stringify(root)), "The review ID is sufficient to find the comments");
+        assert(clipboard.includes(`workbench review addressed ${id}`), "The clipboard identifies the review to close");
+        const reviews = JSON.parse(readCopiedComments(clipboard)) as {
           comments: { text: string; passage?: { quote: string; side: string; occurrence: number } }[];
         }[];
         const comments = reviews.at(0)?.comments;
@@ -672,11 +676,12 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         assert.equal(comment.passage.occurrence, 2);
         assert.equal(await page.getByRole("button", { name: "Copy instruction", exact: true }).count(), 1);
         await page.getByRole("button", { name: "Copy all instructions" }).click();
-        assert.match(
-          await page.evaluate(() => navigator.clipboard.readText()),
-          /workbench review comments --all --workflow reviews/,
-        );
-        assert.match(workbench("review", "comments", "--all", "--workflow", "reviews"), new RegExp(id));
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        const checkout = /workbench review comments --all --checkout ([0-9a-f]{24}) --workflow reviews/.exec(
+          copied,
+        )?.[1];
+        assert(checkout, "Copy all identifies the checkout before selecting open reviews");
+        assert.match(readCopiedComments(copied), new RegExp(id));
         assert.equal(workbench("review", "comments", "--all", "--workflow", "plans").trim(), "[]");
         await page.getByRole("button", { name: "Close review", exact: true }).click();
         await page.getByRole("region", { name: "Awaiting agent" }).waitFor({ state: "hidden" });

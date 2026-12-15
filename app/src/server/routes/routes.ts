@@ -1,3 +1,4 @@
+import { encodeReviewResource } from "../../core/review/review-workflow.js";
 import { inventorySections, type InventorySection } from "../cache/inventory-protocol.js";
 import { recordTypes } from "../../core/records/record-metadata.js";
 import type { BrowserRecord } from "../../core/records/record-service.js";
@@ -101,7 +102,7 @@ export function routePath(route: Route, parameters: URLSearchParams): string {
     throw new InvalidInput("Select a record identity");
   }
   parameters.delete("id");
-  return template.replace(":id", encodeURIComponent(id).replace(/%3A/gi, ":"));
+  return template.replace(":id", encodeReviewResource(id));
 }
 /** Resolve resource identity and validate query fields at the request boundary, once. */
 export function decodeRequest(path: string, parameters: URLSearchParams): DecodedRoute | undefined {
@@ -333,19 +334,29 @@ const workflowQuery = {
 };
 interface RouteContract {
   scope: "global" | "project";
-  methods: readonly string[];
+  methods: readonly ["GET"] | readonly ["GET", "HEAD"] | readonly ["POST"];
   query: Record<string, QueryDecoder>;
   action?: { operation: WebAction; effect: ActionEffect };
   operation?: string;
 }
 type RouteContracts = {
-  [R in Route]: Omit<RouteContract, "query"> & {
-    query: R extends keyof RouteQueries
-      ? { [K in keyof RouteQueries[R]]-?: QueryDecoder }
-      : Record<string, QueryDecoder>;
-  };
+  [R in Route]: Omit<RouteContract, "query" | "methods" | "operation" | "action"> &
+    (
+      | { methods: readonly ["GET"] | readonly ["GET", "HEAD"]; action?: never; operation?: string }
+      | {
+          methods: readonly ["POST"];
+          action: NonNullable<RouteContract["action"]>;
+          scope: "project";
+          operation?: never;
+        }
+      | { methods: readonly ["POST"]; action?: never; operation: string }
+    ) & {
+      query: R extends keyof RouteQueries
+        ? { [K in keyof RouteQueries[R]]-?: QueryDecoder }
+        : Record<string, QueryDecoder>;
+    };
 };
-export const routeContracts: RouteContracts = {
+const contracts = {
   [Route.TaskOperation]: {
     scope: "project",
     methods: ["GET"],
@@ -717,7 +728,23 @@ export const routeContracts: RouteContracts = {
     query: {},
     action: { operation: WebAction.Preview, effect: ActionEffect.Prepared },
   },
-};
+} as const satisfies RouteContracts;
+
+export const routeContracts: RouteContracts = contracts;
+export function allowsMethod(contract: RouteContract, method: string | undefined): boolean {
+  return contract.methods.some((allowed) => allowed === method);
+}
+
+type HubAction = {
+  [R in Route]: (typeof contracts)[R] extends { scope: "global"; methods: readonly ["POST"] } ? R : never;
+}[Route];
+
+export function isHubAction(route: Route | "unknown"): route is HubAction {
+  if (route === "unknown") return false;
+  const contract = routeContracts[route];
+  return contract.scope === "global" && contract.methods[0] === "POST";
+}
+
 export function knownRoute(path: string): Route | "unknown" {
   const resource = recordMatch(path);
   if (resource) return resource.route;
@@ -728,7 +755,7 @@ export function knownRoute(path: string): Route | "unknown" {
 export function cleanBrowserLocation(url: URL, method: string | undefined): string | undefined {
   if ((method !== "GET" && method !== "HEAD") || !url.search) return;
   const route = knownRoute(url.pathname);
-  if (route === "unknown" || !routeContracts[route].methods.includes(method)) return;
+  if (route === "unknown" || !allowsMethod(routeContracts[route], method)) return;
   const fields = routeContracts[route].query;
   let query: URLSearchParams | undefined;
   for (const name of url.searchParams.keys())

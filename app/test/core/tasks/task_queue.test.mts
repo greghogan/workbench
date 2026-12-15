@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { readTaskGraph } from "../../../src/core/tasks/task-model.ts";
 import { changeTaskStatus, replanTask } from "../../../src/core/tasks/task-service.ts";
@@ -12,6 +12,7 @@ import {
   inspectTaskQueue,
   readTaskQueue,
   taskQueuePath,
+  ensureTaskQueuePath,
   withTaskLock,
 } from "../../../src/core/tasks/task-queue.ts";
 import { renderMap } from "../../../src/core/records/maps.ts";
@@ -29,7 +30,7 @@ import { workingReviewTree } from "../../../src/core/git/git-snapshot.ts";
 
 let root: string;
 beforeEach(() => {
-  root = webFixture();
+  root = recordProject();
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/local-state"));
   mkdirSync(join(root, "workbench/tasks"));
 });
@@ -77,9 +78,9 @@ test("queue selection, ordering and execution survive restart without changing t
   const first = task(0),
     second = task(1);
   const original = [readFileSync(first, "utf8"), readFileSync(second, "utf8")];
-  expect(existsSync(taskQueuePath(root))).toBe(false);
+  expect(taskQueuePath(root) !== undefined && existsSync(taskQueuePath(root) ?? "")).toBe(false);
   expect(readTaskQueue(root).entries).toEqual([]);
-  expect(existsSync(taskQueuePath(root))).toBe(false);
+  expect(taskQueuePath(root) !== undefined && existsSync(taskQueuePath(root) ?? "")).toBe(false);
   queue({ action: "add", references: ["TSK-0", "demo:TSK-1"] });
   queue({ action: "move", reference: "TSK-1", before: "TSK-0" });
   expect(inspectTaskQueue(root).ready).toEqual(["demo:TSK-1", "demo:TSK-0"]);
@@ -463,14 +464,17 @@ test("accepted dependencies are validated for edited files and reopening cannot 
 test("unknown queue fields, oversized evidence, and invalid reorder targets fail without discarding state", () => {
   task(0);
   queue({ action: "add", references: ["TSK-0"] });
-  const before = readFileSync(taskQueuePath(root), "utf8");
+  const before = readFileSync(required(taskQueuePath(root), "Expected an initialized task queue"), "utf8");
   expect(() => queue({ action: "move", reference: "TSK-0", before: "TSK-9" })).toThrow(/different queued task/);
   queue({ action: "start", reference: "TSK-0" });
   expect(() => queue({ action: "implemented", reference: "TSK-0", detail: "x".repeat(16385) })).toThrow(
     /Invalid queue evidence/,
   );
   expect(readTaskQueue(root).entries[0]?.state).toBe("Active");
-  writeFileSync(taskQueuePath(root), before.replace('"version": 1,', '"version": 1, "mystery": true,'));
+  writeFileSync(
+    required(taskQueuePath(root), "Expected an initialized task queue"),
+    before.replace('"version": 1,', '"version": 1, "mystery": true,'),
+  );
   expect(() => readTaskQueue(root)).toThrow(/Unknown task queue field/);
 });
 
@@ -565,20 +569,22 @@ test("a queue recovers a proven dead local writer while preserving uncertain own
     mkdirSync(dirname(lock),{recursive:true}); mkdirSync(lock);
     writeFileSync(lock+'/owner.json',JSON.stringify({pid:process.pid,host:hostname(),token:randomUUID(),started:new Date().toISOString()}));
   `,
-      taskQueuePath(root),
+      ensureTaskQueuePath(root),
     ],
     { encoding: "utf8" },
   );
   expect(child.status, child.stderr).toBe(0);
   queue({ action: "add", references: ["TSK-0"] });
   expect(readTaskQueue(root).entries[0]?.reference).toBe("demo:TSK-0");
-  expect(existsSync(taskQueuePath(root) + ".lock")).toBe(false);
-  mkdirSync(taskQueuePath(root) + ".lock");
-  writeFileSync(taskQueuePath(root) + ".lock/owner.json", "{}\n");
+  expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".lock")).toBe(false);
+  mkdirSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".lock");
+  writeFileSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".lock/owner.json", "{}\n");
   expect(() => queue({ action: "start", reference: "TSK-0" })).toThrow(/busy|recovery/);
   expect(readFileSync(path, "utf8")).toBe(contents);
   expect(readTaskQueue(root).entries[0]?.state).toBe("Queued");
-  expect(existsSync(taskQueuePath(root) + ".lock/owner.json")).toBe(true);
+  expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".lock/owner.json")).toBe(
+    true,
+  );
 });
 
 test("a failed map publication preserves queue evidence and is recovered before the next mutation", () => {
@@ -594,13 +600,17 @@ test("a failed map publication preserves queue evidence and is recovered before 
     changeTaskStatus(root, "TSK-0", "Planned");
   }).toThrow();
   expect(readTaskQueue(root)).toEqual(before);
-  expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(true);
+  expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json")).toBe(
+    true,
+  );
   rmSync(map, { recursive: true });
   withTaskLock(root, () => undefined);
   expect(readTaskGraph(root).tasks[0]?.metadata.status).toBe("Planned");
   expect(readTaskQueue(root).entries).toMatchObject([{ reference: "demo:TSK-0", state: "Queued", started: true }]);
   expect(readTaskQueue(root).entries[0]?.evidence).toBeUndefined();
-  expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(false);
+  expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json")).toBe(
+    false,
+  );
 });
 
 test("recovery refuses to overwrite edits made after an interrupted transition", () => {
@@ -616,7 +626,9 @@ test("recovery refuses to overwrite edits made after an interrupted transition",
     withTaskLock(root, () => undefined);
   }).toThrow(/recovery conflicts/);
   expect(readFileSync(path, "utf8")).toContain("New human notes.");
-  expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(true);
+  expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json")).toBe(
+    true,
+  );
 });
 
 test("changed supporting requirements need renewed approval and verification before dependent work can start", () => {

@@ -39,8 +39,8 @@ import {
 } from "./finalization-refs.js";
 import { repositoryStatePath, withRepositoryOperation } from "./repository-state.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
-import { taskDecisionPath } from "../tasks/task-decisions.js";
-import { taskQueuePath } from "../tasks/task-queue.js";
+import { ensureTaskDecisionPath } from "../tasks/task-decisions.js";
+import { ensureTaskQueuePath } from "../tasks/task-queue.js";
 import { gitRevision } from "./refs.js";
 
 const text = (root: string, args: string[], input?: string) => gitBytes(root, args, input).toString().trim();
@@ -149,7 +149,8 @@ function inspectFinalization(root: string, branch: string | undefined, before: s
     references,
     digest,
     problems,
-    units: units.map(({ revision, message, pending, changes }) => ({
+    units: units.map(({ revision, message, pending, pendingFiles, changes }) => ({
+      pendingFiles,
       revision,
       subject: message.split("\n")[0] ?? "",
       pending,
@@ -166,9 +167,11 @@ function activate(root: string, operation: Finalization, recovering = true): Fin
     names = new Set(moves.map((move) => move.name));
 
   const queues = finalizationCheckouts(root).flatMap(({ directory, branch }) =>
-    branch && names.has(branch) ? [taskQueuePath(directory)] : [],
+    branch && names.has(branch) ? [ensureTaskQueuePath(directory)] : [],
   );
-  const locks = [...new Set([agentReviewReceipt(root), reviewReceipt(root), taskDecisionPath(root), ...queues])].sort();
+  const locks = [
+    ...new Set([agentReviewReceipt(root), reviewReceipt(root), ensureTaskDecisionPath(root), ...queues]),
+  ].sort();
   const partial = withCacheLocksSync(
     locks,
     () => {
