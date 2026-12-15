@@ -77,14 +77,18 @@ function decode(value: unknown): ExperimentPlans {
 }
 
 function planStore(root: string, observe?: (path: string) => void) {
-  const path = join(dirname(taskQueuePath(root)), "experiment-plans.json");
+  const queue = taskQueuePath(root);
+  const path = queue && join(dirname(queue), "experiment-plans.json");
+  const empty = (): ExperimentPlans => ({ version: 1, drafts: {}, approvals: {} });
+  if (!path)
+    return {
+      read: empty,
+      write: (): never => {
+        throw new InvalidInput("Initialize local task state before saving an experiment plan");
+      },
+    };
   observe?.(path);
-  return new BoundedState<ExperimentPlans>(
-    () => path,
-    stateLimit,
-    decode,
-    () => ({ version: 1, drafts: {}, approvals: {} }),
-  );
+  return new BoundedState<ExperimentPlans>(() => path, stateLimit, decode, empty);
 }
 
 function environmentAvailable(root: string, reference: string, observe?: (path: string) => void): boolean {

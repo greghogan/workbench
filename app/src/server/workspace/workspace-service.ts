@@ -20,6 +20,7 @@ import { taskLifecycle, TaskLifecycle, taskPhase, TaskPhase } from "../../core/t
 import { observeTaskVerifications } from "../../core/tasks/task-snapshot.js";
 import { reviewRecordGroups } from "../../core/review/review-units.js";
 import { readPlanOperations } from "../../core/tasks/planning/plan-operation-store.js";
+import { checkoutOwnerLocation } from "../../core/projects/checkout-owner.js";
 import { workGraph } from "../../core/tasks/planning/work-plans.js";
 import { planningInputs } from "../../core/tasks/planning/planning-inputs.js";
 import {
@@ -27,7 +28,13 @@ import {
   planningBrowserRecord,
   type PlanningRecord,
 } from "../../core/tasks/planning/planning-read-model.js";
-import { applyRetainedDeliveries, coversTasks, retainedDeliveries, taskRecordState } from "./task-state.js";
+import {
+  applyRetainedDeliveries,
+  coversTasks,
+  observeTaskState,
+  retainedDeliveries,
+  taskRecordState,
+} from "./task-state.js";
 import { projectPaths } from "../../core/projects/project-paths.js";
 import { pendingRecordOutputs } from "../../core/review/review-preparation-state.js";
 import { existingParentResolver } from "./input-watch.js";
@@ -35,7 +42,6 @@ import type { ReviewPreparation } from "../review/review-state.js";
 import { retainedBytes } from "../../core/runtime/retained-bytes.js";
 import { workerFailure } from "../http/error-response.js";
 import { withConfigurationSnapshot } from "../../core/configuration/configuration-snapshot.js";
-import { taskImplementationPath } from "../../core/tasks/task-implementations.js";
 import { taskDecisionPath } from "../../core/tasks/task-decisions.js";
 import {
   taskFileChanges,
@@ -718,7 +724,7 @@ interface ObservedGit {
 
 /** A task write replaces its file and generated map. Directory timestamps change,
  * but the catalog observes the charter and each protected record root independently. */
-function taskWriteInputs(snapshot: WorkspaceSnapshot, decisions: string, queue: string) {
+function taskWriteInputs(snapshot: WorkspaceSnapshot, decisions: string | undefined, queue: string | undefined) {
   const writable = new Set([decisions, queue]);
   for (const task of snapshot.tasks.records) {
     if (task.archived) continue;
@@ -781,8 +787,7 @@ export class WorkspaceCollector {
     if (!previous || previous.stamps.size <= 128) return this.collect();
     const paths = new Set(previous.git.inputs);
     paths.add(previous.git.layout.receiptPath);
-    paths.add(taskDecisionPath(this.root));
-    paths.add(taskQueuePath(this.root));
+    observeTaskState(this.root, (path) => paths.add(path));
     const selected = this.partition++ % 4;
     let i = 0;
     for (const path of previous.stamps.keys()) if (i++ % 4 === selected) paths.add(path);
@@ -887,17 +892,14 @@ export class WorkspaceCollector {
     const policyReceipt = policyCompatibilityReceipt(this.root);
     observe(policyReceipt);
     observe(compatibilityFindingsPath(policyReceipt));
-    observe(taskQueuePath(this.root));
+    observeTaskState(this.root, observe);
     for (const path of planningInputs(this.root)) observe(path);
     const planOperations = readPlanOperations(this.root);
     const pendingPlan = planOperations.find((operation) => !operation.operation.completed);
     if (pendingPlan)
       throw new StateConflict(
-        `Planning ${pendingPlan.operation.kind} requires recovery in ${pendingPlan.operation.checkout}; retaining the last complete workspace`,
+        `Planning ${pendingPlan.operation.kind} requires recovery in ${checkoutOwnerLocation(pendingPlan.operation)}; retaining the last complete workspace`,
       );
-    observe(taskDecisionPath(this.root));
-    const implementationPath = taskImplementationPath(this.root);
-    if (implementationPath) observe(implementationPath);
     observe(join(this.root, projectPaths.config));
     observe(join(this.root, projectPaths.projects));
     observe(join(process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? this.root, projectPaths.local));
@@ -1627,7 +1629,7 @@ export class WorkspaceCollector {
         head,
         branch,
         observed.get(gitInputs.layout.receiptPath),
-        observed.get(taskDecisionPath(this.root)),
+        observed.get(taskDecisionPath(this.root) ?? ""),
         compatibility.report?.status,
         review.changes.some((change) => change.approved),
         tasks.records

@@ -143,6 +143,7 @@ export function planPage(
     {
       unit: "plan",
       target: plan.reference,
+      ...(plan.instance ? { instance: plan.instance } : {}),
       title: plan.title,
       scope: plan.scope,
       collection: "",
@@ -488,6 +489,7 @@ export function planFilePage(
       ? readingReview(context, {
           unit: "plan",
           target: id + "/" + path,
+          ...(plan?.instance ? { instance: plan.instance } : {}),
           title: path,
           scope: plan?.scope ?? context.scope,
           collection: "",

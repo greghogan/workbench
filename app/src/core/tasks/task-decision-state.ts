@@ -2,6 +2,7 @@ import { record, records, string } from "../runtime/values.mjs";
 import { InvalidInput } from "../runtime/input-errors.js";
 export interface TaskDecision {
   reference: string;
+  recordedReference?: string;
   status: "Approved" | "Accepted";
   digest: string;
   updated: string;
@@ -30,6 +31,7 @@ function decodeTaskDecisions(input: unknown): TaskDecision[] {
         (key) =>
           ![
             "reference",
+            "recordedReference",
             "status",
             "digest",
             "updated",
@@ -58,12 +60,17 @@ function decodeTaskDecisions(input: unknown): TaskDecision[] {
     if (snapshot !== undefined && !/^[a-f0-9]{64}$/.test(snapshot))
       throw new InvalidInput("Invalid approved plan snapshot");
     const source = value.source;
+    const recordedReference =
+      value.recordedReference === undefined ? undefined : decodeTaskReference(value.recordedReference);
+    if (recordedReference && recordedReference.split(":")[1] !== reference.split(":")[1])
+      throw new InvalidInput("Renamed task decisions must retain their record number");
     if (source !== undefined && (source !== "developer-requested-review" || status !== "Approved" || !snapshot))
       throw new InvalidInput("Invalid project review authorization");
     if (value.comparisonOnly !== undefined && (value.comparisonOnly !== true || status !== "Approved" || !snapshot))
       throw new InvalidInput("Invalid historical task approval");
     return {
       reference,
+      ...(recordedReference ? { recordedReference } : {}),
       status,
       digest,
       updated,

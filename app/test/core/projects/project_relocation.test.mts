@@ -11,7 +11,7 @@ import { changeTaskQueue, taskQueuePath } from "../../../src/core/tasks/task-que
 import { readTaskGraph } from "../../../src/core/tasks/task-model.ts";
 import { DocumentReviewStore, documentReviewKey } from "../../../src/core/review/document-reviews.ts";
 import { git } from "../../fixtures/adoption.mjs";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 const roots: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 test("relocation retains local state and a fresh clone at the old path starts with separate stores", async () => {
-  const root = webFixture(),
+  const root = recordProject(),
     state = mkdtempSync(join(tmpdir(), "workbench-relocation-")),
     moved = root + "-moved";
   roots.push(root, moved, state);
@@ -68,7 +68,7 @@ test("relocation retains local state and a fresh clone at the old path starts wi
 });
 
 test("relocation selects a saved name, path, or ID and binds confirmation to the destination", async () => {
-  const root = webFixture(),
+  const root = recordProject(),
     state = mkdtempSync(join(tmpdir(), "workbench-relocation-")),
     moved = root + "-moved";
   roots.push(root, state, moved);
@@ -89,7 +89,7 @@ test("relocation selects a saved name, path, or ID and binds confirmation to the
 });
 
 test("checkout markers distinguish registered clones of the same revision", async () => {
-  const root = webFixture(),
+  const root = recordProject(),
     state = mkdtempSync(join(tmpdir(), "workbench-relocation-")),
     clone = root + "-clone",
     moved = root + "-moved",

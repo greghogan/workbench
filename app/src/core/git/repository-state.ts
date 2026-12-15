@@ -24,7 +24,15 @@ export function repositoryStatePath(root: string, ...parts: string[]): string {
 export function repositoryStateDirectory(common: string, ...parts: string[]): string {
   return join(common, "workbench", ...parts);
 }
-const operationKinds = ["archive", "integration", "planning", "finalization", "disposition", "signing"] as const;
+const operationKinds = [
+  "archive",
+  "integration",
+  "planning",
+  "finalization",
+  "disposition",
+  "signing",
+  "project-rename",
+] as const;
 export function repositoryOperations(
   root: string,
 ): { kind: (typeof operationKinds)[number]; completed: boolean; checkout?: string }[] {
@@ -69,6 +77,7 @@ export function withRepositoryOperation<T>(
     | "plan-operation"
     | "finalization"
     | "disposition"
+    | "project-rename"
     | "signing" = "archive",
   observeRefs?: () => PlanningInventory,
 ): T {

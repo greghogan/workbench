@@ -1,3 +1,4 @@
+import { encodeReviewResource } from "../../core/review/review-workflow.js";
 import { inventorySections, type InventorySection } from "../cache/inventory-protocol.js";
 import { recordTypes } from "../../core/records/record-metadata.js";
 import type { BrowserRecord } from "../../core/records/record-service.js";
@@ -102,7 +103,7 @@ export function routePath(route: Route, parameters: URLSearchParams): string {
     throw new InvalidInput("Select a record identity");
   }
   parameters.delete("id");
-  return template.replace(":id", encodeURIComponent(id).replace(/%3A/gi, ":"));
+  return template.replace(":id", encodeReviewResource(id));
 }
 /** Resolve resource identity and validate query fields at the request boundary, once. */
 export function decodeRequest(path: string, parameters: URLSearchParams): DecodedRoute | undefined {

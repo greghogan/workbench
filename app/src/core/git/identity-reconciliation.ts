@@ -134,10 +134,9 @@ export function reconcileTaskIdentities(
         )
           continue;
         const snapshot = retainTaskPlanApproval(root, { ...approved, reference: target, contents });
-        const change = prepareTaskDecisionChange(root, target, (decisions) => [
-          ...decisions,
-          { ...decision, reference: target, digest: taskDigest(contents), snapshot },
-        ]);
+        const nextDecision = { ...decision, reference: target, digest: taskDigest(contents), snapshot };
+        delete nextDecision.recordedReference;
+        const change = prepareTaskDecisionChange(root, target, (decisions) => [...decisions, nextDecision]);
         applyTaskDecisionChange(root, change);
       }
     }

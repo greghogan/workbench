@@ -20,7 +20,7 @@ import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { readTaskQueue } from "../tasks/task-queue.js";
 import { readTaskDecisions } from "../tasks/task-decisions.js";
 import { taskDecisionEvidence, taskDecisionsByReference } from "../tasks/task-approvals.js";
-import { treeTasks } from "../tasks/task-snapshot.js";
+import { tasksByLogicalPath, treeTasks } from "../tasks/task-snapshot.js";
 import { checkSerializedTaskHistory } from "../git/serialized-tasks.js";
 
 export enum AgentReviewKind {
@@ -352,6 +352,35 @@ function workScope(root: string): string {
   if (result.status === 1) return "detached";
   throw new InvalidInput("Cannot identify current work scope");
 }
+export function pendingTaskAssociation(root: string) {
+  const selected = store(receiptPath(root))
+    .read()
+    .pending.find((entry) => entry.scope === workScope(root));
+  return {
+    tasks: selected?.tasks ?? [],
+    tip: selected?.tip,
+    digest: createHash("sha256")
+      .update(JSON.stringify(selected ?? null))
+      .digest("hex"),
+  };
+}
+
+export function renamePendingTaskAssociations(
+  root: string,
+  mapping: ReadonlyMap<string, string>,
+  expected: string,
+): void {
+  const scope = workScope(root);
+  withReviewState(root, (state, target) => {
+    const selected = state.pending.find((entry) => entry.scope === scope);
+    if (!selected?.tasks.some((reference) => mapping.has(reference))) return;
+    if (createHash("sha256").update(JSON.stringify(selected)).digest("hex") !== expected)
+      throw new StateConflict("Pending publication associations changed during project rename");
+    selected.tasks = [...new Set(selected.tasks.map((reference) => mapping.get(reference) ?? reference))].sort();
+    target.write(state);
+  });
+}
+
 function pendingTasks(root: string, tip?: string): string[] {
   const state = store(receiptPath(root)).read();
   if (!tip) return state.pending.find((entry) => entry.scope === workScope(root))?.tasks ?? [];
@@ -698,20 +727,25 @@ export function checkAgentPublication(
   if (!finalizingTasks) for (const receipt of aggregate) for (const task of receipt.tasks) associated.add(task);
   const wholeSnapshotReviewed = aggregate.some((entry) => !entry.tasks.length);
   const uncovered = new Set(policy.tasks && !wholeSnapshotReviewed ? associated : []);
+  const selectedByPath = tasksByLogicalPath(selectedTasks);
   // Both trees must be reachable, but a rewrite or merge can change their
   // traversal order. Index each missing tree before walking older history.
   const waiting = new Map<string, AgentReview[]>();
   const needsBase = (entry: AgentReview) => entry.base !== base && entry.base !== empty && !ancestors.has(entry.base);
+  const numbers = new Set([...uncovered].map((reference) => reference.split(":")[1]));
   const credit = (entry: AgentReview) => {
-    for (const reference of entry.tasks)
-      if (
-        uncovered.has(reference) &&
-        tasksAt(entry.tree).get(reference)?.workDigest === selectedTasks.get(reference)?.workDigest
-      )
-        uncovered.delete(reference);
+    const reviewed = tasksAt(entry.tree);
+    for (const reference of entry.tasks) {
+      const prior = reviewed.get(reference);
+      if (!prior) continue;
+      // A scope rename retains the task's record path. Credit the original receipt only for exact reviewed work.
+      const current = selectedByPath.get(prior.path);
+      if (current?.task.workDigest === prior.workDigest) uncovered.delete(current.reference);
+    }
   };
   for (const entry of taskReviews) {
-    if (!entry.tasks.some((task) => uncovered.has(task))) continue;
+    if (!uncovered.size) break;
+    if (!entry.tasks.some((reference) => numbers.has(reference.split(":")[1]))) continue;
     const missing = new Set<string>();
     if (!ancestors.has(entry.tree)) missing.add(entry.tree);
     if (needsBase(entry)) missing.add(entry.base);

@@ -1,3 +1,4 @@
+import { planClaims, readPlanOperations } from "./plan-operation-store.js";
 import { planningRefs, capturePlanningRefs } from "./plan-git.js";
 import {
   decodePlanScopes,
@@ -188,18 +189,42 @@ export function currentPlanTree(
   return draft ?? saved;
 }
 
-export function readPlan(root: string, identity: PlanIdentity, saved?: ReadonlyMap<string, SavedPlan>): PlanView {
-  const branch = saved ? undefined : planningSettings(root).branch;
-  const branchRef = branch ? `refs/heads/${branch}` : undefined;
-  const refs = planningRefs(root, [
-    planDraftRef(identity),
-    planBaseRef(identity),
-    planRemovalRef(identity),
-    ...(branchRef ? [branchRef] : []),
-  ]);
-  const tip = branchRef ? refs.get(branchRef) : undefined;
-  const input = planRead(root, identity, saved ?? (tip ? indexPlanningRevision(root, tip) : new Map()), refs);
+export function readPlan(
+  root: string,
+  identity: PlanIdentity,
+  saved?: ReadonlyMap<string, SavedPlan>,
+  observed?: ReturnType<typeof capturePlanning>,
+): PlanView {
+  const branch = observed || saved ? undefined : planningSettings(root).branch;
+  const branchRef = branch ? "refs/heads/" + branch : undefined;
+  const refs =
+    observed?.refs ??
+    planningRefs(root, [
+      planDraftRef(identity),
+      planBaseRef(identity),
+      planRemovalRef(identity),
+      ...(branchRef ? [branchRef] : []),
+    ]);
+  const tip = branchRef && refs.get(branchRef);
+  const checkpoint = saved ?? observed?.saved ?? (tip ? indexPlanningRevision(root, tip) : new Map());
+  const input = planRead(root, identity, checkpoint, refs);
   return planView(input, readGitObjects(root, planRequests(input)));
+}
+
+export function findCapturedPlan(root: string, identity: PlanIdentity, captured = capturePlanning(root)) {
+  const { refs, saved } = captured;
+  if (refs.has(planRemovalRef(identity)) || (!saved.has(identity.reference) && !refs.has(planDraftRef(identity))))
+    return undefined;
+  return readPlan(root, identity, undefined, captured);
+}
+
+export function planningWork(root: string, captured = capturePlanning(root)) {
+  const operations = readPlanOperations(root, captured.refs);
+  return {
+    captured,
+    operations,
+    claims: new Map(planClaims(root, operations).map((claim) => [claim.reference, claim])),
+  };
 }
 
 /** Bind the checkpoint base and the plan inventory to the same observed refs. */

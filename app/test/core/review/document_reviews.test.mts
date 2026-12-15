@@ -5,7 +5,7 @@ import {
   DocumentReviewStore,
   commentListVersion,
   documentReviewKey,
-  documentReviewStatePath,
+  ensureDocumentReviewStatePath,
   readingVersion,
   reviewHash,
 } from "../../../src/core/review/document-reviews.ts";
@@ -33,7 +33,7 @@ test("migrates prior reviews and recovers a partially published submission", () 
     submitted: "2026-01-01T00:00:00.000Z",
     comments: [{ text: "A retained comment.", version: reviewHash(version.contents) }],
   };
-  const legacy = documentReviewStatePath(root, true);
+  const legacy = ensureDocumentReviewStatePath(root);
   mkdirSync(dirname(legacy), { recursive: true });
   writeFileSync(
     legacy,
@@ -83,7 +83,7 @@ test("replays an interrupted draft move exactly once", () => {
   const from = documentReviewKey(old),
     key = documentReviewKey(next);
   const draft = store.begin(old);
-  const directory = documentReviewStatePath(root).slice(0, -5);
+  const directory = ensureDocumentReviewStatePath(root).slice(0, -5);
   const state = { draft: { ...draft, version: next } };
   writeFileSync(join(directory, "pending.json"), JSON.stringify({ from, key, state }));
   writeFileSync(join(directory, "documents", key + ".json"), JSON.stringify(state));
