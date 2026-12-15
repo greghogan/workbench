@@ -31,11 +31,7 @@ import type { PlanningRecord } from "../../core/tasks/planning/planning-read-mod
 
 const attachmentBlobs = (files: PlanningRecord["files"]) => new Map(files.map(({ name, oid }) => [name, oid]));
 
-export function planPage(
-  context: ViewContext,
-  parameters: RouteQuery<typeof Route.Plan>,
-  draft?: { contents: string; expected: string; error: string },
-): string {
+function planPageModel(context: ViewContext, parameters: RouteQuery<typeof Route.Plan>) {
   const plan = context.index.snapshot.tasks.plans.find((plan) => plan.reference === parameters.id);
   if (!plan) throw new WebError(404, "Plan not found");
   if (plan.implementation && parameters.view === "edit")
@@ -53,6 +49,16 @@ export function planPage(
   const cancelLabel = planActions ? "Cancel plan" : "Cancel task";
   const workflow = navigation.phase ? navigation.parents : [workflowParent(context, Route.Plans)];
   const parents = [...workflow, { label: plan.title, href: back }];
+
+  return { plan, location, back, navigation, state, problem, active, planActions, cancelLabel, parents, workflow };
+}
+export function planPage(
+  context: ViewContext,
+  parameters: RouteQuery<typeof Route.Plan>,
+  draft?: { contents: string; expected: string; error: string },
+): string {
+  const { plan, location, back, navigation, state, problem, active, planActions, cancelLabel, parents, workflow } =
+    planPageModel(context, parameters);
   if (parameters.view === "cancel") {
     if (plan.implementation || plan.status === "Canceled" || plan.problem || plan.conflict)
       throw new WebError(409, "This plan cannot be canceled in its current state");
@@ -143,6 +149,7 @@ export function planPage(
     {
       unit: "plan",
       target: plan.reference,
+      ...(plan.instance ? { instance: plan.instance } : {}),
       title: plan.title,
       scope: plan.scope,
       collection: "",
@@ -488,6 +495,7 @@ export function planFilePage(
       ? readingReview(context, {
           unit: "plan",
           target: id + "/" + path,
+          ...(plan?.instance ? { instance: plan.instance } : {}),
           title: path,
           scope: plan?.scope ?? context.scope,
           collection: "",

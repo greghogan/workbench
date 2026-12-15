@@ -276,6 +276,7 @@ const bundledSources = new Set<string>([
   "scripts/rebuild-workbench.mts",
   "app/src/core/configuration/runtime-parsers.mts",
   "scripts/managed-image-import.mts",
+  "scripts/maintenance/audit-history.mts",
   "scripts/maintenance/edits.mts",
   "scripts/maintenance/maven-consumer.mts",
   "scripts/maintenance/operation.mts",

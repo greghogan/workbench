@@ -9,7 +9,13 @@ import { isAbsolute, join, resolve } from "node:path";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { record } from "../runtime/values.mjs";
 import { BoundedState } from "../storage/bounded-state.js";
-import { recoverCacheMetadataLock, withCacheLock, withCacheLockSync } from "../storage/cache-lock.js";
+import {
+  CacheLockState,
+  inspectCacheMetadataLock,
+  recoverCacheMetadataLock,
+  withCacheLock,
+  withCacheLockSync,
+} from "../storage/cache-lock.js";
 import { userDirectory } from "../storage/storage.js";
 import { isToolRequirement, type ToolRequirement } from "../toolchains/tool-requirements.js";
 import { checkoutRegistrationPath, ensureCheckoutIdentity, readCheckoutIdentity } from "./checkout-identity.js";
@@ -76,14 +82,19 @@ function checkoutIdentity(directory: string, registered?: RegisteredProject, obs
   return { path, identity };
 }
 
-/** Reads of an uninitialized checkout use an empty namespace. Only mutations publish identity. */
-export function checkoutStateId(directory: string, create = false): string {
+function checkoutState(directory: string) {
   const registered = projectRegistrySnapshot().registeredAtPath(directory);
   const { path, identity } = checkoutIdentity(directory, registered);
+  return { path, identity, registered };
+}
+export function checkoutStateId(directory: string): string | undefined {
+  const { path, identity, registered } = checkoutState(directory);
+  return identity ?? registered?.id ?? (path ? undefined : projectPathKey(directory));
+}
+export function ensureCheckoutStateId(directory: string): string {
+  const { path, identity, registered } = checkoutState(directory);
   if (identity) return identity;
-  if (path && create) return ensureCheckoutIdentity(path, registered?.id);
-  if (registered) return registered.id;
-  return path ? "uninitialized-" + projectPathKey(directory) : projectPathKey(directory);
+  return path ? ensureCheckoutIdentity(path, registered?.id) : (registered?.id ?? projectPathKey(directory));
 }
 export function decodeProjectRegistry(input: unknown): Registry {
   const context = "Invalid project registry";
@@ -189,6 +200,10 @@ export async function withProjectRegistryWrite<T>(action: () => T, signal?: Abor
 }
 export function recoverProjectRegistry(): void {
   recoverCacheMetadataLock(lock());
+}
+export function recoverAbandonedProjectRegistry(): void {
+  const owner = inspectCacheMetadataLock(lock());
+  if (owner.state === CacheLockState.Abandoned) recoverCacheMetadataLock(lock(), { expected: owner.digest });
 }
 export function registeredProjects(includeDeclined = false): RegisteredProject[] {
   return read().projects.filter((project) => includeDeclined || project.state === Registration.Registered);

@@ -24,7 +24,7 @@ import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { syncRecordOutputs } from "../records/record-outputs.js";
 import { ownedPath } from "../runtime/paths.js";
 import { ProjectEdits } from "../projects/project-edits.js";
-import { checkoutStateId } from "../projects/project-registry.js";
+import { checkoutStateId, ensureCheckoutStateId } from "../projects/project-registry.js";
 import { userDirectory } from "../storage/storage.js";
 import { taskDigest, TaskGraph, type TaskRecord } from "./task-model.js";
 import { gitRevision } from "../git/refs.js";
@@ -36,22 +36,26 @@ import {
   applyTaskDecisionChange,
   decisionChangeApplied,
   decodeTaskDecisionChange,
-  taskDecisionPath,
+  ensureTaskDecisionPath,
   withTaskDecisionPath,
   type TaskDecisionChange,
 } from "./task-decisions.js";
 
 const queuePaths = new AsyncLocalStorage<Map<string, string>>();
-export function taskQueuePath(root: string, create = false): string {
-  return (
-    queuePaths.getStore()?.get(resolve(root)) ??
-    join(userDirectory("state"), "task-queues", checkoutStateId(root, create), "queue.json")
-  );
+const queuePath = (id: string) => join(userDirectory("state"), "task-queues", id, "queue.json");
+export function taskQueuePath(root: string): string | undefined {
+  const pinned = queuePaths.getStore()?.get(resolve(root));
+  if (pinned) return pinned;
+  const id = checkoutStateId(root);
+  return id ? queuePath(id) : undefined;
+}
+export function ensureTaskQueuePath(root: string): string {
+  return queuePaths.getStore()?.get(resolve(root)) ?? queuePath(ensureCheckoutStateId(root));
 }
 export function withTaskLock<T>(root: string, action: () => T): T {
   return withRepositoryReads(() => {
-    const path = taskQueuePath(root, true),
-      decisions = taskDecisionPath(root, true),
+    const path = ensureTaskQueuePath(root),
+      decisions = ensureTaskDecisionPath(root),
       directories = [path, decisions].sort();
     for (const directory of directories) {
       const lock = inspectCacheMetadataLock(directory);
@@ -71,21 +75,17 @@ export function withTaskLock<T>(root: string, action: () => T): T {
     );
   });
 }
-const store = (root: string, create = false) => {
-  const path = taskQueuePath(root, create);
-  return new BoundedState<TaskQueue>(
-    () => path,
-    4 * 1024 * 1024,
-    decodeQueue,
-    () => ({ version: 1, revision: 0, entries: [] }),
-  );
+const emptyQueue = (): TaskQueue => ({ version: 1, revision: 0, entries: [] });
+const store = (path: string) => {
+  return new BoundedState<TaskQueue>(() => path, 4 * 1024 * 1024, decodeQueue, emptyQueue);
 };
 export function readTaskQueue(root: string): TaskQueue {
-  return store(root).read();
+  const path = taskQueuePath(root);
+  return path ? store(path).read() : emptyQueue();
 }
 /** The caller holds withTaskLock across its read, validation, and publication. */
 export function writeTaskQueue(root: string, queue: TaskQueue): void {
-  store(root, true).write(queue);
+  store(ensureTaskQueuePath(root)).write(queue);
 }
 export function queueDigest(queue: TaskQueue): string {
   return taskDigest(JSON.stringify(queue));
@@ -425,7 +425,7 @@ export function changeTaskQueue(root: string, change: QueueChange, expected?: st
       }
     }
     queue.revision++;
-    store(root).write(queue);
+    writeTaskQueue(root, queue);
     return queue;
   });
 }
@@ -528,7 +528,7 @@ export function publishTaskTransition(
   after: TaskQueue,
   decisions?: TaskDecisionChange,
 ): void {
-  const path = taskQueuePath(root) + ".transition.json";
+  const path = ensureTaskQueuePath(root) + ".transition.json";
   journal(path).write({
     before,
     after,

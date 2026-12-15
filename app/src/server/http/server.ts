@@ -2,6 +2,7 @@ import { workspaceEvents } from "./workspace-events.js";
 import { recordSearch } from "../routes/navigation-state.js";
 import { TaskLifecycle } from "../../core/tasks/task-workflow.js";
 import { ReadingReviews, readingWorkflow } from "../review/reading-reviews.js";
+import { DraftConflict } from "../../core/review/document-reviews.js";
 import { readingReviewResponse } from "../views/reading-review.js";
 import { taskOperationPage } from "../views/task-operation-page.js";
 import { historyFile } from "../../core/git/history.js";
@@ -251,6 +252,521 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
     });
   }
 
+  function serveProjectFile({ route, query }: DecodedRoute, url: URL, response: ServerResponse) {
+    if (route === Route.DocumentImage) {
+      const path = query.path ?? "";
+      if (!isDocumentationSvg(path)) throw new WebError(404, "Documentation image not found");
+      let bytes: Buffer;
+      try {
+        bytes = recordBytes({ directory: root, path });
+      } catch (cause) {
+        if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+          throw new WebError(404, "Documentation image not found", { cause });
+        throw cause;
+      }
+      sendSandboxedSvg(response, bytes);
+      return;
+    }
+    if (route === Route.ReviewFile) {
+      const retained = actions.reviews.get(query.path ?? "", query.digest ?? "");
+      const side = query.side;
+      if (side !== "before" && side !== "after") throw new WebError(400, "select the previous or reviewed file");
+      const encoded = side === "before" ? retained.before : retained.version.contents;
+      if (encoded === null) throw new WebError(404, "file is absent in the selected version");
+      const bytes = Buffer.from(encoded, "base64");
+      response.setHeader(
+        "content-disposition",
+        `attachment; filename*=UTF-8''${encodeURIComponent(basename(retained.version.change.path))}`,
+      );
+      send(response, 200, "application/octet-stream", bytes);
+      return;
+    }
+    if (route === Route.File) {
+      const index = monitor.index;
+      const record = index?.references.exact(query.id ?? ""),
+        path = query.path ?? "";
+      if (!record) throw new WebError(404, "record not found");
+      const file = {
+        directory: record.directory,
+        path,
+        ...(record.archive ? { archive: { ...record.archive, path } } : {}),
+      };
+      if (query.image) {
+        const document = index?.snapshot.documents.get(record.id);
+        if (query.download === "1" || !isSvg(path) || !document) throw new WebError(404, "supporting image not found");
+        const previous = document.taskImages?.previous.get(path);
+        if (previous?.digest === query.image) {
+          sendSandboxedSvg(response, Buffer.from(previous.contents, "base64"));
+          return;
+        }
+        const saved =
+          index && readingReviews.retainedImage(index.select({}).workingReadingUnit, record.path, path, query.image);
+        if (saved) {
+          sendSandboxedSvg(response, saved);
+          return;
+        }
+        if (
+          !document.files.some((entry) => entry.path === path && entry.size <= previewLimit) ||
+          (query.image !== "1" &&
+            !document.files.some((entry) => entry.path === path && entry.digest === query.image) &&
+            document.taskImages?.current.get(path) !== query.image)
+        )
+          throw new WebError(404, "supporting image not found");
+        const bytes = recordBytes(file);
+        if (query.image !== "1" && contentDigest(bytes) !== query.image)
+          throw new WebError(404, "supporting image changed");
+        sendSandboxedSvg(response, bytes);
+        return;
+      }
+      const files = supportingFiles(record);
+      const base = record.path.slice(0, -extname(record.path).length);
+      const directory =
+        !files.some((file) => file.path === path) &&
+        record.type !== "CHARTER" &&
+        (path === base || (path.startsWith(base + "/") && files.some((file) => file.path.startsWith(path + "/"))));
+      if (directory) {
+        if (query.download === "1") throw new WebError(400, "Select a file to download");
+        send(
+          response,
+          200,
+          "text/html; charset=utf-8",
+          supportingDirectoryPage(context(query, url.pathname + url.search), record, path, files),
+        );
+        return;
+      }
+      if (!files.some((file) => file.path === path)) throw new WebError(404, "supporting file not found");
+      if (query.download === "1") {
+        if (record.archive) sendArchivedDownload(response, record.archive, path);
+        else sendDownload(response, record.directory, path);
+        return;
+      }
+      const size = files.find((entry) => entry.path === path)?.size ?? Infinity;
+      const bytes = size <= previewLimit ? recordBytes(file) : undefined;
+      send(
+        response,
+        200,
+        "text/html; charset=utf-8",
+        supportingFilePage(
+          context(query, url.pathname + url.search),
+          record,
+          path,
+          bytes && !bytes.includes(0) ? bytes.toString("utf8") : undefined,
+        ),
+      );
+      return;
+    }
+  }
+  async function renderProjectPage(
+    { route, query }: DecodedRoute,
+    url: URL,
+    response: ServerResponse,
+    timings: RequestTimings,
+  ) {
+    const { scope, collection, id, all } = sourceSelection(query);
+    const missingSource =
+      (all !== "1" && !!scope && !monitor.index?.snapshot.projects.some((project) => project.id === scope)) ||
+      (!!collection && !monitor.index?.sources.includes(collection));
+    const missingRecord = route === Route.Record && !!id && !monitor.index?.references.exact(id);
+    if (route === Route.Review || (route === Route.Record && query.view === "edit"))
+      await timings.measure("workspace", () => monitor.reconcileAfterChange());
+    else if (
+      missingSource ||
+      missingRecord ||
+      route === Route.NewCharter ||
+      (route === Route.Reviews && !consumeReturn(url.pathname + url.search))
+    )
+      await timings.measure("workspace", () => monitor.reconcile());
+    if (response.destroyed) return;
+    const selected = context(
+      route === Route.Review || route === Route.History
+        ? { ...(scope ? { scope } : {}), ...(collection ? { collection } : {}), ...(all === "1" ? { all } : {}) }
+        : route === Route.ReviewStatus && !query.document && query.navigation === undefined
+          ? {}
+          : query,
+      url.pathname + url.search,
+      query,
+    );
+    const renderStarted = performance.now();
+    let page: string;
+    switch (route) {
+      case Route.Style:
+      case Route.Client:
+      case Route.Diagrams:
+      case Route.CitationDocument:
+      case Route.CitationOriginal:
+      case Route.CitationOriginalContent:
+      case Route.Metrics:
+      case Route.Events:
+      case Route.Favicon:
+      case Route.DocumentImage:
+      case Route.ReviewFile:
+      case Route.File:
+        throw new WebError(404, "Page not found");
+      case Route.TaskOperation:
+        page = await taskOperationPage(selected, query);
+        break;
+      case Route.HistoryFile: {
+        const file = historyFile(root, query.commit ?? "", query.path ?? ""),
+          entry = query.side === "before" ? file.before : file.after;
+        if (!entry) throw new WebError(404, "Historical file version not found");
+        if (query.image) {
+          if (!isSvg(file.path) || !["100644", "100755"].includes(entry.mode))
+            throw new WebError(404, "Historical image not found");
+          const bytes = readGitObjects(root, [entry.oid], previewLimit, { omitOversized: true }).get(entry.oid);
+          if (!bytes) throw new WebError(404, "Historical image is unavailable for preview");
+          sendSandboxedSvg(response, bytes);
+          return;
+        }
+        sendGitDownload(response, root, entry.oid, file.path);
+        return;
+      }
+      case Route.History:
+        page = historyPage(selected, query, actions.reviews);
+        break;
+      case Route.TaskHistory:
+        page = await taskHistoryPage(selected, query, actions.reviews);
+        break;
+      case Route.NewCharter:
+        page = newCharterPage(selected, query.project ?? "");
+        break;
+      case Route.Charters:
+        page = chartersPage(selected);
+        break;
+      case Route.PlanFile: {
+        const filePath = query.path ?? "",
+          plan = readPlan(root, parsePlanReference(query.id ?? ""));
+        const entry = (query.version === "approved" ? plan.approval?.entries : plan.entries)?.get(
+          planningPaths.files + filePath,
+        );
+        if (query.image !== undefined && query.download !== "1") {
+          if (!isSvg(filePath)) throw new WebError(404, "Plan image is unavailable for preview");
+          const saved = readingReviews.retainedImage(
+            "plan",
+            plan.reference,
+            filePath,
+            query.image,
+            plan.entries.get(planningPaths.instance)?.oid,
+          );
+          if (saved) {
+            sendSandboxedSvg(response, saved);
+            return;
+          }
+          if (entry?.oid !== query.image) throw new WebError(404, "This version of the plan image is unavailable");
+          const bytes = readGitObjects(root, [entry.oid], previewLimit).get(entry.oid);
+          if (!bytes) throw new WebError(404, "Plan image is unavailable for preview");
+          sendSandboxedSvg(response, bytes);
+          return;
+        }
+        if (!entry) throw new WebError(404, "Plan supporting file not found");
+        if (
+          query.download === "1" ||
+          ![".md", ".markdown", ".txt", ".json", ".toml", ".yaml", ".yml"].includes(extname(filePath).toLowerCase())
+        ) {
+          sendGitDownload(response, root, entry.oid, filePath);
+          return;
+        }
+        const size = Number(gitBytes(root, ["cat-file", "-s", entry.oid]).toString());
+        if (!Number.isSafeInteger(size) || size < 0) throw new WebError(500, "Cannot inspect the plan supporting file");
+        const bytes = size <= previewLimit ? readGitObjects(root, [entry.oid], previewLimit).get(entry.oid) : undefined;
+        if (size <= previewLimit && !bytes) throw new WebError(404, "Plan supporting content is unavailable");
+        page = planFilePage(selected, query, bytes?.toString());
+        break;
+      }
+      case Route.Plan:
+        page = isExperimentProtocolReference(query.id ?? "")
+          ? experimentPlanPage(selected, query)
+          : planPage(selected, query);
+        break;
+      case Route.Plans:
+        page = plansPage(selected, query);
+        break;
+      case Route.Reviews: {
+        const application = query.collection_applied ? actions.application(query.collection_applied) : undefined;
+        if (application) selected.collectionApplication = application;
+        page = reviewsPage(selected, query);
+        break;
+      }
+      case Route.Work:
+        page = workPage(selected, query);
+        break;
+      case Route.Records: {
+        const cancellation = new AbortController();
+        const disconnect = () => {
+          cancellation.abort();
+        };
+        response.once("close", disconnect);
+        try {
+          const matching = await selected.searchRecords(recordSearch(query), (references, text) =>
+            timings.measure("workspace", () =>
+              monitor.search(selected.revision, references, text, cancellation.signal),
+            ),
+          );
+          cancellation.signal.throwIfAborted();
+          page = recordsPage(selected, query, matching);
+        } finally {
+          response.off("close", disconnect);
+        }
+        break;
+      }
+      case Route.Record:
+        page = taskReviewPreparationPage(selected, query.id ?? "", query) ?? (await recordPage(selected, query));
+        break;
+      case Route.ReviewStatus: {
+        if (query.navigation !== undefined) {
+          if (query.document || query.storage || query.compatibility || query.id || query.path)
+            throw new WebError(400, "Select navigation or review status");
+          const navigation = renderWorkspaceNavigation(selected, query.navigation, query.task_status);
+          if (query.documents !== undefined) {
+            const navigationRevision = contentDigest(navigation);
+            send(
+              response,
+              200,
+              "application/json",
+              JSON.stringify({
+                navigationRevision,
+                ...(navigationRevision === query.navigation_revision ? {} : { navigation }),
+                documents: readingStatuses(selected, query.documents),
+              }),
+            );
+            return;
+          }
+          send(response, 200, "text/html; charset=utf-8", navigation);
+          return;
+        }
+        if (query.document || query.storage) {
+          if (!query.document || !query.storage || query.compatibility || query.id || query.path)
+            throw new WebError(400, "Select one document to check for changes");
+          const digest = liveReadingDigest(selected, query.storage, query.document);
+          send(response, 200, "application/json", JSON.stringify({ digest }));
+          return;
+        }
+        if (query.compatibility) {
+          if (query.id || query.path) throw new WebError(400, "Select compatibility or a document review");
+          const assessment = selected.compatibility.report?.assessment;
+          send(
+            response,
+            200,
+            "application/json",
+            JSON.stringify({
+              policy_digest: assessment?.policy_digest ?? null,
+              findings: selected.pendingCompatibilityFindings.map((finding) => finding.id),
+            }),
+          );
+          return;
+        }
+        if (query.id && query.path) throw new WebError(400, "select a record or a file, not both");
+        const path = query.id ? selected.index.reviews.byId.get(query.id)?.path : query.path;
+        const owner = path ? selected.index.reviewOwnerPath(path) : undefined;
+        const group = owner ? selected.index.reviews.byOwner.get(owner) : undefined;
+        send(
+          response,
+          200,
+          "application/json",
+          JSON.stringify({ versions: (group?.changes ?? []).map(({ path, digest }) => ({ path, digest })) }),
+        );
+        return;
+      }
+      case Route.Review: {
+        if (query.compatibility) {
+          if (query.id || query.path) throw new WebError(400, "Select compatibility or a document review");
+          page = compatibilityReviewPage(selected);
+          break;
+        }
+        const target = resolveReviewPage(selected, query);
+        const preparation = target ? selected.index.snapshot.reviewPreparation.files.get(target.owner) : undefined;
+        if (target && preparation?.state === PreparationState.Unavailable) {
+          const error = new FormattingProblem(target.owner, preparation.problem);
+          const record = selected.index.recordAt(target.owner);
+          throw new WebError(409, error.message, {
+            cause: error,
+            recovery: {
+              href: record?.editable ? recordURL(record.id, { view: "edit" }) : url.pathname + url.search,
+              label: record?.editable ? "Edit record" : "Refresh review",
+            },
+          });
+        }
+        if (target && preparation?.state === PreparationState.Required) {
+          page = reviewPreparationPage(selected, target, query.view);
+          break;
+        }
+        const prepared = prepareReviewPage(selected, query, target);
+        page = reviewPage(selected, query, prepared);
+        actions.reviews.retainBatch(prepared?.presentations ?? [], selected.index.snapshot.review.head);
+        break;
+      }
+      case Route.Collections:
+        page = collectionsPage(selected);
+        break;
+      case Route.Proposal: {
+        const token = query.token ?? "",
+          saved = actions.proposal(token);
+        page = collectionProposalPage(selected, token, saved.request, saved.plan);
+        break;
+      }
+      case Route.PlanCancel:
+      case Route.PlanDelete:
+      case Route.TaskDisposition:
+      case Route.PlanRename:
+      case Route.PlanSave:
+      case Route.PlanApprove:
+      case Route.TaskState:
+      case Route.QueueChange:
+      case Route.Approve:
+      case Route.ReviewPrepare:
+      case Route.DocumentReview:
+      case Route.PolicyResolution:
+      case Route.CreateCharter:
+      case Route.Apply:
+      case Route.Preview:
+      case Route.Save:
+      case Route.WorkspaceRetry:
+      case Route.Caches:
+      case Route.ToolchainPins:
+      case Route.ToolchainUpstream:
+      case Route.CacheKeep:
+      case Route.CachePrepare:
+      case Route.CacheUnused:
+      case Route.CacheRecover:
+      case Route.Cleanup:
+      case Route.CleanupApply:
+      case Route.Demonstration:
+      case Route.Inventory:
+      case Route.Projects:
+      case Route.ProjectAdd:
+      case Route.ProjectRemove:
+        send(response, 404, "text/plain; charset=utf-8", "View not found.");
+        return;
+    }
+    timings.record("render", performance.now() - renderStarted);
+    send(response, 200, "text/html; charset=utf-8", page);
+    return;
+  }
+  function applyReview(form: URLSearchParams, request: IncomingMessage, response: ServerResponse, origin: string) {
+    let result;
+    try {
+      result = readingReviews.action(form, (location) =>
+        readingWorkflow(location, (id) => monitor.index?.select({}).taskState(id) === TaskLifecycle.Planned),
+      );
+    } catch (error) {
+      if (!(error instanceof DraftConflict) || !request.headers.accept?.includes("application/json")) throw error;
+      send(
+        response,
+        409,
+        "application/json",
+        JSON.stringify({ error: error.message, commentsVersion: error.commentsVersion, commentIds: error.commentIds }),
+      );
+      return;
+    }
+    if (result.kind === "closed" || result.kind === "submitted") events.broadcastReadingReviews();
+    if (request.headers.accept?.includes("application/json")) {
+      send(response, 200, "application/json", JSON.stringify(readingReviewResponse(result)));
+    } else {
+      const referer = request.headers.referer && new URL(request.headers.referer);
+      const redirect =
+        (result.kind === "submitted" ? result.redirect : undefined) ??
+        (referer && referer.origin === origin ? referer.pathname + referer.search : projectPath(Route.Reviews));
+      response.writeHead(303, { location: redirect });
+      response.end();
+    }
+    return;
+  }
+  async function applyProjectAction(
+    route: DecodedRoute["route"],
+    form: URLSearchParams,
+    url: URL,
+    request: IncomingMessage,
+    response: ServerResponse,
+    requestId: string,
+    timings: RequestTimings,
+  ) {
+    let preparation: ReviewTarget | undefined;
+    if (route === Route.ReviewPrepare) {
+      if (!monitor.index) throw new WebError(503, "Workspace is unavailable; refresh before preparing review");
+      preparation = decodeReviewTarget(form, monitor.index);
+    }
+    const operation = actionDefinition(url.pathname)?.operation ?? WebAction.Unknown;
+    const actionSource = {
+      ...(form.get("record_source") ? { collection: form.get("record_source") ?? "" } : {}),
+      ...(form.get("record_scope") ? { scope: form.get("record_scope") ?? "" } : {}),
+      ...(form.get("record_all") === "1" ? { all: "1" } : {}),
+    };
+    const reviewContext = route === Route.Approve ? monitor.index?.select(actionSource) : undefined;
+    const selectedId = form.get("id") ?? form.get("reference") ?? "",
+      selectedPath = form.get("path") ?? "";
+    const target =
+      preparation?.path ??
+      ((operation === WebAction.Save || operation === WebAction.Task) && monitor.index?.references.exact(selectedId)
+        ? selectedId
+        : operation === WebAction.Review && monitor.index?.reviews.byPath.has(selectedPath)
+          ? selectedPath
+          : operation === WebAction.Preview || operation === WebAction.Apply
+            ? "collection"
+            : operation === WebAction.PolicyResolution
+              ? "policy-compatibility"
+              : operation === WebAction.Queue
+                ? "task-queue"
+                : "unresolved");
+    diagnostic(LogLevel.Info, DiagnosticOperation.WebAction, DiagnosticOutcome.Requested, {
+      requestId,
+      operation,
+      target,
+    });
+    let result: ActionResult;
+    try {
+      const actionPath = url.pathname,
+        actionForm = form;
+      result = await timings.measure("action", () =>
+        monitor.duringMutation(() =>
+          actions.run(actionPath, actionForm, preparation, (review) => {
+            if (review.receipt !== undefined) timings.record("reviewReceipt", review.receipt);
+            timings.record("decisionProcessing", review.processing);
+            timings.record("reviewWorkerStartup", review.startup);
+            timings.record("reviewWorkerReply", review.reply);
+          }),
+        ),
+      );
+    } catch (error) {
+      events.syncDecisionWorker();
+      metrics.count("actionFailures");
+      const rejected =
+        error instanceof WebError ||
+        error instanceof InvalidInput ||
+        error instanceof StateConflict ||
+        error instanceof MissingResource ||
+        error instanceof CacheBusy;
+      diagnostic(
+        rejected ? LogLevel.Warn : LogLevel.Error,
+        DiagnosticOperation.WebAction,
+        rejected ? DiagnosticOutcome.Rejected : DiagnosticOutcome.Unconfirmed,
+        {
+          requestId,
+          operation,
+          desired: operation,
+          observed: "operation did not report completion",
+          outcome: rejected ? ActionEffect.Rejected : ActionEffect.Unconfirmed,
+        },
+        error,
+        "failed; effects require inspection",
+      );
+      throw error;
+    }
+    metrics.count(result.effect === ActionEffect.Prepared ? "previewsPrepared" : "mutationsApplied");
+    diagnostic(LogLevel.Info, DiagnosticOperation.WebAction, DiagnosticOutcome.Completed, {
+      requestId,
+      operation,
+      target,
+      desired: operation,
+      observed: operation === WebAction.Preview ? "preview prepared" : "operation completed",
+      outcome: result.effect,
+    });
+    const responseBody = await completeAction(result, actionSource, reviewContext, requestId, timings);
+    if (request.headers.accept === "application/json")
+      send(response, 200, "application/json", JSON.stringify(responseBody));
+    else {
+      response.writeHead(303, { location: responseBody.redirect });
+      response.end();
+    }
+  }
   const handle = (request: IncomingMessage, response: ServerResponse) =>
     withProjectPaths(options.basePath ?? "", () => handleRequest(request, response));
   const handleRequest = async (request: IncomingMessage, response: ServerResponse) => {
@@ -355,370 +871,11 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
           response.end();
           return;
         }
-        if (route === Route.DocumentImage) {
-          const path = query.path ?? "";
-          if (!isDocumentationSvg(path)) throw new WebError(404, "Documentation image not found");
-          let bytes: Buffer;
-          try {
-            bytes = recordBytes({ directory: root, path });
-          } catch (cause) {
-            if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-              throw new WebError(404, "Documentation image not found", { cause });
-            throw cause;
-          }
-          sendSandboxedSvg(response, bytes);
+        if (route === Route.DocumentImage || route === Route.ReviewFile || route === Route.File) {
+          serveProjectFile(decoded, url, response);
           return;
         }
-        if (route === Route.ReviewFile) {
-          const retained = actions.reviews.get(query.path ?? "", query.digest ?? "");
-          const side = query.side;
-          if (side !== "before" && side !== "after") throw new WebError(400, "select the previous or reviewed file");
-          const encoded = side === "before" ? retained.before : retained.version.contents;
-          if (encoded === null) throw new WebError(404, "file is absent in the selected version");
-          const bytes = Buffer.from(encoded, "base64");
-          response.setHeader(
-            "content-disposition",
-            `attachment; filename*=UTF-8''${encodeURIComponent(basename(retained.version.change.path))}`,
-          );
-          send(response, 200, "application/octet-stream", bytes);
-          return;
-        }
-        if (route === Route.File) {
-          const index = monitor.index;
-          const record = index?.references.exact(query.id ?? ""),
-            path = query.path ?? "";
-          if (!record) throw new WebError(404, "record not found");
-          const file = {
-            directory: record.directory,
-            path,
-            ...(record.archive ? { archive: { ...record.archive, path } } : {}),
-          };
-          if (query.image) {
-            const document = index?.snapshot.documents.get(record.id);
-            if (query.download === "1" || !isSvg(path) || !document)
-              throw new WebError(404, "supporting image not found");
-            const previous = document.taskImages?.previous.get(path);
-            if (previous?.digest === query.image) {
-              sendSandboxedSvg(response, Buffer.from(previous.contents, "base64"));
-              return;
-            }
-            const saved =
-              index &&
-              readingReviews.retainedImage(index.select({}).workingReadingUnit, record.path, path, query.image);
-            if (saved) {
-              sendSandboxedSvg(response, saved);
-              return;
-            }
-            if (
-              !document.files.some((entry) => entry.path === path && entry.size <= previewLimit) ||
-              (query.image !== "1" &&
-                !document.files.some((entry) => entry.path === path && entry.digest === query.image) &&
-                document.taskImages?.current.get(path) !== query.image)
-            )
-              throw new WebError(404, "supporting image not found");
-            const bytes = recordBytes(file);
-            if (query.image !== "1" && contentDigest(bytes) !== query.image)
-              throw new WebError(404, "supporting image changed");
-            sendSandboxedSvg(response, bytes);
-            return;
-          }
-          const files = supportingFiles(record);
-          const base = record.path.slice(0, -extname(record.path).length);
-          const directory =
-            !files.some((file) => file.path === path) &&
-            record.type !== "CHARTER" &&
-            (path === base || (path.startsWith(base + "/") && files.some((file) => file.path.startsWith(path + "/"))));
-          if (directory) {
-            if (query.download === "1") throw new WebError(400, "Select a file to download");
-            send(
-              response,
-              200,
-              "text/html; charset=utf-8",
-              supportingDirectoryPage(context(query, url.pathname + url.search), record, path, files),
-            );
-            return;
-          }
-          if (!files.some((file) => file.path === path)) throw new WebError(404, "supporting file not found");
-          if (query.download === "1") {
-            if (record.archive) sendArchivedDownload(response, record.archive, path);
-            else sendDownload(response, record.directory, path);
-            return;
-          }
-          const size = files.find((entry) => entry.path === path)?.size ?? Infinity;
-          const bytes = size <= previewLimit ? recordBytes(file) : undefined;
-          send(
-            response,
-            200,
-            "text/html; charset=utf-8",
-            supportingFilePage(
-              context(query, url.pathname + url.search),
-              record,
-              path,
-              bytes && !bytes.includes(0) ? bytes.toString("utf8") : undefined,
-            ),
-          );
-          return;
-        }
-        const { scope, collection, id, all } = sourceSelection(query);
-        const missingSource =
-          (all !== "1" && !!scope && !monitor.index?.snapshot.projects.some((project) => project.id === scope)) ||
-          (!!collection && !monitor.index?.sources.includes(collection));
-        const missingRecord = route === Route.Record && !!id && !monitor.index?.references.exact(id);
-        if (route === Route.Review || (route === Route.Record && query.view === "edit"))
-          await timings.measure("workspace", () => monitor.reconcileAfterChange());
-        else if (
-          missingSource ||
-          missingRecord ||
-          route === Route.NewCharter ||
-          (route === Route.Reviews && !consumeReturn(url.pathname + url.search))
-        )
-          await timings.measure("workspace", () => monitor.reconcile());
-        if (response.destroyed) return;
-        const selected = context(
-          route === Route.Review || route === Route.History
-            ? { ...(scope ? { scope } : {}), ...(collection ? { collection } : {}), ...(all === "1" ? { all } : {}) }
-            : route === Route.ReviewStatus && !query.document && query.navigation === undefined
-              ? {}
-              : query,
-          url.pathname + url.search,
-          query,
-        );
-        const renderStarted = performance.now();
-        let page: string;
-        switch (route) {
-          case Route.TaskOperation:
-            page = await taskOperationPage(selected, query);
-            break;
-          case Route.HistoryFile: {
-            const file = historyFile(root, query.commit ?? "", query.path ?? ""),
-              entry = query.side === "before" ? file.before : file.after;
-            if (!entry) throw new WebError(404, "Historical file version not found");
-            if (query.image) {
-              if (!isSvg(file.path) || !["100644", "100755"].includes(entry.mode))
-                throw new WebError(404, "Historical image not found");
-              const bytes = readGitObjects(root, [entry.oid], previewLimit, { omitOversized: true }).get(entry.oid);
-              if (!bytes) throw new WebError(404, "Historical image is unavailable for preview");
-              sendSandboxedSvg(response, bytes);
-              return;
-            }
-            sendGitDownload(response, root, entry.oid, file.path);
-            return;
-          }
-          case Route.History:
-            page = historyPage(selected, query, actions.reviews);
-            break;
-          case Route.TaskHistory:
-            page = await taskHistoryPage(selected, query, actions.reviews);
-            break;
-          case Route.NewCharter:
-            page = newCharterPage(selected, query.project ?? "");
-            break;
-          case Route.Charters:
-            page = chartersPage(selected);
-            break;
-          case Route.PlanFile: {
-            const filePath = query.path ?? "",
-              plan = readPlan(root, parsePlanReference(query.id ?? ""));
-            const entry = (query.version === "approved" ? plan.approval?.entries : plan.entries)?.get(
-              planningPaths.files + filePath,
-            );
-            if (query.image !== undefined && query.download !== "1") {
-              if (!isSvg(filePath)) throw new WebError(404, "Plan image is unavailable for preview");
-              const saved = readingReviews.retainedImage("plan", plan.reference, filePath, query.image);
-              if (saved) {
-                sendSandboxedSvg(response, saved);
-                return;
-              }
-              if (entry?.oid !== query.image) throw new WebError(404, "This version of the plan image is unavailable");
-              const bytes = readGitObjects(root, [entry.oid], previewLimit).get(entry.oid);
-              if (!bytes) throw new WebError(404, "Plan image is unavailable for preview");
-              sendSandboxedSvg(response, bytes);
-              return;
-            }
-            if (!entry) throw new WebError(404, "Plan supporting file not found");
-            if (
-              query.download === "1" ||
-              ![".md", ".markdown", ".txt", ".json", ".toml", ".yaml", ".yml"].includes(extname(filePath).toLowerCase())
-            ) {
-              sendGitDownload(response, root, entry.oid, filePath);
-              return;
-            }
-            const size = Number(gitBytes(root, ["cat-file", "-s", entry.oid]).toString());
-            if (!Number.isSafeInteger(size) || size < 0)
-              throw new WebError(500, "Cannot inspect the plan supporting file");
-            const bytes =
-              size <= previewLimit ? readGitObjects(root, [entry.oid], previewLimit).get(entry.oid) : undefined;
-            if (size <= previewLimit && !bytes) throw new WebError(404, "Plan supporting content is unavailable");
-            page = planFilePage(selected, query, bytes?.toString());
-            break;
-          }
-          case Route.Plan:
-            page = isExperimentProtocolReference(query.id ?? "")
-              ? experimentPlanPage(selected, query)
-              : planPage(selected, query);
-            break;
-          case Route.Plans:
-            page = plansPage(selected, query);
-            break;
-          case Route.Reviews: {
-            const application = query.collection_applied ? actions.application(query.collection_applied) : undefined;
-            if (application) selected.collectionApplication = application;
-            page = reviewsPage(selected, query);
-            break;
-          }
-          case Route.Work:
-            page = workPage(selected, query);
-            break;
-          case Route.Records: {
-            const cancellation = new AbortController();
-            const disconnect = () => {
-              cancellation.abort();
-            };
-            response.once("close", disconnect);
-            try {
-              const matching = await selected.searchRecords(recordSearch(query), (references, text) =>
-                timings.measure("workspace", () =>
-                  monitor.search(selected.revision, references, text, cancellation.signal),
-                ),
-              );
-              cancellation.signal.throwIfAborted();
-              page = recordsPage(selected, query, matching);
-            } finally {
-              response.off("close", disconnect);
-            }
-            break;
-          }
-          case Route.Record:
-            page = taskReviewPreparationPage(selected, query.id ?? "", query) ?? (await recordPage(selected, query));
-            break;
-          case Route.ReviewStatus: {
-            if (query.navigation !== undefined) {
-              if (query.document || query.storage || query.compatibility || query.id || query.path)
-                throw new WebError(400, "Select navigation or review status");
-              const navigation = renderWorkspaceNavigation(selected, query.navigation, query.task_status);
-              if (query.documents !== undefined) {
-                const navigationRevision = contentDigest(navigation);
-                send(
-                  response,
-                  200,
-                  "application/json",
-                  JSON.stringify({
-                    navigationRevision,
-                    ...(navigationRevision === query.navigation_revision ? {} : { navigation }),
-                    documents: readingStatuses(selected, query.documents),
-                  }),
-                );
-                return;
-              }
-              send(response, 200, "text/html; charset=utf-8", navigation);
-              return;
-            }
-            if (query.document || query.storage) {
-              if (!query.document || !query.storage || query.compatibility || query.id || query.path)
-                throw new WebError(400, "Select one document to check for changes");
-              const digest = liveReadingDigest(selected, query.storage, query.document);
-              send(response, 200, "application/json", JSON.stringify({ digest }));
-              return;
-            }
-            if (query.compatibility) {
-              if (query.id || query.path) throw new WebError(400, "Select compatibility or a document review");
-              const assessment = selected.compatibility.report?.assessment;
-              send(
-                response,
-                200,
-                "application/json",
-                JSON.stringify({
-                  policy_digest: assessment?.policy_digest ?? null,
-                  findings: selected.pendingCompatibilityFindings.map((finding) => finding.id),
-                }),
-              );
-              return;
-            }
-            if (query.id && query.path) throw new WebError(400, "select a record or a file, not both");
-            const path = query.id ? selected.index.reviews.byId.get(query.id)?.path : query.path;
-            const owner = path ? selected.index.reviewOwnerPath(path) : undefined;
-            const group = owner ? selected.index.reviews.byOwner.get(owner) : undefined;
-            send(
-              response,
-              200,
-              "application/json",
-              JSON.stringify({ versions: (group?.changes ?? []).map(({ path, digest }) => ({ path, digest })) }),
-            );
-            return;
-          }
-          case Route.Review: {
-            if (query.compatibility) {
-              if (query.id || query.path) throw new WebError(400, "Select compatibility or a document review");
-              page = compatibilityReviewPage(selected);
-              break;
-            }
-            const target = resolveReviewPage(selected, query);
-            const preparation = target ? selected.index.snapshot.reviewPreparation.files.get(target.owner) : undefined;
-            if (target && preparation?.state === PreparationState.Unavailable) {
-              const error = new FormattingProblem(target.owner, preparation.problem);
-              const record = selected.index.recordAt(target.owner);
-              throw new WebError(409, error.message, {
-                cause: error,
-                recovery: {
-                  href: record?.editable ? recordURL(record.id, { view: "edit" }) : url.pathname + url.search,
-                  label: record?.editable ? "Edit record" : "Refresh review",
-                },
-              });
-            }
-            if (target && preparation?.state === PreparationState.Required) {
-              page = reviewPreparationPage(selected, target, query.view);
-              break;
-            }
-            const prepared = prepareReviewPage(selected, query, target);
-            page = reviewPage(selected, query, prepared);
-            actions.reviews.retainBatch(prepared?.presentations ?? [], selected.index.snapshot.review.head);
-            break;
-          }
-          case Route.Collections:
-            page = collectionsPage(selected);
-            break;
-          case Route.Proposal: {
-            const token = query.token ?? "",
-              saved = actions.proposal(token);
-            page = collectionProposalPage(selected, token, saved.request, saved.plan);
-            break;
-          }
-          case Route.PlanCancel:
-          case Route.PlanDelete:
-          case Route.TaskDisposition:
-          case Route.PlanRename:
-          case Route.PlanSave:
-          case Route.PlanApprove:
-          case Route.TaskState:
-          case Route.QueueChange:
-          case Route.Approve:
-          case Route.ReviewPrepare:
-          case Route.DocumentReview:
-          case Route.PolicyResolution:
-          case Route.CreateCharter:
-          case Route.Apply:
-          case Route.Preview:
-          case Route.Save:
-          case Route.WorkspaceRetry:
-          case Route.Caches:
-          case Route.ToolchainPins:
-          case Route.ToolchainUpstream:
-          case Route.CacheKeep:
-          case Route.CachePrepare:
-          case Route.CacheUnused:
-          case Route.CacheRecover:
-          case Route.Cleanup:
-          case Route.CleanupApply:
-          case Route.Demonstration:
-          case Route.Inventory:
-          case Route.Projects:
-          case Route.ProjectAdd:
-          case Route.ProjectRemove:
-            send(response, 404, "text/plain; charset=utf-8", "View not found.");
-            return;
-        }
-        timings.record("render", performance.now() - renderStarted);
-        send(response, 200, "text/html; charset=utf-8", page);
+        await renderProjectPage(decoded, url, response, timings);
         return;
       }
       if (request.method !== "POST") {
@@ -730,20 +887,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
       requireRunning();
       if (form.get("csrf") !== csrf) throw new WebError(403, "invalid browser review session; refresh this page");
       if (route === Route.DocumentReview) {
-        const result = readingReviews.action(form, (location) =>
-          readingWorkflow(location, (id) => monitor.index?.select({}).taskState(id) === TaskLifecycle.Planned),
-        );
-        if (result.kind === "closed" || result.kind === "submitted") events.broadcastReadingReviews();
-        if (request.headers.accept?.includes("application/json")) {
-          send(response, 200, "application/json", JSON.stringify(readingReviewResponse(result)));
-        } else {
-          const referer = request.headers.referer && new URL(request.headers.referer);
-          const redirect =
-            (result.kind === "submitted" ? result.redirect : undefined) ??
-            (referer && referer.origin === origin ? referer.pathname + referer.search : projectPath(Route.Reviews));
-          response.writeHead(303, { location: redirect });
-          response.end();
-        }
+        applyReview(form, request, response, origin);
         return;
       }
       if (route === Route.WorkspaceRetry) {
@@ -757,93 +901,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
         }
         return;
       }
-      let preparation: ReviewTarget | undefined;
-      if (route === Route.ReviewPrepare) {
-        if (!monitor.index) throw new WebError(503, "Workspace is unavailable; refresh before preparing review");
-        preparation = decodeReviewTarget(form, monitor.index);
-      }
-      const operation = actionDefinition(url.pathname)?.operation ?? WebAction.Unknown;
-      const actionSource = {
-        ...(form.get("record_source") ? { collection: form.get("record_source") ?? "" } : {}),
-        ...(form.get("record_scope") ? { scope: form.get("record_scope") ?? "" } : {}),
-        ...(form.get("record_all") === "1" ? { all: "1" } : {}),
-      };
-      const reviewContext = route === Route.Approve ? monitor.index?.select(actionSource) : undefined;
-      const selectedId = form.get("id") ?? form.get("reference") ?? "",
-        selectedPath = form.get("path") ?? "";
-      const target =
-        preparation?.path ??
-        ((operation === WebAction.Save || operation === WebAction.Task) && monitor.index?.references.exact(selectedId)
-          ? selectedId
-          : operation === WebAction.Review && monitor.index?.reviews.byPath.has(selectedPath)
-            ? selectedPath
-            : operation === WebAction.Preview || operation === WebAction.Apply
-              ? "collection"
-              : operation === WebAction.PolicyResolution
-                ? "policy-compatibility"
-                : operation === WebAction.Queue
-                  ? "task-queue"
-                  : "unresolved");
-      diagnostic(LogLevel.Info, DiagnosticOperation.WebAction, DiagnosticOutcome.Requested, {
-        requestId,
-        operation,
-        target,
-      });
-      let result: ActionResult;
-      try {
-        const actionPath = url.pathname,
-          actionForm = form;
-        result = await timings.measure("action", () =>
-          monitor.duringMutation(() =>
-            actions.run(actionPath, actionForm, preparation, (review) => {
-              if (review.receipt !== undefined) timings.record("reviewReceipt", review.receipt);
-              timings.record("decisionProcessing", review.processing);
-              timings.record("reviewWorkerStartup", review.startup);
-              timings.record("reviewWorkerReply", review.reply);
-            }),
-          ),
-        );
-      } catch (error) {
-        events.syncDecisionWorker();
-        metrics.count("actionFailures");
-        const rejected =
-          error instanceof WebError ||
-          error instanceof InvalidInput ||
-          error instanceof StateConflict ||
-          error instanceof MissingResource ||
-          error instanceof CacheBusy;
-        diagnostic(
-          rejected ? LogLevel.Warn : LogLevel.Error,
-          DiagnosticOperation.WebAction,
-          rejected ? DiagnosticOutcome.Rejected : DiagnosticOutcome.Unconfirmed,
-          {
-            requestId,
-            operation,
-            desired: operation,
-            observed: "operation did not report completion",
-            outcome: rejected ? ActionEffect.Rejected : ActionEffect.Unconfirmed,
-          },
-          error,
-          "failed; effects require inspection",
-        );
-        throw error;
-      }
-      metrics.count(result.effect === ActionEffect.Prepared ? "previewsPrepared" : "mutationsApplied");
-      diagnostic(LogLevel.Info, DiagnosticOperation.WebAction, DiagnosticOutcome.Completed, {
-        requestId,
-        operation,
-        target,
-        desired: operation,
-        observed: operation === WebAction.Preview ? "preview prepared" : "operation completed",
-        outcome: result.effect,
-      });
-      const responseBody = await completeAction(result, actionSource, reviewContext, requestId, timings);
-      if (request.headers.accept === "application/json")
-        send(response, 200, "application/json", JSON.stringify(responseBody));
-      else {
-        response.writeHead(303, { location: responseBody.redirect });
-        response.end();
-      }
+      await applyProjectAction(route, form, url, request, response, requestId, timings);
     } catch (error) {
       const { status, message: publicMessage, recovery } = errorResponse(error, requestId);
       if (isCanceledRead(error, request, response)) return;

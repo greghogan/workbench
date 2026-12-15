@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 import { installRepositoryHooks } from "../../git/archive-protection.js";
 import { enqueueApprovedPlan } from "../task-queue.js";
@@ -225,10 +226,12 @@ function editedPlanEntries(
   existing: ReadonlyMap<string, GitEntry>,
   contents: string,
   files?: ReadonlyMap<string, PlanFile>,
+  create = false,
 ): Map<string, GitEntry> {
   if (Buffer.byteLength(contents) > 2 * 1024 * 1024) throw new InvalidInput("Plan exceeds the 2 MiB document limit");
   const entries = new Map(existing),
     requests: [string, PlanFile][] = [[planningPaths.document, { contents: Buffer.from(contents) }]];
+  if (create) requests.push([planningPaths.instance, { contents: Buffer.from(randomUUID() + "\n") }]);
   if (files) {
     for (const path of entries.keys()) if (path.startsWith(planningPaths.files)) entries.delete(path);
     for (const [path, file] of files) {
@@ -266,6 +269,7 @@ export function savePlanDraft(
         current?.entries ?? new Map(),
         withPlanAddedAt(contents, current?.contents),
         options.files,
+        current === undefined,
       ),
       current,
     );
@@ -311,6 +315,8 @@ function approvedEntries(root: string, current: PlanView): Map<string, GitEntry>
   const entries = planContent(current.entries);
   entries.set(planningPaths.document, { mode: "100644", oid: body });
   for (const [path, entry] of [...entries]) entries.set(planningPaths.approved + path, entry);
+  const instance = current.entries.get(planningPaths.instance);
+  if (instance) entries.set(planningPaths.instance, instance);
   entries.set(planningPaths.approval, { mode: "100644", oid: receipt });
   return entries;
 }

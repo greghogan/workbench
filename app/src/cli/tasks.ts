@@ -242,7 +242,7 @@ export function registerTaskCommands(program: Command, root: string): void {
     if (options.json) console.log(JSON.stringify({ ...state, startedReference, entries }, null, 2));
     else {
       if (startedReference) console.log("Started " + startedReference);
-      console.log(`Local queue (${safeOutput(path)})`);
+      console.log(path ? `Local queue (${safeOutput(path)})` : "Local queue");
       console.log(
         terminalTable(
           ["ORDER", "TASK", "LOCAL", "TITLE", "WORK", "ACCEPTANCE"],

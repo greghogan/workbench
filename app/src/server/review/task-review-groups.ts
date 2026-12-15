@@ -1,10 +1,19 @@
 import { relative } from "node:path";
 import { gitBytes } from "../../core/git/git-snapshot.js";
+import { TaskLifecycle } from "../../core/tasks/task-workflow.js";
 import type { TaskRecord } from "../../core/tasks/task-model.js";
 import { normalizedNumber } from "../../core/records/record-identity.js";
 import { pendingCommitReviews } from "../../core/review/review-units.js";
 import { redact } from "../../core/diagnostics/diagnostics.mjs";
 import type { ReviewChange } from "../../core/review/review-service.js";
+
+/** A backlog plan has a reading view but contributes no pending decision. */
+export function taskReviewDecision(state: TaskLifecycle | undefined) {
+  if (state === TaskLifecycle.Planned) return "plan" as const;
+  if (state === TaskLifecycle.AwaitingApproval) return "reapproval" as const;
+  if (state === TaskLifecycle.AwaitingAcceptance) return "outcome" as const;
+  return undefined;
+}
 
 export function checkoutReviewUnits(root: string, head: string) {
   const problems: { revision: string; message: string }[] = [];
