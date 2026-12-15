@@ -1,4 +1,5 @@
 import { reviewStatus, ReviewSource } from "../../../src/core/review/review-service.ts";
+import { reviewDelivery } from "../../fixtures/review-units.mjs";
 import { displayedSource } from "../../fixtures/file-diff.mjs";
 import { filePreviewByteLimit } from "../../../src/server/review/file-comparison.ts";
 import { expect, test } from "vitest";
@@ -78,6 +79,7 @@ test("a browser merge review shows both parents and finalizes once an unrelated 
     "Keep the baseline decision\n\nWorkbench-Provisional: true",
   );
   git(root, "update-ref", `refs/heads/${branch}`, merge, base);
+  reviewDelivery(root, base);
   git(root, "switch", "-qc", "upcoming", base);
   git(root, "commit", "--allow-empty", "-qm", "A separate branch with the same files");
   git(root, "switch", "-q", branch);
@@ -216,11 +218,8 @@ test("task acceptance links only its deliveries, preserving scope, literal diffs
   expect(diff.querySelector(".file-diff script")).toBeNull();
   expect(diff.querySelector(".file-diff")?.textContent).not.toContain("diff --git");
   expect(diff.querySelector("form[data-review]")).toBeNull();
-  const splitURL = [...diff.querySelectorAll<HTMLAnchorElement>("a")]
-    .find((link) => link.textContent === "Side-by-side")
-    ?.getAttribute("href");
-  if (!splitURL) throw new Error("Side-by-side control unavailable");
-  const split = parseDOM((await readWebPage(web, splitURL)).html).window.document;
+  expect(diff.querySelector('[data-diff-layout="split"]')).not.toBeNull();
+  const split = parseDOM((await readWebPage(web, fileURL.pathname + fileURL.search, "split")).html).window.document;
   expect(displayedSource(split, "before")).toContain("old()");
   expect(displayedSource(split, "after")).toContain("new()");
   expect(breadcrumbLinks(split).slice(0, 4)).toEqual([
@@ -417,7 +416,7 @@ test("browser reviews immutable commit versions independently and advances throu
   git(root, "update-ref", "refs/heads/feature/another", other);
   await web.monitor.reconcile();
   expect(web.monitor.index?.snapshot.commitReviews.map((unit) => unit.revision)).toEqual([first, second]);
-  const page = await readWebPage(web, `/history?commit=${first}&layout=split`),
+  const page = await readWebPage(web, `/history?commit=${first}`, "split"),
     doc = parseDOM(page.html).window.document;
   expect(page.response.status).toBe(200);
   expect(doc.querySelector("main")?.textContent).toContain("First retained choice.");
@@ -433,7 +432,7 @@ test("browser reviews immutable commit versions independently and advances throu
   expect(committedReview(root, second).pending).toBe(1);
   const redirect = ((await approved.json()) as { redirect: string }).redirect;
   expect(redirect).toContain(second);
-  expect(redirect).toContain("layout=split");
+  expect(redirect).not.toContain("layout=");
   const next = parseDOM((await readWebPage(web, redirect)).html).window.document;
   expect(next.querySelector("main")?.textContent).toContain("Second retained choice.");
   const bytes = Buffer.from([0xff, 0xfe, 0x61]),
@@ -559,10 +558,7 @@ test("scoped commit reviews keep traversal, progress and confirmation within the
   ]);
   const queue = parseDOM((await readWebPage(web, "/reviews?scope=api")).html).window.document;
   expect(queue.querySelectorAll("[data-review-record]")).toHaveLength(2);
-  const sourcePage = await readWebPage(
-      web,
-      `/history?scope=api&commit=${commit}&path=api%2Fsrc%2Fmain.ts&layout=split`,
-    ),
+  const sourcePage = await readWebPage(web, `/history?scope=api&commit=${commit}&path=api%2Fsrc%2Fmain.ts`),
     sourceDocument = parseDOM(sourcePage.html).window.document;
   expect(sourcePage.response.status).toBe(200);
   expect(sourceDocument.querySelector("h1")?.textContent).toBe("Mixed-scope policies");
@@ -572,8 +568,8 @@ test("scoped commit reviews keep traversal, progress and confirmation within the
     ?.getAttribute("href");
   if (!policyLink) throw new Error("Missing policy comparison link");
   const filesURL = new URL(policyLink, web.url),
-    filesPage = parseDOM((await readWebPage(web, policyLink)).html).window.document;
-  expect(Object.fromEntries(filesURL.searchParams)).toEqual({ commit, layout: "split", scope: "api", view: "files" });
+    filesPage = parseDOM((await readWebPage(web, policyLink, "split")).html).window.document;
+  expect(Object.fromEntries(filesURL.searchParams)).toEqual({ commit, scope: "api", view: "files" });
   expect(filesPage.querySelectorAll("[data-commit-file]")).toHaveLength(4);
   expect(filesPage.getElementById(filesURL.hash.slice(1))?.getAttribute("data-commit-file")).toBe(paths[0]);
   expect(filesPage.querySelector(".file-diff-split")).not.toBeNull();
@@ -652,6 +648,11 @@ test("confirming a paired working decision opens its pending commit before anoth
     .querySelector('a[data-card-link][href*="fromCommit="]')
     ?.getAttribute("href");
   if (!href) throw new Error("Missing paired decision");
+  const pending = await read("/reviews");
+  const rows = pending.querySelectorAll("a[data-card-link]");
+  expect((await new ReviewInventory(root).collect()).count).toBe(web.monitor.index?.select({}).pendingReviews);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(pending.querySelectorAll('a[data-card-link][href*="fromCommit="]')).toHaveLength(1);
   const working = await read(href);
   const form = working.querySelector<HTMLFormElement>("form[data-review]");
   if (!form) throw new Error("Missing working copy confirmation");
@@ -712,9 +713,7 @@ test("working ADR comparisons use the selected delivery even when a later commit
     keys.add(key);
     expect(page.querySelector(".document-diff del")?.textContent).toContain(oldWord);
     expect(page.querySelector(".document-diff ins")?.textContent).toContain("Working");
-    const split = page.querySelector('.diff-layout a[href*="layout=split"]')?.getAttribute("href");
-    if (!split) throw new Error("Missing split comparison");
-    const sideBySide = await read(split);
+    const sideBySide = parseDOM((await readWebPage(web, href, "split")).html).window.document;
     expect(sideBySide.querySelector(".document-diff")?.textContent).toContain(oldWord);
     expect(sideBySide.querySelector(".document-diff")?.textContent).toContain("Working");
     expect(sideBySide.querySelector('input[name="review_from_commit"]')?.getAttribute("value")).toBe(commit);
@@ -854,13 +853,12 @@ test("cross-scope reviews stay with the task across commits and return to the se
   };
   const earlierOutcome = page.querySelector('[data-record-id="app:TSK-0"] a[data-card-link]')?.getAttribute("href");
   if (!earlierOutcome) throw new Error("Missing first outcome link");
-  const firstFile = step(await read(earlierOutcome + "&layout=split"), "next");
+  const firstFile = step(await read(earlierOutcome), "next");
   expect(Object.fromEntries(new URL(firstFile, web.url).searchParams)).toMatchObject({
     task: "app:TSK-1",
     commit: first,
     path: adrPath,
     scope: "app",
-    layout: "split",
   });
   const shared = await read(firstFile);
   expect(shared.querySelector(".page-heading h1")?.textContent).toBe("demo:ADR-0: Files");
@@ -873,16 +871,15 @@ test("cross-scope reviews stay with the task across commits and return to the se
     tip: first,
     scope: "app",
     workflow: "1",
-    layout: "split",
   });
-  const inspection = await read(inspected);
+  const inspection = parseDOM((await readWebPage(web, inspected, "split")).html).window.document;
   expect(inspection.querySelector(".page-heading h1")?.textContent).toBe("Deliver shared policy");
   expect(inspection.querySelector(`[data-commit-file="${adrPath}"] .file-diff-split`)).not.toBeNull();
   expect(inspection.querySelector(`[data-commit-file="${appPath}"]`)).not.toBeNull();
   expect(inspection.querySelector("form[data-review]")).toBeNull();
   const backToEarlier = new URL(step(shared, "prev"), web.url);
   expect(backToEarlier.pathname).toBe("/records/app:TSK-0");
-  expect(Object.fromEntries(backToEarlier.searchParams)).toEqual({ workflow: "1", scope: "app", layout: "split" });
+  expect(Object.fromEntries(backToEarlier.searchParams)).toEqual({ workflow: "1", scope: "app" });
   const appPolicy = step(shared, "next");
   expect(new URL(appPolicy, web.url).searchParams.get("path")).toBe(appPath);
   const appDocument = await read(appPolicy);
@@ -980,14 +977,11 @@ test("cross-scope reviews stay with the task across commits and return to the se
     commit: revisedSecond,
     path: nextPath,
   });
-  const splitLast = new URL(last, web.url);
-  splitLast.searchParams.set("layout", "split");
-  const finalDocument = splitLast.pathname + splitLast.search;
+  const finalDocument = last;
   const outcomeLink = step(await read(finalDocument), "next");
   expect(await confirm(finalDocument)).toBe(outcomeLink);
   expect(Object.fromEntries(new URL(outcomeLink, web.url).searchParams)).toEqual({
     workflow: "1",
-    layout: "split",
     scope: "app",
   });
   expect((await readWebPage(web, href)).response.status).toBe(404);
@@ -1051,7 +1045,7 @@ test("inline task commits list every file with budgeted initial previews and bat
   if (!fullLink) throw new Error("Large file must remain explicitly loadable");
   const large = parseDOM((await readWebPage(web, fullLink)).html).window.document;
   expect(displayedSource(large, "after")).toBe("x".repeat(filePreviewByteLimit + 1));
-  const split = parseDOM((await readWebPage(web, base + "&layout=split")).html).window.document;
+  const split = parseDOM((await readWebPage(web, base, "split")).html).window.document;
   expect(split.querySelectorAll("[data-commit-file]")).toHaveLength(56);
   expect(displayedSource(split.querySelector('[data-commit-file="a.ts"]') ?? split, "before")).toBe(
     'const value = "before";\n',
@@ -1107,9 +1101,33 @@ test("Markdown commit inspection expands literal context while record acknowledg
   expect(review.querySelector("form[data-review]")).not.toBeNull();
   expect(committedReview(root, revision).changes.find((change) => change.path === path)?.approved).toBe(false);
   const split = parseDOM(
-    (await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}&layout=split`)).html,
+    (await readWebPage(web, `/history?commit=${revision}&path=${encodeURIComponent(path)}`, "split")).html,
   ).window.document;
   expect(split.querySelector("main h1")?.textContent).toBe("demo:ADR-0: Context");
   expect(split.querySelector(".document-diff.split")?.textContent).toContain("Paragraph 1 ");
   expect(split.querySelector(".document-diff.split")?.textContent).not.toContain("ADR-0: Context");
+});
+
+test("historical task inspection retains removed metadata without changing the current task", async () => {
+  const root = fixtures.project(),
+    path = "workbench/tasks/TSK-00.md";
+  mkdirSync(join(root, "workbench/tasks"), { recursive: true });
+  const current = "---\nstatus: Approved\n---\n\n# TSK-0: Deliver the project\n";
+  writeFileSync(
+    join(root, path),
+    current.replace("status: Approved", "status: Approved\nreview_records: [demo:ADR-0]"),
+  );
+  git(root, "add", path);
+  git(root, "commit", "-qm", "Deliver the original task");
+  const commit = git(root, "rev-parse", "HEAD");
+  writeFileSync(join(root, path), current);
+  git(root, "add", path);
+  git(root, "commit", "-qm", "Adopt the current schema");
+  const web = await fixtures.start(root);
+  const page = await readWebPage(web, "/history?commit=" + commit + "&path=" + encodeURIComponent(path));
+  expect(page.response.status).toBe(200);
+  const text = parseDOM(page.html).window.document.querySelector("main")?.textContent;
+  expect(text).toContain("demo:ADR-0");
+  expect(text).toMatch(/review.records/i);
+  expect(readFileSync(join(root, path), "utf8")).toBe(current);
 });

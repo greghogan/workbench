@@ -1,12 +1,13 @@
+import { required } from "../../../src/core/runtime/invariants.ts";
 import * as taskAPIs from "../../../src/core/tasks/task-model.ts";
 import { readTaskPlanApproval } from "../../../src/core/tasks/task-approvals.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
-import { webFixture } from "../../fixtures/web.mjs";
+import { recordProject } from "../../fixtures/record-project.mjs";
 import { ProjectEdits } from "../../../src/core/projects/project-edits.ts";
-import { readTaskDecisions, taskDecisionPath } from "../../../src/core/tasks/task-decisions.ts";
+import { readTaskDecisions, ensureTaskDecisionPath } from "../../../src/core/tasks/task-decisions.ts";
 import { changeTaskStatus } from "../../../src/core/tasks/task-service.ts";
 import { git } from "../../fixtures/adoption.mjs";
 import {
@@ -34,10 +35,47 @@ vi.mock("../../../src/core/runtime/file-publication.mjs", async (original) => {
   };
 });
 
+test("recovery waits for conflicting user edits and resumes once against the exact published bytes", () => {
+  const root = recordProject();
+  vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/state"));
+  try {
+    const folder = join(root, "workbench/tasks"),
+      file = join(folder, "TSK-00.md");
+    mkdirSync(folder);
+    const plan = "---\nstatus: Planned\n---\n\n# TSK-0: Test interrupted publication\n";
+    writeFileSync(file, plan);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "Plan baseline");
+    const config = join(root, "workbench/config.toml");
+    writeFileSync(config, readFileSync(config, "utf8") + "\n[review]\ntask_approvals=true\n");
+    fault.state = ensureTaskDecisionPath(root);
+    expect(() => {
+      changeTaskStatus(root, "TSK-0", "Approved", undefined, true);
+    }).toThrow(/Injected decision publication/);
+    fault.state = "";
+    const published = readFileSync(file, "utf8");
+    writeFileSync(file, published + "Human edit\n");
+    expect(() => {
+      withTaskLock(root, () => undefined);
+    }).toThrow(/preserve your edits/);
+    expect(readFileSync(file, "utf8")).toBe(published + "Human edit\n");
+    expect(readTaskDecisions(root)).toEqual([]);
+    writeFileSync(file, published);
+    withTaskLock(root, () => undefined);
+    withTaskLock(root, () => undefined);
+    expect(readTaskDecisions(root)).toHaveLength(1);
+    expect(readTaskQueue(root).entries.map((entry) => entry.reference)).toEqual(["demo:TSK-0"]);
+  } finally {
+    fault.state = "";
+    vi.unstubAllEnvs();
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 test.each([false, true])(
   "interrupted approval recovery preserves later human decisions (same task: %s)",
   (sameTask) => {
-    const root = webFixture(),
+    const root = recordProject(),
       checkout = mkdtempSync(join(tmpdir(), "workbench-decision-recovery-"));
     vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/state"));
     try {
@@ -52,13 +90,15 @@ test.each([false, true])(
       git(root, "add", ".");
       git(root, "commit", "-qm", "Plan baseline");
       git(root, "worktree", "add", "--detach", checkout, "HEAD");
-      fault.state = taskDecisionPath(root, true);
+      fault.state = ensureTaskDecisionPath(root);
       expect(() => {
         changeTaskStatus(root, "TSK-0", "Approved", undefined, true);
       }).toThrow(/Injected decision publication/);
       expect(readTaskDecisions(root)).toEqual([]);
       expect(readFileSync(join(root, "workbench/tasks/TSK-00.md"), "utf8")).toContain("status: Approved");
-      expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(true);
+      expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json")).toBe(
+        true,
+      );
       fault.state = "";
       const other = sameTask ? "TSK-0" : "TSK-1";
       changeTaskStatus(checkout, other, "Approved", undefined, true);
@@ -69,7 +109,9 @@ test.each([false, true])(
           withTaskLock(root, () => undefined);
         }).toThrow(/human decisions changed/);
         expect(readTaskDecisions(root)).toEqual([]);
-        expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(true);
+        expect(
+          existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json"),
+        ).toBe(true);
       } else {
         withTaskLock(root, () => undefined);
         expect(
@@ -77,7 +119,9 @@ test.each([false, true])(
             .map((decision) => decision.reference)
             .sort(),
         ).toEqual(["demo:TSK-0", "demo:TSK-1"]);
-        expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(false);
+        expect(
+          existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json"),
+        ).toBe(false);
       }
       expect(readTaskQueue(root).entries.map((entry) => [entry.reference, entry.state])).toEqual([
         ["demo:TSK-0", "Queued"],
@@ -91,7 +135,7 @@ test.each([false, true])(
   },
 );
 test("a file publication failure rolls back records without discarding local implementation evidence", () => {
-  const root = webFixture();
+  const root = recordProject();
   vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/state"));
   try {
     mkdirSync(join(root, "workbench/tasks"));
@@ -117,7 +161,9 @@ test("a file publication failure rolls back records without discarding local imp
     expect(existsSync(fault.file)).toBe(false);
     fault.file = "";
     withTaskLock(root, () => undefined);
-    expect(existsSync(taskQueuePath(root) + ".transition.json")).toBe(false);
+    expect(existsSync(required(taskQueuePath(root), "Expected an initialized task queue") + ".transition.json")).toBe(
+      false,
+    );
     expect(readTaskQueue(root)).toEqual(before);
   } finally {
     fault.file = "";
@@ -129,7 +175,7 @@ test("a file publication failure rolls back records without discarding local imp
 test.each([true, false])(
   "exact approvals retain supporting bytes and distinguish scope changes with enforcement=%s",
   (enforce) => {
-    const root = webFixture();
+    const root = recordProject();
     vi.stubEnv("WORKBENCH_STATE_HOME", join(root, ".git/state"));
     try {
       const config = join(root, "workbench/config.toml");
@@ -200,7 +246,7 @@ test.each([true, false])(
 );
 
 test("task maps see sibling edits and new records made during publication", () => {
-  const root = webFixture(),
+  const root = recordProject(),
     directory = join(root, "workbench/tasks");
   mkdirSync(directory);
   const record = (id: number, title: string) => {

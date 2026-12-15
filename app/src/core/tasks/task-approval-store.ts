@@ -65,7 +65,7 @@ export function readPlanApproval(decisionsPath: string, decision: TaskDecision):
   const saved = snapshotStore(decisionsPath, decision.snapshot).read();
   if (
     digest(JSON.stringify(saved)) !== decision.snapshot ||
-    saved.reference !== decision.reference ||
+    saved.reference !== (decision.recordedReference ?? decision.reference) ||
     saved.at !== decision.updated ||
     digest(saved.contents) !== decision.digest
   )

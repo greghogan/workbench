@@ -27,18 +27,22 @@ export function publishLocalIdentity(path: string, id = randomBytes(12).toString
 
 export const repositoryIdentityPath = (common: string): string => join(common, "workbench", "repository-id");
 
-export function repositoryStateId(common: string, create: true): RepositoryId;
-export function repositoryStateId(common: string, create?: boolean): RepositoryId | undefined;
-export function repositoryStateId(common: string, create = false): RepositoryId | undefined {
+export function repositoryStateId(common: string): RepositoryId | undefined {
   const path = repositoryIdentityPath(common);
-  let saved = readLocalIdentity(path);
-  if (saved === undefined && create) {
-    publishLocalIdentity(path);
-    saved = readLocalIdentity(path);
-  }
-  if (saved === undefined && !create) return undefined;
-  const id = saved?.slice(0, -1);
-  if (!id || !saved?.endsWith("\n") || !localIdentityPattern.test(id))
+  const saved = readLocalIdentity(path);
+  if (saved === undefined) return undefined;
+  const id = saved.slice(0, -1);
+  if (!saved.endsWith("\n") || !localIdentityPattern.test(id))
     throw new InvalidInput(`${path}: invalid local repository identity`);
   return id as RepositoryId;
+}
+
+export function ensureRepositoryStateId(common: string): RepositoryId {
+  const existing = repositoryStateId(common);
+  if (existing) return existing;
+  const path = repositoryIdentityPath(common);
+  publishLocalIdentity(path);
+  const identity = repositoryStateId(common);
+  if (!identity) throw new InvalidInput(`${path}: missing local repository identity after publication`);
+  return identity;
 }

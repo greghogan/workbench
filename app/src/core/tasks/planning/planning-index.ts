@@ -49,6 +49,7 @@ export function validatePlanEntries(entries: ReadonlyMap<string, GitEntry>): voi
       !["100644", "100755"].includes(entry.mode) ||
       !(
         path === planningPaths.document ||
+        (path === planningPaths.instance && entry.mode === "100644") ||
         path.startsWith(planningPaths.files) ||
         path === planningPaths.approval ||
         path === planningPaths.approved + planningPaths.document ||

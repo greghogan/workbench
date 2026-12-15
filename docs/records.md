@@ -453,6 +453,18 @@ artifacts:
     url: https://example.org/releases/0.1.0/main.cjs
 ```
 
+### Reused task numbers after a history rewrite
+
+An unrelated earlier decision can appear in `workbench task show REF --diff` and prevent an initial review. If
+the repository history was replaced and a new Planned task reused the same number, run
+`workbench task retire-reviews REF`. Inspect the titles, timestamps and decision digests first. Confirm that the earlier
+reviews belong to the old task. Repeat with `--apply TOKEN` using the token from that preview. Workbench archives the
+original local decisions with their snapshot references, then removes them from active review and comparison. The new
+task still needs its own review. Other worktrees sharing the repository use the same local decision store.
+
+Do not retire decisions to replan work, correct a title or update an implementation. A change since the preview requires
+a fresh inspection. A committed, queued or implemented task keeps its existing history.
+
 ### Project feedback
 
 Run `workbench feedback add "TITLE" --target PROJECT --from evidence.md` in the reporting checkout.

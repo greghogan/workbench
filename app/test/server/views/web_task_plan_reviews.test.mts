@@ -41,7 +41,7 @@ test("a retained plan directs the reader to its implementation only once", async
   const web = await servers.start(root);
   const page = parseDOM((await readWebPage(web, "/plans/demo:plan%2Fhandoff")).html).window.document;
   const notice = page.querySelector("main .notice:not(.error)");
-  expect(notice?.textContent).toContain("Implementation continues as " + task);
+  expect(notice?.textContent).toContain("Historical transfer to " + task);
   expect(notice?.textContent).toContain(root);
   expect(page.querySelector("main")?.textContent).not.toContain("Implementation started as");
   expect(page.querySelector("main")?.textContent).not.toContain("Start implementation");

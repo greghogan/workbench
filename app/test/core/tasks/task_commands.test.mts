@@ -1,9 +1,18 @@
+import {
+  DocumentReviewStore,
+  documentReviewKey,
+  readingVersion,
+  commentListVersion,
+  reviewHash,
+} from "../../../src/core/review/document-reviews.ts";
 import { git, distribution } from "../../fixtures/adoption.mjs";
 import { Command } from "commander";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { recordProject } from "../../fixtures/record-project.mjs";
+import { changeTaskStatus } from "../../../src/core/tasks/task-service.ts";
+import { taskQueuePath } from "../../../src/core/tasks/task-queue.ts";
 import { registerTaskCommands } from "../../../src/cli/tasks.ts";
 import { approvePlanDraft } from "../../../src/core/tasks/planning/planning-operations.ts";
 import { readPlan } from "../../../src/core/tasks/planning/planning-store.ts";
@@ -133,7 +142,8 @@ test("CLI supporting-file edits and rename use inspected versions and preserve q
   const input = join(root, "plan-input.md"),
     asset = join(root, "requirements.txt");
   writeFileSync(input, "---\nstatus: Planned\n---\n\n# Future service\n");
-  writeFileSync(asset, "Service requirements.\n");
+  const bytes = Buffer.from([0, 255, 10]);
+  writeFileSync(asset, bytes);
   const created = JSON.parse(await command("task", "plan", "create", "service", "--file", input, "--json")) as {
     digest: string;
   };
@@ -143,7 +153,11 @@ test("CLI supporting-file edits and rename use inspected versions and preserve q
   expect(attached.files).toEqual(["files/requirements.txt"]);
   const exported = join(root, "exported-requirements.txt");
   await command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", exported);
-  expect(readFileSync(exported)).toEqual(readFileSync(asset));
+  expect(readFileSync(exported)).toEqual(bytes);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  expect(await command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", "-")).toBe("");
+  expect(stdout.mock.calls).toEqual([[bytes]]);
+  stdout.mockRestore();
   await expect(
     command("task", "plan", "show", "service", "--file", "requirements.txt", "--output", exported),
   ).rejects.toThrow(/exist/i);
@@ -161,4 +175,75 @@ test("CLI supporting-file edits and rename use inspected versions and preserve q
     await command("task", "plan", "detach", "background", "requirements.txt", "--expected", renamed.digest, "--json"),
   ).toContain('"files": []');
   await expect(command("task", "plan", "show", "service")).rejects.toThrow(/not found/);
+});
+
+test("rewritten history can retire earlier reviews without approving a replacement or losing evidence", async () => {
+  const file = join(root, "workbench/tasks/TSK-00.md");
+  const prior = readFileSync(file, "utf8");
+  git(root, "commit", "--allow-empty", "-m", "Replacement lineage");
+  changeTaskStatus(root, "demo:TSK-0", "Approved", undefined, true);
+  const queue = taskQueuePath(root);
+  if (queue) rmSync(queue, { force: true });
+  writeFileSync(file, prior.replace("Task 0", "Replacement"));
+  const preview = async () =>
+    JSON.parse(await command("task", "retire-reviews", "TSK-0")) as {
+      token: string;
+      archive: string;
+      retired: boolean;
+    };
+  const sibling = root + "-other";
+  git(root, "worktree", "add", "--detach", sibling, "HEAD");
+  try {
+    const copy = join(sibling, "workbench/tasks");
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(join(copy, "TSK-00.md"), prior);
+    await expect(preview()).rejects.toThrow(/still associated/);
+  } finally {
+    git(root, "worktree", "remove", "--force", sibling);
+  }
+  const report = await preview();
+  expect(report.retired).toBe(false);
+  expect(await command("task", "show", "TSK-0", "--json")).toContain("retire-reviews");
+  writeFileSync(file, prior.replace("Task 0", "Modified replacement"));
+  await expect(command("task", "retire-reviews", "TSK-0", "--apply", report.token)).rejects.toThrow(/changed/);
+  const stale = await preview();
+  git(root, "commit", "--allow-empty", "-m", "Advance the replacement history");
+  await expect(command("task", "retire-reviews", "TSK-0", "--apply", stale.token)).rejects.toThrow(/changed/);
+  const reviews = new DocumentReviewStore(root);
+  const version = {
+    unit: "working:" + git(root, "symbolic-ref", "HEAD"),
+    target: "workbench/tasks/TSK-00.md",
+    title: "Task 0",
+    scope: "demo",
+    collection: "",
+    location: "/records/demo:TSK-0",
+    contents: prior,
+    seen: 100,
+  };
+  const key = documentReviewKey(version);
+  const { id } = reviews.begin(version);
+  await expect(preview()).rejects.toThrow(/open document reviews/);
+  reviews.update(
+    key,
+    { id, version: readingVersion(version), commentsVersion: commentListVersion([]) },
+    {
+      action: "submit",
+      comments: [{ text: "Original task", version: reviewHash(prior) }],
+    },
+  );
+  await expect(preview()).rejects.toThrow(/open document reviews/);
+  reviews.close(id);
+  expect(reviews.presentation(key).baseline?.contents).toBe(prior);
+  const current = await preview();
+  await command("task", "retire-reviews", "TSK-0", "--apply", current.token);
+  expect(reviews.presentation(key).baseline).toBeUndefined();
+  const archiveUnit = "retired-task:" + current.token;
+  const archived = documentReviewKey({ unit: archiveUnit, target: archiveUnit + "/" + version.target });
+  expect(reviews.presentation(archived).baseline?.contents).toBe(prior);
+  expect(reviews.get(id).version.digest).toBe(reviewHash(prior));
+  const recovered = JSON.parse(readFileSync(current.archive, "utf8")) as { decisions: { status: string }[] };
+  expect(recovered.decisions[0]?.status).toBe("Approved");
+  expect(await command("task", "show", "TSK-0", "--json")).not.toContain('"approval":');
+  changeTaskStatus(root, "demo:TSK-0", "Approved", undefined, true);
+  expect(await command("task", "show", "TSK-0", "--diff")).not.toContain("-# TSK-0: Task 0");
 });

@@ -164,6 +164,9 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   list(tasks.plans, (value) => {
     const plan = object(value);
     strings(plan, ["reference", "scope", "name", "title", "summary", "contents", "digest", "status"]);
+    check(
+      plan.instance === undefined || (text(plan.instance) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(plan.instance)),
+    );
     check(plan.addedAt === undefined || recordTimestamp(plan.addedAt));
     check(bool(plan.draft) && bool(plan.conflict));
     if (plan.implementation !== undefined) {

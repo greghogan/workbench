@@ -1,16 +1,23 @@
-import { BrowserScenario, type ScenarioContext } from "./browser-scenario.mjs";
+import { comparisonCookie, BrowserScenario, type ScenarioContext } from "./browser-scenario.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 export function commentsScenarios({ page, root, base, git, workbench, waitForFixturePage }: ScenarioContext) {
+  // Exercise the exact arguments an agent receives. The test never invokes a shell.
+  function readCopiedComments(instruction: string) {
+    const args = /`(?:\.\/bin\/)?workbench (review comments [^`]+)`/.exec(instruction)?.[1];
+    assert(args, "The copied instruction includes one executable comment request");
+    return workbench(...args.split(" "));
+  }
   return [
     {
       name: BrowserScenario.Comments,
       run: async () => {
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         const target = join(root, "workbench/decisions/ADR-00.md");
-        const url = base + "/records/demo:ADR-0/review?layout=unified&scope=demo";
+        await comparisonCookie(page, base, "unified");
+        const url = base + "/records/demo:ADR-0/review?scope=demo";
         const original = readFileSync(target, "utf8");
         const support = join(dirname(target), "ADR-00");
         mkdirSync(support, { recursive: true });
@@ -156,7 +163,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         });
         const start = page.getByRole("button", { name: "Start review", exact: true });
         const toolbar = page.locator(".panel-controls").filter({ has: start });
-        const layout = toolbar.getByRole("navigation", { name: "Difference layout" });
+        const layout = toolbar.getByRole("group", { name: "Difference layout" });
         const documentColumn = async () => {
           const heading = await page.locator("main .page-heading").boundingBox();
           const frame = await page.locator(".record-pane").boundingBox();
@@ -203,7 +210,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         assert(
           wholeBox && Math.abs(wholeBox.x - draftColumn.x) < 1 && Math.abs(wholeBox.width - draftColumn.width) < 1,
         );
-        const draftLayout = await page.getByRole("navigation", { name: "Difference layout" }).boundingBox();
+        const draftLayout = await page.getByRole("group", { name: "Difference layout" }).boundingBox();
         assert(draftLayout && Math.abs(draftLayout.x - layoutBox.x) < 2, "The diff layout stays in place");
         assert.equal(await passage.isVisible(), false);
         const pane = page.locator("[data-reading-content]");
@@ -347,7 +354,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
             await passage.fill(wordingNote);
             await passage.press("Shift+Enter");
             await pane.getByText(wordingNote, { exact: true }).waitFor();
-            await page.getByRole("link", { name: "Side-by-side", exact: true }).click();
+            await page.getByRole("button", { name: "Side-by-side", exact: true }).click();
             const retainedNote = pane
               .locator('[data-diff-side="after"] [data-reading-note]')
               .filter({ hasText: wordingNote });
@@ -355,7 +362,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
             assert.equal((await markedText()).trim(), currentWording);
             await retainedNote.getByRole("button", { name: "Remove comment 1", exact: true }).click();
             await retainedNote.waitFor({ state: "detached" });
-            await page.getByRole("link", { name: "Unified", exact: true }).click();
+            await page.getByRole("button", { name: "Unified", exact: true }).click();
           } else await cancelPassage.click();
           await passage.waitFor({ state: "hidden" });
         }
@@ -559,7 +566,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         await overlap.click();
         await overlap.waitFor({ state: "detached" });
         assert.equal(await markedText(), "First occurrence.");
-        await page.getByRole("link", { name: "Side-by-side", exact: true }).click();
+        await page.getByRole("button", { name: "Side-by-side", exact: true }).click();
         await page
           .locator('[data-diff-side="after"] [data-reading-note]')
           .getByText("Temporary inline comment. Added detail.")
@@ -580,7 +587,7 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         await page.setViewportSize({ width: 1920, height: 1000 });
         assert((await documentColumn()).width > unifiedColumn.width);
         await page.setViewportSize({ width: 1440, height: 1000 });
-        await page.getByRole("link", { name: "Unified", exact: true }).click();
+        await page.getByRole("button", { name: "Unified", exact: true }).click();
         await main.evaluate((node) => {
           node.setAttribute("data-review-page-marker", "draft");
         });
@@ -643,11 +650,9 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         const clipboard = await page.evaluate(() => navigator.clipboard.readText());
         const id = /workbench review comments ([0-9a-f-]{36})/.exec(clipboard)?.[1];
         assert(id, "The clipboard contains the submitted review ID");
-        assert.equal(
-          clipboard,
-          `Read my comments with \`workbench review comments ${id}\`, reply in chat, then run \`workbench review addressed ${id}\`.`,
-        );
-        const reviews = JSON.parse(workbench("review", "comments", id)) as {
+        assert(!clipboard.includes(JSON.stringify(root)), "The review ID is sufficient to find the comments");
+        assert(clipboard.includes(`workbench review addressed ${id}`), "The clipboard identifies the review to close");
+        const reviews = JSON.parse(readCopiedComments(clipboard)) as {
           comments: { text: string; passage?: { quote: string; side: string; occurrence: number } }[];
         }[];
         const comments = reviews.at(0)?.comments;
@@ -672,11 +677,12 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         assert.equal(comment.passage.occurrence, 2);
         assert.equal(await page.getByRole("button", { name: "Copy instruction", exact: true }).count(), 1);
         await page.getByRole("button", { name: "Copy all instructions" }).click();
-        assert.match(
-          await page.evaluate(() => navigator.clipboard.readText()),
-          /workbench review comments --all --workflow reviews/,
-        );
-        assert.match(workbench("review", "comments", "--all", "--workflow", "reviews"), new RegExp(id));
+        const copied = await page.evaluate(() => navigator.clipboard.readText());
+        const checkout = /workbench review comments --all --checkout ([0-9a-f]{24}) --workflow reviews/.exec(
+          copied,
+        )?.[1];
+        assert(checkout, "Copy all identifies the checkout before selecting open reviews");
+        assert.match(readCopiedComments(copied), new RegExp(id));
         assert.equal(workbench("review", "comments", "--all", "--workflow", "plans").trim(), "[]");
         await page.getByRole("button", { name: "Close review", exact: true }).click();
         await page.getByRole("region", { name: "Awaiting agent" }).waitFor({ state: "hidden" });
@@ -711,14 +717,14 @@ export function commentsScenarios({ page, root, base, git, workbench, waitForFix
         assert.equal(await toggle.isChecked(), false);
         await toggle.click();
         await page.locator('input[name="review_from_commit"]').waitFor({ state: "attached" });
+        assert(await toggle.isChecked());
         await start.click();
         await whole.waitFor();
         assert(await toggle.isDisabled());
         const note = "Keep the selected revision.";
         await whole.fill(note);
-        await page.getByRole("link", { name: "Side-by-side", exact: true }).click();
-        await page.waitForURL(/layout=split/);
-        assert(await toggle.isChecked());
+        await page.getByRole("button", { name: "Side-by-side", exact: true }).click();
+        await page.locator('[data-diff-layout="split"][aria-pressed="true"]').first().waitFor();
         // The server renders the selected layout before the browser restores the unsent note.
         await page.waitForFunction(
           (text) => document.querySelector<HTMLTextAreaElement>('textarea[name="comment"]')?.value === text,
