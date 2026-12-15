@@ -36,7 +36,6 @@ export function workspaceTitlePrefix(context: ViewContext): string {
 }
 
 function workspaceNavigation(context: ViewContext, active: PageKey, taskStatus?: TaskLifecycle) {
-  const records = context.selectedRecords;
   const pending = context.pendingReviews;
   const navigation = (path: string, label: string, type: PageKey, count?: number) => (
     <a class="nav-item" href={sourceURL(context, path)} aria-current={active === type ? "page" : undefined}>
@@ -51,7 +50,7 @@ function workspaceNavigation(context: ViewContext, active: PageKey, taskStatus?:
         type === "CHARTER" ? Route.Charters : "/records?type=" + type,
         recordPresentations[type].label,
         type,
-        records.filter((record) => record.type === type).length,
+        context.recordCounts[type] ?? 0,
       ),
     );
   const nav = (

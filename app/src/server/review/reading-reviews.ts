@@ -23,9 +23,9 @@ import { isSvg } from "../documents/document-image.js";
 import { posix } from "node:path";
 import {
   commentArguments,
-  type CommentScope,
   reviewWorkflow,
   type ReviewWorkflow,
+  type CommentScope,
 } from "../../core/review/review-workflow.js";
 import { markdownImages } from "../../core/records/markdown-links.js";
 
@@ -42,7 +42,7 @@ export function agentInstruction(selection: string | CommentScope, root: string)
   const command = launcher + " review comments ";
   if (typeof selection === "string")
     return `Read my comments with \`${command}${selection}\`, reply in chat, then run \`${launcher} review addressed ${selection}\`.`;
-  const checkout = checkoutStateId(root, false);
+  const checkout = checkoutStateId(root);
   if (!checkout) throw new StateConflict("The checkout containing these reviews is no longer registered");
   const args = commentArguments({ ...selection, checkout }).join(" ");
   return `Read all comments from Plans and Reviews with \`${command}${args}\`, reply in chat for each review, and run \`${launcher} review addressed REVIEW-ID\` for each one you resolve. Tell me which reviews remain open and why.`;
@@ -51,6 +51,7 @@ export function agentInstruction(selection: string | CommentScope, root: string)
 export type ReadingReviewResult =
   | { kind: "draft"; key: string; comments: DocumentComment[]; mode?: { id: string; version: string } | null }
   | { kind: "submitted"; instruction?: string; redirect: string }
+  | { kind: "inspect"; comments: DocumentComment[] }
   | { kind: "closed" };
 
 export class ReadingReviews {
@@ -64,8 +65,8 @@ export class ReadingReviews {
   presentation(document: Pick<ReviewDocumentVersion, "unit" | "target">, confirmedAt?: string) {
     return this.store.presentation(documentReviewKey(document), confirmedAt);
   }
-  retainedImage(unit: string, target: string, path: string, digest: string): Buffer | undefined {
-    const key = documentReviewKey({ unit, target });
+  retainedImage(unit: string, target: string, path: string, digest: string, instance?: string): Buffer | undefined {
+    const key = documentReviewKey({ unit, target, ...(instance ? { instance } : {}) });
     const { baseline, draft } = this.store.presentation(key);
     for (const saved of [baseline, draft?.version]) {
       if (saved?.attachments?.[path] !== digest) continue;
@@ -172,7 +173,7 @@ export class ReadingReviews {
     const token = reviewHash(JSON.stringify([seen, version]));
     const images = this.capturedImages(version);
     const captured = { ...version, seen, ...(images ? { images } : {}) };
-    this.versions.set(token, captured, retainedBytes(captured) + 4096);
+    if (!this.versions.set(token, captured, retainedBytes(captured) + 4096)) return;
     return { token, ...(images ? { images } : {}) };
   }
   private version(token: string, key: string): ReviewDocumentVersion {
@@ -186,6 +187,11 @@ export class ReadingReviews {
       key = form.get("key") ?? "",
       draftId = form.get("draft") ?? "",
       token = form.get("token") ?? "";
+    if (action === "inspect") return { kind: "inspect", comments: this.store.editable(draftId).comments };
+    if (action === "revise") {
+      const revised = this.store.revise(draftId, form.getAll("note"));
+      return this.submitted(revised, revised.destination?.location ?? revised.version.location, workflow);
+    }
     if (action === "close") {
       this.store.close(draftId);
       return { kind: "closed" };
@@ -251,6 +257,13 @@ export class ReadingReviews {
     if ("draftComments" in result) return { kind: "draft", key, comments: result.draftComments };
     const presented = this.versions.get(token);
     const location = presented && documentReviewKey(presented) === key ? presented.location : result.version.location;
+    return this.submitted(result, location, workflow);
+  }
+  private submitted(
+    result: ReturnType<DocumentReviewStore["get"]>,
+    location: string,
+    workflow: typeof readingWorkflow,
+  ): ReadingReviewResult {
     const source = new URL(location, "http://workbench.invalid").searchParams;
     const scope = source.get("scope");
     const collection = source.get("collection") ?? result.version.collection;

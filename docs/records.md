@@ -285,7 +285,7 @@ Plans orders the backlog by Added date, oldest first. Run `workbench task reques
 for this checkout, including subsequent edits. Use `workbench task defer` with the same reference to return it to Plans.
 These actions work with either planning storage mode and never authorize implementation. Approval appends work to the
 local queue. A task awaiting revised approval moves to Reviews and retains its queue position and completed work.
-`workbench queue --ready` lists eligible started tasks before unstarted work. Starting requires approval and satisfied
+`workbench queue --ready` lists eligible started tasks and running experiments before unstarted work. Starting requires approval and satisfied
 prerequisites. `queue start plan/service` assigns a numeric task ID and copies the plan, its supporting files, and
 approval into implementation. Starting a child also preserves its ancestor context without approving that context or
 starting siblings. The numeric task becomes authoritative. The start command returns it as `startedReference` in JSON.
@@ -330,14 +330,15 @@ Restore previously removed approved work with `workbench queue add <references..
 `queue move <reference> --before <other>` or `--after <other>`. The queue records ordering, readiness, and progress; it
 does not schedule agents or select serial or parallel execution. The developer initiates work in agent chat and may
 authorize a particular batch to run in parallel; that permission applies only to the requested batch.
-`queue --ready --json` shows approved tasks with satisfied prerequisites. There is no separate `next` command or command
+Approved experiments join the queue automatically. Use `experiment start` and `experiment finish` to track execution.
+`queue --ready --json` shows approved experiments and tasks with satisfied prerequisites. There is no separate `next` command or command
 abbreviation.
 
-The browser separates Plans, Work, and Reviews. Plans await human approval; Work shows approved tasks and local
-execution progress; Reviews combines document acknowledgments with completed-task acceptance. Record browsing remains
-separate.
+The browser separates Plans, Work, and Reviews. Plans holds drafts. Work shows approved tasks and experiments, including
+running experiments. Reviews brings together plan and protocol approvals, completed results, document acknowledgments
+and task acceptance. Record browsing remains separate.
 
-Use `queue start <reference>` to claim work; `queue implemented <reference> --evidence "Checks and outcome"` records a
+Use `queue start <reference>` to claim a task; `queue implemented <reference> --evidence "Checks and outcome"` records a
 verified result pending acceptance. `queue block <reference> "Reason"` suspends work; `queue release <reference>`
 returns it to queued and discards its local evidence. `queue remove <reference>` removes inactive work from the
 selection. Agents maintain this execution progress through the CLI. The browser shows progress and blockers and provides
@@ -414,9 +415,17 @@ Commit messages summarize individual changes; task records remain useful without
 message label. Git history identifies commits that changed the record, including record-only updates. Agent review
 checks that retained commits delivering task work include the required substantive record updates.
 
-Record filenames pad base-36 IDs to an even number of digits. Larger IDs use all preceding digit pairs as directories:
-`app:ADR-0` resolves to `workbench/decisions/ADR-00.md`, and `app:ADR-100` to `workbench/decisions/01/ADR-0100.md`
-within that scope. Titles retain the unpadded ID. Workbench maintains each scope's next record IDs under `[next]` in
+Pad each base-36 record ID to an even number of digits in filenames. The examples below start under the scope's
+`workbench/` directory. Each pair before the last forms a directory level. Omit leading `00` levels and preserve any
+interior `00` pair. Titles and references use the unpadded ID.
+
+| Reference       | Record path within the scope              | Supporting directory                            |
+| --------------- | ----------------------------------------- | ----------------------------------------------- |
+| `app:ADR-0`     | `decisions/ADR-00.md`                     | `decisions/ADR-00/`                              |
+| `app:ADR-100`   | `decisions/01/ADR-0100.md`                | `decisions/01/ADR-0100/`                         |
+| `app:ADR-10000` | `decisions/01/00/ADR-010000.md`           | `decisions/01/00/ADR-010000/`                    |
+
+Workbench maintains each scope's next record IDs under `[next]` in
 `workbench/state.toml`, separately from user-edited configuration. Commit this state with records. Sync advances it for
 manually authored records; IDs are never recycled. A failed allocation may leave a gap. The
 `workbench/.record-allocation.lock` directory records allocator ownership and prevents simultaneous writers. Workbench
@@ -458,6 +467,18 @@ artifacts:
     path: bundle/main.cjs
     url: https://example.org/releases/0.1.0/main.cjs
 ```
+
+### Reused task numbers after a history rewrite
+
+An unrelated earlier decision can appear in `workbench task show REF --diff` and prevent an initial review. If
+the repository history was replaced and a new Planned task reused the same number, run
+`workbench task retire-reviews REF`. Inspect the titles, timestamps and decision digests first. Confirm that the earlier
+reviews belong to the old task. Repeat with `--apply TOKEN` using the token from that preview. Workbench archives the
+original local decisions with their snapshot references, then removes them from active review and comparison. The new
+task still needs its own review. Other worktrees sharing the repository use the same local decision store.
+
+Do not retire decisions to replan work, correct a title or update an implementation. A change since the preview requires
+a fresh inspection. A committed, queued or implemented task keeps its existing history.
 
 ### Project feedback
 

@@ -58,9 +58,12 @@ export function renderScopeContext(
   return `${output.trim()}\n`;
 }
 
-export function syncAgents(root: string, checkOnly = false): string[] {
+export function generatedAgentContext(
+  root: string,
+  context?: string,
+): { path: string; contents: string; previous?: string } {
   const path = join(root, "AGENTS.md");
-  let expected = renderAgentContext(root);
+  let expected = context ?? renderAgentContext(root);
   const start = "<!-- workbench:context:start -->";
   const end = "<!-- workbench:context:end -->";
   const managed = `${start}\n${expected}${end}`;
@@ -86,9 +89,14 @@ export function syncAgents(root: string, checkOnly = false): string[] {
         ? `${actual}${actual.endsWith("\n") ? "\n" : "\n\n"}${managed}\n`
         : actual.slice(0, first) + managed + actual.slice(last + end.length);
   } else expected = `${managed}\n`;
-  if (actual === expected) return [];
+  return { path, contents: expected, ...(actual === undefined ? {} : { previous: actual }) };
+}
+
+export function syncAgents(root: string, checkOnly = false): string[] {
+  const { path, contents, previous } = generatedAgentContext(root);
+  if (previous === contents) return [];
   if (checkOnly)
     throw new Error(`${path}: generated context is missing or stale; run '${workbenchCommand(root)} sync'`);
-  writeAtomic(path, expected);
+  writeAtomic(path, contents);
   return [path];
 }

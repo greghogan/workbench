@@ -25,14 +25,21 @@ import { required } from "../runtime/invariants.js";
 import { isRecord } from "../runtime/values.mjs";
 import { BoundedState } from "../storage/bounded-state.js";
 import { taskDigest } from "../tasks/task-model.js";
-import { publishTaskTransition, readTaskQueue, taskQueuePath, withTaskLock } from "../tasks/task-queue.js";
+import { isExperimentEntry, orderExperiment } from "../tasks/task-queue-state.js";
+import {
+  publishTaskTransition,
+  readTaskQueue,
+  writeTaskQueue,
+  taskQueuePath,
+  withTaskLock,
+} from "../tasks/task-queue.js";
 
 const namedExperiment = /^([a-z][a-z0-9_-]*):experiment\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
-const numberedExperiment = /^([a-z][a-z0-9_-]*):EXP-[0-9A-Z]+$/;
+
 const digestPattern = /^[a-f0-9]{64}$/;
 const stateLimit = 4 * 1024 * 1024;
 export const isExperimentProtocolReference = (reference: string): boolean =>
-  namedExperiment.test(reference) || numberedExperiment.test(reference);
+  namedExperiment.test(reference) || isExperimentEntry(reference);
 
 interface Draft {
   contents: string;
@@ -51,6 +58,7 @@ export interface ExperimentProtocolSummary {
   draft: boolean;
   ready: boolean;
   approved: boolean;
+  running?: true;
 }
 
 function decode(value: unknown): ExperimentPlans {
@@ -69,7 +77,7 @@ function decode(value: unknown): ExperimentPlans {
     };
   }
   for (const [reference, digest] of Object.entries(value.approvals)) {
-    if (!numberedExperiment.test(reference) || typeof digest !== "string" || !digestPattern.test(digest))
+    if (!isExperimentEntry(reference) || typeof digest !== "string" || !digestPattern.test(digest))
       throw new InvalidInput("Invalid experiment protocol approval");
     approvals[reference] = digest;
   }
@@ -77,14 +85,18 @@ function decode(value: unknown): ExperimentPlans {
 }
 
 function planStore(root: string, observe?: (path: string) => void) {
-  const path = join(dirname(taskQueuePath(root)), "experiment-plans.json");
+  const queue = taskQueuePath(root);
+  const path = queue && join(dirname(queue), "experiment-plans.json");
+  const empty = (): ExperimentPlans => ({ version: 1, drafts: {}, approvals: {} });
+  if (!path)
+    return {
+      read: empty,
+      write: (): never => {
+        throw new InvalidInput("Initialize local task state before saving an experiment plan");
+      },
+    };
   observe?.(path);
-  return new BoundedState<ExperimentPlans>(
-    () => path,
-    stateLimit,
-    decode,
-    () => ({ version: 1, drafts: {}, approvals: {} }),
-  );
+  return new BoundedState<ExperimentPlans>(() => path, stateLimit, decode, empty);
 }
 
 function environmentAvailable(root: string, reference: string, observe?: (path: string) => void): boolean {
@@ -191,8 +203,7 @@ function readProtocol(root: string, reference: string, state: ExperimentPlans) {
     if (!draft) throw new MissingResource(`Experiment draft not found: ${reference}`);
     return protocol(root, reference, draft.contents);
   }
-  if (!numberedExperiment.test(reference))
-    throw new InvalidInput("Select a scoped experiment or named experiment draft");
+  if (!isExperimentEntry(reference)) throw new InvalidInput("Select a scoped experiment or named experiment draft");
   const { path, number, project } = parseReference(root, reference);
   if (projectArchive(root)?.files.has(relative(root, path).replaceAll("\\", "/")))
     throw new InvalidInput("Restore the experiment before changing its protocol approval");
@@ -236,6 +247,38 @@ export async function saveExperimentDraft(
   });
 }
 
+// Keep snapshots separate from the bounded plan queue. An old experiment
+// must never consume the space needed to approve the next draft.
+function protocolSnapshot(root: string, digest: string) {
+  const queue = required(taskQueuePath(root), "Missing experiment approval store");
+  return new BoundedState<string | undefined>(
+    () => join(dirname(queue), "experiment-protocols", digest + ".json"),
+    stateLimit,
+    (value) => {
+      if (typeof value !== "string" || taskDigest(value) !== digest)
+        throw new InvalidInput("Invalid approved experiment protocol");
+      return value;
+    },
+    () => undefined,
+  );
+}
+
+// The CLI has no workspace snapshot. Inspect only locally approved records, including
+// approvals saved before experiments had a persistent queue position.
+export function approvedExperiments(root: string) {
+  const state = planStore(root).read();
+  const result: ExperimentProtocolSummary[] = [];
+  for (const reference of Object.keys(state.approvals)) {
+    try {
+      const view = readProtocol(root, reference, state);
+      if (view.approved && (view.status === "Planned" || view.status === "Running")) result.push(summarize(view));
+    } catch {
+      // A record can be archived, removed or unreadable in this checkout.
+    }
+  }
+  return result;
+}
+
 export function approveExperimentProtocol(root: string, reference: string, expected: string): string {
   return withTaskLock(root, () => {
     const store = planStore(root),
@@ -248,7 +291,11 @@ export function approveExperimentProtocol(root: string, reference: string, expec
       if (view.status !== "Planned")
         throw new StateConflict("Return the experiment to planning before approving a protocol.");
       state.approvals[view.reference] = expected;
+      protocolSnapshot(root, expected).write(view.presented);
       store.write(state);
+      const before = readTaskQueue(root);
+      const after = orderExperiment(before, view.reference, new Date().toISOString());
+      if (after !== before) writeTaskQueue(root, after);
       return view.reference;
     }
 
@@ -263,7 +310,9 @@ export function approveExperimentProtocol(root: string, reference: string, expec
       experimentEvidenceSections.map((heading) => `## ${heading}\n`).join("\n");
     // Keep the reservation and approval durable before publishing the record, so a retry uses the same number.
     draft.reserved = number;
-    state.approvals[numbered] = protocol(root, numbered, approved).digest;
+    const numberedPlan = protocol(root, numbered, approved);
+    state.approvals[numbered] = numberedPlan.digest;
+    protocolSnapshot(root, numberedPlan.digest).write(numberedPlan.presented);
     store.write(state);
     const path = `${owner.path === "." ? "" : owner.path + "/"}workbench/${relativeRecordPath("EXP", number)}`;
     const edits = new ProjectEdits(root);
@@ -272,13 +321,24 @@ export function approveExperimentProtocol(root: string, reference: string, expec
       throw new StateConflict(`${numbered} has changed during approval`);
     if (previous === undefined) {
       edits.write(path, approved);
-      const queue = readTaskQueue(root);
-      publishTaskTransition(root, edits, queue, queue);
     }
+    const queue = readTaskQueue(root);
+    publishTaskTransition(root, edits, queue, orderExperiment(queue, numbered, new Date().toISOString()));
     removeDraft(state, reference);
     store.write(state);
     return numbered;
   });
+}
+
+/** Older approvals retained only a digest. Reconstruct only an exact match. */
+export function approvedProtocol(root: string, reference: string, contents: string) {
+  const state = planStore(root).read();
+  const expected = state.approvals[reference];
+  if (!expected) return;
+  const saved = protocolSnapshot(root, expected).read();
+  if (saved) return saved;
+  const current = protocol(root, reference, contents);
+  return current.digest === expected ? current.presented : undefined;
 }
 
 export function requireExperimentProtocolApproval(root: string, reference: string, contents: string): void {
@@ -314,6 +374,28 @@ export function protocolState(view: ExperimentProtocolSummary) {
   return protocolLabels[protocolPhase(view)];
 }
 
+function summarize({
+  reference,
+  scope,
+  title,
+  digest,
+  draft,
+  ready,
+  approved,
+  status,
+}: ReturnType<typeof protocol>): ExperimentProtocolSummary {
+  return {
+    reference,
+    scope,
+    title,
+    digest,
+    draft,
+    ready,
+    approved,
+    ...(status === "Running" ? { running: true as const } : {}),
+  };
+}
+
 export function experimentProtocolSummaries(
   root: string,
   records: readonly { id: string; read: () => string }[],
@@ -321,18 +403,15 @@ export function experimentProtocolSummaries(
 ): ExperimentProtocolSummary[] {
   const state = planStore(root, observe).read();
   const views: ExperimentProtocolSummary[] = [];
-  const summarize = ({ reference, scope, title, digest, draft, ready, approved }: ExperimentProtocolSummary) => {
-    views.push({ reference, scope, title, digest, draft, ready, approved });
-  };
   const published = new Set(records.map((record) => record.id));
   for (const [reference, draft] of Object.entries(state.drafts)) {
     const view = protocol(root, reference, draft.contents, undefined, observe);
-    if (!draft.reserved || !published.has(view.scope + ":EXP-" + draft.reserved)) summarize(view);
+    if (!draft.reserved || !published.has(view.scope + ":EXP-" + draft.reserved)) views.push(summarize(view));
   }
   for (const record of records) {
     try {
       const view = protocol(root, record.id, record.read(), state.approvals[record.id], observe);
-      if (view.status === "Planned") summarize(view);
+      if (view.status === "Planned" || view.status === "Running") views.push(summarize(view));
     } catch {
       // A malformed record has its own diagnostic in Records. Keep other protocols reviewable.
     }

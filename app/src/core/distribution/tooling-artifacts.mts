@@ -247,7 +247,6 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   "bin/checkout.cts",
-  "scripts/managed-attestations.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   ".githooks/push-destination.mts",
   "scripts/ci-diagnostics.mts",
@@ -290,6 +289,8 @@ const bundledSources = new Set<string>([
   "scripts/rebuild-workbench.mts",
   "app/src/core/configuration/runtime-parsers.mts",
   "scripts/managed-image-import.mts",
+  "scripts/managed-attestations.mts",
+  "scripts/maintenance/audit-history.mts",
   "scripts/maintenance/edits.mts",
   "scripts/maintenance/maven-consumer.mts",
   "scripts/maintenance/operation.mts",

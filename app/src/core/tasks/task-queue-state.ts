@@ -42,6 +42,18 @@ export function decodeTaskVerification(value: unknown): NonNullable<TaskQueueEnt
     throw new InvalidInput("Invalid task verification");
   return { tree, paths };
 }
+export const isExperimentEntry = (reference: string) => /^[a-z][a-z0-9_-]*:EXP-[0-9A-Z]+$/.test(reference);
+
+// The queue owns an experiment's position. Its record and protocol decision own its lifecycle.
+export function orderExperiment(queue: TaskQueue, reference: string, updated: string, finished = false): TaskQueue {
+  const present = queue.entries.some((entry) => entry.reference === reference);
+  if (finished ? !present : present) return queue;
+  const entries = finished
+    ? queue.entries.filter((entry) => entry.reference !== reference)
+    : [...queue.entries, { reference, state: TaskExecution.Queued, updated }];
+  return { ...queue, entries, revision: queue.revision + 1 };
+}
+
 export function decodeQueue(input: unknown): TaskQueue {
   const data = record(input, "Invalid task queue");
   if (Object.keys(data).some((key) => !["version", "revision", "entries", "approvalRequests"].includes(key)))
@@ -85,7 +97,8 @@ export function decodeQueue(input: unknown): TaskQueue {
       throw new InvalidInput("Unknown task queue entry field");
     const reference = string(entry.reference, "Missing queue task reference");
     if (
-      !validReference.test(reference) ||
+      (!validReference.test(reference) && !isExperimentEntry(reference)) ||
+      (isExperimentEntry(reference) && (entry.state !== TaskExecution.Queued || Object.keys(entry).length !== 3)) ||
       references.has(reference) ||
       !Object.values(TaskExecution).includes(entry.state as TaskExecution) ||
       typeof entry.updated !== "string" ||

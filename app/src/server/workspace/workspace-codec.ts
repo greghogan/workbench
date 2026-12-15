@@ -65,6 +65,7 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   list(data.experiments, (value) => {
     const experiment = object(value);
     strings(experiment, ["reference", "scope", "title", "digest"]);
+    check(experiment.running === undefined || experiment.running === true);
     check(bool(experiment.draft) && bool(experiment.ready) && bool(experiment.approved));
   });
   const compatibility = object(data.compatibility);
@@ -164,6 +165,9 @@ function assertSnapshot(value: unknown): asserts value is WorkspaceSnapshot {
   list(tasks.plans, (value) => {
     const plan = object(value);
     strings(plan, ["reference", "scope", "name", "title", "summary", "contents", "digest", "status"]);
+    check(
+      plan.instance === undefined || (text(plan.instance) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(plan.instance)),
+    );
     check(plan.addedAt === undefined || recordTimestamp(plan.addedAt));
     check(bool(plan.draft) && bool(plan.conflict));
     if (plan.implementation !== undefined) {

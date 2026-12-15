@@ -12,11 +12,11 @@ import { gitBytes } from "../../git/git-snapshot.js";
 import { gitAncestor, gitRevision } from "../../git/refs.js";
 import { withRepositoryOperation } from "../../git/repository-state.js";
 import { withCacheLocksSync } from "../../storage/cache-lock.js";
-import { readTaskQueue, taskQueuePath } from "../task-queue.js";
-import { gitWorktrees } from "../../git/worktrees.js";
+import { readTaskQueue, ensureTaskQueuePath } from "../task-queue.js";
+import { gitWorktrees, type GitWorktree } from "../../git/worktrees.js";
 
-export function planningCheckouts(root: string): string[] {
-  return gitWorktrees(root)
+export function planningCheckouts(root: string, worktrees: readonly GitWorktree[] = gitWorktrees(root)): string[] {
+  return worktrees
     .filter(({ bare, prunable }) => !bare && !prunable)
     .map(({ directory }) => directory)
     .filter((directory) => existsSync(join(directory, projectPaths.projects)));
@@ -77,14 +77,11 @@ export function pruneEmptyPlanning(root: string): boolean {
         )
           return false;
       }
-      return withCacheLocksSync(
-        checkouts.map((checkout) => taskQueuePath(checkout, true)),
-        () => {
-          if (checkouts.some((checkout) => readTaskQueue(checkout).entries.length)) return false;
-          gitBytes(root, ["update-ref", "-d", ref, tip]);
-          return true;
-        },
-      );
+      return withCacheLocksSync(checkouts.map(ensureTaskQueuePath), () => {
+        if (checkouts.some((checkout) => readTaskQueue(checkout).entries.length)) return false;
+        gitBytes(root, ["update-ref", "-d", ref, tip]);
+        return true;
+      });
     },
     "planning",
   );

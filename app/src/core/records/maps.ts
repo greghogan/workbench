@@ -12,10 +12,11 @@ import { writeAtomic } from "../runtime/file-publication.mjs";
 import { type Project } from "../projects/project-model.js";
 import { recordTitle, recordDocument, terminalTask } from "./record-document.js";
 import { decisionScopes } from "./decisions.js";
+import type { DecisionScope } from "./decisions.js";
 import { readDecision } from "./decision-record.js";
 import { wrap } from "./formatting.js";
 import { appliesWithin } from "../collections/collections.js";
-import { readTaskStructure, type TaskGraph } from "../tasks/task-model.js";
+import { readTaskStructure, type TaskGraph } from "../tasks/task-structure.js";
 import type { InventoryRecord } from "./archive-store.js";
 import { markdownLabel, markdownPath, relocateMarkdownLinks } from "./markdown-links.js";
 
@@ -35,7 +36,7 @@ function renderEntry(
   const destination = markdownPath(relative(join(rootOf(root, project), "workbench"), path));
   const link = archived ? `${project.id}:${kind}-${number}` : `[${project.id}:${kind}-${number}](${destination})`;
   if (kind === "ADR") {
-    const decision = readDecision(project, number, path);
+    const decision = readDecision(project, number, path, contents);
     return wrap(
       `[${markdownLabel(`${decision.reference}: ${decision.title}`)}](${destination}) — ${relocateMarkdownLinks(decision.summary, path, map)}`,
       width,
@@ -64,9 +65,11 @@ export interface MapRecordView {
   records: InventoryRecord[];
   contents: ReadonlyMap<string, Buffer>;
   tasks: TaskGraph;
+  projects?: Project[];
+  decisions?: DecisionScope[];
 }
 export function renderMap(root: string, project: Project, kind: Kind, captured?: MapRecordView): string {
-  const projects = readProjects(root);
+  const projects = captured?.projects ?? readProjects(root);
   const width = required(
     required(readConfig(root).markdown, "expected readConfig(root).markdown").wrap_width,
     "expected readConfig(root).markdown!.wrap_width",
@@ -128,7 +131,7 @@ export function renderMap(root: string, project: Project, kind: Kind, captured?:
   }
   output += count ? "\n" : kind === "TSK" ? "\nNo unfinished tasks.\n" : "\nNo records.\n";
   if (kind === "ADR") {
-    const sources = decisionScopes(root, false).filter(
+    const sources = (captured?.decisions ?? decisionScopes(root, false)).filter(
       (scope) => scope.source && scope.appliesTo.some((path) => appliesWithin(path, project.path)),
     );
     if (sources.length) {

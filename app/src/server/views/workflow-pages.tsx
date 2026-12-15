@@ -129,8 +129,7 @@ export function plansPage(context: ViewContext, parameters: WorkflowQuery = {}):
 export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): string {
   const window = workflowWindow(context, parameters, Route.Work),
     queue = context.taskQueue;
-  const workIds = new Set(context.workflowWork.map((task) => task.reference));
-  const work = queue.entries.filter((entry) => workIds.has(entry.reference));
+  const work = context.workflowWork;
   const ready = new Set(queue.ready);
   const workWindow = window("work", work, (entry) => entry.reference);
   const queueForm = (operation: QueueOperation, reference: string, children: JSX.Element, target = "") =>
@@ -185,7 +184,11 @@ export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): 
             <ol class="task-queue" data-task-items="">
               {workWindow.visible.map((entry, offset) => {
                 const index = workWindow.start + offset;
-                const status = context.taskState(entry.reference);
+                const status = entry.reference.includes(":EXP-")
+                  ? entry.status === "Running"
+                    ? "Running"
+                    : "Protocol approved"
+                  : context.taskState(entry.reference);
                 const blockers = entry.blockers.filter((blocker) => blocker.kind !== TaskBlockerKind.Active);
                 return (
                   <li key={entry.reference} data-task-node={entry.reference} class="task-queue-row">
@@ -203,7 +206,10 @@ export function workPage(context: ViewContext, parameters: WorkflowQuery = {}): 
                       <p>
                         {status && badge(status)}{" "}
                         {blockers.some((blocker) => blocker.kind !== TaskBlockerKind.Verification) && badge("Blocked")}{" "}
-                        {ready.has(entry.reference) && badge(taskStarted(entry) ? "Ready to resume" : "Ready")}
+                        {!entry.reference.includes(":EXP-") &&
+                          ready.has(entry.reference) &&
+                          badge(taskStarted(entry) ? "Ready to resume" : "Ready")}{" "}
+                        {entry.nextAction}
                       </p>
                       {blockers.length > 0 && (
                         <ul>

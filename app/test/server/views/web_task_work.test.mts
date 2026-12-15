@@ -92,6 +92,8 @@ test("queue view reorders accessibly, rejects stale actions, and observes extern
   await expect.poll(() => web.monitor.revision, { timeout: 10000 }).not.toBe(revision);
   const active = await readWebPage(web, "/work");
   expect(active.html).toContain("Implementing");
+  expect(active.html).toContain("Verify implementation");
+  expect(active.html).not.toContain("Remove from queue");
   changeTaskQueue(root, { action: "remove", reference: "TSK-2" });
   expect(readTaskQueue(root).entries.map((entry) => entry.reference)).toEqual(["demo:TSK-1", "demo:TSK-0"]);
   expect(readFileSync(third, "utf8")).toContain("status: Approved");

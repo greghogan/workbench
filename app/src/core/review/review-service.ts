@@ -33,6 +33,7 @@ import {
 } from "./review-snapshot.js";
 import {
   inspectReview,
+  experimentOwner,
   changesDigest,
   proposedReview,
   reviewHead,
@@ -50,9 +51,11 @@ export {
   ReviewSource,
 } from "./proposed-review.js";
 export { reviewChangeDigest } from "./review-snapshot.js";
-export const presentedReviewDigest = (change: ReviewChange, head: string): string =>
+export const experimentDigest = (changes: readonly ReviewChange[], head: string) =>
+  changesDigest([head, ...changes.map(reviewChangeDigest).sort()]);
+export const presentedReviewDigest = (change: ReviewChange, head: string, experiment?: string): string =>
   createHash("sha256")
-    .update(JSON.stringify([reviewChangeDigest(change), head]))
+    .update(JSON.stringify([reviewChangeDigest(change), head, ...(experiment ? [experiment] : [])]))
     .digest("hex");
 interface Approval {
   approved_at: string;
@@ -281,6 +284,7 @@ export function approveReviewFiles(
   selected: { path: string; digest: string }[],
   humanWrittenCharters: boolean,
   source: ReviewSource = ReviewSource.Staged,
+  experiment?: string,
 ): void {
   withRepositoryReads(() => {
     if (!selected.length || new Set(selected.map((file) => file.path)).size !== selected.length)
@@ -300,6 +304,14 @@ export function approveReviewFiles(
             throw new InvalidInput("charter changes require confirmation of human authorship");
           return change;
         });
+        if (experiment) {
+          const owner = experimentOwner(selectedChanges[0]?.path ?? "");
+          if (!owner || source !== ReviewSource.Working) throw new InvalidInput("Invalid experiment owner");
+          const files = pending.changes.filter((change) => experimentOwner(change.path) === owner);
+          if (files.some((file) => file.charter) || experimentDigest(files, head) !== experiment)
+            throw new StateConflict("Experiment or attachments changed. Refresh the review before confirming.");
+          selectedChanges.splice(0, selectedChanges.length, ...files);
+        }
         const staged = source === ReviewSource.Staged;
         if (staged)
           snapshot.prefetch(
@@ -428,6 +440,7 @@ export function attestWorkingCharter(root: string, path: string, contents: strin
 }
 
 export interface PresentedReview {
+  experiment?: string;
   head: string;
   change: ReviewChange;
   contents: string | null;
@@ -446,8 +459,18 @@ export function approvePresentedReview(
   const started = performance.now();
   const version = decodePresentedReview(value),
     change = version.change;
-  if (presentedReviewDigest(change, version.head) !== digest)
+  if (presentedReviewDigest(change, version.head, version.experiment) !== digest)
     throw new StateConflict("presented review digest is invalid; reload the review");
+  if (version.experiment) {
+    approveReviewFiles(
+      root,
+      [{ path: change.path, digest: reviewChangeDigest(change) }],
+      false,
+      ReviewSource.Working,
+      version.experiment,
+    );
+    return { receipt: performance.now() - started };
+  }
   const selected = acknowledgment(
     change,
     change.path.endsWith(".md") ? (version.contents ?? "") : undefined,
