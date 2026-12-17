@@ -320,7 +320,7 @@ export async function executePerlCheck(directory: string, distribution: string, 
           writeCpanInstallationReceipt(stage, installation.identity);
           await withCacheInstallation(destination, false, async (payload, retirePrevious) => {
             const moveStarted = performance.now();
-            const method = stageOwnedCacheTree(join(stage, "local"), join(payload, "local"), "cpan");
+            const method = await stageOwnedCacheTree(join(stage, "local"), join(payload, "local"), "cpan");
             copyFileSync(join(stage, receipt), join(payload, receipt), constants.COPYFILE_EXCL);
             if (!cpanInstallationReady(payload, installation.identity, true))
               throw new Error("The staged Perl installation failed inventory verification");

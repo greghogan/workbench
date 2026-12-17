@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   constants,
@@ -17,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { removeOwnedTree, removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
 import { ownedPath } from "../runtime/paths.js";
@@ -48,21 +48,39 @@ function filesystemDevice(path: string): number | null {
 }
 
 /** Transfer a completed private tree into a fresh staging path. */
-export function stageOwnedCacheTree(source: string, target: string, cache: string): "rename" | "copy" {
+export async function stageOwnedCacheTree(source: string, target: string, cache: string): Promise<"rename" | "copy"> {
   try {
     renameSync(source, target);
     return "rename";
-  } catch (error) {
-    const { code, errno, syscall } = error as NodeJS.ErrnoException;
-    if (code !== "EXDEV" && !(process.platform === "win32" && (code === "EPERM" || code === "EACCES"))) throw error;
-    if (process.platform === "win32" && cache === "cpan") {
-      const probe = join(process.env.LOCALAPPDATA ?? "", "workbench-native-rename-probe.exe");
-      if (existsSync(probe)) {
-        const trace = spawnSync(probe, [source, target], { encoding: "utf8", windowsHide: true });
-        console.log(trace.stdout?.trim() || trace.error?.message || "Native move probe had no result");
-        if (trace.status === 0) return "rename";
+  } catch (firstFailure) {
+    let error = firstFailure;
+    const denied = (failure: unknown) => {
+      const code = (failure as NodeJS.ErrnoException).code;
+      return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+    };
+    if (denied(firstFailure)) {
+      diagnostic(
+        LogLevel.Debug,
+        DiagnosticOperation.CacheInstall,
+        DiagnosticOutcome.Retrying,
+        { cache, source, target },
+        firstFailure,
+      );
+      // A same-volume Windows move can succeed shortly after the first denial.
+      await delay(50);
+      try {
+        renameSync(source, target);
+        return "rename";
+      } catch (retry) {
+        error = retry;
       }
     }
+
+    const { code, errno, syscall } = error as NodeJS.ErrnoException;
+    if (code !== "EXDEV" && !denied(error))
+      throw error === firstFailure
+        ? error
+        : combineFailures(firstFailure, error, "Cache tree rename failed after retry");
     diagnostic(
       LogLevel.Info,
       DiagnosticOperation.CacheInstall,
@@ -71,7 +89,7 @@ export function stageOwnedCacheTree(source: string, target: string, cache: strin
         cache,
         source,
         target,
-        code,
+        code: code ?? null,
         errno: errno ?? null,
         syscall: syscall ?? null,
         sourceLength: source.length,

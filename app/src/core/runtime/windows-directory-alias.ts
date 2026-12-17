@@ -1,4 +1,4 @@
-import { realpathSync, symlinkSync } from "node:fs";
+import { symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -6,21 +6,18 @@ import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "..
 import { createOwnedScratch } from "./owned-scratch.mjs";
 
 /** Use a junction for a qualified Windows tool only when it gives the directory a shorter spelling. */
-export async function createWindowsDirectoryAlias(target: string, pathBudget?: number) {
+export async function createWindowsDirectoryAlias(target: string, pathBudget: number) {
   const original = resolve(target);
-  if (process.platform !== "win32" || (pathBudget !== undefined && original.length <= pathBudget)) return;
-  const temporary = realpathSync.native(tmpdir());
-  if (join(temporary, "wbj-XXXXXX", "d").length >= original.length && pathBudget === undefined) return;
-  const scratch = createOwnedScratch(temporary, "wbj");
+  if (process.platform !== "win32" || original.length <= pathBudget) return;
+  const scratch = createOwnedScratch(tmpdir(), "wbj");
   const path = join(scratch.directory, "d");
-  if (path.length >= original.length || (pathBudget !== undefined && path.length > pathBudget)) {
-    const failure =
-      pathBudget === undefined
-        ? undefined
-        : new Error(
-            `Cannot give the Windows tool a working directory within ${String(pathBudget)} characters: ${original}`,
-          );
-    await settleCleanup([scratch.release], failure);
+  if (path.length > pathBudget) {
+    await settleCleanup(
+      [scratch.release],
+      new Error(
+        `Cannot give the Windows tool a working directory within ${String(pathBudget)} characters: ${original}`,
+      ),
+    );
     return;
   }
   try {

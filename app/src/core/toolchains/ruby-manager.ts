@@ -318,7 +318,7 @@ export async function executeBundler(directory: string, distribution: string, ar
       if (build && active && installation) {
         await withCacheInstallation(installation, false, async (payload, retirePrevious) => {
           const prepared = join(payload, "gems");
-          stageOwnedCacheTree(active, prepared, "bundler");
+          await stageOwnedCacheTree(active, prepared, "bundler");
           execute("ruby", [executable, "check"], {
             cwd: directory,
             env: { ...env, BUNDLE_PATH: prepared },
