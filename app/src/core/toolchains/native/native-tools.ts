@@ -94,6 +94,10 @@ export function nativeEnvironment(
             env.PHPRC = directory;
             env.PHP_INI_SCAN_DIR = "";
           }
+          if (adapter.artifactEnvironment === "perl" && process.platform === "win32") {
+            // XS builds need Strawberry's compiler, make, and runtime as a matched set.
+            paths.push(join(directory, "c", "bin"), join(directory, "perl", "site", "bin"));
+          }
           if (adapter.artifactEnvironment === "compiler") {
             env.WORKBENCH_CC = join(directory, asset.bin, tool.name === "gcc" ? "gcc" : "clang");
             env.WORKBENCH_CXX = join(directory, asset.bin, tool.name === "gcc" ? "g++" : "clang++");

@@ -117,6 +117,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/java-test-reports.mts",
   "scripts/java-sources.mts",
   "app/src/core/execution/environments/managed/managed-check-inputs.mts",
+  "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "scripts/managed-files.mts",

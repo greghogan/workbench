@@ -333,6 +333,7 @@ const commandFields = {
     stages: array(text),
     operating_systems: array(text),
     environments: array(text),
+    architectures: array(text),
     ci: table({
       operating_systems: array(text),
       environments: array(text),

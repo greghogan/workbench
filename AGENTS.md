@@ -141,6 +141,18 @@ Decision map: [workbench-javascript](examples/languages/javascript/workbench/dec
 
 Example JavaScript application.
 
+## workbench-perl
+
+Applies to: `examples/languages/perl/` and descendants.
+
+Decision map: [workbench-perl](examples/languages/perl/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Perl application.
+
 ## workbench-php
 
 Applies to: `examples/languages/php/` and descendants.

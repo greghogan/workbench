@@ -42,6 +42,11 @@ export const consumerFaults: Record<string, { path: string; before: string; afte
     after: "return bytes.Count(data, []byte{needle}) + 1",
   },
   ruby: { path: "lib/workbench_ruby_reference.rb", before: "values.sum", after: "-values.sum" },
+  perl: {
+    path: "lib/Workbench/Count.pm",
+    before: "scalar @{$items}",
+    after: "1 + scalar @{$items}",
+  },
   php: { path: "src/Arithmetic.php", before: "return array_sum($values);", after: "return -array_sum($values);" },
 };
 

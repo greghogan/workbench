@@ -90,6 +90,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   scope, and supporting evidence.
 - [workbench:ADR-19: Web interfaces and stable URLs](decisions/ADR-19.md) — Stable resource identities, direct
   navigation, hypermedia controls, and explicit view choices.
+- [workbench:ADR-1A: Perl](decisions/ADR-1A.md) — Perl runtime support, verified CPAN deployment, and checks with native
+  modules.
 
 ## Subproject decisions maps
 
@@ -99,6 +101,7 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-go](../examples/languages/go/workbench/decision-map.md)
 - [workbench-java](../examples/languages/java/workbench/decision-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/decision-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/decision-map.md)
 - [workbench-php](../examples/languages/php/workbench/decision-map.md)
 - [workbench-python](../examples/languages/python/workbench/decision-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/decision-map.md)

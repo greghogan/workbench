@@ -15,6 +15,7 @@ import { compilerPolicy, selectedCompiler, type CompilerSelection } from "../com
 import { catalog } from "../../configuration/language-config.js";
 import { ownedPath } from "../../runtime/paths.js";
 import { acquisitionIdentity, filterIdentity, type ArchiveFilter } from "../acquisition/artifact-policy.js";
+import { cpanCatalogTrust } from "../acquisition/artifact-signatures.js";
 import { exactJavaVersion } from "../java-config.js";
 import { createHash } from "node:crypto";
 import { release } from "node:os";
@@ -38,6 +39,7 @@ const files = {
   java: ".java-version",
   ruby: ".ruby-version",
   php: ".php-version",
+  perl: ".perl-version",
 };
 export const nativeToolVersionFiles = [
   ...Object.values(files),
@@ -295,7 +297,9 @@ export function assetFor(
         throw new Error(`${tool.name} ${tool.version}: contradictory artifact authentication metadata`);
       const key = (path: string) => readText(ownedPath(distribution, path));
       if (asset.signature) asset.signature.keys = key(asset.signature.keys);
-      if (asset.checksums) asset.checksums.signature.keys = key(asset.checksums.signature.keys);
+      if (asset.checksums?.format === "cpan")
+        asset.checksums.signature = { url: asset.checksums.url, ...cpanCatalogTrust(distribution) };
+      else if (asset.checksums) asset.checksums.signature.keys = key(asset.checksums.signature.keys);
       if (asset.attestation) asset.attestation.roots = key(asset.attestation.roots);
       if (asset.repository) asset.repository.signature.keys = key(asset.repository.signature.keys);
       return asset;
