@@ -75,21 +75,19 @@ test("streaming release tar extraction preserves empty directories and executabl
   expect(readdirSync(content).sort()).toEqual(["bin", "empty"]);
 });
 
-test.skipIf(process.platform === "linux").each(["zip", "uncompressed.zip"] as const)(
-  "streaming release ZIP returns the digest of the %s archive and preserves the payload",
-  async (format) => {
-    const { root, destination } = fixture("");
-    const source = join(root, "release");
-    mkdirSync(source);
-    writeFileSync(join(source, "readme.txt"), "verified");
-    const archive = join(root, `package.${format}`);
-    const signal = AbortSignal.timeout(15_000);
-    const digest = await packReleaseDirectory(source, archive, format, signal);
-    expect(digest).toBe(createHash("sha256").update(readFileSync(archive)).digest("hex"));
-    const extracted = await unpackReleaseDirectory(archive, destination, format, digest, signal);
-    expect(readFileSync(join(extracted, "readme.txt"), "utf8")).toBe("verified");
-  },
-);
+test("streaming release TAR returns the digest of the compressed archive", async () => {
+  const { root, destination } = fixture("");
+  const source = join(root, "release");
+  mkdirSync(source);
+  writeFileSync(join(source, "readme.txt"), "verified");
+  const archive = join(root, "package.tar.gz");
+  const signal = AbortSignal.timeout(15_000);
+  const digest = await packReleaseDirectory(source, archive, "tar.gz", signal);
+  const expected = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  expect(digest).toBe(expected);
+  const extracted = await unpackReleaseDirectory(archive, destination, "tar.gz", expected, signal);
+  expect(readFileSync(join(extracted, "readme.txt"), "utf8")).toBe("verified");
+});
 
 test.each([
   [[{ name: "../outside" }], /unsafe|invalid relative path/],
@@ -223,12 +221,17 @@ test("a PAX size supplies the file length when the TAR size field is zero", asyn
   const checksum = fileHeader.reduce((sum, byte) => sum + byte, 0);
   fileHeader.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, "ascii");
   const { archive } = fixture(archiveBytes, ".tar");
-  await expect(boundTarArchive(archive, { ...artifactLimits, entries: 2 })).resolves.toBeUndefined();
+  await expect(boundTarArchive(archive, { ...artifactLimits, entries: 2 })).resolves.toMatchObject([
+    { name: "layer", type: "file" },
+  ]);
 });
 
 test("PECL .tgz sources receive bounded gzip decoding", async () => {
   const { archive } = fixture(gzipSync(await tarBytes()), ".tgz");
-  await expect(boundTarArchive(archive, artifactLimits)).resolves.toBeUndefined();
+  await expect(boundTarArchive(archive, artifactLimits)).resolves.toMatchObject([
+    { name: "bin/tool", type: "file" },
+    { name: "share/readme", type: "file" },
+  ]);
   await expect(boundTarArchive(archive, { ...artifactLimits, decompressed: 512 })).rejects.toThrow(/byte limit/);
 });
 

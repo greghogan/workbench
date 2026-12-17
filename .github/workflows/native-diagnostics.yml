@@ -49,7 +49,7 @@ jobs:
             app/test/core/storage/cache_operations.test.mts \
             app/test/server/cache/cache_worker.test.mts \
             app/test/integration/tooling/windows_utf8_console.test.mts \
-            -t 'private build consoles|ordinary tar extraction|streaming release tar|streaming release ZIP|Java can replace build output|cancelled cache staging|verification failure leaves the previous|failed publication preserves|cache copy failure retains|Windows denial gets|pending replacements'
+            -t 'private build consoles|ordinary tar|streaming release|PECL|PAX size|release ZIP|Java can replace build output|cancelled cache staging|verification failure leaves the previous|failed publication preserves|cache copy failure retains|Windows denial gets|pending replacements'
       - name: Install Strawberry Perl
         run: node bin/workbench.mjs tools install --path examples/languages/perl
       - name: Run ordinary cold Perl preparation

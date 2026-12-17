@@ -20,10 +20,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
-import { type Readable } from "node:stream";
+import type { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
-import { archiveDecoder } from "./acquisition/artifact-decoders.js";
+import { archiveDecoder, transferArchive } from "./acquisition/artifact-decoders.js";
 import {
   artifactLimits,
   withArtifactResponse,
@@ -93,7 +93,7 @@ export async function extractFilteredArtifact(
   destination: string,
   limits: ArtifactLimits = artifactLimits,
 ): Promise<string> {
-  validateFilter(asset.filter);
+  const patterns = validateFilter(asset.filter);
   const target = join(destination, "content");
   if (existsSync(target)) throw new AcquisitionRejected("Filtered acquisition requires a fresh destination");
   const signal = AbortSignal.timeout(limits.milliseconds);
@@ -101,17 +101,36 @@ export async function extractFilteredArtifact(
     asset.url,
     async (source) => {
       const attempt = mkdtempSync(join(destination, ".filtered-attempt-"));
+      let signature: Awaited<ReturnType<typeof signatureVerifier>> | undefined;
       let failure: unknown;
       try {
-        const content = await extractTar(
+        if (asset.attestation) await authenticateAttestation(asset.attestation, asset.sha256, signal);
+        if (asset.checksums) await authenticateChecksums(asset.checksums, asset.sha256, signal);
+        if (asset.signature) signature = await signatureVerifier(asset.signature, signal);
+        const { content, entries } = await extractTar(
           { name: new URL(asset.url).pathname, sha256: asset.sha256, strip: asset.strip },
           attempt,
           limits,
           () => source,
           signal,
           asset.filter.required,
-          asset,
+          { patterns, ...(signature && { signature: signature.relay }) },
         );
+        await signature?.finish();
+        if (signature) {
+          const verified = signature;
+          signature = undefined;
+          await verified.cancel();
+        }
+        const manifest = JSON.stringify({
+          source: asset.sha256,
+          filter: filterIdentity(asset.filter),
+          policy: acquisitionIdentity(asset),
+          provenance: acquisitionProvenance(asset),
+          entries: entries.sort((a, b) => a.path.localeCompare(b.path)),
+        });
+        writeFileSync(join(content, ".workbench-manifest.json"), manifest);
+        writeFileSync(join(content, ".workbench-manifest.sha256"), createHash("sha256").update(manifest).digest("hex"));
         signal.throwIfAborted();
         renameSync(content, target);
       } catch (error) {
@@ -119,6 +138,7 @@ export async function extractFilteredArtifact(
       }
       await settleNetworkCleanup(
         [
+          () => signature?.cancel(),
           () => {
             rmSync(attempt, { recursive: true, force: true });
           },
@@ -143,7 +163,7 @@ export async function extractVerifiedTar(
 ): Promise<string> {
   const deadline = AbortSignal.timeout(limits.milliseconds);
   const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
-  return extractTar(
+  const { content } = await extractTar(
     { ...input, name: archive },
     destination,
     limits,
@@ -151,6 +171,7 @@ export async function extractVerifiedTar(
     signal,
     required,
   );
+  return content;
 }
 
 async function extractTar(
@@ -160,13 +181,11 @@ async function extractTar(
   source: () => Readable,
   requestSignal: AbortSignal,
   requiredPaths: readonly string[],
-  asset?: ToolAsset & { filter: ArchiveFilter },
-): Promise<string> {
-  const filter = asset?.filter;
-  const patterns = filter && validateFilter(filter);
+  filter?: { patterns: readonly RegExp[]; signature?: Transform },
+) {
+  requestSignal.throwIfAborted();
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, requestSignal]);
-  const signature = asset?.signature ? await signatureVerifier(asset.signature, signal) : undefined;
   const incoming = new DigestStream(limits.compressed, "tool download");
   const parser = tar.extract();
   const content = join(destination, "content");
@@ -176,9 +195,6 @@ async function extractTar(
   const links: { path: string; target: string; type: string; original: string }[] = [];
   let retained = 0;
   let top: string | undefined;
-  let decoder: Readable | undefined;
-  let compressedTask: Promise<void> | undefined;
-  let decoderDone: Promise<void> | undefined;
   try {
     let allowedMode = 0;
     if (!filter) {
@@ -187,18 +203,14 @@ async function extractTar(
       allowedMode = lstatSync(content).mode & 0o777;
       chmodSync(content, 0o700);
     }
-    if (asset?.attestation) await authenticateAttestation(asset.attestation, input.sha256, signal);
-    if (asset?.checksums) await authenticateChecksums(asset.checksums, input.sha256, signal);
-    const decompressor = archiveDecoder(input.name, signal, limits.windowLog);
-    decoder = decompressor.output;
-    decoderDone = decompressor.completed;
-    compressedTask = signature
-      ? pipeline(source(), incoming, signature.relay, decompressor.input, { signal: signal })
-      : pipeline(source(), incoming, decompressor.input, { signal: signal });
-    // Attach rejection handlers immediately while the asynchronous entry consumer drains the parser.
-    const extraction = pipeline(decoder, new TarGuard(limits), parser, { signal: signal });
-    const transferTasks = [compressedTask, extraction, decoderDone];
-    const transfers = Promise.all(transferTasks);
+    const transfers = transferArchive(
+      source(),
+      parser,
+      (operation) => archiveDecoder(input.name, operation, limits.windowLog),
+      signal,
+      filter?.signature ? [incoming, filter.signature] : [incoming],
+      [new TarGuard(limits)],
+    );
     void transfers.catch(() => {
       // Observe early rejection while entries are consumed; await transfers below propagates the failure.
     });
@@ -238,7 +250,7 @@ async function extractTar(
           target = resolved.split("/").slice(input.strip).join("/");
           if (!target) throw new AcquisitionRejected("tool archive link resolves to its root");
         }
-        if (patterns && !patterns.some((pattern) => pattern.test(name))) {
+        if (filter && !filter.patterns.some((pattern) => pattern.test(name))) {
           entry.resume();
           continue;
         }
@@ -257,14 +269,14 @@ async function extractTar(
         }
         if (target !== undefined) {
           links.push({ path: name, target, type: header.type ?? "", original: header.linkname ?? "" });
-          if (asset) entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
+          if (filter) entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
           entry.resume();
           continue;
         }
         mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
         retained += size;
         if (retained > limits.retained) throw new AcquisitionRejected("archive exceeds its retained byte limit");
-        const file = asset ? new DigestStream(size, "retained archive entry") : new ByteLimit(size, "archive entry");
+        const file = filter ? new DigestStream(size, "retained archive entry") : new ByteLimit(size, "archive entry");
         await pipeline(entry, file, createWriteStream(output, { flags: "wx", mode }));
         if (file.bytes !== size) throw new AcquisitionRejected("truncated archive entry");
         if (!filter && header.mtime) utimesSync(output, header.mtime, header.mtime);
@@ -282,11 +294,10 @@ async function extractTar(
       controller.abort();
       parser.destroy(error as Error);
       // Drain canceled transfers while preserving the entry consumer's original error.
-      await Promise.allSettled(transferTasks);
+      await Promise.allSettled([transfers]);
       throw error;
     }
     if (incoming.hash.digest("hex") !== input.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
-    await signature?.finish();
     const linkNames = new Set(
       links.map((link) => (process.platform === "win32" ? link.path.toLowerCase() : link.path)),
     );
@@ -318,7 +329,7 @@ async function extractTar(
     for (const required of requiredPaths)
       if (!existsSync(join(content, archivePath(required))))
         throw new AcquisitionRejected(`tool archive is missing required component: ${required}`);
-    if (!asset) {
+    if (!filter) {
       // Apply directory metadata after writing descendants, including for empty directories.
       directories.sort((left, right) => right.path.length - left.path.length);
       for (const directory of directories) {
@@ -326,23 +337,10 @@ async function extractTar(
         if (directory.mtime) utimesSync(path, directory.mtime, directory.mtime);
         chmodSync(path, directory.mode & allowedMode);
       }
-      return content;
     }
-    const manifest = JSON.stringify({
-      source: asset.sha256,
-      filter: filterIdentity(asset.filter),
-      policy: acquisitionIdentity(asset),
-      provenance: acquisitionProvenance(asset),
-      entries: entries.sort((a, b) => a.path.localeCompare(b.path)),
-    });
-    writeFileSync(join(content, ".workbench-manifest.json"), manifest);
-    writeFileSync(join(content, ".workbench-manifest.sha256"), createHash("sha256").update(manifest).digest("hex"));
-    return content;
+    return { content, entries };
   } finally {
     controller.abort();
-    // Transfers are checked before success; on failure these settle cancellation without replacing its cause.
-    await Promise.allSettled([compressedTask, decoderDone]);
-    await signature?.cancel();
   }
 }
 
