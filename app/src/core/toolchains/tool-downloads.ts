@@ -7,7 +7,6 @@ import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
 import { required } from "../runtime/invariants.js";
 import { randomUUID } from "node:crypto";
-import { withCacheLock } from "../storage/cache-lock.js";
 import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -32,7 +31,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { userDirectory } from "../storage/storage.js";
-import { extractFilteredArtifact, verifyFilteredInstallation } from "./filtered-artifacts.js";
+import { extractFilteredArtifact, extractVerifiedTar, verifyFilteredInstallation } from "./filtered-artifacts.js";
 import type { ArchiveFilter } from "./acquisition/artifact-policy.js";
 import {
   authenticateChecksums,
@@ -54,7 +53,7 @@ import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
 import { assertAssetHost } from "./tool-host.js";
-import { recoverCacheAssetLock, recoverCacheDestination, withCacheInstallation } from "../storage/cache-operations.js";
+import { recoverCacheDestination, withCacheInstallation, withCacheWriter } from "../storage/cache-operations.js";
 
 const zstdWindowLogMinimum = 10;
 const zstdWindowLogLimit = 30;
@@ -160,18 +159,6 @@ export async function download(
     : await withArtifactResponse(asset.url, consume, signal, asset.backupUrls);
 }
 
-// tar quotes non-ASCII bytes under the C locale (for example, Go's Unicode test fixtures).
-// Decode octal runs before path validation; control bytes and backslashes remain forbidden.
-function archiveListing(value: string): string {
-  return value.replace(/(?:\\[0-7]{3})+/g, (run) =>
-    new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.from(
-        required(run.match(/[0-7]{3}/g), "expected run.match(/[0-7]{3}/g)").map((byte) => Number.parseInt(byte, 8)),
-      ),
-    ),
-  );
-}
-
 /** Inspect every member and link before the system extractor sees a private, empty destination. */
 export async function extractArchive(
   archive: string,
@@ -185,8 +172,11 @@ export async function extractArchive(
   if (asset.format === "zip")
     return extractZipArchive(archive, destination, asset.strip, limits, asset.zipLinks, undefined, signal);
   if (asset.format === "7z") return extractSevenZip(archive, destination, asset.strip, limits);
-  await boundTarArchive(archive, limits, signal);
   const windows = process.platform === "win32";
+  const host = new URL(asset.url).hostname;
+  if (!windows && !include && asset.strip === 1 && (host === "nodejs.org" || host === "go.dev"))
+    return extractVerifiedTar(archive, destination, asset, [], signal, limits);
+  const headers = await boundTarArchive(archive, limits, signal);
   if (windows && !process.env.SystemRoot) throw new Error("SystemRoot is required to locate Windows tar.exe");
   const tar = windows
     ? join(required(process.env.SystemRoot, "expected process.env.SystemRoot"), "System32/tar.exe")
@@ -227,46 +217,21 @@ export async function extractArchive(
       closeSync(input);
     }
   };
-  const members = archiveListing(
-    await runTar("-tf", [], {
-      timeout: limits.milliseconds,
-      capture: true,
-      maxBuffer: 128 * 1024 * 1024,
-    }),
-  )
-    .trim()
-    .split(/\r?\n/)
-    .filter((member) => member !== "." && member !== "./");
-  const names = members.map((member) => archivePath(member));
-  const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+  const members = headers.filter((entry) => entry.name !== "." && entry.name !== "./");
+  const names = members.map((entry) => archivePath(entry.name));
+  const key = (name: string) => (windows ? name.toLowerCase() : name);
   if (new Set(names.map(key)).size !== names.length) throw new Error("tool archive contains duplicate paths");
   const links = new Set<string>();
-  const listing = archiveListing(
-    await runTar("-tvf", [], {
-      timeout: limits.milliseconds,
-      capture: true,
-      maxBuffer: 128 * 1024 * 1024,
-    }),
-  );
-  for (const line of listing.split(/\r?\n/)) {
-    if (line) {
-      if (!/^[dlh-]/.test(line)) throw new Error("tool archive contains a special file");
-      if (/^[lh]/.test(line)) {
-        const separator = line.startsWith("l") ? " -> " : " link to ";
-        const index = line.lastIndexOf(separator);
-        if (index < 0) throw new Error("cannot verify tool archive link");
-        const target = line.slice(index + separator.length);
-        if (!target || unsafeArchiveText(target) || target.startsWith("/"))
-          throw new Error("unsafe tool archive link target");
-        const member = members.find((name) => line.slice(0, index).endsWith(` ${name}`));
-        if (!member) throw new Error("cannot identify tool archive link");
-        links.add(key(archivePath(member)));
-        const resolved = line.startsWith("l") ? posix.normalize(posix.join(posix.dirname(member), target)) : target;
-        archivePath(resolved);
-        if (asset.strip === 1 && resolved.split("/")[0] !== member.split("/")[0])
-          throw new Error("tool archive link escapes its top directory");
-      }
-    }
+  for (const { name, type, linkname } of members) {
+    if (type === "file" || type === "directory") continue;
+    if (type !== "link" && type !== "symlink") throw new Error("tool archive contains a special file");
+    if (!linkname || unsafeArchiveText(linkname) || linkname.startsWith("/"))
+      throw new Error("unsafe tool archive link target");
+    links.add(key(archivePath(name)));
+    const resolved = type === "symlink" ? posix.normalize(posix.join(posix.dirname(name), linkname)) : linkname;
+    archivePath(resolved);
+    if (asset.strip === 1 && resolved.split("/")[0] !== name.split("/")[0])
+      throw new Error("tool archive link escapes its top directory");
   }
   for (const name of names) {
     let parent = posix.dirname(name);
@@ -282,7 +247,14 @@ export async function extractArchive(
     scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
     const cwd = alias?.path ?? destination;
     const list = include && scratch ? join(scratch, "paths") : undefined;
-    if (list) writeFileSync(list, members.filter((member) => include?.(archivePath(member))).join("\0") + "\0");
+    if (list)
+      writeFileSync(
+        list,
+        members
+          .filter((member) => include?.(archivePath(member.name)))
+          .map((member) => member.name)
+          .join("\0") + "\0",
+      );
     await runTar(
       "-xf",
       [
@@ -334,9 +306,8 @@ export async function extractArchive(
 
 export async function installAsset(directory: string, asset: ToolAsset): Promise<void> {
   assertAssetHost(asset);
-  recoverCacheAssetLock(directory);
   // Installations publish atomically and are then immutable; receipt verification does not change their size.
-  await withCacheLock(directory, () => installLockedAsset(directory, asset), undefined, undefined, { mutable: false });
+  await withCacheWriter(directory, () => installLockedAsset(directory, asset), { mutable: false });
 }
 
 async function installLockedAsset(directory: string, asset: ToolAsset): Promise<void> {

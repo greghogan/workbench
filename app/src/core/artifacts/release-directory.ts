@@ -1,18 +1,18 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import tar, { type Header } from "tar-stream";
 import { archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath, unsafeArchiveText } from "../toolchains/acquisition/archive-paths.js";
-import { captureOwnedChild } from "../runtime/owned-child.mjs";
+import { DiagnosticCapture } from "../diagnostics/diagnostics.mjs";
+import { runOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { required } from "../runtime/values.mjs";
 import { hashFileAsync } from "../runtime/file-reads.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
-import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
+import { artifactLimits, DigestStream } from "../toolchains/acquisition/artifact-streams.js";
 import { extractVerifiedTar } from "../toolchains/filtered-artifacts.js";
 import type { ProcessLock } from "../storage/process-lock.js";
 import type { ArchiveSuffix } from "./artifact-catalog.js";
@@ -25,7 +25,13 @@ export async function packZipPaths(
   paths: string[],
   format: "zip" | "uncompressed.zip",
   signal: AbortSignal,
-  owner?: ProcessLock,
+  {
+    owner,
+    compressedLimit = artifactLimits.compressed,
+  }: {
+    owner?: ProcessLock | undefined;
+    compressedLimit?: number;
+  } = {},
 ) {
   const command =
     process.platform === "win32"
@@ -33,25 +39,51 @@ export async function packZipPaths(
       : process.platform === "darwin"
         ? "/usr/bin/tar"
         : "bsdtar";
-  const outcome = await captureOwnedChild(
-    command,
-    [
-      "--format",
-      "zip",
-      "--options",
-      format === "uncompressed.zip" ? "zip:compression=store" : "zip:compression=deflate",
-      "--no-mac-metadata",
-      "-cf",
-      resolve(archive),
-      "--",
-      ...paths,
-    ],
-    { cwd: directory, env: process.env, signal, ...(owner ? { owner } : {}), stopDescendantsOnExit: true },
-    1024 * 1024,
-  );
-  const failure = processFailure("Write ZIP archive", outcome, outcome);
-  if (failure) throw failure;
-  signal.throwIfAborted();
+  const cancellation = new AbortController();
+  const writing = AbortSignal.any([signal, cancellation.signal]);
+  const digest = new DigestStream(compressedLimit, "ZIP archive");
+  const stderr = new DiagnosticCapture();
+  let written: Promise<void> | undefined;
+  try {
+    const outcome = await runOwnedChild(
+      command,
+      [
+        "--format",
+        "zip",
+        "--options",
+        format === "uncompressed.zip" ? "zip:compression=store" : "zip:compression=deflate",
+        "--no-mac-metadata",
+        "-cf",
+        "-",
+        "--",
+        ...paths,
+      ],
+      {
+        cwd: directory,
+        env: process.env,
+        signal: writing,
+        ...(owner ? { owner } : {}),
+        stopDescendantsOnExit: true,
+        output(stdout, errors) {
+          errors.on("data", (chunk: Buffer) => stderr.add(chunk));
+          written = pipeline(stdout, digest, createWriteStream(archive, { flags: "wx", mode: 0o600 }), {
+            signal: writing,
+          });
+          void written.catch((error: unknown) => cancellation.abort(error));
+        },
+      },
+    );
+    signal.throwIfAborted();
+    const failure = processFailure("Write ZIP archive", outcome, { stderr: stderr.text() });
+    if (cancellation.signal.aborted) await written;
+    if (failure) throw failure;
+    await required(written, "ZIP archive writer did not provide output");
+    return digest.hash.digest("hex");
+  } catch (error) {
+    cancellation.abort(error);
+    await written?.catch(() => undefined);
+    throw error;
+  }
 }
 
 async function* releaseEntries(root: string, signal: AbortSignal) {
@@ -105,11 +137,14 @@ export async function packReleaseDirectory(
     return packZipPaths(dirname(root), artifact, [basename(root)], format, signal);
   }
   const pack = tar.pack();
+  const digest = new DigestStream(artifactLimits.compressed, "release archive");
   const transfer = transferArchive(
     Readable.from(pack),
     createWriteStream(artifact, { flags: "wx", mode: 0o600 }),
     (operation) => archiveEncoder(`package.${format}`, operation),
     signal,
+    [],
+    [digest],
   );
   void transfer.catch(() => {
     // The writer below propagates the pipeline failure and drains the stream before cleanup.
@@ -127,6 +162,7 @@ export async function packReleaseDirectory(
     }
     pack.finalize();
     await transfer;
+    return digest.hash.digest("hex");
   } catch (error) {
     pack.destroy(error as Error);
     await Promise.allSettled([transfer]);
@@ -144,17 +180,7 @@ export function unpackReleaseDirectory(
 ) {
   if (format.endsWith("zip"))
     return extractZipArchive(archive, directory, 1, artifactLimits, "contained", undefined, signal);
-  return extractVerifiedTar(
-    archive,
-    directory,
-    {
-      url: pathToFileURL(archive).href,
-      sha256,
-      strip: 1,
-    },
-    [],
-    signal,
-  );
+  return extractVerifiedTar(archive, directory, { sha256, strip: 1 }, [], signal);
 }
 
 /** Publish the archive to CI reports only after its extracted files pass the release verifier. */
@@ -170,8 +196,7 @@ export async function verifyPackedRelease(
     const archive = join(scratch, `package.${format}`);
     const extracted = join(scratch, "extracted");
     await mkdir(extracted);
-    await packReleaseDirectory(source, archive, format, signal);
-    const digest = await hashFileAsync(archive, signal);
+    const digest = await packReleaseDirectory(source, archive, format, signal);
     const directory = await unpackReleaseDirectory(archive, extracted, format, digest, signal);
     signal.throwIfAborted();
     verify(directory);

@@ -122,13 +122,13 @@ export class CheckCancellation {
         stopDescendantsOnExit: true,
         ...(owner ? { owner } : {}),
       });
-      if (outcome.error) throw outcome.error;
+      if (outcome.error) throw processFailure(command, outcome, undefined, { cwd: directory, env }) ?? outcome.error;
       this.checkpoint();
       if (outcome.status !== null && outcome.signal === null && forwardExitStatus) {
         forwardExitStatus(outcome.status);
         return;
       }
-      const failure = processFailure(command, outcome);
+      const failure = processFailure(command, outcome, undefined, { cwd: directory, env });
       if (failure) throw failure;
       return;
     }

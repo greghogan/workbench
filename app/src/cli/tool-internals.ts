@@ -204,8 +204,15 @@ export function registerToolInternals(program: Command, root: string): void {
     });
 
   registerCommand(program, "ruby-package-manager-exec", { hidden: true })
+    .option("--prepare", "Prepare the locked check dependencies")
     .argument("<command...>")
-    .action((command: string[]) => executeBundler(process.cwd(), distributionRoot(root), command));
+    .action((command: string[], options: { prepare?: boolean }) => {
+      // Starter scripts generated before the explicit action still use the standard install invocation.
+      const legacySetup =
+        command.length === 3 && command[0] === "install" && command[1] === "--jobs" && /^\d+$/.test(command[2] ?? "");
+      if (options.prepare && command[0] !== "install") throw new Error("Ruby preparation requires bundle install");
+      return executeBundler(process.cwd(), distributionRoot(root), command, options.prepare || legacySetup);
+    });
   registerCommand(program, "native-assets-prune", { hidden: true })
     .option("--check", "Reject obsolete entries without changing files")
     .option("--plan", "Emit the read-only replacement plan as JSON")

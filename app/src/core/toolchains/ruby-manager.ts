@@ -1,12 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,7 +15,6 @@ import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { readText } from "../runtime/files.js";
 import { assetFor } from "./native/native-assets.js";
-import { recoverCacheMetadataLock, withCacheLock } from "../storage/cache-lock.js";
 import { userDirectory } from "../storage/storage.js";
 import { download } from "./tool-downloads.js";
 import { execute } from "./tool-execution.js";
@@ -29,9 +28,9 @@ import {
   verifyBundlerChecksum,
 } from "../execution/environments/managed/managed-check-inputs.mjs";
 import { hashFile } from "../runtime/file-reads.js";
-import { createOwnedScratch, shortWindowsScratchParent, type OwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createCacheScratch, createOwnedScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { recoverCacheDestination, stageOwnedCacheTree, withCacheInstallation } from "../storage/cache-operations.js";
+import { publishCacheInstallation, recoverCacheDestination, withCacheWriter } from "../storage/cache-operations.js";
 import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
 import { ownedPath } from "../runtime/paths.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
@@ -137,12 +136,23 @@ export function stageBundlerArchives(directory: string, downloads: string, desti
 }
 
 /** RubyGems installs the verified local bootstrap gem; Bundler owns application resolution and extraction. */
-export async function executeBundler(directory: string, distribution: string, args: string[]): Promise<void> {
+export async function executeBundler(
+  directory: string,
+  distribution: string,
+  args: string[],
+  standardSetup = false,
+): Promise<void> {
   if (process.platform === "win32" && process.env.WORKBENCH_NATIVE_UTF8_CONSOLE !== "1") {
     // Ruby's locale encoding also governs paths passed to workers such as Rake's test subprocess.
     const { runWindowsUtf8Console } = await import("../runtime/windows-utf8-console.mjs");
     await runWindowsUtf8Console(
-      [join(distribution, "bin/workbench.mjs"), "ruby-package-manager-exec", "--", ...args],
+      [
+        join(distribution, "bin/workbench.mjs"),
+        "ruby-package-manager-exec",
+        ...(standardSetup ? ["--prepare"] : []),
+        "--",
+        ...args,
+      ],
       process.env.WORKBENCH_BUILD_DIR ?? join(userDirectory("cache"), "console"),
       directory,
     );
@@ -153,13 +163,18 @@ export async function executeBundler(directory: string, distribution: string, ar
     distribution,
   );
   const receipt = join(destination, ".workbench-bootstrap");
+  const bundleExecutable = (root: string) => join(root, "gems", `bundler-${version}`, "exe", "bundle");
   const verify = () => {
-    if (!existsSync(receipt) || readText(receipt) !== identity)
+    if (
+      !existsSync(receipt) ||
+      readText(receipt) !== identity ||
+      !lstatSync(bundleExecutable(destination), { throwIfNoEntry: false })?.isFile()
+    )
       throw new Error("incomplete Bundler bootstrap; run workbench prepare");
   };
   if (process.env.WORKBENCH_CHECK_SCOPED === "1") verify();
   else
-    await withCacheLock(destination, async () => {
+    await withCacheWriter(destination, async () => {
       if (!existsSync(destination)) {
         const inputs = managedInputRepository(authority);
         const attestation = asset.attestation;
@@ -175,31 +190,33 @@ export async function executeBundler(directory: string, distribution: string, ar
           verifyAttestation(proof.bundle, asset.sha256, attestation, "sha256", bytes);
           archive = file;
         } else archive = await download(asset);
-        mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-        const stage = `${destination}.${randomUUID()}.partial`;
-        mkdirSync(stage, { mode: 0o700 });
-        try {
-          execute("ruby", [
-            "-S",
-            "gem",
-            "install",
-            "--local",
-            archive,
-            "--install-dir",
-            stage,
-            "--ignore-dependencies",
-            "--no-document",
-          ]);
-          writeFileSync(join(stage, ".workbench-bootstrap"), identity);
-          renameSync(stage, destination);
-        } finally {
-          rmSync(stage, { recursive: true, force: true });
-        }
+        await publishCacheInstallation(
+          destination,
+          (stage) => {
+            execute("ruby", [
+              "-S",
+              "gem",
+              "install",
+              "--local",
+              archive,
+              "--install-dir",
+              stage,
+              "--ignore-dependencies",
+              "--no-document",
+            ]);
+            const actual = execute("ruby", [bundleExecutable(stage), "--version"], {
+              env: { ...process.env, GEM_HOME: stage, GEM_PATH: stage },
+              capture: true,
+            }).trim();
+            if (actual !== version && actual !== `Bundler version ${version}`)
+              throw new Error(`expected Bundler ${version}, received ${actual}`);
+            writeFileSync(join(stage, ".workbench-bootstrap"), identity);
+          },
+          { externalWriters: true },
+        );
       }
       verify();
     });
-  const standardSetup =
-    args.length === 3 && args[0] === "install" && args[1] === "--jobs" && /^\d+$/.test(args[2] ?? "");
   const frozen = process.env.BUNDLE_FROZEN !== "false";
   const gems =
     frozen && process.env.WORKBENCH_CHECK_SCOPED !== "1" && process.env.BUNDLE_GEMFILE
@@ -240,10 +257,7 @@ export async function executeBundler(directory: string, distribution: string, ar
     BUNDLE_USER_CACHE:
       process.env.WORKBENCH_CHECK_SCOPED === "1" ? (process.env.BUNDLE_USER_CACHE ?? downloads) : downloads,
   };
-  const executable = join(destination, "gems", `bundler-${version}`, "exe", "bundle");
-  const actual = execute("ruby", [executable, "--version"], { env, capture: true }).trim();
-  if (actual !== version && actual !== `Bundler version ${version}`)
-    throw new Error(`expected Bundler ${version}, received ${actual}`);
+  const executable = bundleExecutable(destination);
   if (prepared && standardSetup) {
     const expected = rubyCheckInstallation(authority, key, process.env).identity;
     if (readText(join(prepared, gemReceipt)) !== expected)
@@ -285,7 +299,7 @@ export async function executeBundler(directory: string, distribution: string, ar
       const installation = env.BUNDLE_PATH;
       // RubyGems resolves junctions before starting native gem builds.
       if (process.platform === "win32" && standardSetup && gems && installation)
-        build = createOwnedScratch(shortWindowsScratchParent(dirname(installation), true), "wbg");
+        build = createCacheScratch(dirname(installation), "wbg");
       const active = build ? join(build.directory, "gems") : installation;
       const activeEnv = { ...env, BUNDLE_PATH: active };
       execute(
@@ -320,24 +334,25 @@ export async function executeBundler(directory: string, distribution: string, ar
         );
       }
       if (build && active && installation && gems) {
-        await withCacheInstallation(installation, false, async (payload, activate) => {
-          const prepared = join(payload, "gems");
-          await stageOwnedCacheTree(active, prepared, "bundler");
-          execute("ruby", [executable, "check"], {
-            cwd: directory,
-            env: { ...env, BUNDLE_PATH: prepared },
-            capture: true,
-          });
-          verifyIdentity(gems.identity);
-          writeAtomic(join(prepared, gemReceipt), gems.identity, 0o600);
-          if (
-            existsSync(installation) &&
-            readdirSync(installation).length &&
-            !existsSync(join(installation, gemReceipt))
-          )
-            throw new Error(`${installation}: cannot replace an unrecognized Ruby installation`);
-          await activate(prepared);
-        });
+        await publishCacheInstallation(
+          installation,
+          (prepared) => {
+            execute("ruby", [executable, "check"], {
+              cwd: directory,
+              env: { ...env, BUNDLE_PATH: prepared },
+              capture: true,
+            });
+            verifyIdentity(gems.identity);
+            writeAtomic(join(prepared, gemReceipt), gems.identity, 0o600);
+            if (
+              existsSync(installation) &&
+              readdirSync(installation).length &&
+              !existsSync(join(installation, gemReceipt))
+            )
+              throw new Error(`${installation}: cannot replace an unrecognized Ruby installation`);
+          },
+          { source: active, cache: "bundler" },
+        );
       }
     } catch (error) {
       failure = error;
@@ -348,28 +363,22 @@ export async function executeBundler(directory: string, distribution: string, ar
     await run();
     return;
   }
-  await withCacheLock(
-    gems.path,
-    async () => {
-      const verified = join(gems.path, gemReceipt);
-      if (!existsSync(gems.path)) await recoverCacheDestination(gems.path);
-      if (existsSync(verified) && readText(verified) === gems.identity) {
-        try {
-          execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
-          return;
-        } catch {
-          // Bundler will repair an incomplete installation from the verified archives.
-        }
+  await withCacheWriter(gems.path, async () => {
+    const verified = join(gems.path, gemReceipt);
+    if (!existsSync(gems.path)) await recoverCacheDestination(gems.path);
+    if (existsSync(verified) && readText(verified) === gems.identity) {
+      try {
+        execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
+        return;
+      } catch {
+        // Bundler will repair an incomplete installation from the verified archives.
       }
-      if (process.platform !== "win32") rmSync(verified, { force: true });
-      await run();
-      if (process.platform === "win32") return;
-      verifyIdentity(gems.identity);
-      await mkdir(gems.path, { recursive: true, mode: 0o700 });
-      writeAtomic(verified, gems.identity, 0o600);
-    },
-    undefined,
-    undefined,
-    { onAbandoned: (expected) => recoverCacheMetadataLock(gems.path, { expected }) },
-  );
+    }
+    if (process.platform !== "win32") rmSync(verified, { force: true });
+    await run();
+    if (process.platform === "win32") return;
+    verifyIdentity(gems.identity);
+    await mkdir(gems.path, { recursive: true, mode: 0o700 });
+    writeAtomic(verified, gems.identity, 0o600);
+  });
 }

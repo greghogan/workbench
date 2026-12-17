@@ -27,6 +27,7 @@ import { archiveDecoder } from "./acquisition/artifact-decoders.js";
 import {
   artifactLimits,
   withArtifactResponse,
+  ByteLimit,
   DigestStream,
   TarGuard,
   type ArtifactLimits,
@@ -102,7 +103,15 @@ export async function extractFilteredArtifact(
       const attempt = mkdtempSync(join(destination, ".filtered-attempt-"));
       let failure: unknown;
       try {
-        const content = await extractFilteredAttempt(asset, attempt, limits, source, signal);
+        const content = await extractTar(
+          { name: new URL(asset.url).pathname, sha256: asset.sha256, strip: asset.strip },
+          attempt,
+          limits,
+          () => source,
+          signal,
+          asset.filter.required,
+          asset,
+        );
         signal.throwIfAborted();
         renameSync(content, target);
       } catch (error) {
@@ -127,36 +136,37 @@ export async function extractFilteredArtifact(
 export async function extractVerifiedTar(
   archive: string,
   destination: string,
-  asset: Pick<ToolAsset, "url" | "sha256" | "strip">,
+  input: { sha256: string; strip: number },
   required: readonly string[],
   parent?: AbortSignal,
+  limits = artifactLimits,
 ): Promise<string> {
-  const deadline = AbortSignal.timeout(artifactLimits.milliseconds);
+  const deadline = AbortSignal.timeout(limits.milliseconds);
   const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
-  return extractFilteredAttempt(
-    { ...asset, format: "tar", bin: "bin" },
+  return extractTar(
+    { ...input, name: archive },
     destination,
-    artifactLimits,
-    createReadStream(archive),
+    limits,
+    () => createReadStream(archive),
     signal,
     required,
   );
 }
 
-/** Hash the original bytes and retained files during extraction; no full downloaded archive reaches disk. */
-async function extractFilteredAttempt(
-  asset: ToolAsset,
+async function extractTar(
+  input: { name: string; sha256: string; strip: number },
   destination: string,
   limits: ArtifactLimits,
-  source: Readable,
+  source: () => Readable,
   requestSignal: AbortSignal,
-  requiredPaths: readonly string[] = asset.filter?.required ?? [],
+  requiredPaths: readonly string[],
+  asset?: ToolAsset & { filter: ArchiveFilter },
 ): Promise<string> {
-  const filter = asset.filter;
+  const filter = asset?.filter;
   const patterns = filter && validateFilter(filter);
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, requestSignal]);
-  const signature = asset.signature ? await signatureVerifier(asset.signature, signal) : undefined;
+  const signature = asset?.signature ? await signatureVerifier(asset.signature, signal) : undefined;
   const incoming = new DigestStream(limits.compressed, "tool download");
   const parser = tar.extract();
   const content = join(destination, "content");
@@ -177,15 +187,14 @@ async function extractFilteredAttempt(
       allowedMode = lstatSync(content).mode & 0o777;
       chmodSync(content, 0o700);
     }
-    if (asset.attestation) await authenticateAttestation(asset.attestation, asset.sha256, signal);
-    if (asset.checksums) await authenticateChecksums(asset.checksums, asset.sha256, signal);
-    const url = new URL(asset.url).pathname;
-    const decompressor = archiveDecoder(url, signal, limits.windowLog);
+    if (asset?.attestation) await authenticateAttestation(asset.attestation, input.sha256, signal);
+    if (asset?.checksums) await authenticateChecksums(asset.checksums, input.sha256, signal);
+    const decompressor = archiveDecoder(input.name, signal, limits.windowLog);
     decoder = decompressor.output;
     decoderDone = decompressor.completed;
     compressedTask = signature
-      ? pipeline(source, incoming, signature.relay, decompressor.input, { signal: signal })
-      : pipeline(source, incoming, decompressor.input, { signal: signal });
+      ? pipeline(source(), incoming, signature.relay, decompressor.input, { signal: signal })
+      : pipeline(source(), incoming, decompressor.input, { signal: signal });
     // Attach rejection handlers immediately while the asynchronous entry consumer drains the parser.
     const extraction = pipeline(decoder, new TarGuard(limits), parser, { signal: signal });
     const transferTasks = [compressedTask, extraction, decoderDone];
@@ -200,11 +209,11 @@ async function extractFilteredAttempt(
         const size = header.size ?? 0;
         const full = archivePath(header.name);
         const components = full.split("/");
-        if (asset.strip === 1) {
+        if (input.strip === 1) {
           top ??= components[0];
           if (components[0] !== top) throw new AcquisitionRejected("tool archive has an unexpected directory layout");
         }
-        const name = components.slice(asset.strip).join("/");
+        const name = components.slice(input.strip).join("/");
         if (!name) {
           if (header.type !== "directory") throw new AcquisitionRejected("invalid archive root");
           entry.resume();
@@ -224,9 +233,9 @@ async function extractFilteredAttempt(
             throw new AcquisitionRejected("unsafe tool archive link target");
           const resolved = header.type === "symlink" ? posix.normalize(posix.join(posix.dirname(full), raw)) : raw;
           archivePath(resolved);
-          if (asset.strip === 1 && resolved.split("/")[0] !== top)
+          if (input.strip === 1 && resolved.split("/")[0] !== top)
             throw new AcquisitionRejected("tool archive link escapes its top directory");
-          target = resolved.split("/").slice(asset.strip).join("/");
+          target = resolved.split("/").slice(input.strip).join("/");
           if (!target) throw new AcquisitionRejected("tool archive link resolves to its root");
         }
         if (patterns && !patterns.some((pattern) => pattern.test(name))) {
@@ -248,24 +257,25 @@ async function extractFilteredAttempt(
         }
         if (target !== undefined) {
           links.push({ path: name, target, type: header.type ?? "", original: header.linkname ?? "" });
-          entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
+          if (asset) entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
           entry.resume();
           continue;
         }
         mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
         retained += size;
         if (retained > limits.retained) throw new AcquisitionRejected("archive exceeds its retained byte limit");
-        const file = new DigestStream(size, "retained archive entry");
+        const file = asset ? new DigestStream(size, "retained archive entry") : new ByteLimit(size, "archive entry");
         await pipeline(entry, file, createWriteStream(output, { flags: "wx", mode }));
         if (file.bytes !== size) throw new AcquisitionRejected("truncated archive entry");
         if (!filter && header.mtime) utimesSync(output, header.mtime, header.mtime);
-        entries.push({
-          path: name,
-          mode: lstatSync(output).mode & 0o777,
-          bytes: file.bytes,
-          sha256: file.hash.digest("hex"),
-          type: "file",
-        });
+        if (file instanceof DigestStream)
+          entries.push({
+            path: name,
+            mode: lstatSync(output).mode & 0o777,
+            bytes: file.bytes,
+            sha256: file.hash.digest("hex"),
+            type: "file",
+          });
       }
       await transfers;
     } catch (error) {
@@ -275,13 +285,13 @@ async function extractFilteredAttempt(
       await Promise.allSettled(transferTasks);
       throw error;
     }
-    if (incoming.hash.digest("hex") !== asset.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
+    if (incoming.hash.digest("hex") !== input.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
     await signature?.finish();
     const linkNames = new Set(
       links.map((link) => (process.platform === "win32" ? link.path.toLowerCase() : link.path)),
     );
-    for (const entry of [...entries, ...directories]) {
-      let parent = posix.dirname(entry.path);
+    for (const path of filter ? entries.map((entry) => entry.path) : names) {
+      let parent = posix.dirname(path);
       while (parent !== ".") {
         if (linkNames.has(process.platform === "win32" ? parent.toLowerCase() : parent))
           throw new AcquisitionRejected("tool archive link has a link as its parent");
@@ -299,15 +309,16 @@ async function extractFilteredAttempt(
         linkSync(target, path);
       }
     }
+    const canonicalContent = links.length ? realpathSync(content) : content;
     for (const link of links) {
-      const within = relative(realpathSync(content), realpathSync(join(content, link.path)));
+      const within = relative(canonicalContent, realpathSync(join(content, link.path)));
       if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`))
         throw new AcquisitionRejected("tool archive link escapes installation");
     }
     for (const required of requiredPaths)
       if (!existsSync(join(content, archivePath(required))))
         throw new AcquisitionRejected(`tool archive is missing required component: ${required}`);
-    if (!filter) {
+    if (!asset) {
       // Apply directory metadata after writing descendants, including for empty directories.
       directories.sort((left, right) => right.path.length - left.path.length);
       for (const directory of directories) {
@@ -319,7 +330,7 @@ async function extractFilteredAttempt(
     }
     const manifest = JSON.stringify({
       source: asset.sha256,
-      filter: filterIdentity(filter),
+      filter: filterIdentity(asset.filter),
       policy: acquisitionIdentity(asset),
       provenance: acquisitionProvenance(asset),
       entries: entries.sort((a, b) => a.path.localeCompare(b.path)),

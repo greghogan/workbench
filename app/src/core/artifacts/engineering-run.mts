@@ -60,7 +60,10 @@ export class EngineeringRun {
   }
   async run(command: string, args: string[], options: EngineeringCommandOptions = {}): Promise<string> {
     const outcome = await this.command(command, args, options);
-    const failure = processFailure(basename(command), outcome, outcome);
+    const failure = processFailure(basename(command), outcome, outcome, {
+      cwd: options.cwd ?? process.cwd(),
+      env: options.env ?? process.env,
+    });
     if (failure) throw failure;
     return outcome.stdout;
   }

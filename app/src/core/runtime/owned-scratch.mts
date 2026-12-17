@@ -121,14 +121,30 @@ export interface OwnedScratch {
 }
 
 /** Keep installations on their cache volume when there is room for nested compiler paths. */
-export function shortWindowsScratchParent(parent: string, preferCacheVolume = false): string {
+export function shortWindowsScratchParent(parent: string): string {
   if (process.platform !== "win32") return parent;
   mkdirSync(parent, { recursive: true });
   const physical = realpathSync.native(parent);
   const temporary = realpathSync.native(tmpdir());
-  // Reserve most of the Win32 path budget for the scratch name, packages, and compiler intermediates.
-  if (preferCacheVolume && physical.length <= 96 && statSync(physical).dev !== statSync(temporary).dev) return physical;
   return temporary.length < physical.length ? temporary : physical;
+}
+
+/** Keep a physical workspace on the destination volume when nested tool paths have room. */
+export function createCacheScratch(destinationParent: string, kind: string, preferred?: string): OwnedScratch {
+  mkdirSync(destinationParent, { recursive: true });
+  const destination = realpathSync.native(destinationParent);
+  const device = statSync(destination).dev;
+  const candidates = [destination, ...(preferred ? [realpathSync.native(preferred)] : [])];
+  if (process.platform === "win32") candidates.push(realpathSync.native(tmpdir()));
+  const sameVolume = candidates.filter((path) => statSync(path).dev === device);
+  // Reserve most of the Win32 path budget for nested compiler and package-manager paths.
+  const eligible = process.platform === "win32" ? sameVolume.filter((path) => path.length <= 96) : sameVolume;
+  const shortest = (paths: string[]) => paths.reduce((best, path) => (path.length < best.length ? path : best));
+  const parent =
+    process.platform !== "win32"
+      ? (sameVolume.at(-1) ?? destination)
+      : shortest(eligible.length ? eligible : candidates);
+  return createOwnedScratch(parent, kind);
 }
 
 export function createOwnedScratch(parent: string, kind: string): OwnedScratch {

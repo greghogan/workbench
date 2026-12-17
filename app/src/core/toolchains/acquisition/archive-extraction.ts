@@ -49,7 +49,7 @@ function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefi
 }
 
 /** Preflight verified tar bytes before the platform extractor writes any archive member. */
-export async function boundTarArchive(archive: string, limits: ArtifactLimits, parent?: AbortSignal): Promise<void> {
+export async function boundTarArchive(archive: string, limits: ArtifactLimits, parent?: AbortSignal) {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort(new Error("tool extraction exceeded its deadline"));
@@ -70,13 +70,14 @@ export async function boundTarArchive(archive: string, limits: ArtifactLimits, p
   });
   try {
     let bytes = 0;
-    let entries = 0;
+    const entries: { name: string; type: tar.Header["type"] | undefined; linkname: string | undefined }[] = [];
     for await (const entry of parser) {
-      const header: Partial<tar.Header> = entry.header;
+      const header: Partial<tar.Header> & Pick<tar.Header, "name"> = entry.header;
       const size = header.size ?? 0;
       if (!Number.isSafeInteger(size) || size < 0 || size > limits.file)
         throw new Error("archive entry exceeds its size limit");
-      if (++entries > limits.entries) throw new Error("archive exceeds its entry limit");
+      if (entries.length >= limits.entries) throw new Error("archive exceeds its entry limit");
+      entries.push({ name: header.name, type: header.type, linkname: header.linkname });
       bytes += size;
       if (bytes > limits.retained) throw new Error("archive exceeds its retained byte limit");
       await pipeline(
@@ -91,6 +92,7 @@ export async function boundTarArchive(archive: string, limits: ArtifactLimits, p
       );
     }
     await transfers;
+    return entries;
   } catch (error) {
     controller.abort();
     parser.destroy(error as Error);

@@ -561,7 +561,7 @@ export async function prepareIsolatedChecks(
     const buildOutputs = new Map<string, CheckPathMount[]>();
     const restoredBuilds = new Set<CheckIsolationGroup>();
     const productIdentities = new Map<string, string>();
-    const retainBuildOutputs: (() => void)[] = [];
+    const retainBuildOutputs: (() => void | Promise<void>)[] = [];
     const retainCheckEvidence: (() => void)[] = [];
     // All views are prepared before execution. The first copy verifies the captured bytes and mode.
     const capturedFiles = new Map<string, string>();
@@ -907,8 +907,8 @@ export async function prepareIsolatedChecks(
             restoredBuilds.add(group);
             productIdentities.set(key, digest);
           } else
-            retainBuildOutputs.push(() => {
-              productIdentities.set(key, retained.retain());
+            retainBuildOutputs.push(async () => {
+              productIdentities.set(key, await retained.retain());
             });
         }
       }

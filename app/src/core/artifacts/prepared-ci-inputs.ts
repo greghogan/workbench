@@ -14,7 +14,7 @@ import {
   withBuildUse,
   type BuildIdentity,
 } from "./builds.js";
-import { recoverCacheAssetLock, recoverCacheDestination, withCacheInstallation } from "../storage/cache-operations.js";
+import { publishCacheInstallation, recoverCacheDestination, withCacheWriter } from "../storage/cache-operations.js";
 import { recordResultTools } from "../toolchains/tool-references.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath } from "../runtime/paths.js";
@@ -102,16 +102,14 @@ export async function withNativeCIInputs(
     await withBuildUse(retained, async () => {
       const { dependencies, identity, storageRoot } = retained;
       const prepared = join(dependencies, "inputs");
-      recoverCacheAssetLock(dependencies);
-      await withCacheLock(dependencies, async () => {
+      await withCacheWriter(dependencies, async () => {
         prepareBuildDependencies(retained);
         await recoverCacheDestination(prepared);
         const entry = lstatSync(prepared, { throwIfNoEntry: false });
         if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");
         if (!entry) {
-          await withCacheInstallation(prepared, true, async (staging) => {
-            await acquire(bindNativeDependencies(staging));
-            renameSync(staging, prepared);
+          await publishCacheInstallation(prepared, (staging) => acquire(bindNativeDependencies(staging)), {
+            externalWriters: true,
           });
         }
         materialize(prepared, join(prepared, vcpkgToolchainPath));

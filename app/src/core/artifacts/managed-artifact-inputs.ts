@@ -6,7 +6,6 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,7 +18,7 @@ import { artifactLimits, ByteLimit, withArtifactResponse } from "../toolchains/a
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { withCacheLock } from "../storage/cache-lock.js";
-import { withCacheInstallation } from "../storage/cache-operations.js";
+import { publishCacheInstallation } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
 import { workQueue } from "../execution/checks/work-admission.mjs";
 import { AcquisitionRejected } from "../toolchains/acquisition/network-retry.mts";
@@ -68,55 +67,60 @@ export async function acquireManagedArtifactInputs(
         throw new Error("The restored managed dependency manifest changed");
       return;
     }
-    await withCacheInstallation(destination, false, async (stage) => {
-      writeFileSync(join(stage, "manifest.json"), contents, { flag: "wx", mode: 0o644 });
-      if (declaration.bootstrap)
-        copyFileSync(
-          ownedPath(directory, "managed-bootstrap.json"),
-          join(stage, "bootstrap.json"),
-          constants.COPYFILE_EXCL,
-        );
-      if (declaration.registry)
-        copyFileSync(
-          ownedPath(directory, "managed-registry.json.br"),
-          join(stage, "registry.json.br"),
-          constants.COPYFILE_EXCL,
-        );
-      await workQueue(entries, { capacity, signal }, async (entry) => {
-        const target = ownedPath(stage, entry.destination);
-        mkdirSync(dirname(target), { recursive: true });
-        const separator = entry.hash.indexOf("-");
-        await withArtifactResponse(
-          entry.url,
-          async (source) => {
-            const digest = createHash(entry.hash.slice(0, separator));
-            try {
-              await pipeline(
-                source,
-                new ByteLimit(artifactLimits.compressed, "managed dependency"),
-                new Transform({
-                  transform(chunk: Buffer, _encoding, done) {
-                    digest.update(chunk);
-                    done(null, chunk);
-                  },
-                }),
-                createWriteStream(target, { flags: "wx", mode: 0o644 }),
-                { signal },
-              );
-              if (digest.digest("base64") !== entry.hash.slice(separator + 1))
-                throw new AcquisitionRejected(`${entry.destination}: managed dependency failed integrity verification`);
-            } catch (error) {
-              rmSync(target, { force: true });
-              throw error;
-            }
-          },
-          signal,
-        );
-      });
-      signal.throwIfAborted();
-      chmodSync(stage, 0o755);
-      renameSync(stage, destination);
-    });
+    await publishCacheInstallation(
+      destination,
+      async (stage) => {
+        writeFileSync(join(stage, "manifest.json"), contents, { flag: "wx", mode: 0o644 });
+        if (declaration.bootstrap)
+          copyFileSync(
+            ownedPath(directory, "managed-bootstrap.json"),
+            join(stage, "bootstrap.json"),
+            constants.COPYFILE_EXCL,
+          );
+        if (declaration.registry)
+          copyFileSync(
+            ownedPath(directory, "managed-registry.json.br"),
+            join(stage, "registry.json.br"),
+            constants.COPYFILE_EXCL,
+          );
+        await workQueue(entries, { capacity, signal }, async (entry) => {
+          const target = ownedPath(stage, entry.destination);
+          mkdirSync(dirname(target), { recursive: true });
+          const separator = entry.hash.indexOf("-");
+          await withArtifactResponse(
+            entry.url,
+            async (source) => {
+              const digest = createHash(entry.hash.slice(0, separator));
+              try {
+                await pipeline(
+                  source,
+                  new ByteLimit(artifactLimits.compressed, "managed dependency"),
+                  new Transform({
+                    transform(chunk: Buffer, _encoding, done) {
+                      digest.update(chunk);
+                      done(null, chunk);
+                    },
+                  }),
+                  createWriteStream(target, { flags: "wx", mode: 0o644 }),
+                  { signal },
+                );
+                if (digest.digest("base64") !== entry.hash.slice(separator + 1))
+                  throw new AcquisitionRejected(
+                    `${entry.destination}: managed dependency failed integrity verification`,
+                  );
+              } catch (error) {
+                rmSync(target, { force: true });
+                throw error;
+              }
+            },
+            signal,
+          );
+        });
+        signal.throwIfAborted();
+        chmodSync(stage, 0o755);
+      },
+      { signal },
+    );
   });
   return destination;
 }

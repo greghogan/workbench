@@ -10,8 +10,19 @@ export function cpanFile(directory: string, name: (typeof cpanInputFiles)[number
   return readFileSync(join(directory, name), "utf8");
 }
 
-export function readCpanLock(directory: string) {
-  const raw = record(JSON.parse(cpanFile(directory, cpanLockFile)), "Invalid CPAN archive lock");
+export function readCpanInputs(directory: string) {
+  return {
+    cpanfile: cpanFile(directory, "cpanfile"),
+    "cpanfile.snapshot": cpanFile(directory, "cpanfile.snapshot"),
+    [cpanLockFile]: cpanFile(directory, cpanLockFile),
+  };
+}
+
+export function readCpanLock(directory: string, inputs?: ReturnType<typeof readCpanInputs>) {
+  const raw = record(
+    JSON.parse(inputs?.[cpanLockFile] ?? cpanFile(directory, cpanLockFile)),
+    "Invalid CPAN archive lock",
+  );
   if (raw.schema_version !== 1) throw new Error("Unknown CPAN archive lock version");
   const bootstrap = strings(raw.bootstrap, "CPAN archive lock needs an ordered installer bootstrap");
   if (
@@ -19,7 +30,7 @@ export function readCpanLock(directory: string) {
     new Set(bootstrap).size !== bootstrap.length
   )
     throw new Error("CPAN bootstrap must list distinct Carton dependencies and end with Carton");
-  const snapshot = cpanFile(directory, "cpanfile.snapshot");
+  const snapshot = inputs?.["cpanfile.snapshot"] ?? cpanFile(directory, "cpanfile.snapshot");
   if (!/^# carton snapshot format: version 1\.0\r?\nDISTRIBUTIONS\r?$/m.test(snapshot))
     throw new Error("Expected a Carton 1.0 snapshot");
   const packages = Array.from(snapshot.matchAll(/^ {4}pathname: (\S+)\r?$/gm), ([, path]) => path ?? "");

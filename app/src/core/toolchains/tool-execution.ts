@@ -57,6 +57,7 @@ export function execute(
     command,
     result,
     capture ? { stdout: result.stdout, stderr: result.stderr } : undefined,
+    { cwd: rest.cwd ?? process.cwd(), env: rest.env ?? process.env },
   );
   if (failure) throw failure;
   return capture ? result.stdout : "";

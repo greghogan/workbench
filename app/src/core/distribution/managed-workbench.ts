@@ -10,8 +10,7 @@ import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { writeNew } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { record } from "../runtime/values.mjs";
-import { recoverCacheAssetLock, withCacheInstallation } from "../storage/cache-operations.js";
-import { withCacheLock } from "../storage/cache-lock.js";
+import { withCacheInstallation, withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
 import { sameToolPin, toolPin, toolPinIdentity, type ToolPin } from "../toolchains/tool-pin.js";
 import { distributionSourceFile, readDistributionSource } from "./distribution-identity.js";
@@ -109,62 +108,65 @@ export async function installManagedWorkbench(
 ) {
   const { directory, identity } = workbenchInstallation(pin);
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
-  recoverCacheAssetLock(directory);
-  await withCacheLock(directory, async () => {
-    if (managedWorkbench(pin)) return;
-    await withCacheInstallation(directory, false, async (scratch) => {
-      signal.throwIfAborted();
-      const supplied = await acquire(scratch);
-      const format = releaseArchiveFormat(supplied.archive);
-      if (!format) throw new Error("Unsupported Workbench release archive format");
-      const archive = join(scratch, `workbench.${format}`);
-      const stat = lstatSync(supplied.archive);
-      if (!stat.isFile() || stat.size > releaseArchiveByteLimit)
-        throw new Error("Workbench archive is missing or oversized");
-      copyFileSync(supplied.archive, archive, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      if (!sourceBuild) {
-        const policy = workbenchPublisher(pin);
-        if (!policy || !supplied.signature)
-          throw new Error("Supply the Workbench archive signature and configure its publisher in publishers.toml");
-        await verifyPublisherFiles(policy, "release", [{ file: archive, signature: supplied.signature }], signal);
-      }
-      const sha256 = hashFile(archive);
-      const extraction = join(scratch, "release");
-      mkdirSync(extraction, { mode: 0o700 });
-      const candidate = await unpackReleaseDirectory(archive, extraction, format, sha256, signal);
-      const source = readDistributionSource(candidate);
-      if (source?.revision !== pin.revision || (!sourceBuild && !sameToolPin(source, pin)))
-        throw new Error("Workbench archive contains a different repository or revision");
-      // The explicit build verified the fetched source. A fork can keep the package's original repository declaration.
-      if (sourceBuild && !sameToolPin(source, pin))
-        writeFileSync(
-          ownedPath(candidate, distributionSourceFile),
-          JSON.stringify({ schema_version: 1, ...toolPin(pin) }) + "\n",
+  await withCacheWriter(
+    directory,
+    async () => {
+      if (managedWorkbench(pin)) return;
+      await withCacheInstallation(directory, false, async (scratch) => {
+        signal.throwIfAborted();
+        const supplied = await acquire(scratch);
+        const format = releaseArchiveFormat(supplied.archive);
+        if (!format) throw new Error("Unsupported Workbench release archive format");
+        const archive = join(scratch, `workbench.${format}`);
+        const stat = lstatSync(supplied.archive);
+        if (!stat.isFile() || stat.size > releaseArchiveByteLimit)
+          throw new Error("Workbench archive is missing or oversized");
+        copyFileSync(supplied.archive, archive, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        if (!sourceBuild) {
+          const policy = workbenchPublisher(pin);
+          if (!policy || !supplied.signature)
+            throw new Error("Supply the Workbench archive signature and configure its publisher in publishers.toml");
+          await verifyPublisherFiles(policy, "release", [{ file: archive, signature: supplied.signature }], signal);
+        }
+        const sha256 = hashFile(archive);
+        const extraction = join(scratch, "release");
+        mkdirSync(extraction, { mode: 0o700 });
+        const candidate = await unpackReleaseDirectory(archive, extraction, format, sha256, signal);
+        const source = readDistributionSource(candidate);
+        if (source?.revision !== pin.revision || (!sourceBuild && !sameToolPin(source, pin)))
+          throw new Error("Workbench archive contains a different repository or revision");
+        // The explicit build verified the fetched source. A fork can keep the package's original repository declaration.
+        if (sourceBuild && !sameToolPin(source, pin))
+          writeFileSync(
+            ownedPath(candidate, distributionSourceFile),
+            JSON.stringify({ schema_version: 1, ...toolPin(pin) }) + "\n",
+          );
+        const pkg = record(
+          JSON.parse(readBoundedFile(ownedPath(candidate, "package.json"), 1024 * 1024).toString()),
+          "Invalid Workbench package metadata",
         );
-      const pkg = record(
-        JSON.parse(readBoundedFile(ownedPath(candidate, "package.json"), 1024 * 1024).toString()),
-        "Invalid Workbench package metadata",
-      );
-      if (
-        !Array.isArray(pkg.os) ||
-        !pkg.os.includes(process.platform) ||
-        !Array.isArray(pkg.cpu) ||
-        !pkg.cpu.includes(process.arch)
-      )
-        throw new Error(`Workbench archive does not support ${platform}`);
-      if (!lstatSync(ownedPath(candidate, "bin/workbench.mjs"), { throwIfNoEntry: false })?.isFile())
-        throw new Error("Workbench archive is missing its entry point");
-      const bytes = installedBytes(candidate);
-      writeNew(
-        ownedPath(candidate, installationFile),
-        JSON.stringify({ version: 1, identity, sha256, sourceBuild, bytes }) + "\n",
-        0o600,
-      );
-      writeNew(ownedPath(candidate, ownershipFile), identity + "\n", 0o600);
-      signal.throwIfAborted();
-      renameSync(candidate, directory);
-    });
-  });
+        if (
+          !Array.isArray(pkg.os) ||
+          !pkg.os.includes(process.platform) ||
+          !Array.isArray(pkg.cpu) ||
+          !pkg.cpu.includes(process.arch)
+        )
+          throw new Error(`Workbench archive does not support ${platform}`);
+        if (!lstatSync(ownedPath(candidate, "bin/workbench.mjs"), { throwIfNoEntry: false })?.isFile())
+          throw new Error("Workbench archive is missing its entry point");
+        const bytes = installedBytes(candidate);
+        writeNew(
+          ownedPath(candidate, installationFile),
+          JSON.stringify({ version: 1, identity, sha256, sourceBuild, bytes }) + "\n",
+          0o600,
+        );
+        writeNew(ownedPath(candidate, ownershipFile), identity + "\n", 0o600);
+        signal.throwIfAborted();
+        renameSync(candidate, directory);
+      });
+    },
+    { signal },
+  );
   const installed = managedWorkbench(pin);
   if (!installed) throw new Error("Workbench installation did not publish its verified receipt");
   return installed;

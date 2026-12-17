@@ -975,7 +975,7 @@ async function runConfiguredChecks(
           cancellation.checkpoint();
           for (const retain of isolated?.retainBuildOutputs ?? [])
             try {
-              retain();
+              await retain();
             } catch (error) {
               diagnostic(
                 LogLevel.Warn,

@@ -9,6 +9,7 @@ import { boundTarArchive, extractZipArchive } from "../../../../src/core/toolcha
 import { artifactLimits } from "../../../../src/core/toolchains/acquisition/artifact-streams.ts";
 import { installAsset } from "../../../../src/core/toolchains/tool-downloads.ts";
 import { extractVerifiedTar } from "../../../../src/core/toolchains/filtered-artifacts.ts";
+import { packReleaseDirectory, unpackReleaseDirectory } from "../../../../src/core/artifacts/release-directory.ts";
 import { createHash } from "node:crypto";
 
 const temporary: string[] = [];
@@ -63,7 +64,7 @@ test("streaming release tar extraction preserves empty directories and executabl
   const content = await extractVerifiedTar(
     archive,
     destination,
-    { url: "https://tools.example/release.tar", sha256: createHash("sha256").update(bytes).digest("hex"), strip: 1 },
+    { sha256: createHash("sha256").update(bytes).digest("hex"), strip: 1 },
     [],
   );
   expect(readdirSync(join(content, "empty"))).toEqual([]);
@@ -73,6 +74,22 @@ test("streaming release tar extraction preserves empty directories and executabl
   if (process.platform !== "win32") expect(statSync(executable).mode & 0o100).toBe(0o100);
   expect(readdirSync(content).sort()).toEqual(["bin", "empty"]);
 });
+
+test.skipIf(process.platform === "linux").each(["zip", "uncompressed.zip"] as const)(
+  "streaming release ZIP returns the digest of the %s archive and preserves the payload",
+  async (format) => {
+    const { root, destination } = fixture("");
+    const source = join(root, "release");
+    mkdirSync(source);
+    writeFileSync(join(source, "readme.txt"), "verified");
+    const archive = join(root, `package.${format}`);
+    const signal = AbortSignal.timeout(15_000);
+    const digest = await packReleaseDirectory(source, archive, format, signal);
+    expect(digest).toBe(createHash("sha256").update(readFileSync(archive)).digest("hex"));
+    const extracted = await unpackReleaseDirectory(archive, destination, format, digest, signal);
+    expect(readFileSync(join(extracted, "readme.txt"), "utf8")).toBe("verified");
+  },
+);
 
 test.each([
   [[{ name: "../outside" }], /unsafe|invalid relative path/],

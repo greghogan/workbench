@@ -1,6 +1,6 @@
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { publishDirectory } from "../../runtime/directory-publication.mjs";
+import { publishCacheInstallation, recoverCacheDestinationSync } from "../../storage/cache-operations.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { ownedPath } from "../../runtime/paths.js";
@@ -38,7 +38,6 @@ function productDigest(directories: readonly string[]): string {
 
 /** The worker holds the owning root's build lock while inspecting and publishing products. */
 export function checkBuildProducts(buildDirectory: string, key: string, directories: readonly string[]) {
-  const storage = ownedPath(buildDirectory, ".workbench-check-products");
   const entry = productEntry(buildDirectory, key);
   const products = (root: string) => directories.map((_, index) => ownedPath(root, String(index)));
   const install = (from: readonly string[], into: readonly string[]) => {
@@ -50,6 +49,7 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
   };
   return {
     restore(): string | undefined {
+      recoverCacheDestinationSync(entry);
       const digest = checkBuildProductIdentity(buildDirectory, key);
       if (digest === undefined) return;
       try {
@@ -69,25 +69,15 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
         return;
       }
     },
-    retain(): string {
+    async retain(): Promise<string> {
       const digest = productDigest(directories);
-      mkdirSync(storage, { recursive: true, mode: 0o700 });
-      const temporary = mkdtempSync(join(storage, ".incoming-"));
-      const previous = join(temporary, "previous");
-      let published = false;
-      try {
-        const incoming = join(temporary, "products");
-        mkdirSync(incoming);
+      await publishCacheInstallation(entry, (incoming) => {
         install(directories, products(incoming));
         if (productDigest(products(incoming)) !== digest)
           throw new Error("Check build output changed during retention");
         writeAtomic(join(incoming, "sha256"), digest, 0o600);
-        publishDirectory(incoming, entry, previous);
-        published = true;
-        return digest;
-      } finally {
-        if (published || !existsSync(previous)) rmSync(temporary, { force: true, recursive: true });
-      }
+      });
+      return digest;
     },
   };
 }

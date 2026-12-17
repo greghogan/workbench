@@ -1,5 +1,4 @@
 import { runOwnedChild, captureOwnedChild } from "../../runtime/owned-child.mjs";
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { combineFailures, settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
@@ -143,14 +142,19 @@ export async function withClearSignedCatalogVerifier<T>(
   inheritedWindowsJob = false,
 ): Promise<T> {
   const home = createOwnedScratch(tmpdir(), "workbench-catalog");
-  const options = { cwd: home.directory, env: process.env, signal, owner: home.owner, stopDescendantsOnExit: true };
   const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
-  const gpg = (args: string[], limit = 1024 * 1024) => {
-    if (!inheritedWindowsJob) return captureOwnedChild("gpg", args, options, limit);
-    signal.throwIfAborted();
-    // The isolated Windows preparation process owns all descendants through its job object.
-    return spawnSync("gpg", args, { cwd: home.directory, encoding: "utf8", maxBuffer: limit, windowsHide: true });
-  };
+  const gpg = (args: string[], limit = 1024 * 1024) =>
+    captureOwnedChild(
+      "gpg",
+      args,
+      {
+        cwd: home.directory,
+        env: process.env,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+        ...(inheritedWindowsJob ? { inheritWindowsJob: true } : { owner: home.owner, stopDescendantsOnExit: true }),
+      },
+      limit,
+    );
   let failure: unknown;
   try {
     writeFileSync(join(home.directory, "keys.asc"), keys, { mode: 0o600 });

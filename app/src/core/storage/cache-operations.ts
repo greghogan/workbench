@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   constants,
-  cpSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -15,7 +14,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { cp, readdir, readlink, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { removeOwnedTree, removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
@@ -26,6 +26,7 @@ import {
   inspectCacheMetadataLock,
   recoverCacheMetadataLock,
   withCacheLocksSync,
+  withCacheLock,
   releaseAfterFailure,
 } from "./cache-lock.js";
 import { cachedAmount, withCacheMeasurementLocks } from "./cache-size.js";
@@ -48,11 +49,36 @@ function filesystemDevice(path: string): number | null {
 }
 
 /** Transfer a completed private tree into a fresh staging path. */
-export function stageOwnedCacheTree(source: string, target: string, cache: string): Promise<"rename" | "copy"> {
-  return moveOwnedCacheTree(source, target, cache, true);
+export function stageOwnedCacheTree(
+  source: string,
+  target: string,
+  cache: string,
+  signal?: AbortSignal,
+): Promise<"rename" | "copy"> {
+  signal?.throwIfAborted();
+  return moveOwnedCacheTree(source, target, cache, true, signal);
 }
 
-async function moveOwnedCacheTree(source: string, target: string, cache: string, allowCopy: boolean) {
+async function verifyCopiedLinks(directory: string, signal?: AbortSignal): Promise<void> {
+  const root = await realpath(directory);
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    signal?.throwIfAborted();
+    if (!entry.isSymbolicLink()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const link = await readlink(path);
+    const target = relative(root, await realpath(path));
+    if (isAbsolute(link) || isAbsolute(target) || target === ".." || target.startsWith(`..${sep}`))
+      throw new Error(`${path}: cache copy requires a relative link contained in the installation`);
+  }
+}
+
+async function moveOwnedCacheTree(
+  source: string,
+  target: string,
+  cache: string,
+  allowCopy: boolean,
+  signal?: AbortSignal,
+) {
   const rename = () => {
     if (lstatSync(target, { throwIfNoEntry: false })) throw new StateConflict(`${target}: cache move target exists`);
     renameSync(source, target);
@@ -75,7 +101,7 @@ async function moveOwnedCacheTree(source: string, target: string, cache: string,
         firstFailure,
       );
       // A same-volume Windows move can succeed shortly after the first denial.
-      await delay(50);
+      await delay(50, undefined, { signal });
       try {
         rename();
         return "rename" as const;
@@ -108,16 +134,20 @@ async function moveOwnedCacheTree(source: string, target: string, cache: string,
       failure,
       "Could not move prepared dependencies into cache staging. Copying instead.",
     );
+    signal?.throwIfAborted();
     try {
-      cpSync(source, target, {
+      await cp(source, target, {
         recursive: true,
         errorOnExist: true,
         force: false,
+        verbatimSymlinks: true,
         mode: constants.COPYFILE_FICLONE,
       });
     } catch (copy) {
       throw combineFailures(failure, copy, "Cache tree rename and copy failed");
     }
+    signal?.throwIfAborted();
+    await verifyCopiedLinks(target, signal);
     return "copy" as const;
   }
 }
@@ -200,10 +230,8 @@ function syncDirectory(directory: string): void {
     closeSync(fd);
   }
 }
-function readReceipt(directory: string): Receipt {
-  const value: unknown = JSON.parse(
-    readBoundedFile(ownedPath(directory, marker), 4096, "cache operation").toString("utf8"),
-  );
+function readReceipt(directory: string, body: string): Receipt {
+  const value: unknown = JSON.parse(body);
   if (
     !value ||
     typeof value !== "object" ||
@@ -227,7 +255,8 @@ function readReceipt(directory: string): Receipt {
   if (names.some((name) => name !== marker && name !== "payload"))
     throw new Error(`${directory}: unexpected cache operation contents`);
   const receipt = value as Receipt;
-  if (existsSync(join(directory, "payload")) && identity(join(directory, "payload")) !== receipt.identity)
+  const payload = join(directory, "payload");
+  if (lstatSync(payload, { throwIfNoEntry: false }) && identity(payload) !== receipt.identity)
     throw new Error(`${directory}: cache operation payload identity changed`);
   return receipt;
 }
@@ -244,48 +273,47 @@ export function inspectCacheOperations(parent: string): CacheOperation[] {
   const candidates = new Set(names.filter((name) => !name.endsWith(".lock")));
   for (const name of names)
     if (name.endsWith(".lock") && !present.has(name.slice(0, -5))) candidates.add(name.slice(0, -5));
-  return [...candidates].map((name) => {
-    const directory = join(root, name);
-    const lock = inspectCacheMetadataLock(directory);
-    const stat = lstatSync(directory, { throwIfNoEntry: false });
-    const ordinary = stat?.isDirectory() && !stat.isSymbolicLink();
-    let receipt: Receipt | undefined, problem: string | undefined;
-    try {
-      if (!uuid.test(name)) throw new Error("Unknown cache operation name");
-      if (!ordinary) throw new Error("Cache operation is not an ordinary directory");
-      receipt = readReceipt(directory);
-      if (receipt.action === "install" && receipt.externalWriters && lock.state !== CacheLockState.Active)
-        problem = "Interrupted installer may have external writers; inspect before deleting temporary files";
-    } catch (error) {
-      problem = error instanceof Error ? error.message : String(error);
-    }
-    if (lock.state === CacheLockState.Uncertain) problem = `Cache operation lock ownership is uncertain: ${lock.path}`;
-    const body = (() => {
-      try {
-        return ordinary ? readBoundedFile(join(directory, marker), 4096, "cache operation").toString("utf8") : "";
-      } catch {
-        return "";
-      }
-    })();
-    const empty = uuid.test(name) && (!stat || (ordinary && operationNames(directory).length === 0));
-    if (empty && lock.state !== CacheLockState.Uncertain) problem = undefined;
-    if (lock.state === CacheLockState.Active) problem = undefined;
-    const payload = ordinary ? lstatSync(join(directory, "payload"), { throwIfNoEntry: false }) : undefined;
-    return {
-      directory,
-      location: "operation",
-      ...(receipt ? { target: join(parent, receipt.target) } : {}),
-      action: receipt?.action ?? "unknown",
-      state: lock.state === CacheLockState.Active ? "active" : problem ? "uncertain" : "pending",
-      digest: createHash("sha256")
-        .update(JSON.stringify([stat?.dev, stat?.ino, stat?.birthtimeMs, stat?.mtimeMs, body, lockVersion(lock)]))
-        .digest("hex"),
-      ...(payload?.isDirectory() && !payload.isSymbolicLink()
-        ? cachedAmount(join(directory, "payload"))
-        : { bytes: payload?.size ?? (stat?.isFile() || stat?.isSymbolicLink() ? stat.size : 0) }),
-      ...(problem ? { problem } : {}),
-    };
-  });
+  return [...candidates].map((name) => inspectCacheOperation(join(root, name)).entry);
+}
+
+function inspectCacheOperation(directory: string): { entry: CacheOperation; receipt?: Receipt } {
+  const name = basename(directory);
+  const parent = dirname(dirname(directory));
+  const lock = inspectCacheMetadataLock(directory);
+  const stat = lstatSync(directory, { throwIfNoEntry: false });
+  const ordinary = stat?.isDirectory() && !stat.isSymbolicLink();
+  let receipt: Receipt | undefined, problem: string | undefined;
+  let body = "";
+  try {
+    if (!uuid.test(name)) throw new Error("Unknown cache operation name");
+    if (!ordinary) throw new Error("Cache operation is not an ordinary directory");
+    body = readBoundedFile(ownedPath(directory, marker), 4096, "cache operation").toString("utf8");
+    receipt = readReceipt(directory, body);
+    if (receipt.action === "install" && receipt.externalWriters && lock.state !== CacheLockState.Active)
+      problem = "Interrupted installer may have external writers; inspect before deleting temporary files";
+  } catch (error) {
+    problem = error instanceof Error ? error.message : String(error);
+  }
+  if (lock.state === CacheLockState.Uncertain) problem = `Cache operation lock ownership is uncertain: ${lock.path}`;
+  const empty = uuid.test(name) && (!stat || (ordinary && operationNames(directory).length === 0));
+  if (empty && lock.state !== CacheLockState.Uncertain) problem = undefined;
+  if (lock.state === CacheLockState.Active) problem = undefined;
+  const payload = ordinary ? lstatSync(join(directory, "payload"), { throwIfNoEntry: false }) : undefined;
+  const entry: CacheOperation = {
+    directory,
+    location: "operation",
+    ...(receipt ? { target: join(parent, receipt.target) } : {}),
+    action: receipt?.action ?? "unknown",
+    state: lock.state === CacheLockState.Active ? "active" : problem ? "uncertain" : "pending",
+    digest: createHash("sha256")
+      .update(JSON.stringify([stat?.dev, stat?.ino, stat?.birthtimeMs, stat?.mtimeMs, body, lockVersion(lock)]))
+      .digest("hex"),
+    ...(payload?.isDirectory() && !payload.isSymbolicLink()
+      ? cachedAmount(join(directory, "payload"))
+      : { bytes: payload?.size ?? (stat?.isFile() || stat?.isSymbolicLink() ? stat.size : 0) }),
+    ...(problem ? { problem } : {}),
+  };
+  return { entry, ...(receipt ? { receipt } : {}) };
 }
 function operationLock<T>(directory: string, action: () => T): T {
   const lock = inspectCacheMetadataLock(directory);
@@ -355,9 +383,26 @@ function recoverOperation(
     removeOwnedCacheSync(entry.directory);
     return;
   }
+  const recover = () => recoverJournalEntry(entry, confirmedDigest, asynchronous);
+  return entry.action === "replace" && entry.target ? withPublicationLock(entry.target, recover) : recover();
+}
+
+function withPublicationLock<T>(directory: string, action: () => T): T {
+  // The publication lock can be acquired by recovery without taking an installer's preparation lock.
+  const key = `${directory}.publication`;
+  recoverCacheAssetLock(key);
+  return withCacheLocksSync([key], action, { mutable: false });
+}
+
+function recoverJournalEntry(
+  entry: CacheOperation,
+  confirmedDigest: string | undefined,
+  asynchronous: boolean,
+): void | Promise<void> {
   const parent = dirname(dirname(entry.directory));
-  const current = inspectCacheOperations(parent).find((candidate) => candidate.directory === entry.directory);
-  if (current?.digest !== entry.digest || (confirmedDigest !== undefined && confirmedDigest !== current.digest))
+  ownedPath(parent, cacheOperationsDirectory);
+  const { entry: current, receipt } = inspectCacheOperation(entry.directory);
+  if (current.digest !== entry.digest || (confirmedDigest !== undefined && confirmedDigest !== current.digest))
     throw new StateConflict("Cache operation changed; inspect again before cleanup");
   if (current.state === "active") throw new CacheBusy(`${entry.directory}: cache operation is active`);
   if (current.state === "uncertain" && confirmedDigest === undefined)
@@ -373,13 +418,13 @@ function recoverOperation(
         return asynchronous ? Promise.resolve() : undefined;
       });
     }
-    const receipt = current.state !== "uncertain" ? readReceipt(entry.directory) : undefined;
     const path = current.state === "uncertain" ? entry.directory : join(entry.directory, "payload");
     const finished = () => {
       if (current.state !== "uncertain") complete(entry.directory);
     };
     const restore = () => {
-      if (receipt?.action === "replace") restoreCacheReplacement(path, join(parent, receipt.target));
+      if (current.state !== "uncertain" && receipt?.action === "replace")
+        restoreCacheReplacement(path, join(parent, receipt.target));
     };
     if (asynchronous)
       return withCacheMeasurementLocks([path], async () => {
@@ -516,7 +561,7 @@ export function removeOwnedCacheSync(directory: string): void {
 export async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
-  action: (staging: string, activate: (prepared?: string) => Promise<void>) => void | Promise<void>,
+  action: (staging: string) => void | Promise<void>,
 ): Promise<void> {
   await recoverCacheDestination(directory);
   const operation = begin(directory);
@@ -528,11 +573,7 @@ export async function withCacheInstallation(
       try {
         mkdirSync(staging, { mode: 0o700 });
         publishReceipt(operation, directory, "install", externalWriters);
-        await action(staging, (prepared = staging) => {
-          if (prepared !== staging && dirname(prepared) !== staging)
-            throw new Error(`${prepared}: expected a cache installation payload`);
-          return activateCacheTree(prepared, directory);
-        });
+        await action(staging);
       } catch (error) {
         failure = error;
         failed = true;
@@ -546,6 +587,38 @@ export async function withCacheInstallation(
       }
       if (failed) throw failure;
     });
+  });
+}
+
+export function withCacheWriter<T>(
+  directory: string,
+  action: () => Promise<T>,
+  { signal, mutable }: { signal?: AbortSignal; mutable?: boolean } = {},
+): Promise<T> {
+  return withCacheLock(directory, action, undefined, signal, {
+    ...(mutable === undefined ? {} : { mutable }),
+    onAbandoned: (expected) => {
+      recoverCacheMetadataLock(directory, { expected });
+    },
+  });
+}
+
+// Prepare and verify a transaction-owned tree before touching the previous installation.
+export async function publishCacheInstallation(
+  directory: string,
+  prepare: (staging: string, method?: "rename" | "copy") => void | Promise<void>,
+  options: { source?: string; cache?: string; signal?: AbortSignal; externalWriters?: boolean } = {},
+): Promise<void> {
+  await withCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
+    const prepared = options.source === undefined ? staging : join(staging, "content");
+    const method =
+      options.source === undefined
+        ? undefined
+        : await stageOwnedCacheTree(options.source, prepared, options.cache ?? "installation", options.signal);
+    await prepare(prepared, method);
+    options.signal?.throwIfAborted();
+    if (identity(prepared) === null) throw new StateConflict(`${prepared}: missing prepared installation`);
+    await withPublicationLock(directory, () => activateCacheTree(prepared, directory));
   });
 }
 

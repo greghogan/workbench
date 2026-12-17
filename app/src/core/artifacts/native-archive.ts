@@ -203,7 +203,7 @@ export async function writeNativeArchive(
         [...roots, ...(signing ? componentMetadata : []), installationManifest],
         archive.endsWith(".uncompressed.zip") ? "uncompressed.zip" : "zip",
         signal,
-        ciProcessOwner(),
+        { owner: ciProcessOwner(), compressedLimit: limits.compressed },
       );
       if ((await lstat(archive)).size > limits.compressed) throw new Error("Native archive exceeds its byte limit");
     } finally {

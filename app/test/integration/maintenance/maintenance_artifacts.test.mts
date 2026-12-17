@@ -54,7 +54,7 @@ function fixture() {
     strip: 0,
     bin: ".",
     phpExtensions: ["curl", "openssl"],
-    backupUrls: [`https://windows.php.net/downloads/releases/php-${version}-nts-Win32-vs17-x64.zip`],
+    backupUrls: [`https://downloads.php.net/~windows/releases/archives/php-${version}-nts-Win32-vs17-x64.zip`],
     authenticationUnavailable: {
       source: windowsCatalog,
       checked: "2020-01-01",
@@ -144,7 +144,9 @@ test("a Windows rebuild updates artifact metadata without rewriting the PHP runt
     expect(recipes[platform]).toEqual(f.catalog.php[version][platform]);
   expect(recipes["win32-x64"].sha256).toBe(rebuiltHash);
   expect(recipes["win32-x64"].url).toContain(`php-${version}-1-nts-Win32-vs17-x64.zip`);
-  expect(recipes["win32-x64"].backupUrls[0]).toContain(`php-${version}-1-nts-Win32-vs17-x64.zip`);
+  expect(recipes["win32-x64"].backupUrls).toEqual([
+    `https://downloads.php.net/~windows/releases/archives/php-${version}-1-nts-Win32-vs17-x64.zip`,
+  ]);
   expect(recipes["win32-x64"].phpExtensions).toEqual(["curl", "openssl"]);
   const current = await discoverMaintenance(f.root, developmentDiscovery(sources, f.root), planOptions);
   expect(current.entries.find((entry) => entry.name === "php")?.state).toBe(MaintenanceState.Current);
