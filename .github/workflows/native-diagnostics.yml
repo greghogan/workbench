@@ -1,5 +1,5 @@
 name: Native diagnostics
-run-name: Windows owned Perl acquisition and physical Ruby staging
+run-name: Windows Ruby long-path build with native prerequisites
 on:
   workflow_dispatch:
     inputs:
@@ -17,72 +17,6 @@ defaults:
   run:
     shell: bash
 jobs:
-  perl:
-    runs-on: windows-2025
-    timeout-minutes: 50
-    steps:
-      - name: Configure checkout text and symlinks
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-      - name: Build Workbench source and register the checkout
-        run: |
-          node scripts/setup-development.mjs --build-only
-          node bin/workbench.mjs project add .
-      - uses: ./.github/actions/prepare-native-checks
-        with:
-          signing: 'true'
-      - name: Select the verified GnuPG distribution
-        run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
-
-      - name: Compile a probe for the native rename failure
-        run: |
-          cat >"$RUNNER_TEMP/native-move.ps1" <<'PS'
-          $ErrorActionPreference = 'Stop'
-          $source = Join-Path $env:RUNNER_TEMP 'native-move.cs'
-          $program = Join-Path $env:LOCALAPPDATA 'workbench-native-rename-probe.exe'
-          @'
-          using System;
-          using System.Runtime.InteropServices;
-          class NativeMove {
-            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-            static extern bool MoveFileExW(string from, string to, uint flags);
-            static int Main(string[] args) {
-              if (MoveFileExW(args[0], args[1], 1)) {
-                Console.WriteLine("Native MoveFileExW retry succeeded");
-                return 0;
-              }
-              int code = Marshal.GetLastWin32Error();
-              Console.WriteLine("Native MoveFileExW retry failed with Win32 error " + code);
-              return 1;
-            }
-          }
-          '@ | Set-Content -Path $source -Encoding UTF8
-          $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
-          & $compiler /nologo "/out:$program" $source
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          PS
-          powershell.exe -NoProfile -NonInteractive -File "$(cygpath -w "$RUNNER_TEMP/native-move.ps1")"
-      - name: Install Strawberry Perl
-        run: node bin/workbench.mjs tools install --path examples/languages/perl
-      - name: Run ordinary cold Perl preparation
-        timeout-minutes: 12
-        env:
-          WORKBENCH_LOG_LEVEL: debug
-        run: |
-          export PATH="$(cygpath -u "$WORKBENCH_CI_GNUPG_BIN"):$PATH"
-          mkdir -p "$RUNNER_TEMP/windows-paths"
-          node bin/workbench.mjs prepare --path examples/languages/perl --verbose 2>&1 | tee "$RUNNER_TEMP/windows-paths/prepare.log"
-      - name: Run the configured Perl CI checks
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node bin/workbench.mjs check --path examples/languages/perl --stage ci --no-cache
   ruby:
     runs-on: windows-2025
     timeout-minutes: 50
@@ -106,6 +40,10 @@ jobs:
           signing: 'true'
       - name: Select the verified GnuPG distribution
         run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
+      - name: Install the configured Ruby compiler prerequisites
+        env:
+          CHECK_ROOTS: '["examples/languages/ruby"]'
+        run: node scripts/ci-native-prerequisites.mts
       - name: Compile and load Ruby native extensions from a long installation path
         env:
           GH_TOKEN: ${{ github.token }}
