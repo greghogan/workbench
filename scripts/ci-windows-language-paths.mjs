@@ -93,7 +93,17 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       phase = "run";
       const python = "from workbench_python_reference.arithmetic import add; print(add(20, 22))";
       checkValue(local("uv.exe", ["run", "--no-sync", "python", "-c", python], variables), "42");
-      return () => checkValue(run(join(physicalStorage, "venv/Scripts/python.exe"), ["-c", python]), "42");
+      return () => {
+        if (physicalSource.length > 258) {
+          checkValue(run(join(physicalStorage, "venv/Scripts/python.exe"), ["-c", python]), "42");
+          return;
+        }
+        const options = { cwd: physicalSource, env: {
+          ...variables, UV_PROJECT_ENVIRONMENT: join(physicalStorage, "venv"),
+        } };
+        checkValue(run("uv.exe", ["run", "--no-sync", "python", "-c", python], options), "42");
+        assert.match(run("uv.exe", ["run", "--no-sync", "pytest", "--version"], options), /^pytest /);
+      };
     }
     case "javascript": {
       const variables = { PNPM_CONFIG_STORE_DIR: join(root, "pnpm"),
