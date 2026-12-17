@@ -13,7 +13,7 @@ import { required } from "../runtime/values.mjs";
 import { hashFileAsync } from "../runtime/file-reads.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
-import { extractArchive } from "../toolchains/tool-downloads.js";
+import { extractVerifiedTar } from "../toolchains/filtered-artifacts.js";
 import type { ProcessLock } from "../storage/process-lock.js";
 import type { ArchiveSuffix } from "./artifact-catalog.js";
 
@@ -144,17 +144,15 @@ export function unpackReleaseDirectory(
 ) {
   if (format.endsWith("zip"))
     return extractZipArchive(archive, directory, 1, artifactLimits, "contained", undefined, signal);
-  return extractArchive(
+  return extractVerifiedTar(
     archive,
     directory,
     {
       url: pathToFileURL(archive).href,
       sha256,
-      format: "tar",
       strip: 1,
-      bin: "bin",
     },
-    undefined,
+    [],
     signal,
   );
 }

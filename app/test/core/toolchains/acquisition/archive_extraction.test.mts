@@ -1,5 +1,5 @@
 import { zip } from "../../../fixtures/zip.mts";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { gzipSync, zstdCompressSync } from "node:zlib";
@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { boundTarArchive, extractZipArchive } from "../../../../src/core/toolchains/acquisition/archive-extraction.ts";
 import { artifactLimits } from "../../../../src/core/toolchains/acquisition/artifact-streams.ts";
 import { installAsset } from "../../../../src/core/toolchains/tool-downloads.ts";
+import { extractVerifiedTar } from "../../../../src/core/toolchains/filtered-artifacts.ts";
 import { createHash } from "node:crypto";
 
 const temporary: string[] = [];
@@ -45,6 +46,32 @@ test("ZIP extraction preserves executable content and supports the declared top 
   const content = await extractZipArchive(archive, destination, 1, artifactLimits);
   expect(content).toBe(join(destination, "tool"));
   expect(readFileSync(join(content, "bin/checker"), "utf8")).toBe("ready");
+});
+
+test("streaming release tar extraction preserves empty directories and executable files", async () => {
+  const pack = tar.pack();
+  pack.entry({ name: "release/empty", type: "directory", mode: 0o755 });
+  pack.entry({ name: "release/bin/tool", mode: 0o755, mtime: new Date(1_000) }, "verified");
+  pack.finalize();
+  const chunks: Buffer[] = [];
+  for await (const chunk of pack) {
+    if (!Buffer.isBuffer(chunk)) throw new Error("Expected archive bytes");
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks);
+  const { archive, destination } = fixture(bytes, ".tar");
+  const content = await extractVerifiedTar(
+    archive,
+    destination,
+    { url: "https://tools.example/release.tar", sha256: createHash("sha256").update(bytes).digest("hex"), strip: 1 },
+    [],
+  );
+  expect(readdirSync(join(content, "empty"))).toEqual([]);
+  const executable = join(content, "bin/tool");
+  expect(readFileSync(executable, "utf8")).toBe("verified");
+  expect(statSync(executable).mtimeMs).toBe(1_000);
+  if (process.platform !== "win32") expect(statSync(executable).mode & 0o100).toBe(0o100);
+  expect(readdirSync(content).sort()).toEqual(["bin", "empty"]);
 });
 
 test.each([

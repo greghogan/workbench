@@ -9,12 +9,17 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../storage/process-lock.js";
+
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 
 const marker = ".workbench-scratch.json";
 interface ScratchRecord {
@@ -115,12 +120,14 @@ export interface OwnedScratch {
   release: () => void;
 }
 
-/** Prefer the shorter physical workspace for tools that resolve directory aliases. */
-export function shortWindowsScratchParent(parent: string): string {
+/** Keep installations on their cache volume when there is room for nested compiler paths. */
+export function shortWindowsScratchParent(parent: string, preferCacheVolume = false): string {
   if (process.platform !== "win32") return parent;
   mkdirSync(parent, { recursive: true });
   const physical = realpathSync.native(parent);
   const temporary = realpathSync.native(tmpdir());
+  // Reserve most of the Win32 path budget for the scratch name, packages, and compiler intermediates.
+  if (preferCacheVolume && physical.length <= 96 && statSync(physical).dev !== statSync(temporary).dev) return physical;
   return temporary.length < physical.length ? temporary : physical;
 }
 
@@ -144,4 +151,39 @@ export function createOwnedScratch(parent: string, kind: string): OwnedScratch {
       rmSync(directory, { recursive: true });
     },
   };
+}
+
+// Win32 includes a backslash and terminator in the working directory budget.
+export const windowsWorkingDirectoryBudget = 258;
+
+/** Use a junction for a qualified Windows tool only when it gives the directory a shorter spelling. */
+export async function createWindowsDirectoryAlias(target: string, pathBudget: number) {
+  const original = resolve(target);
+  if (process.platform !== "win32" || original.length <= pathBudget) return;
+  const scratch = createOwnedScratch(tmpdir(), "wbj");
+  const path = join(scratch.directory, "d");
+  if (path.length > pathBudget) {
+    await settleCleanup(
+      [scratch.release],
+      new Error(
+        `Cannot give the Windows tool a working directory within ${String(pathBudget)} characters: ${original}`,
+      ),
+    );
+    return;
+  }
+  try {
+    symlinkSync(original, path, "junction");
+    diagnostic(
+      LogLevel.Debug,
+      DiagnosticOperation.Command,
+      DiagnosticOutcome.Prepared,
+      { source: original, junction: path, sourceLength: original.length, junctionLength: path.length },
+      undefined,
+      "Shortened Windows tool directory",
+    );
+    return { ...scratch, path };
+  } catch (error) {
+    await settleCleanup([scratch.release], error);
+    throw error;
+  }
 }

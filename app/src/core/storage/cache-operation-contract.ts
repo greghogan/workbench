@@ -4,7 +4,7 @@ export interface CacheOperation {
   directory: string;
   location: "operation" | "unowned";
   target?: string;
-  action: "install" | "delete" | "unknown";
+  action: "install" | "delete" | "replace" | "unknown";
   state: "pending" | "active" | "uncertain";
   digest: string;
   problem?: string;

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -24,6 +25,7 @@ import {
   recoverCacheDestinationSync,
   recoverCacheOperation,
   removeOwnedCache,
+  stageOwnedCacheTree,
   withCacheInstallation,
 } from "../../../src/core/storage/cache-operations.ts";
 import { measureCacheSize } from "../../../src/core/storage/cache-size.ts";
@@ -36,10 +38,18 @@ vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
   return { ...actual, rm: vi.fn(actual.rm) };
 });
+vi.mock("node:fs", async (original) => {
+  const actual = await original<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync), cpSync: vi.fn(actual.cpSync) };
+});
 const remove = vi.mocked(rm).getMockImplementation();
+const rename = vi.mocked(renameSync).getMockImplementation()!;
+const copy = vi.mocked(cpSync).getMockImplementation()!;
 const roots: string[] = [];
 afterEach(() => {
   if (remove) vi.mocked(rm).mockImplementation(remove);
+  vi.mocked(renameSync).mockReset().mockImplementation(rename);
+  vi.mocked(cpSync).mockReset().mockImplementation(copy);
   for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 function fixture() {
@@ -153,14 +163,76 @@ test("verification failure leaves the previous cache installation available", as
   ).rejects.toThrow("replacement verification failed");
   expect(readFileSync(file, "utf8")).toBe("previous");
 
-  await withCacheInstallation(directory, false, async (staging, retirePrevious) => {
+  await withCacheInstallation(directory, false, async (staging, activate) => {
     writeFileSync(join(staging, "value"), "verified");
-    await retirePrevious();
-    renameSync(staging, directory);
+    await activate();
   });
   expect(readFileSync(file, "utf8")).toBe("verified");
   expect(inspectCacheOperations(root)).toEqual([]);
 });
+
+function filesystemError(code: string) {
+  return Object.assign(new Error(`Injected ${code}`), { code });
+}
+
+test.each([true, false])(
+  "a failed publication preserves the previous installation (restore immediately: %s)",
+  async (restore) => {
+    const { root, directory } = fixture();
+    const file = join(directory, "value");
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === directory && (!restore || existsSync(join(String(from), "new")))) throw filesystemError("EIO");
+      rename(from, to);
+    });
+    await expect(
+      withCacheInstallation(directory, false, async (staging, activate) => {
+        writeFileSync(join(staging, "new"), "verified replacement");
+        await activate();
+      }),
+    ).rejects.toThrow(restore ? "Injected EIO" : "Cache activation and restoration failed");
+    if (!restore) {
+      expect(existsSync(directory)).toBe(false);
+      expect(inspectCacheOperations(root)).toMatchObject([{ action: "replace", target: directory, state: "pending" }]);
+      vi.mocked(renameSync).mockImplementation(rename);
+      await recoverCacheDestination(directory);
+    }
+    expect(readFileSync(file, "utf8")).toBe("old generated files");
+    expect(inspectCacheOperations(root)).toEqual([]);
+  },
+);
+
+test("a cache copy failure retains the rename and copy errors", async () => {
+  const { root, directory } = fixture();
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw filesystemError("EXDEV");
+  });
+  vi.mocked(cpSync).mockImplementationOnce(() => {
+    throw filesystemError("EIO");
+  });
+  await expect(stageOwnedCacheTree(directory, join(root, "stage"), "fixture")).rejects.toMatchObject({
+    errors: [{ code: "EXDEV" }, { code: "EIO" }],
+  });
+  expect(readFileSync(join(directory, "value"), "utf8")).toBe("old generated files");
+});
+
+test.skipIf(process.platform !== "win32").each(["rename", "copy"] as const)(
+  "a Windows denial gets one retry before a cache tree uses %s",
+  async (method) => {
+    const { root, directory } = fixture();
+    const staging = join(root, "stage");
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw filesystemError("EPERM");
+    });
+    if (method === "copy")
+      vi.mocked(renameSync).mockImplementationOnce(() => {
+        throw filesystemError("EPERM");
+      });
+    await expect(stageOwnedCacheTree(directory, staging, "fixture")).resolves.toBe(method);
+    expect(vi.mocked(renameSync)).toHaveBeenCalledTimes(2);
+    expect(existsSync(directory)).toBe(method === "copy");
+    expect(readFileSync(join(staging, "value"), "utf8")).toBe("old generated files");
+  },
+);
 
 test.each([
   { externalWriters: false, orphanedLock: false },

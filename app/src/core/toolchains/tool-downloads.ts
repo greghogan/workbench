@@ -1,5 +1,5 @@
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
-import { createWindowsDirectoryAlias } from "../runtime/windows-directory-alias.js";
+import { createWindowsDirectoryAlias, windowsWorkingDirectoryBudget } from "../runtime/owned-scratch.mjs";
 import type { ProcessLock } from "../storage/process-lock.js";
 import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
 import { execute } from "./tool-execution.js";
@@ -275,8 +275,7 @@ export async function extractArchive(
       parent = posix.dirname(parent);
     }
   }
-  // CreateProcessW's working directory limit includes a backslash and terminator.
-  const alias = await createWindowsDirectoryAlias(destination, 258);
+  const alias = await createWindowsDirectoryAlias(destination, windowsWorkingDirectoryBudget);
   let scratch: string | undefined;
   let failure: unknown;
   try {

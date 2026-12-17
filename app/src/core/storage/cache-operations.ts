@@ -48,10 +48,18 @@ function filesystemDevice(path: string): number | null {
 }
 
 /** Transfer a completed private tree into a fresh staging path. */
-export async function stageOwnedCacheTree(source: string, target: string, cache: string): Promise<"rename" | "copy"> {
-  try {
+export function stageOwnedCacheTree(source: string, target: string, cache: string): Promise<"rename" | "copy"> {
+  return moveOwnedCacheTree(source, target, cache, true);
+}
+
+async function moveOwnedCacheTree(source: string, target: string, cache: string, allowCopy: boolean) {
+  const rename = () => {
+    if (lstatSync(target, { throwIfNoEntry: false })) throw new StateConflict(`${target}: cache move target exists`);
     renameSync(source, target);
-    return "rename";
+  };
+  try {
+    rename();
+    return "rename" as const;
   } catch (firstFailure) {
     let error = firstFailure;
     const denied = (failure: unknown) => {
@@ -69,18 +77,17 @@ export async function stageOwnedCacheTree(source: string, target: string, cache:
       // A same-volume Windows move can succeed shortly after the first denial.
       await delay(50);
       try {
-        renameSync(source, target);
-        return "rename";
+        rename();
+        return "rename" as const;
       } catch (retry) {
         error = retry;
       }
     }
 
     const { code, errno, syscall } = error as NodeJS.ErrnoException;
-    if (code !== "EXDEV" && !denied(error))
-      throw error === firstFailure
-        ? error
-        : combineFailures(firstFailure, error, "Cache tree rename failed after retry");
+    const failure =
+      error === firstFailure ? error : combineFailures(firstFailure, error, "Cache tree rename failed after retry");
+    if (!allowCopy || (code !== "EXDEV" && !denied(error))) throw failure;
     diagnostic(
       LogLevel.Info,
       DiagnosticOperation.CacheInstall,
@@ -98,16 +105,20 @@ export async function stageOwnedCacheTree(source: string, target: string, cache:
         targetDevice: filesystemDevice(dirname(target)),
         targetExists: existsSync(target),
       },
-      error,
+      failure,
       "Could not move prepared dependencies into cache staging. Copying instead.",
     );
-    cpSync(source, target, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-      mode: constants.COPYFILE_FICLONE,
-    });
-    return "copy";
+    try {
+      cpSync(source, target, {
+        recursive: true,
+        errorOnExist: true,
+        force: false,
+        mode: constants.COPYFILE_FICLONE,
+      });
+    } catch (copy) {
+      throw combineFailures(failure, copy, "Cache tree rename and copy failed");
+    }
+    return "copy" as const;
   }
 }
 
@@ -137,7 +148,7 @@ function lockVersion(lock: ReturnType<typeof inspectCacheMetadataLock>): unknown
 interface Receipt {
   version: 1;
   target: string;
-  action: "install" | "delete";
+  action: "install" | "delete" | "replace";
   externalWriters: boolean;
   identity: string | null;
 }
@@ -205,7 +216,7 @@ function readReceipt(directory: string): Receipt {
     value.target === ".." ||
     /[/\\]/.test(value.target) ||
     !("action" in value) ||
-    !["install", "delete"].includes(String(value.action)) ||
+    !["install", "delete", "replace"].includes(String(value.action)) ||
     !("externalWriters" in value) ||
     typeof value.externalWriters !== "boolean" ||
     !("identity" in value) ||
@@ -311,6 +322,13 @@ function complete(directory: string): void {
   rmdirSync(directory);
   syncDirectory(dirname(directory));
 }
+function restoreCacheReplacement(previous: string, target: string): void {
+  if (!lstatSync(previous, { throwIfNoEntry: false }) || lstatSync(target, { throwIfNoEntry: false })) return;
+  renameSync(previous, target);
+  syncDirectory(dirname(target));
+  syncDirectory(dirname(previous));
+}
+
 /** Only operation-owned payloads are resumed. The current target is never removed by recovery. */
 function recoverOperation(
   entry: CacheOperation,
@@ -355,13 +373,22 @@ function recoverOperation(
         return asynchronous ? Promise.resolve() : undefined;
       });
     }
-    if (current.state !== "uncertain") readReceipt(entry.directory);
+    const receipt = current.state !== "uncertain" ? readReceipt(entry.directory) : undefined;
     const path = current.state === "uncertain" ? entry.directory : join(entry.directory, "payload");
     const finished = () => {
       if (current.state !== "uncertain") complete(entry.directory);
     };
-    if (asynchronous) return withCacheMeasurementLocks([path], () => removeOwnedTreeAsync(path).then(finished));
+    const restore = () => {
+      if (receipt?.action === "replace") restoreCacheReplacement(path, join(parent, receipt.target));
+    };
+    if (asynchronous)
+      return withCacheMeasurementLocks([path], async () => {
+        restore();
+        await removeOwnedTreeAsync(path);
+        finished();
+      });
     withCacheMeasurementLocks([path], () => {
+      restore();
       removeOwnedTree(path);
     });
     finished();
@@ -428,7 +455,7 @@ function publishReceipt(
     target: basename(directory),
     action,
     externalWriters,
-    identity: identity(action === "delete" ? directory : join(operation, "payload")),
+    identity: identity(action === "install" ? join(operation, "payload") : directory),
   };
   const fd = openSync(join(operation, marker), "wx", 0o600);
   try {
@@ -485,11 +512,11 @@ export function removeOwnedCacheSync(directory: string): void {
     });
   });
 }
-/** Verified activation remains the installer's responsibility; an interrupted staging area stays discoverable. */
+/** The installer verifies staging and owns the destination lock through activation. */
 export async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
-  action: (staging: string, retirePrevious: () => Promise<void>) => void | Promise<void>,
+  action: (staging: string, activate: (prepared?: string) => Promise<void>) => void | Promise<void>,
 ): Promise<void> {
   await recoverCacheDestination(directory);
   const operation = begin(directory);
@@ -501,8 +528,11 @@ export async function withCacheInstallation(
       try {
         mkdirSync(staging, { mode: 0o700 });
         publishReceipt(operation, directory, "install", externalWriters);
-        // The caller holds the destination lock. Avoid recovering this active installation during retirement.
-        await action(staging, () => retireOwnedCache(directory));
+        await action(staging, (prepared = staging) => {
+          if (prepared !== staging && dirname(prepared) !== staging)
+            throw new Error(`${prepared}: expected a cache installation payload`);
+          return activateCacheTree(prepared, directory);
+        });
       } catch (error) {
         failure = error;
         failed = true;
@@ -517,4 +547,36 @@ export async function withCacheInstallation(
       if (failed) throw failure;
     });
   });
+}
+
+async function activateCacheTree(prepared: string, directory: string): Promise<void> {
+  const publish = async () => {
+    await moveOwnedCacheTree(prepared, directory, "installation", false);
+    syncDirectory(dirname(directory));
+  };
+  if (identity(directory) === null) return publish();
+  const operation = begin(directory);
+  const previous = join(operation, "payload");
+  await operationLock(operation, () =>
+    withCacheMeasurementLocks([previous], async () => {
+      publishReceipt(operation, directory, "replace", false);
+      try {
+        await moveOwnedCacheTree(directory, previous, "installation", false);
+        syncDirectory(dirname(directory));
+        syncDirectory(operation);
+        await publish();
+      } catch (error) {
+        // Keep the backup and its receipt if restoration itself fails.
+        try {
+          restoreCacheReplacement(previous, directory);
+          if (!existsSync(previous)) complete(operation);
+        } catch (cleanup) {
+          throw combineFailures(error, cleanup, "Cache activation and restoration failed");
+        }
+        throw error;
+      }
+      await removeOwnedTreeAsync(previous);
+      complete(operation);
+    }),
+  );
 }

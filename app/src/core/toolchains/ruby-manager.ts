@@ -31,7 +31,7 @@ import {
 import { hashFile } from "../runtime/file-reads.js";
 import { createOwnedScratch, shortWindowsScratchParent, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { stageOwnedCacheTree, withCacheInstallation } from "../storage/cache-operations.js";
+import { recoverCacheDestination, stageOwnedCacheTree, withCacheInstallation } from "../storage/cache-operations.js";
 import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
 import { ownedPath } from "../runtime/paths.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
@@ -254,6 +254,10 @@ export async function executeBundler(directory: string, distribution: string, ar
   const offlineInstall =
     args[0] === "install" &&
     (process.env.WORKBENCH_CHECK_INPUTS !== undefined || process.env.WORKBENCH_OFFLINE === "1");
+  const verifyIdentity = (expected: string) => {
+    if (rubyCheckInstallation(authority, key, process.env).identity !== expected)
+      throw new Error("Ruby dependency declarations changed during installation");
+  };
   const run = async () => {
     const proofs =
       frozen && args[0] === "install"
@@ -281,7 +285,7 @@ export async function executeBundler(directory: string, distribution: string, ar
       const installation = env.BUNDLE_PATH;
       // RubyGems resolves junctions before starting native gem builds.
       if (process.platform === "win32" && standardSetup && gems && installation)
-        build = createOwnedScratch(shortWindowsScratchParent(dirname(installation)), "wbg");
+        build = createOwnedScratch(shortWindowsScratchParent(dirname(installation), true), "wbg");
       const active = build ? join(build.directory, "gems") : installation;
       const activeEnv = { ...env, BUNDLE_PATH: active };
       execute(
@@ -315,8 +319,8 @@ export async function executeBundler(directory: string, distribution: string, ar
           0o600,
         );
       }
-      if (build && active && installation) {
-        await withCacheInstallation(installation, false, async (payload, retirePrevious) => {
+      if (build && active && installation && gems) {
+        await withCacheInstallation(installation, false, async (payload, activate) => {
           const prepared = join(payload, "gems");
           await stageOwnedCacheTree(active, prepared, "bundler");
           execute("ruby", [executable, "check"], {
@@ -324,12 +328,15 @@ export async function executeBundler(directory: string, distribution: string, ar
             env: { ...env, BUNDLE_PATH: prepared },
             capture: true,
           });
-          if (existsSync(installation)) {
-            if (readdirSync(installation).length && !existsSync(join(installation, gemReceipt)))
-              throw new Error(`${installation}: cannot replace an unrecognized Ruby installation`);
-            await retirePrevious();
-          }
-          renameSync(prepared, installation);
+          verifyIdentity(gems.identity);
+          writeAtomic(join(prepared, gemReceipt), gems.identity, 0o600);
+          if (
+            existsSync(installation) &&
+            readdirSync(installation).length &&
+            !existsSync(join(installation, gemReceipt))
+          )
+            throw new Error(`${installation}: cannot replace an unrecognized Ruby installation`);
+          await activate(prepared);
         });
       }
     } catch (error) {
@@ -343,6 +350,7 @@ export async function executeBundler(directory: string, distribution: string, ar
   }
   await withCacheLock(gems.path, async () => {
     const verified = join(gems.path, gemReceipt);
+    if (!existsSync(gems.path)) await recoverCacheDestination(gems.path);
     if (existsSync(verified) && readText(verified) === gems.identity) {
       try {
         execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
@@ -353,8 +361,8 @@ export async function executeBundler(directory: string, distribution: string, ar
     }
     if (process.platform !== "win32") rmSync(verified, { force: true });
     await run();
-    if (rubyCheckInstallation(authority, key, process.env).identity !== gems.identity)
-      throw new Error("Ruby dependency declarations changed during installation");
+    if (process.platform === "win32") return;
+    verifyIdentity(gems.identity);
     await mkdir(gems.path, { recursive: true, mode: 0o700 });
     writeAtomic(verified, gems.identity, 0o600);
   });
