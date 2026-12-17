@@ -7,8 +7,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const [language, variant = ""] = process.argv.slice(2);
-const distribution = resolve(process.env.GITHUB_WORKSPACE ?? ".");
+const [language, variant = "", distributionArgument, summaryFile] = process.argv.slice(2);
+assert.ok(distributionArgument, "Pass the checkout root from the CI runner");
+const distribution = resolve(distributionArgument);
 const example = `examples/languages/${language}`;
 const workbench = join(distribution, "bin/workbench.mjs");
 const root = mkdtempSync(join(realpathSync.native(tmpdir()), "wbpaths-"));
@@ -32,6 +33,7 @@ function write(dir, file, contents) {
 }
 function tracked(source) {
   const files = run("git.exe", ["ls-files", "-z", "--", example], { cwd: distribution }).split("\0");
+  assert.ok(files.some(Boolean), `No tracked inputs under ${example}`);
   for (const file of files.filter(Boolean)) {
     const target = join(source, file.slice(example.length + 1));
     mkdirSync(dirname(target), { recursive: true });
@@ -97,21 +99,22 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       const variables = { PNPM_CONFIG_STORE_DIR: join(root, "pnpm"),
         PNPM_CONFIG_VIRTUAL_STORE_DIR: join(storage, "virtual") };
       const pnpm = (args) => local("sh.exe", ["-eu", "-c", 'exec pnpm "$@"', "wb-probe", ...args], variables);
-      pnpm(["install", "--frozen-lockfile", "--prefer-offline"]);
+      pnpm(["install", "--frozen-lockfile", "--prefer-offline", "--store-dir", variables.PNPM_CONFIG_STORE_DIR,
+        "--virtual-store-dir", variables.PNPM_CONFIG_VIRTUAL_STORE_DIR]);
       phase = "run";
       pnpm(["run", "build"]);
       local(process.execPath, ["node_modules/@typescript/native/bin/tsc", "--project", "jsconfig.json", "--noEmit"]);
       const native = readdirSync(join(physicalStorage, "virtual")).find((name) =>
         name.startsWith("napi-windows-process-start-time@"));
       assert.ok(native, "the locked Windows native addon was absent from the virtual store");
-      const entry = join(physicalStorage, "virtual", native, "node_modules/napi-windows-process-start-time");
-      run(process.execPath, ["-e", "require(process.argv[1])", entry]);
+      const entry = join("virtual", native, "node_modules/napi-windows-process-start-time");
+      run(process.execPath, ["-e", "require(process.argv[1])", join(storage, entry)]);
       return () => {
         run(process.execPath, [
           join(physicalSource, "node_modules/@typescript/native/bin/tsc"),
           "--project", join(physicalSource, "jsconfig.json"), "--noEmit",
         ]);
-        run(process.execPath, ["-e", "require(process.argv[1])", entry]);
+        run(process.execPath, ["-e", "require(process.argv[1])", join(physicalStorage, entry)]);
       };
     }
     case "rust": {
@@ -253,9 +256,9 @@ try {
   trial("storage-direct", "storage", false);
   trial("storage-junction", "storage", true);
 } finally {
-  if (process.env.GITHUB_STEP_SUMMARY) {
+  if (summaryFile) {
     const cell = (value) => String(value).replaceAll("|", "&#124;").replaceAll("\n", " ");
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+    appendFileSync(summaryFile, [
       `## ${language}${variant ? ` (${variant})` : ""}`, "",
       "| Trial | Checkout chars | Storage chars | Result | After junction removal |",
       "| --- | ---: | ---: | --- | --- |",

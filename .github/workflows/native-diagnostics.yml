@@ -92,4 +92,5 @@ jobs:
           profile=()
           if [[ "$COMPILER" == msvc ]]; then profile+=(--toolchain msvc); fi
           node bin/workbench.mjs shell --path "examples/languages/$LANGUAGE" "${profile[@]}" -- \
-            node "$(cygpath -aw "$PWD/scripts/ci-windows-language-paths.mjs")" "$LANGUAGE" "$COMPILER"
+            node "$(cygpath -aw "$PWD/scripts/ci-windows-language-paths.mjs")" "$LANGUAGE" "$COMPILER" \
+            "$(cygpath -aw "$PWD")" "$(cygpath -aw "$GITHUB_STEP_SUMMARY")"
