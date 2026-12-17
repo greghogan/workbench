@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
-  readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -75,15 +75,15 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       phase = "build";
       run("cmake.exe", ["--build", build, "--target", "count", "--parallel", "2"], { env: flags });
       phase = "run";
-      portable(join(physicalStorage, "out/count.exe"), ["97", "banana"], "3");
+      portable(join(physicalStorage, "out/count.exe"), ["a", "banana"], "3");
       return () => {
-        portable(join(physicalStorage, "out/count.exe"), ["97", "banana"], "3");
+        portable(join(physicalStorage, "out/count.exe"), ["a", "banana"], "3");
         phase = "rebuild after removal";
         appendFileSync(join(physicalSource, `src/main.${language}`), "\n");
         run("cmake.exe", ["--build", join(physicalStorage, "out"), "--target", "count", "--parallel", "2"], {
           env: flags,
         });
-        portable(join(physicalStorage, "out/count.exe"), ["97", "banana"], "3");
+        portable(join(physicalStorage, "out/count.exe"), ["a", "banana"], "3");
       };
     }
     case "python": {
@@ -203,10 +203,10 @@ fn main() {
   }
 }
 
-function trial(name, long, alias) {
+function trial(name, long, alias, otherVolume) {
   const base = join(root, name);
   const physicalSource = long === "source" ? deep(join(base, "checkout")) : join(base, "src");
-  const physicalStorage = long === "storage" ? deep(join(base, "storage")) : join(base, "store");
+  const physicalStorage = long === "storage" ? deep(join(otherVolume ?? base, "storage")) : join(base, "store");
   const scratch = join(base, "short");
   const link = join(base, "j");
   for (const path of [physicalSource, physicalStorage, scratch]) mkdirSync(path, { recursive: true });
@@ -265,6 +265,17 @@ try {
   trial("checkout-junction", "source", true);
   trial("storage-direct", "storage", false);
   trial("storage-junction", "storage", true);
+  if (language === "java" && summaryFile) {
+    const runnerTemp = resolve(dirname(summaryFile), "..");
+    if (statSync(runnerTemp).dev !== statSync(root).dev) {
+      const otherVolume = mkdtempSync(join(runnerTemp, "wbjava-"));
+      try {
+        trial("storage-other-volume", "storage", false, otherVolume);
+      } finally {
+        rmSync(otherVolume, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+      }
+    }
+  }
 } finally {
   if (summaryFile) {
     const cell = (value) => String(value).replaceAll("|", "&#124;").replaceAll("\n", " ");

@@ -1,12 +1,11 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
 import { cpuBudget } from "../app/src/core/execution/checks/cpu-budget.mjs";
 import { processCancellation, runOwnedChild } from "../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
-import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
+import { createOwnedScratch, shortWindowsScratchParent } from "../app/src/core/runtime/owned-scratch.mjs";
 import { combineFailures, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
-import { publishDirectory } from "../app/src/core/runtime/directory-publication.mjs";
 import { writeJavaCoverage } from "./java-coverage.mjs";
 import { readBoundedFile } from "../app/src/core/runtime/file-reads.js";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
@@ -35,7 +34,8 @@ import {
   prepareMavenCheckRepository,
   readMavenWorkspace,
 } from "../app/src/core/toolchains/maven/maven-workspace.js";
-import { withCacheLock } from "../app/src/core/storage/cache-lock.js";
+import { recoverCacheMetadataLock, withCacheLock } from "../app/src/core/storage/cache-lock.js";
+import { stageOwnedCacheTree, withCacheInstallation } from "../app/src/core/storage/cache-operations.js";
 import { required } from "../app/src/core/runtime/values.mjs";
 import {
   diagnostic,
@@ -142,7 +142,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
   if (workspace) assertMavenWorkspaceExternalCoordinates(workspace, external);
   const buildRoot = resolve(process.env.WORKBENCH_BUILD_DIR ?? join(source, "build"));
   mkdirSync(buildRoot, { recursive: true });
-  const scratch = createOwnedScratch(buildRoot, "java-check"),
+  const scratch = createOwnedScratch(shortWindowsScratchParent(buildRoot, true), "java-check"),
     cancellation = processCancellation();
   const consumer = join(scratch.directory, "java"),
     stable = join(buildRoot, role === "diagnostic" ? "java-diagnostic" : "java");
@@ -388,24 +388,25 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       }
       if (problem) throw problem;
     }
-    const previous = join(scratch.directory, "previous-java");
     cancellation.signal.throwIfAborted();
-    try {
-      await withCacheLock(stable, () => {
-        cancellation.signal.throwIfAborted();
-        if (lstatSync(stable, { throwIfNoEntry: false })?.isSymbolicLink())
-          throw new Error("Java build output must not be a symbolic link");
-        publishDirectory(consumer, stable, previous);
-        if (existsSync(previous)) rmSync(previous, { recursive: true });
-        return Promise.resolve();
-      });
-    } catch (error) {
-      if (existsSync(previous)) {
-        preserve = true;
-        scratch.owner.markUncertain();
-      }
-      throw error;
-    }
+    await withCacheLock(
+      stable,
+      () =>
+        withCacheInstallation(stable, false, async (staging, activate) => {
+          // Maven needs a short physical workspace. Stage the completed tree on the destination volume.
+          const prepared = join(staging, "java");
+          await stageOwnedCacheTree(consumer, prepared, "java-build");
+          cancellation.signal.throwIfAborted();
+          await activate(prepared);
+        }),
+      undefined,
+      cancellation.signal,
+      {
+        onAbandoned: (expected) => {
+          recoverCacheMetadataLock(stable, { expected });
+        },
+      },
+    );
   } catch (error) {
     failure = error;
   }
