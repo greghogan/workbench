@@ -93,6 +93,7 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       phase = "run";
       const python = "from workbench_python_reference.arithmetic import add; print(add(20, 22))";
       checkValue(local("uv.exe", ["run", "--no-sync", "python", "-c", python], variables), "42");
+      assert.match(local("uv.exe", ["run", "--no-sync", "pytest", "--version"], variables), /^pytest /);
       return () => {
         if (physicalSource.length > 258) {
           checkValue(run(join(physicalStorage, "venv/Scripts/python.exe"), ["-c", python]), "42");
