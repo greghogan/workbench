@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { projectPaths } from "../projects/project-paths.ts";
@@ -120,7 +120,7 @@ export async function withPublisherVerification<T>(
             throw new Error(`${basename(file)}: signature is outside the configured ${role} signing authority`);
         } finally {
           input.destroy();
-          await rm(join(home.directory, name), { force: true });
+          home.remove(name);
         }
       }
     });

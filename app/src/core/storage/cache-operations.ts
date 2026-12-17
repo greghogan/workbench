@@ -335,8 +335,31 @@ function operationLock<T>(directory: string, action: () => T): T {
   if (lock.state === CacheLockState.Abandoned) recoverCacheMetadataLock(directory, { expected: lock.digest });
   if (lock.state === CacheLockState.Uncertain)
     throw new CacheBusy(`${lock.path}: cache operation ownership is uncertain`);
-  // Keep the journal namespace. Removing it races other installers opening their own operations.
-  return withCacheLocksSync([directory], action, { mutable: false });
+  const cleanup = () => {
+    try {
+      rmdirSync(dirname(directory));
+    } catch (error) {
+      if (["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+      diagnostic(
+        LogLevel.Warn,
+        DiagnosticOperation.CacheRecovery,
+        DiagnosticOutcome.Preserved,
+        { directory: dirname(directory) },
+        error,
+        "Could not remove the empty cache journal",
+      );
+    }
+  };
+  let result: T;
+  try {
+    result = withCacheLocksSync([directory], action, { mutable: false });
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  if (result instanceof Promise) return result.finally(cleanup) as T;
+  cleanup();
+  return result;
 }
 function complete(directory: string): void {
   if (existsSync(join(directory, "payload"))) throw new Error(`${directory}: cache operation still has a payload`);
@@ -494,10 +517,17 @@ export function recoverCacheDestinationSync(directory: string): void {
 }
 function begin(directory: string): string {
   const root = ownedPath(dirname(directory), cacheOperationsDirectory);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
   const operation = join(root, randomUUID());
-  mkdirSync(operation, { mode: 0o700 });
-  return operation;
+  for (let attempt = 0; ; ++attempt) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    try {
+      mkdirSync(operation, { mode: 0o700 });
+      return operation;
+    } catch (error) {
+      // A concurrent operation may have removed the still-empty journal.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || attempt === 4) throw error;
+    }
+  }
 }
 function publishReceipt(
   operation: string,

@@ -49,6 +49,7 @@
 - `scripts/managed-image-import.mts`: Serialize managed archive imports and remove operation-owned source tags while preserving preexisting tags.
 - `.github/workflows/native-platform.yml`, `.github/actions/ci-cache/action.yml`, `.github/actions/prepare-runtime/action.yml`: Restores source-matched portable bundles and verified inputs before native operations, preserving platform-specific cache boundaries.
 - `.github/actions/package-native-candidate/action.yml`, `.github/actions/prepare-native-checks/action.yml`: Package the selected native candidate and prepare the verified host inputs shared by full and focused CI.
+- `.github/actions/prepare-workbench-source/action.yml`: Build the CI adapter and share the verified source dependency cache across workflows.
 - `scripts/check-linux-service.sh`: Qualifies user and system service installation, restart, and removal with the built
   candidate on disposable Linux runners.
 - `scripts/check-macos-system-service.sh`: Qualifies installed launchd activation, per-account browser isolation,

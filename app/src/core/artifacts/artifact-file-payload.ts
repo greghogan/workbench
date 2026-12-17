@@ -32,39 +32,34 @@ export async function transferArtifactPayload(
 ): Promise<string> {
   const cancellation = parent ? undefined : processCancellation();
   const signal = parent ?? cancellation?.signal;
-  let created = false;
   try {
     signal?.throwIfAborted();
     const before = await lstat(source);
     if (!before.isFile() || before.size !== manifest.bytes)
       throw new StateConflict("Artifact payload does not match its manifest");
+    const copied = await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE).then(
+      () => undefined,
+      (error: NodeJS.ErrnoException) => {
+        if (!["EXDEV", "ENOSYS", "EINVAL", "ENOTSUP", "EOPNOTSUPP"].includes(error.code ?? "")) throw error;
+        return copyFileDigest(source, target, manifest.bytes, signal);
+      },
+    );
+    // The exclusive copy has returned, so this invocation owns the candidate.
     try {
-      await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE);
-      created = true;
-    } catch (error) {
-      if (!["EXDEV", "ENOSYS", "EINVAL", "ENOTSUP", "EOPNOTSUPP"].includes((error as NodeJS.ErrnoException).code ?? ""))
-        throw error;
-      const { digest, bytes } = await copyFileDigest(source, target, manifest.bytes, signal);
-      created = true;
-      if (digest !== manifest.sha256 || bytes !== manifest.bytes)
+      signal?.throwIfAborted();
+      const size = copied?.bytes ?? (await lstat(target)).size;
+      const sha256 = copied?.digest ?? (verifyClone ? await hashFileAsync(target, signal, manifest.bytes) : undefined);
+      if (size !== manifest.bytes || (sha256 !== undefined && sha256 !== manifest.sha256))
         throw new StateConflict("Artifact payload does not match its manifest");
       return target;
-    }
-    signal?.throwIfAborted();
-    if (
-      (await lstat(target)).size !== manifest.bytes ||
-      (verifyClone && (await hashFileAsync(target, signal, manifest.bytes)) !== manifest.sha256)
-    )
-      throw new StateConflict("Artifact payload does not match its manifest");
-    return target;
-  } catch (failure) {
-    if (created)
+    } catch (failure) {
       try {
         await rm(target);
       } catch (cleanup) {
         throw combineFailures(failure, cleanup, "Artifact transfer and cleanup failed");
       }
-    throw failure;
+      throw failure;
+    }
   } finally {
     cancellation?.close();
   }

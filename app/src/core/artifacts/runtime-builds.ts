@@ -39,7 +39,7 @@ export function runtimeBuildEnvironment(
 
 interface RuntimeBuildCommands {
   query: typeof execute;
-  run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }): Promise<unknown>;
+  run: (command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<unknown>;
 }
 
 export function runtimeBuildCommands(signal: AbortSignal): RuntimeBuildCommands {

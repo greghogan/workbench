@@ -95,11 +95,12 @@ test.skipIf(process.platform === "win32").each([
   try {
     await build(join(root, "source"), root, join(root, "prefix"), {
       query: () => "/opt/package",
-      async run(command, args) {
+      run(command, args) {
         observed.push([
           command.endsWith("configure") ? "configure" : String(args[0]),
           String(stderr.mock.lastCall?.[0]).trim(),
         ]);
+        return Promise.resolve();
       },
     });
     expect(observed).toEqual([

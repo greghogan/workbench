@@ -5,7 +5,7 @@ import { settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
 import { openVerificationKeyring } from "./openpgp-keyring.js";
 import { AcquisitionRejected } from "./network-retry.mts";
-import { writeFileSync, rmSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Transform, Writable, PassThrough } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -147,8 +147,8 @@ export async function withClearSignedCatalogVerifier<T>(
       const started = performance.now();
       const proof = await artifactProof(source.url, limit, "signed checksum catalog", signal, source.backupUrls);
       const fetched = performance.now();
-      const catalog = join(home.directory, `catalog-${randomUUID()}.asc`);
-      writeFileSync(catalog, proof.bytes, { flag: "wx", mode: 0o600 });
+      const catalog = `catalog-${randomUUID()}.asc`;
+      writeFileSync(join(home.directory, catalog), proof.bytes, { flag: "wx", mode: 0o600 });
       let verificationFailure: unknown;
       try {
         const decrypt = async (time?: string) => {
@@ -187,14 +187,7 @@ export async function withClearSignedCatalogVerifier<T>(
         throw failure;
       } finally {
         // Keep the keyring for the other authors and release this catalog after verification.
-        await settleCleanup(
-          [
-            () => {
-              rmSync(catalog, { force: true });
-            },
-          ],
-          verificationFailure,
-        );
+        await settleCleanup([() => home.remove(catalog)], verificationFailure);
       }
     });
   } catch (error) {
@@ -210,9 +203,11 @@ export async function signatureVerifier(signature: ArtifactSignature, signal: Ab
   if (!signature.signers.length || signature.signers.some((signer) => !/^[A-F0-9]{40}(?:[A-F0-9]{24})?$/.test(signer)))
     throw new Error("artifact signature requires pinned full signer fingerprints");
   const proof = await artifactProof(signature.url, 64 * 1024, "artifact signature", signal, signature.backupUrls);
-  const home = await openVerificationKeyring(signature.keys, signal, { name: "authentication" });
+  const home = await openVerificationKeyring(signature.keys, signal, {
+    name: "authentication",
+    detachedSignature: proof.bytes,
+  });
   try {
-    writeFileSync(join(home.directory, "artifact.sig"), proof.bytes, { flag: "wx", mode: 0o600 });
     const input = new PassThrough();
     const controller = new AbortController();
     let status = Buffer.alloc(0),
@@ -232,6 +227,8 @@ export async function signatureVerifier(signature: ArtifactSignature, signal: Ab
         });
       },
     });
+    // The verifier can exit before the caller finishes piping the archive.
+    void completed.catch(() => {});
     const relay = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         input.write(chunk, (error) => {

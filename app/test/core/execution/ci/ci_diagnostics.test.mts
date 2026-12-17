@@ -65,7 +65,7 @@ test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and
   expect(plan.selection).toEqual({ path: `examples/languages/${language}` });
   expect(plan.cacheSelections).toEqual([plan.selection]);
   expect(() => planDiagnostic(repository, "windows-x64", "node-22", `windows-${language}-preparation`)).toThrow(
-    "is unavailable for the project root",
+    `are unavailable for the project root 'examples/languages/${language}'`,
   );
   expect(plan.image).toBeUndefined();
 });

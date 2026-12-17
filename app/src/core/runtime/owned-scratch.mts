@@ -1,4 +1,4 @@
-import { readBoundedFile } from "./file-reads.js";
+import { readBoundedFile } from "./file-reads.ts";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -16,7 +16,7 @@ import {
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
-import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../storage/process-lock.js";
+import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../storage/process-lock.ts";
 
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";

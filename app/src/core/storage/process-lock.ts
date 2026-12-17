@@ -1,4 +1,4 @@
-import { readBoundedFile } from "../runtime/file-reads.js";
+import { readBoundedFile } from "../runtime/file-reads.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
