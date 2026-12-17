@@ -1,6 +1,6 @@
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { diagnosticError, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ciTargets, groupedCIMatrix } from "../app/src/core/execution/ci/ci-targets.ts";
@@ -118,29 +118,33 @@ async function qualifyWindowsPreparation(
       owner: scratch.owner,
       label,
     });
-  const shell = ["shell", "--path", path, ...toolchain, "--", process.execPath];
+  // The shell sets its own cache environment. Apply qualification paths inside that shell.
+  const inShell = (label: string, variable: string, args: string[]) =>
+    run(label, ["shell", "--path", path, ...toolchain, "--", "env", variable, process.execPath, ...args]);
   let failure: unknown;
   try {
     await run("register-project", ["project", "add", "."]);
     await run("install-tools", ["tools", "install", "--path", path, ...toolchain]);
     if (language === "perl") {
-      env.WORKBENCH_CHECK_PREPARED_CPAN = join(scratch.directory, "cpan");
-      const receipt = join(env.WORKBENCH_CHECK_PREPARED_CPAN, ".workbench-cpan");
-      const setup = [...shell, cli, "perl-check-exec", "--", "prepare"];
-      await run("cold-preparation", setup);
+      const destination = join(scratch.directory, "cpan");
+      const receipt = join(destination, ".workbench-cpan");
+      const perl = (label: string, args: string[]) =>
+        inShell(label, `WORKBENCH_CHECK_PREPARED_CPAN=${destination}`, [cli, "perl-check-exec", "--", ...args]);
+      await perl("cold-preparation", ["prepare"]);
       const installed = statSync(receipt);
-      await run("warm-preparation", setup);
+      await perl("warm-preparation", ["prepare"]);
       const reused = statSync(receipt);
       if (installed.ino !== reused.ino || installed.mtimeMs !== reused.mtimeMs)
         throw new Error("Warm Perl preparation replaced the verified installation");
-      await run("load-native-extension", [...shell, cli, "perl-check-exec", "--", "run", "-MJSON::XS", "-e", "exit 0"]);
+      await perl("load-native-extension", ["run", "-MJSON::XS", "-e", "exit 0"]);
     } else {
-      env.WORKBENCH_DEPENDENCIES_DIR = join(
-        scratch.directory,
-        ...Array<string>(6).fill("ruby-dependencies-abcdefghijklmnop"),
-      );
-      await run("cold-preparation", [...shell, "scripts/check.mjs", "setup", root]);
-      await run("check-native-extensions", [...shell, "scripts/check.mjs", "test", root]);
+      const destination = join(scratch.directory, ...Array<string>(6).fill("ruby-dependencies-abcdefghijklmnop"));
+      const ruby = (label: string, role: string) =>
+        inShell(label, `WORKBENCH_DEPENDENCIES_DIR=${destination}`, ["scripts/check.mjs", role, root]);
+      await ruby("cold-preparation", "setup");
+      if (!readdirSync(join(destination, "ruby"), { recursive: true }).some((file) => file.endsWith(".workbench-gems")))
+        throw new Error("Ruby preparation did not publish to the qualified installation path");
+      await ruby("check-native-extensions", "test");
     }
   } catch (error) {
     failure = error;

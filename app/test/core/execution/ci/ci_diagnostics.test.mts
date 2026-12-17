@@ -14,6 +14,7 @@ import { removeOwnedTree } from "../../../../src/core/runtime/owned-scratch.mjs"
 import { ciPlatforms } from "../../../../src/core/execution/ci/support/ci-platforms.mts";
 import { ciCoverageEnvironment, ciCoverageOutput } from "../../../../src/core/execution/ci/support/ci-reports.mts";
 import { parseAllDocuments } from "../../../../src/core/configuration/runtime-parsers.mjs";
+import { isolateFixtureGit } from "../../../fixtures/git-environment.mts";
 
 const repository = resolve(import.meta.dirname, "../../../../..");
 
@@ -65,14 +66,32 @@ test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and
   expect(plan.image).toBeUndefined();
 });
 
-test("the lightweight entry point plans a dispatch without application bundles", () => {
+test("the lightweight planner and bundled runner agree on the dispatch", () => {
   const output = mkdtempSync(join(tmpdir(), "workbench-diagnostic-plan-"));
   try {
+    const gitRoot = join(output, "source");
+    mkdirSync(gitRoot);
+    const env = { ...process.env };
+    isolateFixtureGit(env);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: gitRoot, env, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Fixture",
+    );
+    const revision = git("rev-parse", "HEAD");
     const values = join(output, "workflow-output");
     execFileSync(process.execPath, ["scripts/ci-diagnostic-plan.mts"], {
       cwd: repository,
       env: {
-        ...process.env,
+        ...env,
+        GITHUB_SHA: revision,
         DIAGNOSTIC_TARGET: "windows-x64",
         DIAGNOSTIC_PROFILE: "node-22",
         DIAGNOSTIC_GROUP: "windows-process-ownership",
@@ -97,7 +116,13 @@ test("the lightweight entry point plans a dispatch without application bundles",
     writeFileSync(join(reports, "selection.json"), wire);
     const result = spawnSync(process.execPath, ["scripts/ci-diagnostics.mjs", "--plan"], {
       cwd: repository,
-      env: { ...process.env, GITHUB_SHA: dispatch.revision, RUNNER_TEMP: output },
+      env: {
+        ...env,
+        GIT_DIR: join(gitRoot, ".git"),
+        GIT_WORK_TREE: gitRoot,
+        GITHUB_SHA: revision,
+        RUNNER_TEMP: output,
+      },
       encoding: "utf8",
     });
     expect(result.stderr).toBe("");
@@ -270,7 +295,7 @@ test.each([0, 7])("large diagnostic streams retain the actual child status %s", 
         "--input-type=module",
         "-e",
         `
-      import { runDiagnosticTests } from "./scripts/ci-diagnostic-tests.mts";
+      import { runDiagnosticTests } from "./scripts/ci-diagnostic-command.mts";
       try {
         await runDiagnosticTests(process.execPath, ["-e", "console.log('first'); process.stdout.write('x'.repeat(80000)); console.error('failure detail'); console.log('last'); process.exitCode = ${String(status)}"], process.argv[1], new AbortController().signal);
       } catch (error) {

@@ -15,6 +15,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
   "scripts/check-native-archive.mts",
   "scripts/ci-cache.mts",
   "scripts/ci-cache-metrics.mts",
+  "scripts/ci-diagnostic-command.mts",
   "scripts/ci-diagnostic-tests.mts",
   "scripts/ci-diagnostic-groups.mts",
   "scripts/ci-acquire.mts",
