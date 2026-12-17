@@ -287,18 +287,25 @@ export async function executePerlCheck(directory: string, distribution: string, 
             await removeOwnedCache(destination);
           }
           await withCacheInstallation(destination, false, (payload) => {
-            if (statSync(stage).dev === statSync(payload).dev) {
-              renameSync(join(stage, "local"), join(payload, "local"));
-              renameSync(join(stage, receipt), join(payload, receipt));
-            } else {
-              // The project can place its cache on a different drive from Windows temporary storage.
-              cpSync(join(stage, "local"), join(payload, "local"), {
+            const source = join(stage, "local");
+            const target = join(payload, "local");
+            try {
+              renameSync(source, target);
+            } catch (error) {
+              const code = (error as NodeJS.ErrnoException).code;
+              // Windows can refuse to move a directory tree into the deep transaction path, even on the same drive.
+              if (code !== "EXDEV" && !(process.platform === "win32" && (code === "EPERM" || code === "EACCES")))
+                throw error;
+              cpSync(source, target, {
                 recursive: true,
                 errorOnExist: true,
                 force: false,
+                mode: constants.COPYFILE_FICLONE,
               });
-              writeCpanInstallationReceipt(payload, installation.identity);
             }
+            copyFileSync(join(stage, receipt), join(payload, receipt), constants.COPYFILE_EXCL);
+            if (!cpanInstallationReady(payload, installation.identity, true))
+              throw new Error("The staged Perl installation failed inventory verification");
             renameSync(payload, destination);
           });
           console.log(`Installed locked Perl dependencies (${elapsed(deploymentStarted)})`);
