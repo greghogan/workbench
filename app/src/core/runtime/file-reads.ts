@@ -181,8 +181,9 @@ export async function readBoundedFileAsync(path: string, maximum: number, kind =
 }
 
 /** Stream one verified file without following a replacement symlink. */
-export function hashFileAsync(path: string, signal?: AbortSignal): Promise<string> {
-  return streamFileDigest(path, undefined, undefined, signal).then(({ digest }) => digest);
+export function hashFileAsync(path: string, signal?: AbortSignal, maximum?: number): Promise<string> {
+  if (maximum !== undefined) validateLimit(maximum);
+  return streamFileDigest(path, undefined, maximum, signal).then(({ digest }) => digest);
 }
 
 /** Copy into an exclusive candidate while checking the source and hashing the copied bytes. */
@@ -191,7 +192,7 @@ export async function copyFileDigest(
   target: string,
   maximum = Number.MAX_SAFE_INTEGER,
   signal?: AbortSignal,
-): Promise<{ digest: string; mode: number }> {
+): Promise<{ digest: string; mode: number; bytes: number }> {
   validateLimit(maximum);
   signal?.throwIfAborted();
   const output = await open(target, "wx", 0o600);
@@ -231,7 +232,7 @@ function streamFileDigest(path: string, output?: FileHandle, maximum = Number.MA
     }
     validateRead(path, "file", before, await file.stat(), length);
     signal?.throwIfAborted();
-    return { digest: hash.digest("hex"), mode: before.mode };
+    return { digest: hash.digest("hex"), mode: before.mode, bytes: length };
   });
 }
 

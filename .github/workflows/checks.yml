@@ -217,8 +217,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - name: Prepare source dependencies and local bundles
-        run: node scripts/setup-development.mjs --build-only
+      - uses: ./.github/actions/prepare-workbench-source
+        with:
+          cache: 'true'
       - run: node bin/workbench.mjs project add .
       - name: Acquire the declared root toolchain
         run: node bin/workbench.mjs tools install --path .

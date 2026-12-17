@@ -1,18 +1,15 @@
 import type { InheritedWindowsJob } from "../../runtime/windows-process.mjs";
-import { runOwnedChild, captureOwnedChild } from "../../runtime/owned-child.mjs";
 import { randomUUID } from "node:crypto";
 import { processFailure } from "../../runtime/process-outcome.mjs";
-import { combineFailures, settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
+import { settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
-import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
+import { openVerificationKeyring } from "./openpgp-keyring.js";
 import { AcquisitionRejected } from "./network-retry.mts";
-import { mkdtempSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { Readable, Transform, Writable, PassThrough } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { artifactProof } from "./artifact-proofs.js";
-import { commandInvocation } from "../tool-execution.js";
 import { required } from "../../runtime/invariants.js";
 import type { ArtifactSource } from "./artifact-streams.js";
 import { verifiedSignatureStatus } from "../../review/signature-status.js";
@@ -142,37 +139,9 @@ export async function withClearSignedCatalogVerifier<T>(
   action: (verify: (source: ArtifactSource) => Promise<string>) => Promise<T>,
   inheritedWindowsJob?: InheritedWindowsJob,
 ): Promise<T> {
-  const home = createOwnedScratch(tmpdir(), "workbench-catalog");
-  // Concurrent catalog verifiers share public keys. A persisted random seed would add shared mutable state.
-  const common = [
-    "--batch",
-    "--no-options",
-    "--homedir",
-    ".",
-    "--no-auto-key-retrieve",
-    "--no-autostart",
-    "--no-random-seed-file",
-  ];
-  const gpg = (args: string[], limit = 1024 * 1024) =>
-    captureOwnedChild(
-      "gpg",
-      args,
-      {
-        cwd: home.directory,
-        env: process.env,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-        ...(inheritedWindowsJob
-          ? { inheritWindowsJob: inheritedWindowsJob }
-          : { owner: home.owner, stopDescendantsOnExit: true }),
-      },
-      limit,
-    );
+  const home = await openVerificationKeyring(keys, signal, { name: "catalog", inheritedJob: inheritedWindowsJob });
   let failure: unknown;
   try {
-    writeFileSync(join(home.directory, "keys.asc"), keys, { mode: 0o600 });
-    const imported = await gpg([...common, "--dearmor", "--output", "keys.gpg", "keys.asc"]);
-    const importFailure = processFailure("GnuPG key preparation", imported);
-    if (importFailure) throw importFailure;
     return await action(async (source) => {
       const limit = 8 * 1024 ** 2;
       const started = performance.now();
@@ -183,19 +152,10 @@ export async function withClearSignedCatalogVerifier<T>(
       let verificationFailure: unknown;
       try {
         const decrypt = async (time?: string) => {
-          const verified = await gpg(
-            [
-              ...common,
-              "--no-default-keyring",
-              "--keyring",
-              "./keys.gpg",
-              "--status-fd",
-              "2",
-              ...(time ? ["--faked-system-time", time] : []),
-              "--decrypt",
-              catalog,
-            ],
+          const verified = await home.capture(
+            ["--status-fd", "2", ...(time ? ["--faked-system-time", time] : []), "--decrypt", catalog],
             limit + 64 * 1024,
+            { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) },
           );
           const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
           if (failure) throw failure;
@@ -249,75 +209,29 @@ export async function withClearSignedCatalogVerifier<T>(
 export async function signatureVerifier(signature: ArtifactSignature, signal: AbortSignal) {
   if (!signature.signers.length || signature.signers.some((signer) => !/^[A-F0-9]{40}(?:[A-F0-9]{24})?$/.test(signer)))
     throw new Error("artifact signature requires pinned full signer fingerprints");
-  const home = mkdtempSync(join(realpathSync.native(tmpdir()), "workbench-authentication-"));
-  const retained = (cause: unknown) =>
-    new Error(`Signature verifier drainage is unproven; preserving authentication state: ${home}`, { cause });
-  let preserve = false;
+  const proof = await artifactProof(signature.url, 64 * 1024, "artifact signature", signal, signature.backupUrls);
+  const home = await openVerificationKeyring(signature.keys, signal, { name: "authentication" });
   try {
-    const keys = join(home, "keys.asc");
-    writeFileSync(keys, signature.keys, { mode: 0o600 });
-    const proof = await artifactProof(signature.url, 64 * 1024, "artifact signature", signal, signature.backupUrls);
-    writeFileSync(join(home, "artifact.sig"), proof.bytes, { mode: 0o600 });
-    const arguments_ = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
-    preserve = true;
-    const imported = await captureOwnedChild(
-      "gpg",
-      [...arguments_, "--dearmor", "--output", "keys.gpg", "keys.asc"],
-      {
-        cwd: home,
-        env: process.env,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
-        stopDescendantsOnExit: true,
-      },
-      64 * 1024,
-    );
-    preserve = imported.descendantsActive === true;
-    const importFailure = processFailure("GnuPG key preparation", imported);
-    if (preserve) throw importFailure ?? new Error("GnuPG key preparation left active or unconfirmed descendants");
-    if (importFailure) throw importFailure;
-    // Relative verifier paths also work under Git Bash, where drive-letter keyring paths are ambiguous.
-    const invocation = commandInvocation(
-      "gpg",
-      [
-        ...arguments_,
-        "--no-default-keyring",
-        "--keyring",
-        "./keys.gpg",
-        "--status-fd",
-        "2",
-        "--verify",
-        "artifact.sig",
-        "-",
-      ],
-      process.env,
-      home,
-    );
+    writeFileSync(join(home.directory, "artifact.sig"), proof.bytes, { flag: "wx", mode: 0o600 });
     const input = new PassThrough();
     const controller = new AbortController();
     let status = Buffer.alloc(0),
       failure: Error | undefined;
-    const completed = runOwnedChild(
-      required(invocation[0], "signature verification needs a command"),
-      invocation.slice(1),
-      {
-        cwd: home,
-        env: process.env,
-        signal: AbortSignal.any([signal, controller.signal]),
-        stopDescendantsOnExit: true,
-        input,
-        output: (out, err) => {
-          out.resume();
-          err.on("data", (chunk: Buffer) => {
-            const remaining = 64 * 1024 - status.length;
-            status = Buffer.concat([status, chunk.subarray(0, Math.max(0, remaining))]);
-            if (chunk.length > remaining) {
-              failure ??= new Error("signature verifier output exceeds its limit");
-              controller.abort();
-            }
-          });
-        },
+    const completed = home.stream(["--status-fd", "2", "--verify", "artifact.sig", "-"], {
+      signal: AbortSignal.any([signal, controller.signal]),
+      input,
+      output: (out, err) => {
+        out.resume();
+        err.on("data", (chunk: Buffer) => {
+          const remaining = 64 * 1024 - status.length;
+          status = Buffer.concat([status, chunk.subarray(0, Math.max(0, remaining))]);
+          if (chunk.length > remaining) {
+            failure ??= new Error("signature verifier output exceeds its limit");
+            controller.abort();
+          }
+        });
       },
-    );
+    });
     const relay = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         input.write(chunk, (error) => {
@@ -352,26 +266,17 @@ export async function signatureVerifier(signature: ArtifactSignature, signal: Ab
         cancelled ??= (async () => {
           controller.abort();
           input.destroy();
-          let outcome: Awaited<typeof completed>;
           try {
-            outcome = await completed;
-          } catch (error) {
-            throw retained(error);
+            await completed;
+          } finally {
+            home.release();
           }
-          if (outcome.descendantsActive)
-            throw retained(outcome.error ?? new Error("Signature verifier descendants remain active"));
-          rmSync(home, { recursive: true, force: true });
         })();
         return cancelled;
       },
     };
   } catch (error) {
-    if (preserve) throw retained(error);
-    try {
-      rmSync(home, { recursive: true, force: true });
-    } catch (cleanup) {
-      throw combineFailures(error, cleanup, "Signature verification and cleanup failed");
-    }
+    await settleCleanup([home.release], error);
     throw error;
   }
 }

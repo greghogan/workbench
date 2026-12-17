@@ -87,19 +87,20 @@ test("quiet native image preparation forwards only known markers across output c
 test.skipIf(process.platform === "win32").each([
   ["ruby", buildRuby],
   ["php", buildPhp],
-] as const)("the %s source installer announces the command that actually starts", (tool, build) => {
+] as const)("the %s source installer announces the command that actually starts", async (tool, build) => {
   const root = mkdtempSync(join(tmpdir(), "workbench-source-build-progress-"));
   vi.stubEnv("WORKBENCH_IMAGE_TOOL_PROGRESS", "1");
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const observed: [string, string][] = [];
   try {
-    build(join(root, "source"), root, join(root, "prefix"), (command, args) => {
-      if (command === "brew") return "/opt/package";
-      observed.push([
-        command.endsWith("configure") ? "configure" : String(args[0]),
-        String(stderr.mock.lastCall?.[0]).trim(),
-      ]);
-      return "";
+    await build(join(root, "source"), root, join(root, "prefix"), {
+      query: () => "/opt/package",
+      async run(command, args) {
+        observed.push([
+          command.endsWith("configure") ? "configure" : String(args[0]),
+          String(stderr.mock.lastCall?.[0]).trim(),
+        ]);
+      },
     });
     expect(observed).toEqual([
       ["configure", imageToolMarker(tool, "configure")],

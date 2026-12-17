@@ -44,9 +44,10 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
         signal,
         stopDescendantsOnExit: true,
       } as const;
-      const outcome = await (capture
-        ? captureOwnedChild(command, [...args], options, limit, process.stderr)
-        : runOwnedChild(command, [...args], { ...options, inheritInput: true, inheritOutput: true })
+      const outcome = await (
+        capture
+          ? captureOwnedChild(command, [...args], options, limit, process.stderr)
+          : runOwnedChild(command, [...args], { ...options, inheritInput: true, inheritOutput: true })
       ).catch((error: unknown) => {
         if (missing && isRecord(error) && error.code === "ENOENT") return undefined;
         ownership.uncertain ||= !(isRecord(error) && error.code === "ENOENT");
@@ -55,9 +56,10 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
       if (outcome === undefined) return undefined;
       ownership.uncertain ||= outcome.descendantsActive === true;
       if (missing && isRecord(outcome.error) && outcome.error.code === "ENOENT") return undefined;
-      const failure = outcome.error ??
+      const failure =
+        outcome.error ??
         (!cleanup && controller.signal.aborted ? new Error("Managed preparation cancelled") : undefined);
-      const stdout = "stdout" in outcome ? outcome.stdout : "";
+      const stdout = "stdout" in outcome && typeof outcome.stdout === "string" ? outcome.stdout : "";
       const problem = processFailure(command, { ...outcome, ...(failure ? { error: failure } : {}) }, { stdout });
       if (problem) throw problem;
       return stdout.trim();

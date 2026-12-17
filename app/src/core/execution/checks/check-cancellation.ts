@@ -5,6 +5,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import type { ProcessLock } from "../../storage/process-lock.js";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { runOwnedChild } from "../../runtime/owned-child.mjs";
+import { DiagnosticCapture } from "../../diagnostics/diagnostic-text.mjs";
 
 export class ChecksCancelled extends Error {
   constructor(subject = "Checks") {
@@ -105,30 +106,36 @@ export class CheckCancellation {
     if (!command) throw new Error("Command requires an executable");
     const redirected = this.output !== process.stdout;
     if (process.platform === "win32") {
+      const stderrExcerpt = inheritInput ? undefined : new DiagnosticCapture();
       const outcome = await runOwnedChild(command, args, {
         cwd: directory,
         env,
         signal: this.signal,
         inheritInput,
         inheritOutput: inheritInput && !redirected,
-        ...(redirected
+        ...(redirected || stderrExcerpt
           ? {
               output: (stdout: NodeJS.ReadableStream, stderr: NodeJS.ReadableStream) => {
                 stdout.pipe(this.output, { end: false });
                 stderr.pipe(process.stderr, { end: false });
+                if (stderrExcerpt)
+                  stderr.on("data", (bytes: Buffer) => {
+                    stderrExcerpt.add(bytes);
+                  });
               },
             }
           : {}),
         stopDescendantsOnExit: true,
         ...(owner ? { owner } : {}),
       });
-      if (outcome.error) throw processFailure(command, outcome, undefined, { cwd: directory, env }) ?? outcome.error;
+      const output = stderrExcerpt ? { stderr: stderrExcerpt.text() } : undefined;
+      if (outcome.error) throw processFailure(command, outcome, output, { cwd: directory, env }) ?? outcome.error;
       this.checkpoint();
       if (outcome.status !== null && outcome.signal === null && forwardExitStatus) {
         forwardExitStatus(outcome.status);
         return;
       }
-      const failure = processFailure(command, outcome, undefined, { cwd: directory, env });
+      const failure = processFailure(command, outcome, output, { cwd: directory, env });
       if (failure) throw failure;
       return;
     }

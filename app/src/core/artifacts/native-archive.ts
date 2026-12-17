@@ -198,17 +198,19 @@ export async function writeNativeArchive(
     const path = join(cache, installationManifest);
     await writeFile(path, document(), { flag: "wx", mode: 0o600 });
     try {
-      return await packZipPaths(
+      await packZipPaths(
         cache,
         archive,
         [...roots, ...(signing ? componentMetadata : []), installationManifest],
         archive.endsWith(".uncompressed.zip") ? "uncompressed.zip" : "zip",
         signal,
-        { owner: ciProcessOwner(), maximum: limits.compressed },
+        ciProcessOwner(),
       );
+      if ((await lstat(archive)).size > limits.compressed) throw new Error("Native archive exceeds its byte limit");
     } finally {
       await rm(path);
     }
+    return;
   }
 
   const pack = tar.pack();

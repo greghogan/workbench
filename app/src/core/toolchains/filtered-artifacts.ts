@@ -83,71 +83,79 @@ function validateFilter(filter: ArchiveFilter): RegExp[] {
   });
 }
 
+/** Some proof formats bind a locally acquired file or its repository metadata. */
+export function canStreamFilteredArtifact(asset: ToolAsset): boolean {
+  return !asset.repository && asset.attestation?.format !== "message-signature";
+}
+
 /** Each replay extracts privately; only complete verified contents become visible to the installer. */
 export async function extractFilteredArtifact(
   asset: ToolAsset & { filter: ArchiveFilter },
   destination: string,
   limits: ArtifactLimits = artifactLimits,
   parent?: AbortSignal,
+  verifiedArchive?: string,
 ): Promise<string> {
+  if (!verifiedArchive && !canStreamFilteredArtifact(asset))
+    throw new AcquisitionRejected("This archive's proofs require a verified download before filtering");
   const patterns = validateFilter(asset.filter);
   const target = join(destination, "content");
   if (existsSync(target)) throw new AcquisitionRejected("Filtered acquisition requires a fresh destination");
   const deadline = AbortSignal.timeout(limits.milliseconds);
   const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
-  return withArtifactResponse(
-    asset.url,
-    async (source) => {
-      const attempt = mkdtempSync(join(destination, ".filtered-attempt-"));
-      let signature: Awaited<ReturnType<typeof signatureVerifier>> | undefined;
-      let failure: unknown;
-      try {
+  const consume = async (source: () => Readable) => {
+    const attempt = mkdtempSync(join(destination, ".filtered-attempt-"));
+    let signature: Awaited<ReturnType<typeof signatureVerifier>> | undefined;
+    let failure: unknown;
+    try {
+      if (!verifiedArchive) {
         if (asset.attestation) await authenticateAttestation(asset.attestation, asset.sha256, signal);
         if (asset.checksums) await authenticateChecksums(asset.checksums, asset.sha256, signal);
         if (asset.signature) signature = await signatureVerifier(asset.signature, signal);
-        const { content, entries } = await extractTar(
-          { name: new URL(asset.url).pathname, sha256: asset.sha256, strip: asset.strip },
-          attempt,
-          limits,
-          () => source,
-          signal,
-          asset.filter.required,
-          { patterns, ...(signature && { signature: signature.relay }) },
-        );
-        await signature?.finish();
-        if (signature) {
-          const verified = signature;
-          signature = undefined;
-          await verified.cancel();
-        }
-        const manifest = JSON.stringify({
-          source: asset.sha256,
-          filter: filterIdentity(asset.filter),
-          policy: acquisitionIdentity(asset),
-          provenance: acquisitionProvenance(asset),
-          entries: entries.sort((a, b) => a.path.localeCompare(b.path)),
-        });
-        writeFileSync(join(content, ".workbench-manifest.json"), manifest);
-        writeFileSync(join(content, ".workbench-manifest.sha256"), createHash("sha256").update(manifest).digest("hex"));
-        signal.throwIfAborted();
-        renameSync(content, target);
-      } catch (error) {
-        failure = error;
       }
-      await settleNetworkCleanup(
-        [
-          () => signature?.cancel(),
-          () => {
-            rmSync(attempt, { recursive: true, force: true });
-          },
-        ],
-        failure,
+      const { content, entries } = await extractTar(
+        { name: new URL(asset.url).pathname, sha256: asset.sha256, strip: asset.strip },
+        attempt,
+        limits,
+        source,
+        signal,
+        asset.filter.required,
+        { patterns, ...(signature && { signature: signature.relay }) },
       );
-      return target;
-    },
-    signal,
-    asset.backupUrls,
-  );
+      await signature?.finish();
+      if (signature) {
+        const verified = signature;
+        signature = undefined;
+        await verified.cancel();
+      }
+      const manifest = JSON.stringify({
+        source: asset.sha256,
+        filter: filterIdentity(asset.filter),
+        policy: acquisitionIdentity(asset),
+        provenance: acquisitionProvenance(asset),
+        entries: entries.sort((a, b) => a.path.localeCompare(b.path)),
+      });
+      writeFileSync(join(content, ".workbench-manifest.json"), manifest);
+      writeFileSync(join(content, ".workbench-manifest.sha256"), createHash("sha256").update(manifest).digest("hex"));
+      signal.throwIfAborted();
+      renameSync(content, target);
+    } catch (error) {
+      failure = error;
+    }
+    await settleNetworkCleanup(
+      [
+        () => signature?.cancel(),
+        () => {
+          rmSync(attempt, { recursive: true, force: true });
+        },
+      ],
+      failure,
+    );
+    return target;
+  };
+  return verifiedArchive
+    ? consume(() => createReadStream(verifiedArchive))
+    : withArtifactResponse(asset.url, (source) => consume(() => source), signal, asset.backupUrls);
 }
 
 /** Extract acquired tar bytes into private staging with the reader used by filtered downloads. */

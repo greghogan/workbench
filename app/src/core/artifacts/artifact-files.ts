@@ -9,7 +9,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
@@ -21,12 +20,12 @@ import {
 export type { FileArtifactManifest } from "./artifact-manifest.mjs";
 import { imageHash } from "./image-contract.js";
 import {
-  copyArtifactPayload,
   encodeManifest,
   manifestBytes,
   manifestName,
   manifestOutput,
   stageArtifactPayload,
+  transferArtifactPayload,
   validatePayload,
 } from "./artifact-file-payload.js";
 import {
@@ -84,7 +83,6 @@ import { runCommandAsync } from "../execution/checks/check-command.js";
 import { gitRevision } from "../git/refs.js";
 import { gitBytes } from "../git/git-snapshot.js";
 import { createHash } from "node:crypto";
-import { copyFile } from "node:fs/promises";
 import { snapshotCIProject } from "../execution/ci/ci-workspace.js";
 import { CILifecycle, withCIProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
@@ -176,33 +174,64 @@ export function artifactFileName(row: ArtifactPlanEntry): string {
   return `artifact.${extension}`;
 }
 
-function sourceFiles(root: string, names: readonly string[], repository = gitRevision(root, "HEAD") !== undefined) {
-  const files = new Map<string, [string, string, number]>();
-  const inspect = (name: string) => {
-    const path = ownedPath(root, name);
-    const metadata = lstatSync(path);
-    if (metadata.isDirectory()) {
-      const children = repository
-        ? gitBytes(root, [
-            "--literal-pathspecs",
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            name,
-          ])
-            .toString()
-            .split("\0")
-            .filter(Boolean)
-        : readdirSync(path).map((child) => `${name}/${child}`);
-      for (const child of new Set(children)) if (existsSync(ownedPath(root, child))) inspect(child);
-    } else if (metadata.isFile()) files.set(name, [name, hashFile(path), metadata.mode & 0o111]);
-    else throw new InvalidInput(`${name}: expected a regular recipe input`);
+function sourceFileReader(root: string, requested: readonly string[], repository: boolean) {
+  const observations = new Map<string, [string, string, number]>();
+  let gitPaths: string[] | undefined;
+  const listGitPaths = () => {
+    // One literal-path query serves all recipe directories in this observation.
+    gitPaths ??= gitBytes(root, [
+      "--literal-pathspecs",
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "-z",
+      "--",
+      ...requested,
+    ])
+      .toString()
+      .split("\0")
+      .filter(Boolean);
+    return gitPaths;
   };
-  for (const name of [...names].sort()) inspect(name);
-  return [...files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, entry]) => entry);
+  return (names: readonly string[]) => {
+    const files = new Map<string, [string, string, number]>();
+    const inspect = (name: string) => {
+      const existing = observations.get(name);
+      if (existing) {
+        files.set(name, existing);
+        return;
+      }
+      const path = ownedPath(root, name);
+      const metadata = lstatSync(path);
+      if (metadata.isDirectory()) {
+        const children = repository
+          ? listGitPaths().filter((child) => name === "." || child.startsWith(name + "/"))
+          : readdirSync(path).map((child) => (name === "." ? child : `${name}/${child}`));
+        for (const child of new Set(children)) if (existsSync(ownedPath(root, child))) inspect(child);
+      } else if (metadata.isFile()) {
+        const value: [string, string, number] = [name, hashFile(path), metadata.mode & 0o111];
+        observations.set(name, value);
+        files.set(name, value);
+      } else throw new InvalidInput(`${name}: expected a regular recipe input`);
+    };
+    for (const name of [...new Set(names)].sort()) inspect(name);
+    return [...files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, entry]) => entry);
+  };
+}
+
+function sourceFiles(root: string, names: readonly string[]) {
+  return sourceFileReader(root, names, gitRevision(root, "HEAD") !== undefined)(names);
+}
+
+function recipeSourcePaths(rows: readonly ArtifactPlanEntry[]): string[] {
+  const paths = new Set<string>();
+  for (const row of rows) {
+    const recipe = fileRecipe(row);
+    if ("inputs" in recipe) for (const name of recipe.inputs) paths.add(name);
+    if ("verifyInputs" in recipe) for (const name of recipe.verifyInputs) paths.add(name);
+  }
+  return [...paths].sort();
 }
 
 export function recipeKey(row: ArtifactPlanEntry, toolchain?: string) {
@@ -591,16 +620,12 @@ function verifierKey(
   root: string,
   row: ArtifactPlanEntry,
   readFiles = (names: readonly string[]) => sourceFiles(root, names),
+  selected = resolveFileRecipe(root, row),
 ) {
-  const recipe = fileRecipe(row);
-  if ("nativeProfile" in recipe) {
-    const { profile } = nativeSelection(root, row, recipe);
-    return imageHash(JSON.stringify([recipe.bootstrapImage, profile.offline.verify]));
-  }
-  if ("storeProfile" in recipe && recipe.bootstrapImage) {
-    const { profile } = storeSelection(root, row, recipe);
-    return imageHash(JSON.stringify([recipe.bootstrapImage, profile.offline.verify]));
-  }
+  const recipe = selected.recipe;
+  if (selected.backend === "native" || (selected.backend === "store" && selected.recipe.bootstrapImage))
+    return imageHash(JSON.stringify([selected.recipe.bootstrapImage, selected.profile.offline.verify]));
+  if ("nativeProfile" in recipe) throw new InvalidInput("Missing native verifier profile");
   const image = recipeImageProfile(root, row, recipe.verify);
   const verifier = image
     ? [recipe.verify, image.name, offlineInputs(root, image, row.platform.slice("linux-".length))]
@@ -655,19 +680,21 @@ async function verifyPayload(
   archiveSigning?: PublisherSigningPolicy,
 ) {
   requireLocalHost(row);
-  if (preparedInputArchive(row) && inputKey(root, row, toolchain) !== data.inputs)
-    throw new StateConflict("Prepared artifact does not match the receiving project profile inputs");
-  const native = "nativeProfile" in row.definition;
+  const selected = resolveFileRecipe(root, row);
   const revision = artifactSourceRevision(root);
-  const verifier = verifierKey(root, row);
+  const prepareInputs = selected.backend !== "command";
+  if (prepareInputs && inputKey(root, row, toolchain, revision, undefined, selected) !== data.inputs)
+    throw new StateConflict("Prepared artifact does not match the receiving project profile inputs");
+  const native = selected.backend === "native";
+  const verifier = verifierKey(root, row, undefined, selected);
   const nativeScratch = native ? nativeArchiveScratch(root, "verify") : undefined;
   const scratch = nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-"));
   try {
     // Give the verifier its own path, outside the checkout and separate from the retained candidate.
     // Native restore authenticates this private copy before extraction and checks its complete inventory.
-    if (native) copyArtifactPayload(directory, data, scratch);
-    else stageArtifactPayload(directory, data, scratch);
+    await stageArtifactPayload(directory, data, scratch, { verifyClone: !native });
     await runRecipe(root, row, "verify", scratch, {
+      selected,
       toolchain,
       expectedInputs: data.inputs,
       verifiedSha256: data.sha256,
@@ -678,9 +705,10 @@ async function verifyPayload(
           : {}),
     });
     if (artifactSourceRevision(root) !== revision) throw new StateConflict("Artifact verification source changed");
-    if (verifierKey(root, row) !== verifier)
+    const current = resolveFileRecipe(root, row);
+    if (verifierKey(root, row, undefined, current) !== verifier)
       throw new StateConflict("Artifact verifier inputs changed during verification");
-    if (preparedInputArchive(row) && inputKey(root, row, toolchain) !== data.inputs)
+    if (prepareInputs && inputKey(root, row, toolchain, revision, undefined, current) !== data.inputs)
       throw new StateConflict("Prepared profile inputs changed during verification");
     if (!native) validatePayload(scratch, data);
     validatePayload(directory, data);
@@ -717,23 +745,17 @@ export interface FileArtifactState {
   detail?: string;
 }
 
-function observeArtifactInputs(root: string) {
+function observeArtifactInputs(root: string, rows: readonly ArtifactPlanEntry[]) {
   let head: string | undefined;
   let revision: string | null | undefined;
   const currentHead = () => {
     head ??= gitRevision(root, "HEAD") ?? "";
     return head;
   };
-  const observed = new Map<string, ReturnType<typeof sourceFiles>>();
+  let reader: ReturnType<typeof sourceFileReader> | undefined;
   const files = (names: readonly string[]) => {
-    const paths = [...new Set(names)].sort();
-    const key = JSON.stringify(paths);
-    let contents = observed.get(key);
-    if (!contents) {
-      contents = sourceFiles(root, paths, currentHead() !== "");
-      observed.set(key, contents);
-    }
-    return contents;
+    reader ??= sourceFileReader(root, recipeSourcePaths(rows), currentHead() !== "");
+    return reader(names);
   };
   return {
     inputs(row: ArtifactPlanEntry, toolchain?: string) {
@@ -779,7 +801,7 @@ export function inspectFileArtifactStates(
   }
   const preference = { unavailable: 0, missing: 1, outdated: 2, unverified: 3, verified: 4 };
   const inputsByRecipe = new Map<string, string | null>();
-  const observed = observeArtifactInputs(root);
+  const observed = observeArtifactInputs(root, rows);
   const current = new Map<string, Map<string, FileArtifactState>>();
   const measuredAt = new Date().toISOString();
   for (const name of names.sort()) {
@@ -906,16 +928,7 @@ export async function stagePublishedFileArtifact(artifact: FileArtifact, destina
     artifact.directory,
     async () => {
       const { manifest } = artifact;
-      const file = ownedPath(artifact.directory, manifest.file);
-      const entry = lstatSync(file);
-      if (!entry.isFile() || entry.size !== manifest.bytes)
-        throw new StateConflict("Artifact payload does not match its manifest");
-      await copyFile(file, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      if (
-        hashFile(destination, manifest.bytes, "publication asset") !== manifest.sha256 ||
-        statSync(destination).size !== manifest.bytes
-      )
-        throw new StateConflict("Artifact payload does not match its manifest");
+      await transferArtifactPayload(ownedPath(artifact.directory, manifest.file), destination, manifest);
     },
     undefined,
     undefined,
@@ -1048,7 +1061,9 @@ export async function useDevelopmentArchive(
         if (managed) {
           const scratch = mkdtempSync(join(artifact.directory, ".store-shell-"));
           try {
-            const file = stageArtifactPayload(artifact.directory, artifact.manifest, scratch);
+            const file = await stageArtifactPayload(artifact.directory, artifact.manifest, scratch, {
+              signal: cancellation.signal,
+            });
             if (artifact.manifest.inputs !== inputKey(root, row, toolchain))
               throw new StateConflict("The project profile changed during archive activation");
             cancellation.signal.throwIfAborted();
@@ -1075,7 +1090,10 @@ export async function useDevelopmentArchive(
             await publish(
               async (stage) => {
                 // Stage a private copy so the bytes authenticated here are the bytes restored below.
-                const archive = copyArtifactPayload(artifact.directory, artifact.manifest, stage);
+                const archive = await stageArtifactPayload(artifact.directory, artifact.manifest, stage, {
+                  signal: cancellation.signal,
+                  verifyClone: false,
+                });
                 const seed = join(stage, "cache");
                 const signing = existsSync(join(artifact.directory, artifact.manifest.file + ".sig"))
                   ? publisherSigningPolicy(root)
@@ -1396,12 +1414,7 @@ export async function exportFileArtifact(artifact: FileArtifact, destination: st
           const stage = mkdtempSync(join(parent, ".artifact-export-"));
           try {
             const file = ownedPath(artifact.directory, artifact.manifest.file);
-            await copyFile(
-              file,
-              join(stage, artifact.manifest.file),
-              constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-            );
-            validatePayload(stage, artifact.manifest);
+            await transferArtifactPayload(file, join(stage, artifact.manifest.file), artifact.manifest);
             if (existsSync(file + ".sig"))
               writeAtomic(
                 join(stage, artifact.manifest.file + ".sig"),
@@ -1563,12 +1576,13 @@ export async function importFileArtifact(
     manifestOutput(directory, verified);
     return verified;
   };
-  const payload = standalone ? from : validatePayload(from, manifest);
+  const payload = standalone ? from : ownedPath(from, manifest.file);
   const generation = transferGeneration(manifest);
   const directory = cachePath(root, generation);
   mkdirSync(resolve(directory, ".."), { recursive: true, mode: 0o700 });
   return withCacheWriter(directory, async (publish) => {
     if (existsSync(directory)) {
+      if (!standalone) validatePayload(from, manifest);
       const current = readManifest(directory, row, toolchain);
       if (transferGeneration(current) !== generation || !current.verification)
         throw new StateConflict("Existing artifact import is not verified");
@@ -1589,7 +1603,7 @@ export async function importFileArtifact(
     await publish(
       async (stage) => {
         const target = join(stage, manifest.file);
-        copyFileSync(payload, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+        await transferArtifactPayload(payload, target, manifest, { verifyClone: false });
         verified = await retainVerification(stage, manifest);
       },
       { mode: "create", externalWriters: true },

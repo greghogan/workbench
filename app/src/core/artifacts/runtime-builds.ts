@@ -7,7 +7,7 @@ import { nativeHostRequirements } from "../toolchains/native/native-host-require
 import { delimiter, isAbsolute, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
-import type { execute } from "../toolchains/tool-execution.js";
+import { execute, executeOwnedTool } from "../toolchains/tool-execution.js";
 import { reportImageTool } from "./image-tool-progress.mjs";
 
 function hostPackagePrefix(pkg: string, run: typeof execute, env: NodeJS.ProcessEnv): string {
@@ -37,29 +37,51 @@ export function runtimeBuildEnvironment(
   return env;
 }
 
-export function buildPerl(source: string, staging: string, destination: string, run: typeof execute): string {
+interface RuntimeBuildCommands {
+  query: typeof execute;
+  run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }): Promise<unknown>;
+}
+
+export function runtimeBuildCommands(signal: AbortSignal): RuntimeBuildCommands {
+  return {
+    query: execute,
+    run: (command, args, options) => executeOwnedTool(command, args, { ...options, signal }),
+  };
+}
+
+export async function buildPerl(
+  source: string,
+  staging: string,
+  destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
   if (process.platform === "win32") throw new Error("Windows Perl uses the Strawberry Perl portable distribution");
-  const env = runtimeBuildEnvironment(run, process.env, process.platform, ["perl"]);
+  const env = runtimeBuildEnvironment(query, process.env, process.platform, ["perl"]);
   const image = join(staging, "image");
   reportImageTool("perl", "configure");
-  run("sh", ["Configure", "-des", `-Dprefix=${destination}`], { cwd: source, env });
+  await run("sh", ["Configure", "-des", `-Dprefix=${destination}`], { cwd: source, env });
   reportImageTool("perl", "compile");
-  run("make", [`-j${String(cpuBudget())}`], { cwd: source, env });
+  await run("make", [`-j${String(cpuBudget())}`], { cwd: source, env });
   reportImageTool("perl", "install");
-  run("make", ["install.perl", `DESTDIR=${image}`], { cwd: source, env });
+  await run("make", ["install.perl", `DESTDIR=${image}`], { cwd: source, env });
   reportImageTool("perl", "complete");
   return join(image, destination);
 }
 
 /** Upstream configure/make installs into a private image; only the completed image is activated. */
-export function buildRuby(source: string, staging: string, destination: string, run: typeof execute): string {
+export async function buildRuby(
+  source: string,
+  staging: string,
+  destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
   if (process.platform === "win32") throw new Error("Windows Ruby uses signed RubyInstaller binaries");
-  const env = runtimeBuildEnvironment(run);
+  const env = runtimeBuildEnvironment(query);
   const build = join(staging, "compile");
   const image = join(staging, "image");
   mkdirSync(build);
   reportImageTool("ruby", "configure");
-  run(
+  await run(
     join(source, "configure"),
     [
       `--prefix=${destination}`,
@@ -71,22 +93,27 @@ export function buildRuby(source: string, staging: string, destination: string, 
     { cwd: build, env },
   );
   reportImageTool("ruby", "compile");
-  run("make", [`-j${String(cpuBudget())}`], { cwd: build, env });
+  await run("make", [`-j${String(cpuBudget())}`], { cwd: build, env });
   reportImageTool("ruby", "install");
-  run("make", ["install", `DESTDIR=${image}`], { cwd: build, env });
+  await run("make", ["install", `DESTDIR=${image}`], { cwd: build, env });
   reportImageTool("ruby", "complete");
   return join(image, destination);
 }
 
 /** Compile PHP CLI with the extensions needed by Composer and the locked analysis/test tools. */
-export function buildPhp(source: string, staging: string, destination: string, run: typeof execute): string {
+export async function buildPhp(
+  source: string,
+  staging: string,
+  destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
   if (process.platform === "win32") throw new Error("Windows PHP uses native release ZIPs");
-  const env = runtimeBuildEnvironment(run);
+  const env = runtimeBuildEnvironment(query);
   const build = join(staging, "compile");
   const image = join(staging, "image");
   mkdirSync(build);
   reportImageTool("php", "configure");
-  run(
+  await run(
     join(source, "configure"),
     [
       `--prefix=${destination}`,
@@ -105,7 +132,7 @@ export function buildPhp(source: string, staging: string, destination: string, r
       "--enable-ctype",
       "--enable-fileinfo",
       "--enable-simplexml",
-      process.platform === "darwin" ? `--with-iconv=${hostPackagePrefix("libiconv", run, env)}` : "--with-iconv",
+      process.platform === "darwin" ? `--with-iconv=${hostPackagePrefix("libiconv", query, env)}` : "--with-iconv",
       "--disable-opcache-jit",
       "--with-openssl",
       "--with-zlib",
@@ -115,9 +142,9 @@ export function buildPhp(source: string, staging: string, destination: string, r
     { cwd: build, env },
   );
   reportImageTool("php", "compile");
-  run("make", [`-j${String(cpuBudget())}`], { cwd: build, env });
+  await run("make", [`-j${String(cpuBudget())}`], { cwd: build, env });
   reportImageTool("php", "install");
-  run("make", ["install", `INSTALL_ROOT=${image}`], { cwd: build, env });
+  await run("make", ["install", `INSTALL_ROOT=${image}`], { cwd: build, env });
   reportImageTool("php", "complete");
   return join(image, destination);
 }

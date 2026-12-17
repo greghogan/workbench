@@ -485,17 +485,30 @@ export function prepareBuild(paths: BuildPaths, created?: (generation: CheckBuil
 /** Managed GC roots are dependencies even when project outputs stay in the checkout. */
 export function prepareBuildDependencies(
   paths: Pick<BuildPaths, "storageRoot" | "dependencies" | "identity">,
+  options: { recovered?: true } = {},
 ): boolean {
-  return prepareOwnedDirectory(paths.storageRoot, paths.dependencies, ".workbench-dependencies.json", paths.identity);
+  return prepareOwnedDirectory(
+    paths.storageRoot,
+    paths.dependencies,
+    ".workbench-dependencies.json",
+    paths.identity,
+    options,
+  );
 }
 
 export function prepareCheckResultDirectory(storageRoot: string, directory: string, identity: BuildIdentity): void {
   prepareOwnedDirectory(storageRoot, directory, markers.checks, identity);
 }
 
-function prepareOwnedDirectory(base: string, directory: string, filename: string, identity: BuildIdentity): boolean {
+function prepareOwnedDirectory(
+  base: string,
+  directory: string,
+  filename: string,
+  identity: BuildIdentity,
+  { recovered }: { recovered?: true } = {},
+): boolean {
   ownedPath(base, relative(base, directory).split(sep).join("/"));
-  recoverCacheDestinationSync(directory);
+  if (!recovered) recoverCacheDestinationSync(directory);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const receipt = ownedPath(directory, filename);
   const body = JSON.stringify(identity) + "\n";

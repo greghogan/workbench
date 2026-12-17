@@ -31,10 +31,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - name: Prepare the release record writer
-        run: |
-          node scripts/setup-development.mjs --build-only
-          node bin/workbench.mjs project add .
+      - uses: ./.github/actions/prepare-workbench-source
+      - name: Register the release source
+        run: node bin/workbench.mjs project add .
       - name: Promote the exact tested archive and verify published bytes
         env:
           GH_TOKEN: ${{ github.token }}

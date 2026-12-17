@@ -1,12 +1,14 @@
 import { reviewStagedFixture } from "../../../fixtures/review-units.mts";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { parse, stringify } from "smol-toml";
 import { addRecord } from "../../../../src/core/records/records.ts";
 import { synchronize } from "../../../../src/core/records/sync.ts";
 import { nativeCheckBackend } from "../../../../src/core/execution/checks/check-isolation.ts";
+import { checkBuildProducts } from "../../../../src/core/execution/checks/check-build-products.ts";
 import { runChecks } from "../../../../src/core/execution/checks/checks.ts";
 import { withExecutionEnvironment } from "../../../../src/core/execution/environments/execution-context.ts";
 import type { CheckRunResult } from "../../../../src/core/execution/checks/check-report.ts";
@@ -230,6 +232,36 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
       adjusted.filter((entry) => !entry.reused).flatMap((entry) => entry.checks.map(({ name }) => name)),
     ).toContain("right tests");
   }
+});
+
+test("restore validates private copies and rolls back an incomplete set of outputs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-check-products-"));
+  temporary.push(root);
+  const first = join(root, "first");
+  const second = join(root, "second");
+  const outputs = [first, second];
+  for (const output of outputs) {
+    mkdirSync(output);
+    writeFileSync(join(output, "binary"), "original");
+  }
+  const build = join(root, "build");
+  const key = "a".repeat(64);
+  const products = checkBuildProducts(build, key, outputs);
+  const expected = await products.retain();
+  for (const output of outputs) rmSync(join(output, "binary"));
+  writeFileSync(join(second, "owned-by-caller"), "keep");
+  expect(products.restore()).toBeUndefined();
+  expect(readdirSync(first)).toEqual([]);
+  expect(readdirSync(second)).toEqual(["owned-by-caller"]);
+  rmSync(join(second, "owned-by-caller"));
+  const retained = join(build, ".workbench-check-products", key, "1", "binary");
+  writeFileSync(retained, "modified");
+  expect(products.restore()).toBeUndefined();
+  for (const output of outputs) expect(readdirSync(output)).toEqual([]);
+  writeFileSync(retained, "original");
+  expect(products.restore()).toBe(expected);
+  expect(readdirSync(root).sort()).toEqual(["build", "first", "second"]);
+  for (const output of outputs) expect(readFileSync(join(output, "binary"), "utf8")).toBe("original");
 });
 
 test.runIf(scopedExecution)(

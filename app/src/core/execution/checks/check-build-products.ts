@@ -1,9 +1,10 @@
-import { constants, cpSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { publishCacheInstallation, recoverCacheDestinationSync } from "../../storage/cache-operations.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { ownedPath } from "../../runtime/paths.js";
+import { removeOwnedTree } from "../../runtime/owned-scratch.mjs";
 import { fileDigest, inputDigest } from "./check-inputs.js";
 
 function productEntry(buildDirectory: string, key: string): string {
@@ -52,21 +53,33 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
       recoverCacheDestinationSync(entry);
       const digest = checkBuildProductIdentity(buildDirectory, key);
       if (digest === undefined) return;
+      const scratch: string[] = [];
+      const activated: string[] = [];
       try {
-        if (productDigest(products(entry)) !== digest) return;
-      } catch {
-        return;
-      }
-      try {
-        install(products(entry), directories);
-        if (productDigest(directories) !== digest) throw new Error("Check build output changed during restore");
+        // Verify private copies before replacing the check worker’s empty output directories.
+        const staged = directories.map((directory) => {
+          const temporary = mkdtempSync(join(dirname(directory), ".workbench-build-restore-"));
+          scratch.push(temporary);
+          return join(temporary, "output");
+        });
+        install(products(entry), staged);
+        if (productDigest(staged) !== digest) return;
+        for (const [index, directory] of directories.entries()) {
+          const candidate = staged[index];
+          if (!candidate) throw new Error("Missing staged build output");
+          rmdirSync(directory);
+          activated.push(directory);
+          renameSync(candidate, directory);
+        }
         return digest;
       } catch {
-        for (const directory of directories) {
-          rmSync(directory, { force: true, recursive: true });
+        for (const directory of activated) {
+          removeOwnedTree(directory);
           mkdirSync(directory, { recursive: true });
         }
         return;
+      } finally {
+        for (const directory of scratch) removeOwnedTree(directory);
       }
     },
     async retain(): Promise<string> {

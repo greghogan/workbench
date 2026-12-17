@@ -44,11 +44,6 @@ export const diagnosticGroups = {
   },
   "windows-perl-preparation": { kind: "windows-preparation", language: "perl", targets: ["windows-x64"] },
   "windows-ruby-preparation": { kind: "windows-preparation", language: "ruby", targets: ["windows-x64"] },
-  "zip-packaging": {
-    kind: "tests",
-    targets: ["macos-arm64", "windows-x64"],
-    files: ["app/test/core/artifacts/zip_stream.test.mts"],
-  },
   "rust-tooling-tests": { kind: "tests", files: ["app/test/core/toolchains/rust_release.test.mts"] },
   "browser-startup": { kind: "browser", focus: "startup" },
   "browser-integration": { kind: "browser" },
@@ -165,7 +160,8 @@ export function diagnosticDispatch(
   let project = requestedProject;
   if (operation.kind === "windows-preparation") {
     const examples = roots.filter(({ path, language }) => path !== "." && language === operation.language);
-    const selected = examples.find(({ path }) => path === requestedProject) ??
+    const selected =
+      examples.find(({ path }) => path === requestedProject) ??
       (requestedProject === "." && examples.length === 1 ? examples[0] : undefined);
     project = string(selected?.path, `Select a registered ${operation.language} root for ${group}`);
   }

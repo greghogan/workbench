@@ -5,8 +5,8 @@ import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { records, strings } from "../runtime/values.mjs";
-import { publishCacheInstallation } from "../storage/cache-operations.js";
-import { withCacheLocksSync } from "../storage/cache-lock.js";
+import { withCacheWriters } from "../storage/cache-operations.js";
+import { required } from "../runtime/values.mjs";
 import { invalidateCacheSize } from "../storage/cache-size.js";
 import { userDirectory } from "../storage/storage.js";
 import { nativeArtifactDownloads } from "../toolchains/native/native-tools.js";
@@ -178,9 +178,9 @@ export async function importOciComponents(
 
   const cache = userDirectory("cache");
   // Hold the complete destination set while checking conflicts and publishing each installation.
-  await withCacheLocksSync(
+  await withCacheWriters(
     installations.map(({ destination }) => destination),
-    async () => {
+    async (publishers) => {
       const missingRoots = [];
       const missingFiles: typeof actual = [];
       for (const { path, destination, tool, entries } of installations) {
@@ -204,7 +204,8 @@ export async function importOciComponents(
       }
       for (const { path, destination } of missingRoots) {
         signal.throwIfAborted();
-        await publishCacheInstallation(destination, undefined, {
+        const publish = required(publishers.get(destination), "Missing import destination ownership");
+        await publish(undefined, {
           mode: "create",
           source: join(staged, path),
           signal,
@@ -236,7 +237,7 @@ export async function importOciComponents(
         invalidateCacheSize(file);
       }
     },
-    { mutable: false },
+    signal,
   );
   return [...manifests.keys()].sort();
 }

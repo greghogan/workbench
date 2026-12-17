@@ -18,6 +18,7 @@ import { cp, opendir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedFile } from "../runtime/file-reads.js";
+import { ChildDrainUnconfirmed } from "../runtime/owned-child.mjs";
 import { removeOwnedTree, removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import {
@@ -334,29 +335,8 @@ function operationLock<T>(directory: string, action: () => T): T {
   if (lock.state === CacheLockState.Abandoned) recoverCacheMetadataLock(directory, { expected: lock.digest });
   if (lock.state === CacheLockState.Uncertain)
     throw new CacheBusy(`${lock.path}: cache operation ownership is uncertain`);
-  const cleanup = () => {
-    try {
-      rmdirSync(dirname(directory));
-    } catch (error) {
-      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    }
-  };
-  let result: T;
-  try {
-    result = withCacheLocksSync([directory], action, { mutable: false });
-  } catch (failure) {
-    releaseAfterFailure(cleanup, failure, "Cache operation and empty-group cleanup failed");
-  }
-  if (result instanceof Promise)
-    return result.then(
-      (value: unknown) => {
-        cleanup();
-        return value;
-      },
-      (failure: unknown) => releaseAfterFailure(cleanup, failure, "Cache operation and empty-group cleanup failed"),
-    ) as T;
-  cleanup();
-  return result;
+  // Keep the journal namespace. Removing it races other installers opening their own operations.
+  return withCacheLocksSync([directory], action, { mutable: false });
 }
 function complete(directory: string): void {
   if (existsSync(join(directory, "payload"))) throw new Error(`${directory}: cache operation still has a payload`);
@@ -487,14 +467,14 @@ function reportRecovery(entry: CacheOperation, confirmed: boolean): void {
   });
 }
 /** A receiptless operation may still be starting. Recover it here only when its owner is known to have exited. */
-function destinationOperations(directory: string): CacheOperation[] {
-  return cacheOperations(dirname(directory), false).filter((entry) => {
+function destinationOperations(parent: string, directories: ReadonlySet<string>): CacheOperation[] {
+  return cacheOperations(parent, false).filter((entry) => {
     if (!entry.target && entry.state === "uncertain")
       throw new Error(
         `${entry.directory}: uncertain cache operation in this group requires inspection and explicit confirmation before reuse`,
       );
     return (
-      entry.target === directory ||
+      (entry.target !== undefined && directories.has(entry.target)) ||
       (entry.action === "unknown" &&
         entry.state === "pending" &&
         inspectCacheMetadataLock(entry.directory).state === CacheLockState.Abandoned)
@@ -502,10 +482,11 @@ function destinationOperations(directory: string): CacheOperation[] {
   });
 }
 export async function recoverCacheDestination(directory: string): Promise<void> {
-  for (const entry of destinationOperations(directory)) await recoverCacheOperation(entry);
+  for (const entry of destinationOperations(dirname(directory), new Set([directory])))
+    await recoverCacheOperation(entry);
 }
 export function recoverCacheDestinationSync(directory: string): void {
-  for (const entry of destinationOperations(directory)) {
+  for (const entry of destinationOperations(dirname(directory), new Set([directory]))) {
     recoverOperation(entry, undefined, false);
     if (entry.target) recoverCacheAssetLock(entry.target);
     reportRecovery(entry, false);
@@ -603,6 +584,7 @@ async function withCacheInstallation(
         publishReceipt(operation, directory, "install", externalWriters);
         await action(staging);
       } catch (error) {
+        if (error instanceof ChildDrainUnconfirmed) throw error;
         failure = error;
         failed = true;
       }
@@ -640,6 +622,36 @@ export function withCacheWriter<T>(
       },
     },
   );
+}
+
+/** Group imports recover once per journal, before comparing any destination with the incoming data. */
+export function withCacheWriters<T>(
+  directories: readonly string[],
+  action: (publishers: ReadonlyMap<string, CachePublisher>) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  signal.throwIfAborted();
+  const groups = new Map<string, Set<string>>();
+  const destinations = [...new Set(directories)].sort();
+  for (const directory of destinations) {
+    recoverCacheAssetLock(directory);
+    const parent = dirname(directory);
+    const group = groups.get(parent) ?? new Set<string>();
+    group.add(directory);
+    groups.set(parent, group);
+  }
+  const recoverAndUse = async () => {
+    for (const [parent, group] of groups)
+      for (const entry of destinationOperations(parent, group)) {
+        signal.throwIfAborted();
+        await recoverCacheOperation(entry);
+      }
+    const publishers = new Map<string, CachePublisher>();
+    for (const directory of destinations)
+      publishers.set(directory, (prepare, options) => publishPreparedCache(directory, prepare, { ...options, signal }));
+    return action(publishers);
+  };
+  return withCacheLocksSync(destinations, recoverAndUse, { mutable: false });
 }
 
 type CachePreparation = (
@@ -712,8 +724,19 @@ async function activateCacheTree(prepared: string, directory: string, mode: "cre
         }
         throw error;
       }
-      await removeOwnedTreeAsync(previous);
-      complete(operation);
+      try {
+        await removeOwnedTreeAsync(previous);
+        complete(operation);
+      } catch (error) {
+        diagnostic(
+          LogLevel.Warn,
+          DiagnosticOperation.CacheRecovery,
+          DiagnosticOutcome.Preserved,
+          { directory: operation, action: "replace" },
+          error,
+          "Replacement published; previous cache cleanup remains pending",
+        );
+      }
     }),
   );
 }

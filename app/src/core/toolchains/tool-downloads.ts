@@ -2,7 +2,7 @@ import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { createWindowsDirectoryAlias, windowsWorkingDirectoryBudget } from "../runtime/owned-scratch.mjs";
 import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
-import { execute } from "./tool-execution.js";
+import { executeOwnedTool } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
 import { required } from "../runtime/invariants.js";
@@ -29,7 +29,12 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { userDirectory } from "../storage/storage.js";
-import { extractFilteredArtifact, extractVerifiedTar, verifyFilteredInstallation } from "./filtered-artifacts.js";
+import {
+  canStreamFilteredArtifact,
+  extractFilteredArtifact,
+  extractVerifiedTar,
+  verifyFilteredInstallation,
+} from "./filtered-artifacts.js";
 import type { ArchiveFilter } from "./acquisition/artifact-policy.js";
 import {
   authenticateChecksums,
@@ -46,7 +51,7 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp, buildPerl } from "../artifacts/runtime-builds.js";
+import { buildRuby, buildPhp, buildPerl, runtimeBuildCommands } from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
@@ -329,7 +334,8 @@ async function installLockedAsset(
   }
   if (existsSync(directory)) throw new Error(`${directory}: incomplete or foreign installation; refusing to overwrite`);
   if (asset.build) reportImageTool(asset.build, "acquire");
-  const archive = asset.filter ? undefined : await download(asset, signal ? { signal } : {});
+  const archive =
+    asset.filter && canStreamFilteredArtifact(asset) ? undefined : await download(asset, signal ? { signal } : {});
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
   await publish(
     async (staging) => {
@@ -345,6 +351,7 @@ async function installLockedAsset(
             windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog,
           },
           signal,
+          archive,
         );
       } else if (asset.format === "binary") {
         const name = archivePath(asset.executable ?? "");
@@ -362,7 +369,9 @@ async function installLockedAsset(
         chmodSync(join(staging, name), 0o755);
       } else if (asset.format === "deb") {
         const verified = required(archive, "expected verified Debian package");
-        const members = execute("ar", ["t", verified], { capture: true, timeout: artifactLimits.milliseconds })
+        const deadline = AbortSignal.timeout(artifactLimits.milliseconds);
+        const operation = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        const members = (await executeOwnedTool("ar", ["t", verified], { signal: operation, captureLimit: 16 * 1024 }))
           .trim()
           .split(/\r?\n/);
         if (
@@ -373,7 +382,7 @@ async function installLockedAsset(
         )
           throw new Error("unsupported Debian package layout");
         const data = required(members[2], "missing Debian payload");
-        execute("ar", ["x", verified, data], { cwd: staging, timeout: artifactLimits.milliseconds });
+        await executeOwnedTool("ar", ["x", verified, data], { cwd: staging, signal: operation });
         const payload = join(staging, "payload");
         mkdirSync(payload);
         // Runtime packages need their library directory and licenses, not documentation links into other packages.
@@ -384,7 +393,7 @@ async function installLockedAsset(
           { ...asset, format: "tar" },
           (name) =>
             name === library || name.startsWith(`${library}/`) || /^usr\/share\/doc\/[^/]+\/copyright$/.test(name),
-          signal,
+          operation,
         );
       } else
         content = await extractArchive(
@@ -394,9 +403,15 @@ async function installLockedAsset(
           undefined,
           signal,
         );
-      if (asset.build === "ruby") content = buildRuby(content, staging, directory, execute);
-      if (asset.build === "php") content = buildPhp(content, staging, directory, execute);
-      if (asset.build === "perl") content = buildPerl(content, staging, directory, execute);
+      if (asset.build) {
+        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl }[asset.build];
+        content = await build(
+          content,
+          staging,
+          directory,
+          runtimeBuildCommands(signal ?? new AbortController().signal),
+        );
+      }
       if (asset.phpExtensions) {
         if (process.platform !== "win32" || asset.phpExtensions.some((name) => !/^[a-z]+$/.test(name)))
           throw new Error("invalid native PHP extension configuration");

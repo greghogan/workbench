@@ -101,7 +101,7 @@ export async function withNativeCIInputs(
       const { dependencies, identity, storageRoot } = retained;
       const prepared = join(dependencies, "inputs");
       await withCacheWriter(dependencies, async () => {
-        prepareBuildDependencies(retained);
+        prepareBuildDependencies(retained, { recovered: true });
         await withCacheWriter(prepared, async (publish) => {
           const entry = lstatSync(prepared, { throwIfNoEntry: false });
           if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");

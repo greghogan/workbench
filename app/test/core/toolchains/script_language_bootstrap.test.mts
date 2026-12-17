@@ -188,7 +188,7 @@ test("Composer bootstrap follows a root pin and refuses an incorrect executable 
   await expect(executeComposer(root, repository, [])).rejects.toThrow(/expected Composer/);
 });
 
-test("runtime source builds use all allotted CPUs and stage installs with the final prefix", () => {
+test("runtime source builds use all allotted CPUs and stage installs with the final prefix", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { ...platform, value: "linux" });
   try {
@@ -198,7 +198,10 @@ test("runtime source builds use all allotted CPUs and stage installs with the fi
       const stage = fixture();
       const destination = join(fixture(), "runtime");
       const source = fixture();
-      const image = build(source, stage, destination, execute);
+      const image = await build(source, stage, destination, {
+        query: execute,
+        run: (command, args, options) => Promise.resolve(execute(command, args, options)),
+      });
       for (const [, , options] of vi.mocked(execute).mock.calls) {
         expect(options?.env).toBeDefined();
         expect(options?.env?.LIBRARY_PATH).toBeUndefined();

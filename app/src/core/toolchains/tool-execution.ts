@@ -4,6 +4,7 @@ import { delimiter, isAbsolute, resolve } from "node:path";
 import { environmentValue } from "../execution/environments/host-environment.js";
 import { required } from "../runtime/invariants.js";
 import { processFailure } from "../runtime/process-outcome.mjs";
+import { captureOwnedChild, ChildDrainUnconfirmed, runOwnedChild } from "../runtime/owned-child.mjs";
 
 export function commandInvocation(command: string, args: string[], env = process.env, cwd = process.cwd()): string[] {
   if (process.platform !== "win32" || /\.(?:exe|com)$/i.test(command)) return [command, ...args];
@@ -61,4 +62,34 @@ export function execute(
   );
   if (failure) throw failure;
   return capture ? result.stdout : "";
+}
+
+export async function executeOwnedTool(
+  command: string,
+  args: string[],
+  {
+    cwd = process.cwd(),
+    env = process.env,
+    signal,
+    captureLimit,
+  }: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    captureLimit?: number;
+  },
+): Promise<string> {
+  const [executable, ...arguments_] = commandInvocation(command, args, env, cwd);
+  const file = required(executable, "tool execution needs a command");
+  const options = { cwd, env, signal, stopDescendantsOnExit: true };
+  const outcome =
+    captureLimit === undefined
+      ? await runOwnedChild(file, arguments_, options)
+      : await captureOwnedChild(file, arguments_, options, captureLimit);
+  const output = "stdout" in outcome ? (outcome as typeof outcome & { stdout: string; stderr: string }) : undefined;
+  const failure = processFailure(command, outcome, output, options);
+  if (outcome.descendantsActive) throw new ChildDrainUnconfirmed(command, failure);
+  signal.throwIfAborted();
+  if (failure) throw failure;
+  return output?.stdout ?? "";
 }

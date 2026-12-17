@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { projectPaths } from "../projects/project-paths.ts";
 import { verifiedSignatureStatus } from "../review/signature-status.ts";
 import { readBoundedFile } from "../runtime/file-reads.ts";
-import { captureOwnedChild, runOwnedChild } from "../runtime/owned-child.mts";
+import { runOwnedChild } from "../runtime/owned-child.mts";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { record } from "../runtime/values.mjs";
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { openVerificationKeyring } from "../toolchains/acquisition/openpgp-keyring.ts";
 import { releaseSignatureName } from "./release-assets.mts";
 
 type ArtifactSigner = "release" | "toolchain";
@@ -95,34 +96,18 @@ export async function withPublisherVerification<T>(
   signal: AbortSignal,
   action: (verify: VerifyPublisherFiles) => Promise<T>,
 ): Promise<T> {
-  const home = await mkdtemp(join(tmpdir(), "workbench-publisher-"));
-  const options = { cwd: home, env: process.env, stopDescendantsOnExit: true, signal };
-  const base = ["--batch", "--no-tty", "--no-options", "--homedir", ".", "--no-autostart", "--no-auto-key-retrieve"];
+  const home = await openVerificationKeyring(policy.certificate, signal, { name: "publisher" });
+  let failure: unknown;
   try {
-    await writeFile(join(home, "publisher.asc"), policy.certificate, { flag: "wx", mode: 0o600 });
-    const imported = await captureOwnedChild(
-      "gpg",
-      [...base, "--dearmor", "--output", "publisher.gpg", "publisher.asc"],
-      options,
-      signatureLimit,
-    );
-    const importFailure = processFailure("Read publisher certificate", imported, imported);
-    if (importFailure) throw importFailure;
-    const verify = ["--no-default-keyring", "--keyring", "./publisher.gpg", "--status-fd", "1"];
     return await action(async (role, files) => {
       for (const { file, signature } of files) {
         signal.throwIfAborted();
         const proof = readBoundedFile(signature, signatureLimit, "artifact signature");
         const name = randomUUID() + ".sig";
-        await writeFile(join(home, name), proof, { flag: "wx", mode: 0o600 });
+        await writeFile(join(home.directory, name), proof, { flag: "wx", mode: 0o600 });
         const input = createReadStream(file);
         try {
-          const outcome = await captureOwnedChild(
-            "gpg",
-            [...base, ...verify, "--verify", name, "-"],
-            { ...options, input },
-            signatureLimit,
-          );
+          const outcome = await home.capture(["--status-fd", "1", "--verify", name, "-"], signatureLimit, { input });
           const failure = processFailure(`Verify signature for ${basename(file)}`, outcome, outcome);
           if (failure) throw failure;
           const evidence = verifiedSignatureStatus(outcome.stdout, [policy[role]]);
@@ -135,12 +120,15 @@ export async function withPublisherVerification<T>(
             throw new Error(`${basename(file)}: signature is outside the configured ${role} signing authority`);
         } finally {
           input.destroy();
-          await rm(join(home, name), { force: true });
+          await rm(join(home.directory, name), { force: true });
         }
       }
     });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await settleCleanup([home.release], failure);
   }
 }
 

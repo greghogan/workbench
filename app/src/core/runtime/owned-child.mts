@@ -20,6 +20,12 @@ export interface ChildOutcome {
   error?: Error;
   descendantsActive?: boolean;
 }
+
+export class ChildDrainUnconfirmed extends Error {
+  constructor(command: string, cause?: Error) {
+    super(`Cannot confirm shutdown of ${command}; preserving owned files`, { cause });
+  }
+}
 export interface OwnedChildOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -434,7 +440,9 @@ export async function captureOwnedChild(
   });
   return {
     ...outcome,
-    ...(overflow ? { error: outcome.error ? combineFailures(overflow, outcome.error, overflow.message) : overflow } : {}),
+    ...(overflow
+      ? { error: outcome.error ? combineFailures(overflow, outcome.error, overflow.message) : overflow }
+      : {}),
     stdout: Buffer.concat(stdout).toString("utf8"),
     stderr: Buffer.concat(stderr).toString("utf8"),
   };

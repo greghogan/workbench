@@ -10,7 +10,7 @@ import { InvalidInput, StateConflict } from "../../core/runtime/input-errors.js"
 import { applyProjectCachePlan, projectCachePlan, type ProjectCachePlan } from "../../core/projects/project-cache.js";
 import { registerConsumingProject } from "../../core/projects/project-registration.js";
 import { keepCacheAsset, withProjectRegistryWrite } from "../../core/projects/project-registry.js";
-import { pinInventory, type ToolPinVersion, type ToolPins } from "../../core/toolchains/pin-inventory.js";
+import { pinInventory, type PinOverview } from "../../core/toolchains/pin-inventory.js";
 import { inspectToolCache, prunableTools, pruneToolCache } from "../../core/toolchains/tool-cache.js";
 import { collectCacheInventory, type CacheInventory, type CacheProgress } from "./cache-inventory.js";
 import {
@@ -25,6 +25,7 @@ import { inspectKnownCacheOperations, recoverKnownCacheOperation } from "../../c
 import type { CacheOperation } from "../../core/storage/cache-operation-contract.js";
 
 import { projectStatus, type ProjectStatus } from "../../core/projects/project-status.js";
+export type { PinOverview } from "../../core/toolchains/pin-inventory.js";
 export type CacheTask =
   | { kind: "setup"; path: string; distribution: string }
   | { kind: "inventory"; force?: boolean; priority?: string }
@@ -37,8 +38,7 @@ export type CacheTask =
   | { kind: "assets"; digest?: string }
   | { kind: "keep"; identity: string; keep: boolean }
   | { kind: "recover"; directory: string; digest?: string };
-export function assetPlan() {
-  const report = inspectToolCache();
+export function assetPlan(report = inspectToolCache()) {
   const entries = prunableTools(report);
   const digest = createHash("sha256")
     .update(
@@ -55,10 +55,6 @@ export function assetPlan() {
     )
     .digest("hex");
   return { entries, digest, bytes: totalBytes(entries.map((entry) => entry.bytes)), issues: report.issues };
-}
-export interface PinOverview {
-  tools: (Omit<ToolPins, "versions"> & { count: number; repositories?: string[]; versions?: ToolPinVersion[] })[];
-  issues: string[];
 }
 export interface CacheResults {
   pins: PinOverview;
@@ -86,10 +82,11 @@ export async function cacheTask(
 ): Promise<CacheResults[keyof CacheResults]> {
   switch (task.kind) {
     case "recover": {
+      if (task.digest !== undefined)
+        return { entry: await recoverKnownCacheOperation(task.directory, task.digest), applied: true };
       const entry = inspectKnownCacheOperations().entries.find((entry) => entry.directory === task.directory);
       if (!entry) throw new WebError(404, "Cache operation is no longer in the inventory");
-      if (task.digest !== undefined) await recoverKnownCacheOperation(task.directory, task.digest);
-      return { entry, applied: task.digest !== undefined };
+      return { entry, applied: false };
     }
     case "inventory":
       return collectCacheInventory(progress, task.force, task.priority, signal);
@@ -97,21 +94,12 @@ export async function cacheTask(
       return projectStatus(task.path, task.distribution);
     case "overview":
       return collectProjectCacheOverview(progress, signal);
-    case "pins": {
-      const inventory = await pinInventory(task.distribution, {
+    case "pins":
+      return pinInventory(task.distribution, {
+        summary: true,
+        ...(task.expand ? { expand: task.expand } : {}),
         ...(signal ? { signal } : {}),
       });
-      const expand = task.expand?.toLowerCase();
-      const tools = inventory.tools.map(({ versions, ...tool }) => ({
-        ...tool,
-        count: versions.length,
-        ...(tool.tool === "workbench"
-          ? { repositories: [...new Set(versions.flatMap(({ repository }) => (repository ? [repository] : [])))] }
-          : {}),
-        ...(tool.tool === expand ? { versions } : {}),
-      }));
-      return { tools, issues: inventory.issues };
-    }
     case "measure":
       return { size: await measureCacheSize(savedSize(task.directory), false, signal) };
     case "register":
@@ -124,19 +112,12 @@ export async function cacheTask(
       await applyProjectCachePlan(task.plan, task.remove);
       return { applied: true };
     case "assets": {
-      const plan = assetPlan();
+      const report = inspectToolCache();
+      const plan = assetPlan(report);
       if (task.digest !== undefined) {
         if (task.digest !== plan.digest || plan.issues.length)
           throw new StateConflict("Unused assets changed or need inspection; prepare a fresh plan");
-        const report = inspectToolCache();
-        await pruneToolCache(
-          {
-            ...report,
-            entries: report.entries.filter((entry) => plan.entries.some((selected) => selected.id === entry.id)),
-          },
-          undefined,
-          true,
-        );
+        await pruneToolCache({ ...report, entries: plan.entries }, undefined, true);
       }
       return plan;
     }
