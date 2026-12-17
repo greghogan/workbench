@@ -1,6 +1,8 @@
 import { runOwnedChild, captureOwnedChild } from "../../runtime/owned-child.mjs";
 import { processFailure } from "../../runtime/process-outcome.mjs";
-import { combineFailures } from "../../diagnostics/diagnostic-errors.mjs";
+import { combineFailures, settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
+import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
 import { AcquisitionRejected } from "./network-retry.mts";
 import { mkdtempSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -126,54 +128,80 @@ export async function authenticateClearSignedCatalog(
   signal: AbortSignal,
   historical = false,
 ): Promise<string> {
-  const limit = 8 * 1024 ** 2;
-  const proof = await artifactProof(source.url, limit, "signed checksum catalog", signal, source.backupUrls);
-  const home = mkdtempSync(join(realpathSync.native(tmpdir()), "workbench-authentication-"));
-  const options = { cwd: home, env: process.env, signal, stopDescendantsOnExit: true };
+  return withClearSignedCatalogVerifier(keys, signers, signal, historical, (verify) => verify(source));
+}
+
+/** Establish a private keyring once, while authenticating every catalog independently. */
+export async function withClearSignedCatalogVerifier<T>(
+  keys: string,
+  signers: readonly string[],
+  signal: AbortSignal,
+  historical: boolean,
+  action: (verify: (source: ArtifactSource) => Promise<string>) => Promise<T>,
+): Promise<T> {
+  const home = createOwnedScratch(tmpdir(), "workbench-catalog");
+  const options = { cwd: home.directory, env: process.env, signal, owner: home.owner, stopDescendantsOnExit: true };
   const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
-  let descendantsActive = false;
+  let failure: unknown;
   try {
-    writeFileSync(join(home, "keys.asc"), keys, { mode: 0o600 });
-    writeFileSync(join(home, "catalog.asc"), proof.bytes, { mode: 0o600 });
+    writeFileSync(join(home.directory, "keys.asc"), keys, { mode: 0o600 });
     const imported = await captureOwnedChild(
       "gpg",
       [...common, "--dearmor", "--output", "keys.gpg", "keys.asc"],
       options,
     );
-    descendantsActive = imported.descendantsActive === true;
     const importFailure = processFailure("GnuPG key preparation", imported);
     if (importFailure) throw importFailure;
-    const decrypt = async (time?: string) => {
-      const verified = await captureOwnedChild(
-        "gpg",
-        [
-          ...common,
-          "--no-default-keyring",
-          "--keyring",
-          "./keys.gpg",
-          "--status-fd",
-          "2",
-          ...(time ? ["--faked-system-time", time] : []),
-          "--decrypt",
-          "catalog.asc",
-        ],
-        options,
-        limit + 64 * 1024,
+    return await action(async (source) => {
+      const limit = 8 * 1024 ** 2;
+      const started = performance.now();
+      const proof = await artifactProof(source.url, limit, "signed checksum catalog", signal, source.backupUrls);
+      const fetched = performance.now();
+      const decrypt = async (time?: string) => {
+        const verified = await captureOwnedChild(
+          "gpg",
+          [
+            ...common,
+            "--no-default-keyring",
+            "--keyring",
+            "./keys.gpg",
+            "--status-fd",
+            "2",
+            ...(time ? ["--faked-system-time", time] : []),
+            "--decrypt",
+          ],
+          { ...options, input: Readable.from([proof.bytes]) },
+          limit + 64 * 1024,
+        );
+        const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
+        if (failure) throw failure;
+        return verified;
+      };
+      let verified = await decrypt();
+      // PAUSE keeps catalogs from retired keys. Honor revocations and errors reported today before retrying.
+      const issued = historical ? expiredCatalogSigningTime(verified.stderr, Math.floor(Date.now() / 1000)) : undefined;
+      if (issued) verified = await decrypt(issued);
+      const signatures = verifiedSignatureStatus(verified.stderr, signers);
+      proof.accept({ verifiedAt: new Date().toISOString(), signatures });
+      diagnostic(
+        LogLevel.Debug,
+        DiagnosticOperation.ArtifactConnection,
+        DiagnosticOutcome.Completed,
+        {
+          url: source.url,
+          fetchMs: Math.round(fetched - started),
+          verifyMs: Math.round(performance.now() - fetched),
+        },
+        undefined,
+        "Authenticated upstream checksum catalog",
       );
-      descendantsActive = verified.descendantsActive === true;
-      const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
-      if (failure) throw failure;
-      return verified;
-    };
-    let verified = await decrypt();
-    // PAUSE keeps catalogs from retired keys. Honor revocations and errors reported today before retrying.
-    const issued = historical ? expiredCatalogSigningTime(verified.stderr, Math.floor(Date.now() / 1000)) : undefined;
-    if (issued) verified = await decrypt(issued);
-    const signatures = verifiedSignatureStatus(verified.stderr, signers);
-    proof.accept({ verifiedAt: new Date().toISOString(), signatures });
-    return verified.stdout;
+      return verified.stdout;
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    if (!descendantsActive) rmSync(home, { recursive: true, force: true });
+    await settleCleanup([home.release], failure);
   }
 }
 

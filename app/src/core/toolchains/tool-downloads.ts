@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import {
   chmodSync,
   closeSync,
@@ -274,12 +275,12 @@ export async function extractArchive(
       parent = posix.dirname(parent);
     }
   }
-  // CreateProcessW cannot start tar with a working directory of MAX_PATH or longer.
-  // A short junction keeps extraction on the destination volume without copying the payload.
-  const alias =
-    windows && resolve(destination).length >= 260 ? await createWindowsDirectoryAlias(destination) : undefined;
-  const scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
+  // CreateProcessW's working directory limit includes a backslash and terminator.
+  const alias = await createWindowsDirectoryAlias(destination, 258);
+  let scratch: string | undefined;
+  let failure: unknown;
   try {
+    scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
     const cwd = alias?.path ?? destination;
     const list = include && scratch ? join(scratch, "paths") : undefined;
     if (list) writeFileSync(list, members.filter((member) => include?.(archivePath(member))).join("\0") + "\0");
@@ -295,10 +296,18 @@ export async function extractArchive(
       { timeout: limits.milliseconds, cwd },
       alias?.owner,
     );
-  } finally {
-    if (alias) alias.release();
-    else if (scratch) rmSync(scratch, { recursive: true, force: true });
+  } catch (error) {
+    failure = error;
   }
+  await settleCleanup(
+    [
+      () => {
+        if (alias) alias.release();
+        else if (scratch) rmSync(scratch, { recursive: true, force: true });
+      },
+    ],
+    failure,
+  );
   // Detect dangling/escaping links too; installation is published only after validation.
   const canonicalDestination = realpathSync(destination);
   const verify = (directory: string) => {

@@ -1,5 +1,5 @@
 name: Native diagnostics
-run-name: Perl cold deployment and configured checks · Windows x64
+run-name: Windows path handling and ordinary Perl preparation
 on:
   workflow_dispatch:
     inputs:
@@ -17,53 +17,64 @@ defaults:
   run:
     shell: bash
 jobs:
-  perl:
+  windows:
     runs-on: windows-2025
-    timeout-minutes: 25
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 50
     steps:
       - name: Configure checkout text and symlinks
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
-      - name: Prepare Workbench
+      - name: Build Workbench source and register the checkout
         run: |
           node scripts/setup-development.mjs --build-only
           node bin/workbench.mjs project add .
       - uses: ./.github/actions/prepare-native-checks
         with:
           signing: 'true'
-      - name: Install Strawberry Perl
+      - name: Select the verified GnuPG distribution
+        run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
+      - name: Exercise the long-path tar extraction and cache replacement tests
         run: |
-          printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >> "$GITHUB_PATH"
+          node node_modules/vitest/vitest.mjs run --configLoader native \
+            app/test/core/toolchains/acquisition/archive_extraction.test.mts \
+            app/test/core/storage/cache_operations.test.mts \
+            -t 'ordinary tar extraction|verification failure leaves the previous'
+      - name: Measure direct cold acquisition
+        env:
+          WORKBENCH_LOG_LEVEL: debug
+        run: |
+          export WORKBENCH_CACHE_HOME="$(cygpath -aw "$RUNNER_TEMP/cpan-direct")"
+          mkdir -p "$RUNNER_TEMP/windows-paths"
+          cd examples/languages/perl
+          time node ../../../bin/workbench.mjs native-image-inputs 2>&1 | tee "$RUNNER_TEMP/windows-paths/direct.log"
+      - name: Run ordinary cold Perl preparation and the configured CI checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKBENCH_LOG_LEVEL: debug
+        run: |
           node bin/workbench.mjs tools install --path examples/languages/perl
-      - name: Verify the locked CPAN archives
-        timeout-minutes: 25
+          node bin/workbench.mjs prepare --path examples/languages/perl --verbose 2>&1 | tee "$RUNNER_TEMP/windows-paths/prepare.log"
+          node bin/workbench.mjs check --path examples/languages/perl --stage ci --no-cache --report "$RUNNER_TEMP/windows-paths/perl.json"
+      - name: Compile and load Ruby native extensions from a long installation path
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd examples/languages/perl
-          time node ../../../bin/workbench.mjs native-image-inputs
-      - name: Deploy the verified CPAN archives
-        timeout-minutes: 10
-        run: |
-          tools=$(node bin/workbench.mjs tools --path examples/languages/perl --tool perl --json)
-          perl_root=$(node -e 'console.log(JSON.parse(process.argv[1])[0].directory)' "$tools")
-          perl_root=$(cygpath -u "$perl_root")
-          export PATH="$perl_root/perl/bin:$perl_root/c/bin:$perl_root/perl/site/bin:$PATH"
-          cd examples/languages/perl
-          WORKBENCH_OFFLINE=1 node ../../../bin/workbench.mjs perl-check-exec -- prepare
-      - name: Run the Perl reference checks
-        run: |
-          node bin/workbench.mjs check --path examples/languages/perl --stage ci --no-cache --report "$RUNNER_TEMP/perl-reference.json"
+          node bin/workbench.mjs tools install --path examples/languages/ruby
+          dependency_path="$(cygpath -aw "$RUNNER_TEMP/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop")"
+          distribution="$(cygpath -aw "$PWD")"
+          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs setup "$distribution"
+          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs test "$distribution"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: perl-windows-reference
-          path: |
-            ${{ runner.temp }}/perl-reference.json
+          name: windows-path-preparation
+          path: ${{ runner.temp }}/windows-paths/
           if-no-files-found: ignore
           retention-days: 7

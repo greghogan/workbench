@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../storage/process-lock.js";
 
@@ -113,6 +114,16 @@ export interface OwnedScratch {
   owner: ProcessLock;
   release: () => void;
 }
+
+/** Prefer the shorter physical workspace for tools that resolve directory aliases. */
+export function shortWindowsScratchParent(parent: string): string {
+  if (process.platform !== "win32") return parent;
+  mkdirSync(parent, { recursive: true });
+  const physical = realpathSync.native(parent);
+  const temporary = realpathSync.native(tmpdir());
+  return temporary.length < physical.length ? temporary : physical;
+}
+
 export function createOwnedScratch(parent: string, kind: string): OwnedScratch {
   recoverScratch(parent, kind);
   // Expand Windows short names as well as symlinks before tools derive source identities.

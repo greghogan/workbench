@@ -77,6 +77,7 @@ export const DiagnosticOperation = {
   AdvisoryConnection: "advisory.connection",
   GitPush: "git.push",
   CacheLock: "cache.lock",
+  CacheInstall: "cache.install",
   CacheRecovery: "cache.recovery",
   CheckLogs: "checks.logs",
   CheckCache: "checks.cache",

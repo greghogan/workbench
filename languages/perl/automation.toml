@@ -49,12 +49,6 @@ command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "ru
 stages = ["ci"]
 
 [[command]]
-role = "acquire"
-environment = "native"
-command = ["node", "{workbench}/bin/workbench.mjs", "native-image-inputs"]
-stages = []
-
-[[command]]
 role = "release-verify"
 command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "release-verify"]
 stages = []

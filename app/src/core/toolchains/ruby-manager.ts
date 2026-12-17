@@ -30,6 +30,7 @@ import {
 } from "../execution/environments/managed/managed-check-inputs.mjs";
 import { hashFile } from "../runtime/file-reads.js";
 import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { createWindowsDirectoryAlias } from "../runtime/windows-directory-alias.js";
 import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
 import { ownedPath } from "../runtime/paths.js";
@@ -269,6 +270,7 @@ export async function executeBundler(directory: string, distribution: string, ar
         ? createOwnedScratch(tmpdir(), "workbench-gems")
         : undefined;
     let alias: Awaited<ReturnType<typeof createWindowsDirectoryAlias>> | undefined;
+    let failure: unknown;
     try {
       if (staged) {
         env.BUNDLE_CACHE_PATH = join(staged.directory, "gems");
@@ -278,12 +280,7 @@ export async function executeBundler(directory: string, distribution: string, ar
       }
       const installation = env.BUNDLE_PATH;
       // Native gem builders can add deeply nested source paths under Bundler's installation root.
-      if (
-        process.platform === "win32" &&
-        args[0] === "install" &&
-        installation &&
-        installation.length > tmpdir().length + 16
-      ) {
+      if (process.platform === "win32" && args[0] === "install" && installation) {
         mkdirSync(installation, { recursive: true, mode: 0o700 });
         alias = await createWindowsDirectoryAlias(installation);
       }
@@ -318,13 +315,10 @@ export async function executeBundler(directory: string, distribution: string, ar
           0o600,
         );
       }
-    } finally {
-      try {
-        alias?.release();
-      } finally {
-        staged?.release();
-      }
+    } catch (error) {
+      failure = error;
     }
+    await settleCleanup([() => alias?.release(), () => staged?.release()], failure);
   };
   if (!gems || !standardSetup) {
     await run();

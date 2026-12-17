@@ -121,6 +121,29 @@ export async function extractFilteredArtifact(
   );
 }
 
+/** Extract a previously acquired tarball with the same bounds and checked paths as a filtered download. */
+export async function extractVerifiedBuildArchive(
+  archive: string,
+  destination: string,
+  asset: Pick<ToolAsset, "url" | "sha256">,
+  parent: AbortSignal,
+): Promise<string> {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(artifactLimits.milliseconds)]);
+  return extractFilteredAttempt(
+    {
+      ...asset,
+      format: "tar",
+      strip: 1,
+      bin: "bin",
+      filter: { revision: 1, include: ["^"], required: ["Makefile.PL"] },
+    },
+    destination,
+    artifactLimits,
+    createReadStream(archive),
+    signal,
+  );
+}
+
 /** Hash the original bytes and retained files during extraction; no full downloaded archive reaches disk. */
 async function extractFilteredAttempt(
   asset: ToolAsset & { filter: ArchiveFilter },

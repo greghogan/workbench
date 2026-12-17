@@ -9,6 +9,7 @@ import { readBoundedFile } from "./file-reads.js";
 import { isRecord } from "./values.mjs";
 import { windowsExecutableArgument } from "./windows-arguments.mjs";
 import { windowsProcessLaunch } from "./windows-process-launch.mjs";
+import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 
 export interface WindowsProcessOutcome {
   pid: number;
@@ -131,6 +132,7 @@ export async function spawnWindowsProcess(
   options: WindowsProcessOptions,
 ): Promise<WindowsProcess> {
   if (process.platform !== "win32") throw new Error("Windows process jobs require Windows");
+  const started = performance.now();
   const target = windowsProcessExecutable(command, options);
   const environment = Buffer.from(windowsProcessEnvironment(options.env), "utf16le").toString("base64");
   const commandLine = windowsProcessCommand(target, args, options.windowsVerbatimArguments);
@@ -220,6 +222,18 @@ export async function spawnWindowsProcess(
           return;
         }
         if (canceled) socket.write(Buffer.from([2]));
+        diagnostic(
+          LogLevel.Debug,
+          DiagnosticOperation.Command,
+          DiagnosticOutcome.Prepared,
+          {
+            executable: target,
+            elapsedMs: Math.round(performance.now() - started),
+            reusedSupervisor: cachedAssembly !== undefined,
+          },
+          undefined,
+          "Windows process supervisor ready",
+        );
         resolveReady();
       }
     });

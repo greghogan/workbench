@@ -383,6 +383,10 @@ function retire(operation: string, directory: string): void {
 /** Ownership/activity validation and the destination's measurement lock belong to the caller. */
 export async function removeOwnedCache(directory: string): Promise<void> {
   await recoverCacheDestination(directory);
+  await retireOwnedCache(directory);
+}
+
+async function retireOwnedCache(directory: string): Promise<void> {
   const operation = begin(directory);
   await operationLock(operation, async () => {
     await withCacheMeasurementLocks([join(operation, "payload")], async () => {
@@ -407,7 +411,7 @@ export function removeOwnedCacheSync(directory: string): void {
 export async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
-  action: (staging: string) => void | Promise<void>,
+  action: (staging: string, retirePrevious: () => Promise<void>) => void | Promise<void>,
 ): Promise<void> {
   await recoverCacheDestination(directory);
   const operation = begin(directory);
@@ -419,7 +423,8 @@ export async function withCacheInstallation(
       try {
         mkdirSync(staging, { mode: 0o700 });
         publishReceipt(operation, directory, "install", externalWriters);
-        await action(staging);
+        // The caller holds the destination lock. Avoid recovering this active installation during retirement.
+        await action(staging, () => retireOwnedCache(directory));
       } catch (error) {
         failure = error;
         failed = true;

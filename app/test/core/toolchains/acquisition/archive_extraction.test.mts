@@ -200,6 +200,7 @@ test.each([
   writeFileSync(archive, bytes);
   const directory = "runtime with spaces 雪";
   const destination = long ? join(root, ...Array<string>(12).fill(directory)) : join(root, directory);
+  if (long) expect(destination.length).toBeGreaterThan(260);
   mkdirSync(destination, { recursive: true });
   await extractArchive(
     useRelative ? relative(process.cwd(), archive) : archive,
@@ -212,6 +213,7 @@ test.each([
       bin: "bin",
     },
     (name) => name === "bin/tool",
+    long && process.platform === "win32" ? new AbortController().signal : undefined,
   );
   expect(readFileSync(join(destination, "bin/tool"), "utf8")).toBe("hello");
   expect(readdirSync(destination)).toEqual(["bin"]);

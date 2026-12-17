@@ -140,6 +140,28 @@ test("active installation refuses cleanup while unrelated assets can install", a
   expect(readFileSync(join(directory, "value"), "utf8")).toBe("verified installation");
   expect(inspectCacheOperations(root)).toEqual([]);
 });
+
+test("verification failure leaves the previous cache installation available", async () => {
+  const { root, directory } = fixture();
+  const file = join(directory, "value");
+  writeFileSync(file, "previous");
+  await expect(
+    withCacheInstallation(directory, false, (staging) => {
+      writeFileSync(join(staging, "value"), "incomplete");
+      throw new Error("replacement verification failed");
+    }),
+  ).rejects.toThrow("replacement verification failed");
+  expect(readFileSync(file, "utf8")).toBe("previous");
+
+  await withCacheInstallation(directory, false, async (staging, retirePrevious) => {
+    writeFileSync(join(staging, "value"), "verified");
+    await retirePrevious();
+    renameSync(staging, directory);
+  });
+  expect(readFileSync(file, "utf8")).toBe("verified");
+  expect(inspectCacheOperations(root)).toEqual([]);
+});
+
 test.each([
   { externalWriters: false, orphanedLock: false },
   { externalWriters: true, orphanedLock: false },

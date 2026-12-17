@@ -15,7 +15,6 @@ import {
   copyFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -65,7 +64,10 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
   const useVcpkg = !managed && existsSync(join(root, "vcpkg.json"));
   // Windows ports unpack nested sources. Keep their disposable build trees in the short, owned workspace.
   const windowsPorts = process.platform === "win32" && useVcpkg;
-  await withEngineeringRun(windowsPorts ? tmpdir() : builds, windowsPorts ? "wbc" : "native-check", async (job) => {
+  const scratchParent = windowsPorts
+    ? (await import("../app/src/core/runtime/owned-scratch.mjs")).shortWindowsScratchParent(builds)
+    : builds;
+  await withEngineeringRun(scratchParent, windowsPorts ? "wbc" : "native-check", async (job) => {
     const parallelism = String(cpuBudget());
     process.env.CTEST_PARALLEL_LEVEL = parallelism;
     const portScratch = (directory: string) => (windowsPorts ? join(job.directory, basename(directory)) : undefined);
