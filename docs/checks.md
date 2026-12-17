@@ -215,8 +215,9 @@ setup wait for full completion. Declare overlap only when the roots can safely s
 that rewrite shared source files still need completion ordering.
 
 A test check's optional `coverage` table supplies an alternative command for the same suite. On matching stages,
-operating systems, and environments, it replaces the ordinary command. Its defaults are commit and CI, all supported
-operating systems, and native tools. Development commands such as `make test` explicitly select ordinary tests.
+operating systems, architectures, and environments, it replaces the ordinary command. Its defaults are commit and CI,
+all supported operating systems and architectures, and native tools. Development commands such as `make test`
+explicitly select ordinary tests.
 A coverage command can write its output to `WORKBENCH_COVERAGE_DIR`, the directory Workbench creates for that
 check. Set `coverage.report` to `coverage-summary.json`, `report.json`, or `profile.out` when the check must produce
 that report. A legacy command can still write under `coverage/`. Workbench only reads files it created or updated
@@ -225,9 +226,9 @@ during that check. Earlier reports cannot satisfy a later check.
 `coverage.stages = []` permits only explicit coverage runs. Coverage enforces the same behavioral tests plus the
 existing floors, without a suite timing cap.
 
-An optional `coverage.ci` table narrows CI independently of local commit gates. Its `operating_systems` and
-`environments` inherit the common coverage selections when omitted. `architectures` optionally selects `x64` or `arm64`;
-`toolchain = false` selects the default toolchain, while a string selects one named profile. Omission allows all
+An optional `coverage.ci` table narrows CI independently of local commit gates. Its `operating_systems`,
+`architectures`, and `environments` inherit the common coverage selections when omitted. Use `x64` and `arm64` to
+select architectures. Set `toolchain = false` for the default toolchain or name a profile. Omission allows all
 profiles. The reference definitions use coverage for native commit gates and the default Linux x64 CI target for each
 root; other CI targets run ordinary tests. Configured CI coverage must match at least one matrix target. Narrowing
 required stages or targets requires human review.
@@ -431,6 +432,11 @@ Reuse reports cached and refreshed check counts and the original verification ti
 run fresh and replace the saved evidence. Cache misses report changed input categories and, when available, changed
 environment variable names from the prior result, without their values; `--verbose` also reports lookup time and the
 result location. CI and explicit role operations always run fresh.
+
+The gate report measures total elapsed time through result validation in `durationMs`. The interval from the first
+fresh check starting to the last one finishing is `checksElapsedMs` (zero for complete reuse). Overlapping checks
+share that interval. Each fresh run’s `completionChain` traces the group indices that released the last group to finish.
+Phase timings help separate preparation and validation from execution.
 
 Every executed gate retains detailed results and logs. `--report PATH` exports machine-readable results without forcing
 fresh execution or preventing successful evidence from being cached. Reused results retain their original timings and
@@ -712,7 +718,10 @@ status, its retained `logs` directory when allocated, a bounded `error` message 
 milliseconds when started, a source-specific `log` when retained, a structured error when known, and `details`. Groups
 identify preparation failures even when no check starts, stdout/stderr log locations, and observed process termination.
 For each admitted group, `admission` records its slot grant, dependency time, the last prerequisite and phase
-that released it, time waiting once ready, and any limiting resource observed. Start with `lastFinishedGroup`
+that released it, time waiting once ready, and any limiting resource observed. The machine jobserver can then
+queue a whole session or an individual command. The corresponding admission or check records `machineWaitMs`.
+For a check, `commandMs` excludes that wait so machine contention does not inflate future runtime estimates.
+Start with `lastFinishedGroup`
 and follow the predecessor group indexes to trace the last completion. The cache section explains reuse.
 Error records preserve bounded cause graphs and OS codes. Check statuses are `pending`, `running`, `passed`, `failed`,
 `cancelled`, or `blocked`; completed failures explain blocked checks through `blockedReason`. Cancellation also marks
@@ -781,6 +790,46 @@ run establishes a summary to review and commit. Floors are still enforced indepe
 configured coverage commands need a supported report format to participate; built-in references cover Vitest,
 coverage.py, LLVM coverage, and Go profiles. Comparison data and detailed reports are excluded from runnable release
 packaging.
+
+### Workbench workflow coverage
+
+The application gate reports line coverage for `app/src/` separately from the integration runners and tooling. The
+application-source figure is advisory. The coverage floors still apply to the full measured suite.
+
+Workbench CI retains line evidence for the application gate, Chromium browser scenarios, consumer integration, and
+installed service and signed archive qualification. Managed store rehearsals also produce evidence when run with a CI
+report destination. Each report records the source revision, target, workflow, collector, and a digest of each measured
+source file. Local application coverage records the checkout revision and whether there were pending edits when
+the run started, when Git is available. Compare the content inventory before attributing measurements to a
+rewritten revision. Identical files alone cannot establish that the commands or dependencies were identical.
+Browser and consumer source maps accompany the CI candidate and are checked against the executed bytes.
+Workflow reports describe the measured processes and pages.
+Installed programs whose environments deliberately drop instrumentation and browser pages outside the measured scenario
+page can add behavioral evidence without adding line counts.
+
+A separate advisory GitHub job combines the available measurements in the workflow-lines artifact. Its summary shows
+application-gate and combined counts by subsystem. Each column uses the executable lines measured by its own collectors.
+A line is exclusive to a workflow when no other workflow covers it on any target. The report also lists unavailable
+collectors, configured language omissions and skipped cases with their prerequisites and passing targets. When
+job metadata is available, a rerun without evidence leaves a gap for that job. Otherwise the summary uses the
+latest uploaded results. With a common base it identifies uncovered changed lines and files without evidence.
+A force push may leave the previous revision unavailable.
+
+The application coverage directory includes `skipped-tests.json`. Run Linux namespace cases directly on a host with
+Bubblewrap, macOS sandbox cases on macOS, and Windows process and service cases on Windows. Installed service
+qualification uses the native platform jobs. A skipped case contributes no execution evidence.
+
+Run the maintainer report tool from the checkout for the measured revision. Pass the downloaded line evidence files
+explicitly. `--base` adds an advisory view of measured executable lines added or changed since the merge base.
+
+```bash
+node scripts/workflow-coverage.mjs merge --output coverage/workflow-lines.json \
+  --base HEAD^ application-line-coverage.json consumer/line-coverage.json client-coverage.json
+```
+
+The result retains per-target executable and covered lines, their deduplicated union, and counts by source area. A
+missing or unavailable workflow contributes no measurements. Keep language reports separate. Their coverage tools
+define executable lines differently, and some platforms run ordinary tests without collecting coverage.
 
 ## Project-owned release verification
 

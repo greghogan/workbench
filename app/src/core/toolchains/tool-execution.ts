@@ -1,33 +1,44 @@
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, resolve } from "node:path";
 import { environmentValue } from "../execution/environments/host-environment.js";
 import { required } from "../runtime/invariants.js";
 import { processFailure } from "../runtime/process-outcome.mjs";
+import { captureOwnedChild, ChildDrainUnconfirmed, runOwnedChild } from "../runtime/owned-child.mjs";
+import type { ProcessLock } from "../storage/process-lock.js";
+
+/** Resolve the same executable or script used by tool invocation. */
+export function findTool(command: string, env = process.env, cwd = process.cwd()): string | undefined {
+  const windows = process.platform === "win32";
+  const search = (environmentValue(env, "PATH") ?? "").split(delimiter);
+  const directories = isAbsolute(command) || /[/\\]/.test(command) ? [cwd] : windows ? [cwd, ...search] : search;
+  const extensions =
+    windows && !/\.(?:exe|com)$/i.test(command)
+      ? ["", ...(environmentValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";")]
+      : [""];
+  for (const directory of directories) {
+    for (const suffix of extensions) {
+      const path = resolve(cwd, directory, command + suffix);
+      try {
+        if (!statSync(path).isFile()) continue;
+        if (!windows) accessSync(path, constants.X_OK);
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+        throw error;
+      }
+      return path;
+    }
+  }
+  return undefined;
+}
 
 export function commandInvocation(command: string, args: string[], env = process.env, cwd = process.cwd()): string[] {
   if (process.platform !== "win32" || /\.(?:exe|com)$/i.test(command)) return [command, ...args];
-  const directories =
-    isAbsolute(command) || /[/\\]/.test(command)
-      ? [cwd]
-      : [cwd, ...(environmentValue(env, "PATH") ?? "").split(delimiter)];
-  // Launch native programs directly: an MSYS intermediary can detach a private UTF-8 console.
-  // Search each directory in order so a script earlier on PATH retains its authority.
-  for (const directory of directories) {
-    for (const suffix of ["", ...(environmentValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";")]) {
-      const path = resolve(directory, command + suffix);
-      try {
-        if (!statSync(path).isFile()) continue;
-      } catch (error) {
-        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
-        throw error;
-      }
-      return /\.(?:exe|com)$/i.test(path)
-        ? [path, ...args]
-        : ["sh", "-eu", "-c", 'exec "$@"', "workbench-command", path.replaceAll("\\", "/"), ...args];
-    }
-  }
-  return ["sh", "-eu", "-c", 'exec "$@"', "workbench-command", command.replaceAll("\\", "/"), ...args];
+  const path = findTool(command, env, cwd) ?? command;
+  // Launch native programs directly so an MSYS intermediary cannot detach the private UTF-8 console.
+  return /\.(?:exe|com)$/i.test(path)
+    ? [path, ...args]
+    : ["sh", "-eu", "-c", 'exec "$@"', "workbench-command", path.replaceAll("\\", "/"), ...args];
 }
 
 export function execute(
@@ -57,7 +68,52 @@ export function execute(
     command,
     result,
     capture ? { stdout: result.stdout, stderr: result.stderr } : undefined,
+    { cwd: rest.cwd ?? process.cwd(), env: rest.env ?? process.env },
   );
   if (failure) throw failure;
   return capture ? result.stdout : "";
+}
+
+export async function executeOwnedTool(
+  command: string,
+  args: string[],
+  {
+    cwd = process.cwd(),
+    env = process.env,
+    signal,
+    captureLimit,
+    inheritInput = false,
+    owner,
+    input,
+  }: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    captureLimit?: number;
+    inheritInput?: boolean;
+    owner?: ProcessLock;
+    input?: string;
+  },
+): Promise<string> {
+  const [executable, ...arguments_] = commandInvocation(command, args, env, cwd);
+  const file = required(executable, "tool execution needs a command");
+  const options = {
+    cwd,
+    env,
+    signal,
+    inheritInput,
+    stopDescendantsOnExit: true,
+    ...(owner ? { owner } : {}),
+    ...(input === undefined ? {} : { input }),
+  };
+  const outcome =
+    captureLimit === undefined
+      ? await runOwnedChild(file, arguments_, options)
+      : await captureOwnedChild(file, arguments_, options, captureLimit);
+  const output = "stdout" in outcome ? (outcome as typeof outcome & { stdout: string; stderr: string }) : undefined;
+  const failure = processFailure(command, outcome, output, options);
+  if (outcome.descendantsActive) throw new ChildDrainUnconfirmed(command, failure);
+  signal.throwIfAborted();
+  if (failure) throw failure;
+  return output?.stdout ?? "";
 }
