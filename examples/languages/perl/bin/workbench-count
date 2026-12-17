@@ -1,0 +1,7 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use Workbench::Count ();
+
+die "Usage: workbench-count JSON_ARRAY\n" if @ARGV != 1;
+print Workbench::Count::count_json( $ARGV[0] ), "\n";

@@ -53,6 +53,7 @@ export function prepareCheckCommand({
     directory,
     command,
     repositoryRoot ? distributionRoot(repositoryRoot) : undefined,
+    selected === "nix-docker",
   );
   const outsideContainer = selected === "devcontainer" && currentExecutionEnvironment().WORKBENCH_DEVCONTAINER !== "1";
   const checked =
@@ -205,7 +206,9 @@ export function prepareCheckCommand({
             identity: localBuilds.identity,
             tools:
               kind === "dependencies"
-                ? tools.filter((tool) => ["node", "python", "ruby", "php", "java", "gcc", "llvm"].includes(tool.tool))
+                ? tools.filter((tool) =>
+                    ["node", "python", "ruby", "php", "perl", "java", "gcc", "llvm"].includes(tool.tool),
+                  )
                 : tools,
           });
       }
