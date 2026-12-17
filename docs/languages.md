@@ -3,6 +3,27 @@
 [Workbench overview](../README.md). Commands assume your project root; `workbench` denotes the executable in your pinned
 distribution.
 
+## Supported languages and platforms
+
+✅ indicates support for development and reference checks. ❌ indicates an unsupported target. For release packaging and
+artifact formats, see the [profile guide](profiles.md).
+
+| Language                                                 | Native Linux x64 | Native Linux ARM64 | Native macOS ARM64 | Native Windows x64 | Nix Linux x64 | Nix Linux ARM64 | Guix Linux x64 | Guix Linux ARM64 |
+| -------------------------------------------------------- | ---------------- | ------------------ | ------------------ | ------------------ | ------------- | --------------- | -------------- | ---------------- |
+| [C](../examples/languages/c/README.md)                   | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [C++](../examples/languages/cpp/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Ruby](../examples/languages/ruby/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Rust](../examples/languages/rust/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [TypeScript](../examples/languages/typescript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+
+Perl runs its Devel::Cover gate on native Linux x64. Its other targets run the behavioral and installed-command checks.
+
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
 language that Workbench does not supply. Updating Workbench changes inherited definitions; local replacements and

@@ -144,6 +144,5 @@ language = "php"
 
 [[language_root]]
 ci_compatibility = false
-ci_environments = []
 language = "perl"
 path = "examples/languages/perl"

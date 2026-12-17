@@ -3,11 +3,12 @@ use strict;
 use warnings;
 use Carp qw(croak);
 use Config;
-use Cwd            qw(abs_path);
-use File::Basename qw(dirname);
-use File::Copy     qw(copy);
-use File::Find     qw(find);
-use File::Path     qw(make_path);
+use Cwd                qw(abs_path);
+use ExtUtils::Manifest qw(maniread);
+use File::Basename     qw(dirname);
+use File::Copy         qw(copy);
+use File::Find         qw(find);
+use File::Path         qw(make_path);
 use File::Spec;
 use File::Temp qw(tempdir);
 use FindBin    qw($RealBin);
@@ -67,34 +68,53 @@ sub format_sources {
     return;
 }
 
-sub package_install {
-    my $scratch = tempdir( CLEANUP => 1 );
-    for my $file ( 'Makefile.PL', 'bin/workbench-count',
-        'lib/Workbench/Count.pm' )
-    {
-        my $destination = File::Spec->catfile( $scratch, $file );
-        make_path( dirname($destination) );
-        copy( $file, $destination ) or croak "Cannot copy $file: $!";
-    }
-    chdir $scratch or croak "Cannot enter $scratch: $!";
-    run( $^X, 'Makefile.PL', "INSTALL_BASE=$scratch/installed" );
-    run( $Config{make} );
-    run( $Config{make}, 'install' );
-    my $command = "$scratch/installed/bin/workbench-count";
-    open my $output, '-|', $^X, "-I$scratch/installed/lib/perl5", $command,
-      '[1,2,3]'
+sub verify_install {
+    my ($installed) = @_;
+    my $command = File::Spec->catfile( $installed, 'bin', 'workbench-count' );
+    my $library = File::Spec->catdir( $installed, 'lib', 'perl5' );
+    open my $output, '-|', $^X, "-I$library", $command, '[1,2,3]'
       or croak "Cannot run the installed command: $!";
     my $json = <$output>;
     close $output or croak "The installed command failed: $?";
     croak "Unexpected output from the installed command\n"
       if !defined $json || $json ne qq{{"count":3}\n};
+    return;
+}
+
+sub package_install {
+    my ($installed) = @_;
+    my $scratch = tempdir( CLEANUP => 1 );
+    $installed //= File::Spec->catdir( $scratch, 'installed' );
+    $installed = File::Spec->rel2abs($installed);
+    my $manifest = maniread('MANIFEST');
+    croak "MANIFEST must list Makefile.PL"
+      if !exists $manifest->{'Makefile.PL'};
+    for my $file ( sort keys %{$manifest} ) {
+        croak "Invalid package source: $file"
+          if $file =~ m{(?:\A|/)\.{1,2}(?:/|\z)|[\\:]|\A/}x;
+        my @parts  = split m{/}x, $file;
+        my $parent = '.';
+        for my $part (@parts) {
+            $parent = File::Spec->catfile( $parent, $part );
+            croak "Package source is a symlink: $file" if -l $parent;
+        }
+        croak "Package source is not a regular file: $file" if !-f $file;
+        my $destination = File::Spec->catfile( $scratch, @parts );
+        make_path( dirname($destination) );
+        copy( $file, $destination ) or croak "Cannot copy $file: $!";
+    }
+    chdir $scratch or croak "Cannot enter $scratch: $!";
+    run( $^X, 'Makefile.PL', "INSTALL_BASE=$installed" );
+    run( $Config{make} );
+    run( $Config{make}, 'install' );
     chdir $root or croak "Cannot return to $root: $!";
+    verify_install($installed);
     return;
 }
 
 sub lint_sources {
     require Perl::Critic;
-    my $critic = Perl::Critic->new( -severity => 3, -profile => {} );
+    my $critic = Perl::Critic->new( -profile => '.perlcriticrc' );
     my $failed = 0;
     for my $file (@source) {
         my @findings = $critic->critique($file);
@@ -106,34 +126,56 @@ sub lint_sources {
     return;
 }
 
+sub run_tests {
+    run( $^X, $prove, '-r', '-Ilib', 't' );
+    return;
+}
+
 sub cover_test {
     my $scratch = tempdir( CLEANUP => 1 );
-    run( $^X, '-Ilib', "-MDevel::Cover=-db,$scratch,-select,^lib/",
-        't/count.t' );
+    {
+       # Propagate instrumentation to the CLI subprocesses started by TAP tests.
+        local $ENV{PERL5OPT} = ( $ENV{PERL5OPT} // q{} ) . ' -MDevel::Cover';
+        local $ENV{DEVEL_COVER_OPTIONS} = "-db,$scratch,-select,^(lib|bin)/";
+        run_tests();
+    }
     require Devel::Cover::DB;
+    require JSON::PP;
     my $db = Devel::Cover::DB->new( db => $scratch )->merge_runs;
     $db->calculate_summary( statement => 1 );
-    my $source  = 'lib/Workbench/Count.pm';
-    my $summary = $db->summary( $source, 'statement' );
-    croak "Perl statement coverage is below 90%\n"
-      if !$summary || $summary->{percentage} < 90;
-    require JSON::PP;
-    my $json = JSON::PP::encode_json(
-        {
-            $source => {
-                statements => {
-                    covered => $summary->{total} - ( $summary->{error} // 0 ),
-                    total   => $summary->{total},
-                },
-            },
-        }
-    );
-    make_path('coverage');
-    open my $output, '>:raw', 'coverage/coverage-summary.json'
+    my ( %files, $total, $covered );
+    for my $source ( grep { m{\A(?: lib/.+ [.]pm | bin/.+ )\z}x } @source ) {
+        my $summary = $db->summary( $source, 'statement' )
+          or croak
+"Perl coverage did not measure $source; exercise the shipped file in the TAP suite\n";
+        my $count = $summary->{total};
+        my $hit   = $count - ( $summary->{error} // 0 );
+        $files{$source} =
+          { statements => { total => $count, covered => $hit } };
+        $total   += $count;
+        $covered += $hit;
+    }
+    croak "Perl coverage did not measure project statements\n" if !$total;
+    my $output = $ENV{WORKBENCH_COVERAGE_DIR} // 'coverage';
+    make_path($output);
+    my $report = File::Spec->catfile( $output, 'coverage-summary.json' );
+    open my $handle, '>:raw', $report
       or croak "Cannot open Perl coverage summary: $!";
-    print {$output} $json or croak "Cannot write Perl coverage summary: $!";
-    close $output         or croak "Cannot close Perl coverage summary: $!";
-    printf "Perl statement coverage %.2f%%\n", $summary->{percentage};
+    print {$handle} JSON::PP::encode_json( \%files )
+      or croak "Cannot write Perl coverage summary: $!";
+    close $handle or croak "Cannot close Perl coverage summary: $!";
+    open my $policy, '<:raw', 'workbench/quality.json'
+      or croak "Cannot open Perl coverage policy: $!";
+    my $contents = do { local $/ = undef; <$policy> };
+    close $policy or croak "Cannot close Perl coverage policy: $!";
+    my $floor = JSON::PP::decode_json($contents)->{coverage}{statements};
+    croak "Invalid Perl statement coverage floor\n"
+      if !defined $floor
+      || $floor !~ /\A [0-9]+ (?:[.][0-9]+)? \z/x
+      || $floor > 100;
+    my $percentage = 100 * $covered / $total;
+    printf "Perl statement coverage %.2f%%\n", $percentage;
+    croak "Perl statement coverage is below $floor%\n" if $percentage < $floor;
     return;
 }
 
@@ -168,10 +210,11 @@ my %checks = (
     format           => sub { format_sources(0) },
     'format-write'   => sub { format_sources(1) },
     lint             => \&lint_sources,
-    syntax           => sub { run( $^X, '-Ilib', '-c',    $_ ) for @source },
-    test             => sub { run( $^X, $prove,  '-Ilib', 't' ) },
+    syntax           => sub { run( $^X, '-Ilib', '-c', $_ ) for @source },
+    test             => \&run_tests,
     build            => \&package_install,
-    'release-verify' => \&package_install,
+    release          => sub { package_install( $ARGV[1] ); },
+    'release-verify' => sub { verify_install( $ARGV[1] ); },
     coverage         => \&cover_test,
     advisory         => \&audit_dependencies,
 );

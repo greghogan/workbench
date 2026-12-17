@@ -1,3 +1,4 @@
+import { packageOutputAsync } from "../artifacts/package-output.js";
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
@@ -315,7 +316,9 @@ export async function executePerlCheck(directory: string, distribution: string, 
     console.log(perlAbi(directory, env));
     return;
   }
-  if (!preparation && (action !== "run" || !args.length)) throw new Error("Expected prepare or run <Perl arguments>");
+  const release = action === "release" || action === "release-verify";
+  if (!preparation && !(action === "run" && args.length) && !(release && args.length === 1))
+    throw new Error("Expected prepare, run <Perl arguments>, or release or release-verify <script>");
   const scoped = env.WORKBENCH_CHECK_SCOPED === "1";
   const installation = perlCheckInstallation(
     directory,
@@ -336,7 +339,21 @@ export async function executePerlCheck(directory: string, distribution: string, 
     env.PATH = [join(destination, "local/bin"), env.PATH].filter(Boolean).join(delimiter);
     const cancellation = processCancellation();
     try {
-      await executeOwnedTool("perl", args, { cwd: directory, env, inheritInput: true, signal: cancellation.signal });
+      const run = (arguments_: string[]) =>
+        executeOwnedTool("perl", arguments_, { cwd: directory, env, inheritInput: true, signal: cancellation.signal });
+      if (release) {
+        const script = required(args[0], "Missing Perl release script");
+        const output = required(
+          (action === "release" ? env.WORKBENCH_RELEASE_OUTPUT : env.WORKBENCH_RELEASE_ARTIFACT) ??
+            env.WORKBENCH_DIST_DIR,
+          "Run the Perl release through a configured Workbench check",
+        );
+        if (action === "release")
+          await packageOutputAsync(directory, output, async (staged) => {
+            await run([script, action, staged]);
+          });
+        else await run([script, action, output]);
+      } else await run(args);
     } finally {
       cancellation.close();
     }

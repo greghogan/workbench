@@ -505,6 +505,14 @@ project = "workbench"
 command = [ "node", "bin/workbench.mjs", "docs", "README.md" ]
 
 [[check]]
+name = "Supported languages and platforms"
+ci.toolchain = false
+role = "docs"
+parallel = true
+project = "workbench"
+command = ["node", "scripts/check-language-matrix.mts"]
+
+[[check]]
 name = "Workbench build"
 role = "build"
 project = "workbench"
