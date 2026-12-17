@@ -9,7 +9,7 @@ on:
         required: true
       group:
         type: choice
-        options: [project-checks, c, cpp, python, javascript, rust, java, php, go]
+        options: [project-checks, recheck, c, cpp, python, javascript, rust, java, php, go]
         required: true
 
 permissions:
@@ -34,7 +34,8 @@ jobs:
             ['cpp', 'msvc'], ['cpp', 'clang'],
             ...['python', 'javascript', 'rust', 'java', 'php', 'go'].map(language => [language, '']),
           ];
-          const include = variants.filter(([language]) => process.env.GROUP === 'project-checks' || language === process.env.GROUP)
+          const include = variants.filter(([language]) => process.env.GROUP === 'project-checks' || language === process.env.GROUP ||
+            (process.env.GROUP === 'recheck' && ['javascript', 'rust', 'go'].includes(language)))
             .map(([language, compiler]) => ({ language, compiler }));
           require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'probes=' + JSON.stringify({ include }) + '\n');
           NODE
@@ -93,4 +94,4 @@ jobs:
           if [[ "$COMPILER" == msvc ]]; then profile+=(--toolchain msvc); fi
           node bin/workbench.mjs shell --path "examples/languages/$LANGUAGE" "${profile[@]}" -- \
             node "$(cygpath -aw "$PWD/scripts/ci-windows-language-paths.mjs")" "$LANGUAGE" "$COMPILER" \
-            "$(cygpath -aw "$PWD")" "$(cygpath -aw "$GITHUB_STEP_SUMMARY")"
+            "$(cygpath -aw "$PWD")" "$(cygpath -aw "$GITHUB_STEP_SUMMARY")" "\${VCToolsInstallDir:-}"

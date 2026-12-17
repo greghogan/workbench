@@ -1405,9 +1405,7 @@
           "checked": "2026-12-07"
         },
         "phpExtensions": ["mbstring", "openssl", "curl", "fileinfo"],
-        "backupUrls": [
-          "https://downloads.php.net/~windows/releases/archives/php-8.5.13-nts-Win32-vs17-x64.zip"
-        ]
+        "backupUrls": ["https://downloads.php.net/~windows/releases/archives/php-8.5.13-nts-Win32-vs17-x64.zip"]
       }
     }
   },

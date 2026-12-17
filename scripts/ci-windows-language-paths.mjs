@@ -7,7 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const [language, variant = "", distributionArgument, summaryFile] = process.argv.slice(2);
+const [language, variant = "", distributionArgument, summaryFile, sdk] = process.argv.slice(2);
 assert.ok(distributionArgument, "Pass the checkout root from the CI runner");
 const distribution = resolve(distributionArgument);
 const example = `examples/languages/${language}`;
@@ -105,9 +105,12 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       pnpm(["run", "build"]);
       local(process.execPath, ["node_modules/@typescript/native/bin/tsc", "--project", "jsconfig.json", "--noEmit"]);
       const native = readdirSync(join(physicalStorage, "virtual")).find((name) =>
-        name.startsWith("napi-windows-process-start-time@"));
-      assert.ok(native, "the locked Windows native addon was absent from the virtual store");
-      const entry = join("virtual", native, "node_modules/napi-windows-process-start-time");
+        name.startsWith("@rolldown+binding-win32-x64-msvc@"));
+      assert.ok(native, "the locked Rolldown Windows addon was absent from the virtual store");
+      const packagePath = join("virtual", native, "node_modules/@rolldown/binding-win32-x64-msvc");
+      const addon = readdirSync(join(physicalStorage, packagePath)).find((file) => file.endsWith(".node"));
+      assert.ok(addon, "expected the Rolldown native binding");
+      const entry = join(packagePath, addon);
       run(process.execPath, ["-e", "require(process.argv[1])", join(storage, entry)]);
       return () => {
         run(process.execPath, [
@@ -118,16 +121,23 @@ function runProbe({ source, storage, physicalSource, physicalStorage, scratch })
       };
     }
     case "rust": {
-      const variables = { CARGO_TARGET_DIR: storage };
+      assert.ok(sdk, "MSVC SDK directory is required for the native Rust fixture");
+      const compilerPath = join(sdk, "bin/Hostx64/x64");
+      for (const executable of ["cl.exe", "lib.exe"]) assert.ok(existsSync(join(compilerPath, executable)), executable);
+      const variables = {
+        CARGO_TARGET_DIR: storage, PROBE_MSVC_BIN: compilerPath,
+        CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: join(compilerPath, "link.exe"),
+      };
       write(source, "probe.c", "int probe(void) { return 42; }\n");
       write(source, "build.rs", `
 use std::{env, path::PathBuf, process::Command};
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let object = out.join("probe.obj");
-    assert!(Command::new("cl.exe").arg("/nologo").arg("/c").arg("probe.c")
+    let tools = PathBuf::from(env::var_os("PROBE_MSVC_BIN").unwrap());
+    assert!(Command::new(tools.join("cl.exe")).arg("/nologo").arg("/c").arg("probe.c")
         .arg(format!("/Fo{}", object.display())).status().unwrap().success());
-    assert!(Command::new("lib.exe").arg("/nologo").arg(format!("/OUT:{}", out.join("probe.lib").display()))
+    assert!(Command::new(tools.join("lib.exe")).arg("/nologo").arg(format!("/OUT:{}", out.join("probe.lib").display()))
         .arg(object).status().unwrap().success());
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=probe");
@@ -146,7 +156,7 @@ fn main() {
         phase = "rebuild after removal";
         appendFileSync(join(physicalSource, "probe.c"), "\n");
         run("cargo.exe", ["build", "--locked", "--offline", "--bin", "rust-reference"], {
-          cwd: physicalSource, env: { CARGO_TARGET_DIR: physicalStorage },
+          cwd: physicalSource, env: { ...variables, CARGO_TARGET_DIR: physicalStorage },
         });
       };
     }
@@ -186,8 +196,8 @@ fn main() {
       local("go.exe", ["test", "-run", "^TestNativeProbe$", "."], variables);
       local("go.exe", ["build", "-o", join(storage, "count.exe"), "./cmd/count"], variables);
       phase = "run";
-      portable(join(physicalStorage, "count.exe"), ["97", "banana"], "3");
-      return () => portable(join(physicalStorage, "count.exe"), ["97", "banana"], "3");
+      portable(join(physicalStorage, "count.exe"), ["a", "banana"], "3");
+      return () => portable(join(physicalStorage, "count.exe"), ["a", "banana"], "3");
     }
     default: throw new Error(`Unknown probe ${language}`);
   }
