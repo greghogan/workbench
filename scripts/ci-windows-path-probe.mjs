@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWindowsUtf8Console } from "../app/src/core/runtime/windows-utf8-console.mjs";
 
+if (process.argv[2] === "console-child") {
+  await runWindowsUtf8Console([process.argv[3]], process.argv[4], process.argv[5]);
+  process.exit();
+}
 const root = mkdtempSync(join(tmpdir(), "wb-path-probe-"));
 const tool = join(process.env.ProgramFiles, "7-Zip", "7z.exe");
 const build = join(root, "console");
@@ -64,10 +68,16 @@ try {
   writeFileSync(join(root, "输入.txt"), "utf8-console");
   await runWindowsUtf8Console([js], build, root);
   console.log("Private console cwd length " + source.length);
-  await observe("Private console direct", () => runWindowsUtf8Console([js], build, source));
+  const consoleAt = (directory) => {
+    const result = launch(process.execPath, [process.argv[1], "console-child", js, build, directory], root);
+    console.log(result.stdout?.trim());
+    if (result.error || result.status !== 0)
+      throw result.error ?? new Error(result.stderr?.slice(0, 600) || String(result.status));
+  };
+  await observe("Private console direct", () => consoleAt(source));
   const alias = join(root, "cwd");
   symlinkSync(source, alias, "junction");
-  try { await observe("Private console via junction", () => runWindowsUtf8Console([js], build, alias)); }
+  try { consoleAt(alias); console.log("Private console via junction: passed"); }
   finally { rmSync(alias); }
   assert.equal(readFileSync(join(realpathSync.native(source), "输出.txt"), "utf8"), "qualified");
 } finally { rmSync(root, { recursive: true, force: true }); }
