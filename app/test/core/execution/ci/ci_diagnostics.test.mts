@@ -64,7 +64,7 @@ test("diagnostics reject unsupported selections before running tests", () => {
   });
 });
 
-test.each(["ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
+test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
   const plan = planDiagnostic(repository, "windows-x64", "development", `windows-${language}-preparation`);
   expect(plan.operation).toMatchObject({ kind: "windows-preparation", language });
   expect(plan.selection).toEqual({ path: `examples/languages/${language}` });
@@ -368,44 +368,47 @@ tools.node = "22.23.5"
   }
 });
 
-test("check qualification identifies completed and unstarted targets for the exact revision", () => {
-  const directory = mkdtempSync(join(tmpdir(), "workbench-qualification-"));
-  try {
-    const target = {
-      kind: "native",
-      path: ".",
-      os: "linux",
-      architecture: "x64",
-      environment: "native",
-      release: false,
-      checks: [],
-      phases: [],
-    } as const;
-    writeCheckQualification(
-      directory,
-      "fixture-revision",
-      "checks",
-      [
-        { ...target, id: "completed", checks: [], phases: [] },
-        { ...target, id: "queued", checks: [], phases: [] },
-      ],
-      {
-        version: 1,
-        targets: [
-          { id: "completed", report: directory, success: true, finished: "time" },
-          { id: "queued", report: directory, success: false },
+test.each([false, true])(
+  "worker or cleanup failure: %s. check qualification identifies completed and unstarted targets for the exact revision",
+  (failed) => {
+    const directory = mkdtempSync(join(tmpdir(), "workbench-qualification-"));
+    try {
+      const target = {
+        kind: "native",
+        path: ".",
+        os: "linux",
+        architecture: "x64",
+        environment: "native",
+        release: false,
+        checks: [],
+        phases: [],
+      } as const;
+      writeCheckQualification(
+        directory,
+        "fixture-revision",
+        "checks",
+        [
+          { ...target, id: "completed", checks: [], phases: [] },
+          { ...target, id: "queued", checks: [], phases: [] },
         ],
-        errors: [],
-      },
-    );
-    expect(JSON.parse(readFileSync(join(directory, "check-qualification.json"), "utf8"))).toMatchObject({
-      revision: "fixture-revision",
-      targets: [
-        { id: "completed", status: "passed" },
-        { id: "queued", status: "not-run" },
-      ],
-    });
-  } finally {
-    removeOwnedTree(directory);
-  }
-});
+        {
+          version: 1,
+          targets: [
+            { id: "completed", report: directory, success: true, finished: "time" },
+            { id: "queued", report: directory, success: false },
+          ],
+          errors: failed ? [{ phase: "cleanup", message: "Could not release workspace" }] : [],
+        },
+      );
+      expect(JSON.parse(readFileSync(join(directory, "check-qualification.json"), "utf8"))).toMatchObject({
+        revision: "fixture-revision",
+        targets: [
+          { id: "completed", status: failed ? "failed" : "passed" },
+          { id: "queued", status: "not-run" },
+        ],
+      });
+    } finally {
+      removeOwnedTree(directory);
+    }
+  },
+);

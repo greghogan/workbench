@@ -1,6 +1,6 @@
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
+import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { publishDirectory } from "../../runtime/directory-publication.mjs";
+import { publishCacheInstallation, recoverCacheDestinationSync } from "../../storage/cache-operations.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import { ownedPath } from "../../runtime/paths.js";
@@ -14,8 +14,7 @@ function productEntry(buildDirectory: string, key: string): string {
 
 export function checkBuildProductIdentity(buildDirectory: string, key: string): string | undefined {
   try {
-    const storage = ownedPath(buildDirectory, ".workbench-check-products");
-  const entry = productEntry(buildDirectory, key);
+    const entry = productEntry(buildDirectory, key);
     const digest = readBoundedFile(ownedPath(entry, "sha256"), 64, "build output digest").toString("utf8");
     return /^[0-9a-f]{64}$/.test(digest) ? digest : undefined;
   } catch {
@@ -40,7 +39,6 @@ function productDigest(directories: readonly string[]): string {
 
 /** The worker holds the owning root's build lock while inspecting and publishing products. */
 export function checkBuildProducts(buildDirectory: string, key: string, directories: readonly string[]) {
-  const storage = ownedPath(buildDirectory, ".workbench-check-products");
   const entry = productEntry(buildDirectory, key);
   const products = (root: string) => directories.map((_, index) => ownedPath(root, String(index)));
   const install = (from: readonly string[], into: readonly string[]) => {
@@ -52,7 +50,8 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
   };
   return {
     restore(): string | undefined {
-        const digest = checkBuildProductIdentity(buildDirectory, key);
+      recoverCacheDestinationSync(entry);
+      const digest = checkBuildProductIdentity(buildDirectory, key);
       if (digest === undefined) return;
       const scratch: string[] = [];
       const activated: string[] = [];
@@ -83,25 +82,19 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
         for (const directory of scratch) removeOwnedTree(directory);
       }
     },
-    retain(): string {
+    async retain(): Promise<string> {
       const digest = productDigest(directories);
-      mkdirSync(storage, { recursive: true, mode: 0o700 });
-      const temporary = mkdtempSync(join(storage, ".incoming-"));
-      const previous = join(temporary, "previous");
-      let published = false;
-      try {
-        const incoming = join(temporary, "products");
-        mkdirSync(incoming);
-        install(directories, products(incoming));
-        if (productDigest(products(incoming)) !== digest)
-          throw new Error("Check build output changed during retention");
-        writeAtomic(join(incoming, "sha256"), digest, 0o600);
-        publishDirectory(incoming, entry, previous);
-        published = true;
-        return digest;
-      } finally {
-        if (published || !existsSync(previous)) rmSync(temporary, { force: true, recursive: true });
-      }
+      await publishCacheInstallation(
+        entry,
+        (incoming) => {
+          install(directories, products(incoming));
+          if (productDigest(products(incoming)) !== digest)
+            throw new Error("Check build output changed during retention");
+          writeAtomic(join(incoming, "sha256"), digest, 0o600);
+        },
+        { mode: "replace-owned" },
+      );
+      return digest;
     },
   };
 }

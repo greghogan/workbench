@@ -437,5 +437,8 @@ export function toolCacheGroup(tool: string): string {
   if (["python", "uv"].includes(tool)) return "python";
   if (["node", "pnpm"].includes(tool)) return "node";
   if (tool === "maven") return "java";
-  return ["ruby", "php", "go", "java"].includes(tool) ? tool : "build-tools";
+  if (tool === "rakudo" || tool === "raku") return "raku";
+  if (tool === "composer" || tool === "xdebug") return "php";
+  if (tool === "bundler") return "ruby";
+  return ["ruby", "php", "perl", "go", "java"].includes(tool) ? tool : "build-tools";
 }

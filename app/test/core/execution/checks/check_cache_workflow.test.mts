@@ -246,7 +246,7 @@ test("a full gate reuses independent checks and rebuilds setup needed by a fresh
   }
 });
 
-test("restore validates private copies and rolls back an incomplete set of outputs", () => {
+test("restore validates private copies and rolls back an incomplete set of outputs", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-check-products-"));
   temporary.push(root);
   const first = join(root, "first");
@@ -259,7 +259,7 @@ test("restore validates private copies and rolls back an incomplete set of outpu
   const build = join(root, "build");
   const key = "a".repeat(64);
   const products = checkBuildProducts(build, key, outputs);
-  const expected = products.retain();
+  const expected = await products.retain();
   for (const output of outputs) rmSync(join(output, "binary"));
   writeFileSync(join(second, "owned-by-caller"), "keep");
   expect(products.restore()).toBeUndefined();

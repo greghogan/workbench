@@ -55,6 +55,16 @@ const properties = (value: unknown, key: string): unknown[] =>
 
 const sources: ReadonlyMap<string, Source> = new Map([
   [
+    "perl",
+    async (read) => {
+      const url = "https://www.cpan.org/src/";
+      const versions = [...(await read(url, "text")).matchAll(/\bperl-(5\.(\d+)\.\d+)\.tar\.gz\b/g)]
+        .filter((match) => Number(match[2]) % 2 === 0)
+        .map((match) => match[1]);
+      return { versions, url };
+    },
+  ],
+  [
     "node",
     async (read) => ({
       versions: properties(await read("https://nodejs.org/dist/index.json"), "version"),

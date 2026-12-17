@@ -24,8 +24,8 @@ import { ownedPath } from "../runtime/paths.js";
 import {
   CacheBusy,
   CacheLockState,
-  recoverAbandonedCacheLock,
   inspectCacheMetadataLock,
+  recoverAbandonedCacheLock,
   recoverCacheMetadataLock,
   withCacheLocksSync,
   withCacheLock,
@@ -573,27 +573,33 @@ export async function removeOwnedCache(directory: string): Promise<void> {
 
 /** Only payload removal differs. Receipt publication and lock ordering are identical.
  * A failed removal leaves the journal in place for the next inspection. */
-function retireTree(directory: string, remove: (payload: string) => void | Promise<void>) {
+function retireTree(directory: string, asynchronous: true): Promise<void>;
+function retireTree(directory: string, asynchronous: false): void;
+function retireTree(directory: string, asynchronous: boolean) {
   const operation = begin(directory);
   const payload = join(operation, "payload");
   return operationLock(operation, () =>
     withCacheMeasurementLocks([payload], () => {
       retire(operation, directory);
-      const removed = remove(payload);
-      return removed ? removed.then(() => complete(operation)) : complete(operation);
+      if (asynchronous)
+        return removeOwnedTreeAsync(payload).then(() => {
+          complete(operation);
+        });
+      removeOwnedTree(payload);
+      complete(operation);
+      return undefined;
     }),
   );
 }
 async function retireOwnedCache(directory: string): Promise<void> {
-  await retireTree(directory, removeOwnedTreeAsync);
+  await retireTree(directory, true);
 }
 export function removeOwnedCacheSync(directory: string): void {
   recoverCacheDestinationSync(directory);
-  retireTree(directory, removeOwnedTree);
+  retireTree(directory, false);
 }
-
 /** The installer verifies staging and owns the destination lock through activation. */
-async function withRecoveredCacheInstallation(
+async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
   action: (staging: string) => void | Promise<void>,
@@ -708,7 +714,7 @@ async function publishPreparedCache(
   options: CachePublication,
 ) {
   options.signal?.throwIfAborted();
-  await withRecoveredCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
+  await withCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
     const prepared = options.source === undefined ? staging : join(staging, "content");
     const method =
       options.source === undefined
@@ -764,14 +770,4 @@ async function activateCacheTree(prepared: string, directory: string, mode: "cre
       }
     }),
   );
-}
-
-/** Staging callers acquire the destination lease before recovering its journal. */
-export async function withCacheInstallation(
-  directory: string,
-  externalWriters: boolean,
-  action: (staging: string) => void | Promise<void>,
-): Promise<void> {
-  await recoverCacheDestination(directory);
-  await withRecoveredCacheInstallation(directory, externalWriters, action);
 }

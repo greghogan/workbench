@@ -1,7 +1,9 @@
+import { cpanInputFiles } from "../../toolchains/cpan-lock.mjs";
 
 /** Fixed names are shared by source inventories and hosted cache keys.
  * Project-specific manifest names are recognized in the Git inventory. */
 export const acquisitionFiles = [
+  ...cpanInputFiles,
   "Gemfile",
   "Gemfile.lock",
   "composer.json",
