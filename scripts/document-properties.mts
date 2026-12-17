@@ -1,3 +1,4 @@
+import { parsePreparedReceipt } from "../app/src/core/toolchains/prepared-receipt.ts";
 import { requirePortableReleaseNames } from "../app/src/core/artifacts/release-assets.mts";
 import { reusableCheckReceipt } from "../app/src/core/execution/checks/check-receipt.ts";
 import { decodeState, hasCurrentAcceptance } from "../app/src/core/tasks/task-decision-state.ts";
@@ -26,6 +27,7 @@ export interface PropertyOutcome {
 }
 export const propertyTitles = {
   "release-names": "asset names are portable and unique on case-insensitive filesystems",
+  "prepared-tree": "only complete dependency proofs for the requested identity permit reuse",
   "cache-reuse": "cached checks require matching input identity and check count",
   "task-decision": "human decisions cannot be attached to a different task",
   "task-readiness": "only current acceptance satisfies a prerequisite",
@@ -43,7 +45,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "release-names": (options) =>
     outcome(
       "release-names",
-      fc.check(
+      replay(
         fc.property(fc.uuid(), (id) => {
           const filename = "archive-" + id + ".zip";
           requirePortableReleaseNames([filename, filename + ".sig"]);
@@ -57,10 +59,32 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
         options,
       ),
     ),
+  "prepared-tree": (options) =>
+    outcome(
+      "prepared-tree",
+      replay(
+        fc.property(fc.uuid(), (id) => {
+          const shape = "a".repeat(64),
+            content = "b".repeat(64);
+          const raw = [id, shape, content, ""].join("\n");
+          assert.deepEqual(parsePreparedReceipt(raw, id), { shape, content });
+          assert.equal(parsePreparedReceipt(raw, id + "-changed"), undefined);
+          for (const bad of [
+            raw + "\n",
+            raw + "junk",
+            raw.slice(0, -1),
+            raw.replace(content, content.slice(1)),
+            raw.replace(shape, "x".repeat(64)),
+          ])
+            assert.equal(parsePreparedReceipt(bad, id), undefined);
+        }),
+        options,
+      ),
+    ),
   "cache-reuse": (options) =>
     outcome(
       "cache-reuse",
-      fc.check(
+      replay(
         fc.property(fc.integer({ min: 1, max: 10000 }), fc.uuid(), (count, key) => {
           const saved = { version: 2, key, checks: count, completed: "2026-01-01T00:00:00Z" };
           assert.ok(reusableCheckReceipt(saved, key, count));
@@ -74,7 +98,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "task-decision": (options) =>
     outcome(
       "task-decision",
-      fc.check(
+      replay(
         fc.property(fc.nat(), fc.boolean(), (n, accepted) => {
           const reference = "demo:TSK-" + n.toString(36).toUpperCase();
           const decision = {
@@ -94,7 +118,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "task-readiness": (options) =>
     outcome(
       "task-readiness",
-      fc.check(
+      replay(
         fc.property(fc.constantFrom("Planned", "Approved", "Accepted", "Canceled"), fc.boolean(), (status, stale) => {
           assert.equal(
             hasCurrentAcceptance({ metadata: { status }, acceptanceNeedsReview: stale }),
@@ -107,7 +131,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "artifact-proof": (options) =>
     outcome(
       "artifact-proof",
-      fc.check(
+      replay(
         fc.property(fc.integer({ min: 1, max: 100000 }), fc.uuid(), (bytes, file) => {
           const sha256 = "a".repeat(64);
           const expected = { file, recipe: "native", platform: "linux-x64" };
@@ -139,7 +163,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "toml-values": (options) => {
     return outcome(
       "toml-values",
-      fc.check(
+      replay(
         fc.property(fc.oneof(scalar, fc.array(scalar, { maxLength: 12 })), (value) => {
           const source =
             '# document comment\n[values] # table comment\nkeep = "unchanged" # preserved comment\nchange = 0 # value comment\n';
@@ -158,7 +182,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "toml-structure": (options) => {
     return outcome(
       "toml-structure",
-      fc.check(
+      replay(
         fc.property(fc.string(), fc.integer(), (name, count) => {
           const source = "# root\n[settings]\nreplace = 1 # retain this\nremove = true # retain that\n";
           const desired = { settings: { replace: { name, count } } };
@@ -178,7 +202,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
       .map((parts) => parts.join(""));
     return outcome(
       "relative-paths",
-      fc.check(
+      replay(
         fc.property(fc.array(segment, { minLength: 1, maxLength: 5 }), (parts) => {
           const path = parts.join("/");
           relativePath(path, "generated path");
@@ -209,7 +233,7 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   "scope-ownership": (options) => {
     return outcome(
       "scope-ownership",
-      fc.check(
+      replay(
         fc.property(fc.uniqueArray(fc.integer({ min: 0, max: 100_000 }), { maxLength: 20 }), (ids) => {
           const project = [
             { id: "root", path: "." },
@@ -232,7 +256,26 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
   },
 };
 
-function outcome<T>(id: PropertyID, result: fc.RunDetails<T>): PropertyOutcome {
+// Observe the final shrunk counterexample before the CLI serializes it for deterministic replay.
+async function replay<T>(property: fc.Property<T>, options: PropertyOptions): Promise<fc.RunDetails<T>> {
+  let result: fc.RunDetails<T> | undefined;
+  await fc.assert(property, {
+    ...options,
+    noDefaultPlugins: true,
+    plugins: [
+      () => ({
+        onAllRunsComplete(details) {
+          result = details;
+        },
+      }),
+    ],
+  });
+  if (!result) throw new Error("Missing property run details");
+  return result;
+}
+
+async function outcome<T>(id: PropertyID, pending: Promise<fc.RunDetails<T>>): Promise<PropertyOutcome> {
+  const result = await pending;
   return {
     id,
     status: result.interrupted ? "aborted" : result.failed ? "failed" : "passed",

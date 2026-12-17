@@ -1,0 +1,12 @@
+requires 'perl', '5.36.0';
+requires 'JSON::XS', '== 4.06';
+
+on develop => sub {
+    requires 'Perl::Tidy', '== 20260826';
+    requires 'Perl::Critic', '== 1.156';
+    requires 'CPAN::Audit', '== 20261212.001';
+};
+
+feature 'coverage', 'Coverage reporting' => sub {
+    requires 'Devel::Cover', '== 1.52';
+};

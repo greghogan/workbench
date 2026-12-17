@@ -42,6 +42,7 @@ export const diagnosticGroups = {
     targets: ["windows-x64"],
     files: ["app/test/core/toolchains/maven/java_execution.test.mts"],
   },
+  "windows-perl-preparation": { kind: "windows-preparation", language: "perl", targets: ["windows-x64"] },
   "windows-ruby-preparation": { kind: "windows-preparation", language: "ruby", targets: ["windows-x64"] },
   "rust-tooling-tests": { kind: "tests", files: ["app/test/core/toolchains/rust_release.test.mts"] },
   "browser-startup": { kind: "browser", focus: "startup" },
