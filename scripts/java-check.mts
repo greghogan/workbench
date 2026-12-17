@@ -34,7 +34,7 @@ import {
   prepareMavenCheckRepository,
   readMavenWorkspace,
 } from "../app/src/core/toolchains/maven/maven-workspace.js";
-import { publishCacheInstallation, withCacheWriter } from "../app/src/core/storage/cache-operations.js";
+import { withCacheWriter } from "../app/src/core/storage/cache-operations.js";
 import { required } from "../app/src/core/runtime/values.mjs";
 import {
   diagnostic,
@@ -390,8 +390,9 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
     cancellation.signal.throwIfAborted();
     await withCacheWriter(
       stable,
-      () =>
-        publishCacheInstallation(stable, () => {}, {
+      (publish) =>
+        publish(undefined, {
+          mode: "replace-owned",
           source: consumer,
           cache: "java-build",
           signal: cancellation.signal,

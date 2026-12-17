@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -25,6 +25,7 @@ export interface WindowsProcessOptions {
   windowsVerbatimArguments?: boolean;
   stopDescendantsOnExit?: boolean;
   machineJobId?: string;
+  shareJob?: true;
 }
 export interface WindowsProcess {
   child: ChildProcessByStdio<Writable | null, Readable | null, Readable | null>;
@@ -53,6 +54,64 @@ const environmentValue = (env: NodeJS.ProcessEnv, name: string): string | undefi
 let supervisorAssembly: string | undefined;
 // Startup includes PowerShell and, on a cold launch, compilation.
 const startupMilliseconds = 90_000;
+
+const ownedJobName = "WORKBENCH_OWNED_WINDOWS_JOB";
+
+function systemPowerShell() {
+  const system = environmentValue(process.env, "SYSTEMROOT");
+  if (!system) throw new Error("Windows process supervision requires SystemRoot");
+  return win32.join(system, "System32/WindowsPowerShell/v1.0/powershell.exe");
+}
+
+const confirmJob = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WorkbenchJobMembership {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr OpenJobObject(uint access, bool inherit, string name);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool member);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  public static bool Check(string name, uint id) {
+    IntPtr job = OpenJobObject(4, false, name), process = OpenProcess(0x1000, false, id);
+    try { bool member; return job != IntPtr.Zero && process != IntPtr.Zero && IsProcessInJob(process, job, out member) && member; }
+    finally { if (process != IntPtr.Zero) CloseHandle(process); if (job != IntPtr.Zero) CloseHandle(job); }
+  }
+}
+'@
+if (-not [WorkbenchJobMembership]::Check($env:WORKBENCH_OWNED_WINDOWS_JOB, [uint32]$env:WORKBENCH_MEMBERSHIP_PROCESS)) { exit 1 }
+`;
+
+/** Require membership in the exact job named by the supervising launch. */
+export class InheritedWindowsJob {
+  private constructor(readonly name: string) {}
+
+  static async confirm(signal: AbortSignal): Promise<InheritedWindowsJob> {
+    const name = process.env[ownedJobName];
+    if (process.platform !== "win32" || !name || !/^Local\\Workbench-Child-[a-f0-9-]{36}$/.test(name))
+      throw new Error("No supervised Windows preparation job is available");
+    const encoded = Buffer.from(confirmJob, "utf16le").toString("base64");
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        systemPowerShell(),
+        ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        {
+          env: { ...process.env, [ownedJobName]: name, WORKBENCH_MEMBERSHIP_PROCESS: String(process.pid) },
+          signal,
+          timeout: 30_000,
+          maxBuffer: 64 * 1024,
+          windowsHide: true,
+        },
+        (error) =>
+          error
+            ? reject(new Error("Cannot verify membership in the supervised Windows job", { cause: error }))
+            : resolve(),
+      );
+    });
+    return new InheritedWindowsJob(name);
+  }
+}
 
 /** Match Node's case-insensitive, first-lexicographic-key Windows environment selection. */
 export function windowsProcessEnvironment(env: NodeJS.ProcessEnv): string {
@@ -134,7 +193,16 @@ export async function spawnWindowsProcess(
   if (process.platform !== "win32") throw new Error("Windows process jobs require Windows");
   const started = performance.now();
   const target = windowsProcessExecutable(command, options);
-  const environment = Buffer.from(windowsProcessEnvironment(options.env), "utf16le").toString("base64");
+  if (options.machineJobId && options.shareJob)
+    throw new Error("A machine job cannot be created as a private shared job");
+  const localJob = options.shareJob ? "Local\\Workbench-Child-" + randomUUID() : undefined;
+  const env = options.shareJob
+    ? {
+        ...Object.fromEntries(Object.entries(options.env).filter(([key]) => key.toUpperCase() !== ownedJobName)),
+        [ownedJobName]: localJob,
+      }
+    : options.env;
+  const environment = Buffer.from(windowsProcessEnvironment(env), "utf16le").toString("base64");
   const commandLine = windowsProcessCommand(target, args, options.windowsVerbatimArguments);
   const hide =
     options.stdin !== "inherit" &&
@@ -281,14 +349,13 @@ export async function spawnWindowsProcess(
         result,
         stopOnExit: options.stopDescendantsOnExit === true,
         machineJobId: options.machineJobId,
+        localJob,
         hide,
       }),
       { flag: "wx", mode: 0o600 },
     );
     writeFileSync(script, windowsProcessLaunch(!!cachedAssembly), { flag: "wx", mode: 0o600 });
-    const system = environmentValue(process.env, "SYSTEMROOT");
-    if (!system) throw new Error("Windows process supervision requires SystemRoot");
-    const powershell = win32.join(system, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const powershell = systemPowerShell();
     const settings = {
       cwd: options.cwd,
       // PowerShell runs the host supervisor. The request supplies

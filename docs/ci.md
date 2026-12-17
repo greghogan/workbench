@@ -80,6 +80,10 @@ gh workflow run native-diagnostics.yml --ref ci/browser-fix \
 | --- | --- | --- |
 | `project-setup` | `project` selects a registered root. | The preparation phase used by the full gate. |
 | `macos-check-isolation` | Select `macos-arm64`. | Requires App Sandbox to read declared inputs, deny omitted inputs in a child process, and run a newly built executable. Ordinary check reports identify when the runner falls back to unscoped execution. |
+| `windows-cache-recovery` | Select `windows-x64`. | Cache contention, recovery, cancellation, and archive extraction checks. |
+| `windows-java-replacement` | Select `windows-x64`. | Java output replacement in a deep directory. |
+| `windows-perl-preparation` | Select `windows-x64`. | Cold and warm CPAN preparation followed by loading the compiled JSON::XS extension. |
+| `windows-ruby-preparation` | Select `windows-x64`. | Builds and checks Ruby native extensions with a deep installation destination. |
 | `project-checks` | `project` is a registered language root. Set `check` to an exact configured name to run one check. | The selected root's CI checks and their prerequisites. Linux uses the configured offline and online partitions. |
 | `consumer-language` | `language` is one bundled starter ID, such as `ruby` or `cpp`. | The installed candidate's consumer scenarios for that language, including real checks and rejection of an introduced test failure. |
 | `installed-services` | Select the native target. | The service installation and lifecycle suite on a disposable hosted runner. |

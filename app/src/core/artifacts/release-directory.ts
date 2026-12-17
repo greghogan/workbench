@@ -130,7 +130,7 @@ export async function packReleaseDirectory(
     }
     pack.finalize();
     await transfer;
-    return digest.hash.digest("hex");
+    return { sha256: digest.hash.digest("hex"), bytes: digest.bytes };
   } catch (error) {
     pack.destroy(error as Error);
     await Promise.allSettled([transfer]);
@@ -165,7 +165,7 @@ export async function verifyPackedRelease(
     const extracted = join(scratch, "extracted");
     await mkdir(extracted);
     const writtenDigest = await packReleaseDirectory(source, archive, format, signal);
-    const digest = writtenDigest ?? (await hashFileAsync(archive, signal));
+    const digest = writtenDigest?.sha256 ?? (await hashFileAsync(archive, signal));
     const directory = await unpackReleaseDirectory(archive, extracted, format, digest, signal);
     signal.throwIfAborted();
     verify(directory);

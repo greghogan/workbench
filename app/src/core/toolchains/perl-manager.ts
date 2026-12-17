@@ -3,20 +3,16 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, statSync, 
 import { delimiter, dirname, join } from "node:path";
 import { readBoundedFile, hashFile } from "../runtime/file-reads.js";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
+import { InheritedWindowsJob } from "../runtime/windows-process.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
-import {
-  publishCacheInstallation,
-  recoverCacheDestination,
-  stageOwnedCacheTree,
-  withCacheWriter,
-} from "../storage/cache-operations.js";
+import { type CachePublisher, stageOwnedCacheTree, withCacheWriter } from "../storage/cache-operations.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
 import { createCacheScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
-import { cpanInputFiles, readCpanInputs, readCpanLock } from "./cpan-lock.mjs";
+import { cpanInputFiles, parseCpanLock, readCpanInputs, readCpanLock } from "./cpan-lock.mjs";
 import { execute } from "./tool-execution.js";
 import { download } from "./tool-downloads.js";
 import { extractVerifiedTar } from "./filtered-artifacts.js";
@@ -38,7 +34,7 @@ async function acquireCpan(
   distribution: string,
   lock: CpanLock,
   signal: AbortSignal,
-  inheritedWindowsJob = false,
+  inheritedWindowsJob?: InheritedWindowsJob,
 ) {
   const managed = managedInputRepository(directory);
   if (managed)
@@ -49,42 +45,46 @@ async function acquireCpan(
         return [path, managedInputSource(managed, asset.url, integrity)];
       }),
     );
-  const proofs = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  const authors = new Map<string, [string, { sha256: string }][]>();
+  for (const [path, asset] of lock.archives) {
+    const author = path.slice(0, path.lastIndexOf("/"));
+    const archives = authors.get(author);
+    if (archives) archives.push([path, asset]);
+    else authors.set(author, [[path, asset]]);
+  }
   const trust = cpanCatalogTrust(distribution);
-  const verified = await withClearSignedCatalogVerifier(
+  await withClearSignedCatalogVerifier(
     trust.keys,
     trust.signers,
     signal,
     true,
-    (verify) =>
-      mapWork([...lock.archives], { capacity: 4, signal }, async ([path, asset]) => {
-        const author = path.slice(0, path.lastIndexOf("/"));
-        let checksums = proofs.get(author);
-        if (!checksums) {
-          checksums = verify({ url: `https://cpan.metacpan.org/authors/id/${author}/CHECKSUMS` }).then((catalog) =>
-            cpanCatalogChecksums(catalog, author),
-          );
-          proofs.set(author, checksums);
-        }
-        verifyCpanCatalogDigest(await checksums, path, asset.sha256);
-        const started = performance.now();
-        const archive = await download(asset, { signal });
-        diagnostic(
-          LogLevel.Debug,
-          DiagnosticOperation.ArtifactConnection,
-          DiagnosticOutcome.Completed,
-          {
-            url: asset.url,
-            elapsedMs: Math.round(performance.now() - started),
-          },
-          undefined,
-          "Acquired locked CPAN archive",
-        );
-        return [path, archive] as const;
-      }),
+    async (verify) => {
+      await mapWork([...authors], { capacity: 4, signal }, async ([author, archives]) => {
+        const catalog = await verify({ url: `https://cpan.metacpan.org/authors/id/${author}/CHECKSUMS` });
+        const checksums = cpanCatalogChecksums(catalog, author);
+        for (const [path, asset] of archives) verifyCpanCatalogDigest(checksums, path, asset.sha256);
+      });
+    },
     inheritedWindowsJob,
   );
-  return new Map(verified);
+  return new Map(
+    await mapWork([...lock.archives], { capacity: 4, signal }, async ([path, asset]) => {
+      const started = performance.now();
+      const archive = await download(asset, { signal });
+      diagnostic(
+        LogLevel.Debug,
+        DiagnosticOperation.ArtifactConnection,
+        DiagnosticOutcome.Completed,
+        {
+          url: asset.url,
+          elapsedMs: Math.round(performance.now() - started),
+        },
+        undefined,
+        "Acquired locked CPAN archive",
+      );
+      return [path, archive] as const;
+    }),
+  );
 }
 
 export async function acquirePerlInputs(directory: string, distribution: string, signal: AbortSignal) {
@@ -279,11 +279,11 @@ async function publishCpanInstallation(
   stage: string,
   destination: string,
   installation: ReturnType<typeof perlCheckInstallation>,
+  publish: CachePublisher,
   signal: AbortSignal,
 ): Promise<void> {
   writeCpanInstallationReceipt(stage, installation.identity);
-  await publishCacheInstallation(
-    destination,
+  await publish(
     async (payload) => {
       const moveStarted = performance.now();
       const method = await stageOwnedCacheTree(join(stage, "local"), join(payload, "local"), "cpan", signal);
@@ -304,7 +304,7 @@ async function publishCpanInstallation(
         elapsedMs: Math.round(performance.now() - moveStarted),
       });
     },
-    { signal },
+    { mode: "replace-owned", signal },
   );
 }
 
@@ -330,34 +330,44 @@ export async function executePerlCheck(directory: string, distribution: string, 
   }
   // Explicit preparation refreshes the locked inputs even when the compiled installation can be reused.
   const acquireInputs = Boolean(env.WORKBENCH_PREPARE_HOST_CACHE);
-  if (!acquireInputs && cpanInstallationReady(destination, installation.identity, true)) return;
-  if (env.WORKBENCH_CHECK_SCOPED === "1")
+  if (env.WORKBENCH_CHECK_SCOPED === "1") {
+    if (cpanInstallationReady(destination, installation.identity, true)) return;
     throw new Error("Scoped Perl checks require a prepared dependency installation");
+  }
   const cancellation = processCancellation();
   try {
     const { signal } = cancellation;
     if (process.platform === "win32" && !owned) {
-      // Own the complete preparation once instead of starting a supervisor for each GnuPG call.
+      if (
+        !acquireInputs &&
+        (await withCacheWriter(
+          destination,
+          async () => Promise.resolve(cpanInstallationReady(destination, installation.identity, true)),
+          { signal },
+        ))
+      )
+        return;
+      // The supervised entry can verify and reuse this exact job for GnuPG.
       const outcome = await runOwnedChild(
         process.execPath,
         [join(distribution, "bin/workbench.mjs"), "perl-check-exec", "--", "prepare-owned"],
-        { cwd: directory, env, signal, stopDescendantsOnExit: true },
+        { cwd: directory, env, signal, shareWindowsJob: true, stopDescendantsOnExit: true },
       );
       const failure = processFailure("Windows Perl dependency preparation", outcome);
       if (failure) throw failure;
       return;
     }
+    const inherited = owned ? await InheritedWindowsJob.confirm(signal) : undefined;
     mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
     await withCacheWriter(
       destination,
-      async () => {
-        if (!existsSync(destination)) await recoverCacheDestination(destination);
+      async (publish) => {
         const installed = cpanInstallationReady(destination, installation.identity, true);
         if (installed && !acquireInputs) return;
-        const lock = readCpanLock(directory, installation.inputs);
+        const lock = parseCpanLock(installation.inputs);
         const started = performance.now();
         console.log(`Verifying ${String(lock.archives.size)} locked CPAN archives`);
-        const archives = await acquireCpan(directory, distribution, lock, signal, owned);
+        const archives = await acquireCpan(directory, distribution, lock, signal, inherited);
         console.log(`Verified locked CPAN archives (${elapsed(started)})`);
         if (installed) return;
         const work = createCacheScratch(dirname(destination), "cpan", cacheScratchRoot());
@@ -366,7 +376,7 @@ export async function executePerlCheck(directory: string, distribution: string, 
           const started = performance.now();
           const mirror = stageCpanInputs(installation.inputs, work.directory, lock, archives);
           await buildCpanInstallation(distribution, work, lock, mirror, env, installation.coverage, signal);
-          await publishCpanInstallation(directory, work.directory, destination, installation, signal);
+          await publishCpanInstallation(directory, work.directory, destination, installation, publish, signal);
           console.log(`Prepared locked Perl dependencies (${elapsed(started)})`);
         } catch (error) {
           preparationFailure = error;

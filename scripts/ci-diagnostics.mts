@@ -1,7 +1,8 @@
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { diagnosticError, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { ciTargets, groupedCIMatrix } from "../app/src/core/execution/ci/ci-targets.ts";
 import { ciMatrix } from "../app/src/core/execution/ci/ci.ts";
 import { ciPackageMatrix } from "../app/src/core/execution/ci/ci-packages.ts";
@@ -23,6 +24,8 @@ import { diagnosticDispatch, readDiagnosticDispatch } from "./ci-diagnostic-grou
 import { hostTarget, candidateRevision, readCandidate } from "./ci-candidate-source.mts";
 import { runCIEntry } from "./ci-errors.mts";
 import { isMainScript } from "./script-entry.mts";
+import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
+import { runDiagnosticTests } from "./ci-diagnostic-tests.mts";
 
 export function planDiagnostic(
   root: string,
@@ -97,6 +100,56 @@ function prepareDiagnostic(root: string, plan: ReturnType<typeof readDiagnosticD
 
 export { verifyDiagnosticCheck } from "../app/src/core/execution/ci/support/ci-reports.mjs";
 
+async function qualifyWindowsPreparation(
+  root: string,
+  language: "perl" | "ruby",
+  toolchain: string[],
+  reports: string,
+  signal: AbortSignal,
+) {
+  const path = `examples/languages/${language}`;
+  const cli = join(root, "bin/workbench.mjs");
+  const scratch = createOwnedScratch(tmpdir(), "workbench-preparation");
+  const env = { ...process.env };
+  delete env.WORKBENCH_PREPARE_HOST_CACHE;
+  const run = (label: string, args: string[]) =>
+    runDiagnosticTests(process.execPath, [cli, ...args], join(reports, label), signal, {
+      env,
+      owner: scratch.owner,
+      label,
+    });
+  const shell = ["shell", "--path", path, ...toolchain, "--", process.execPath];
+  let failure: unknown;
+  try {
+    await run("register-project", ["project", "add", "."]);
+    await run("install-tools", ["tools", "install", "--path", path, ...toolchain]);
+    if (language === "perl") {
+      env.WORKBENCH_CHECK_PREPARED_CPAN = join(scratch.directory, "cpan");
+      const receipt = join(env.WORKBENCH_CHECK_PREPARED_CPAN, ".workbench-cpan");
+      const setup = [...shell, cli, "perl-check-exec", "--", "prepare"];
+      await run("cold-preparation", setup);
+      const installed = statSync(receipt);
+      await run("warm-preparation", setup);
+      const reused = statSync(receipt);
+      if (installed.ino !== reused.ino || installed.mtimeMs !== reused.mtimeMs)
+        throw new Error("Warm Perl preparation replaced the verified installation");
+      await run("load-native-extension", [...shell, cli, "perl-check-exec", "--", "run", "-MJSON::XS", "-e", "exit 0"]);
+    } else {
+      env.WORKBENCH_DEPENDENCIES_DIR = join(
+        scratch.directory,
+        ...Array<string>(6).fill("ruby-dependencies-abcdefghijklmnop"),
+      );
+      await run("cold-preparation", [...shell, "scripts/check.mjs", "setup", root]);
+      await run("check-native-extensions", [...shell, "scripts/check.mjs", "test", root]);
+    }
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await settleCleanup([scratch.release], failure);
+  }
+}
+
 async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revision: string, reports: string) {
   const root = process.cwd();
   const lifecycle = new CILifecycle();
@@ -161,7 +214,12 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
       );
       save({ candidate });
     }
-    if (plan.operation.kind === "consumer") {
+    if (plan.operation.kind === "windows-preparation") {
+      const { language } = plan.operation;
+      await phase(`Qualify Windows ${language} preparation`, () =>
+        qualifyWindowsPreparation(root, language, toolchain, reports, lifecycle.signal),
+      );
+    } else if (plan.operation.kind === "consumer") {
       const args = plan.language
         ? ["--profiles-only", "--language", plan.language]
         : [plan.operation.focus === "project-pin" ? "--project-pin-only" : "--installations-only"];

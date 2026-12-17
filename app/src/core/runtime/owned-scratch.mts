@@ -20,6 +20,7 @@ import { acquireProcessLock, inspectProcessLock, type ProcessLock } from "../sto
 
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
+export { windowsWorkingDirectoryBudget } from "./windows-arguments.mjs";
 
 const marker = ".workbench-scratch.json";
 interface ScratchRecord {
@@ -120,31 +121,33 @@ export interface OwnedScratch {
   release: () => void;
 }
 
-/** Keep installations on their cache volume when there is room for nested compiler paths. */
 export function shortWindowsScratchParent(parent: string): string {
-  if (process.platform !== "win32") return parent;
-  mkdirSync(parent, { recursive: true });
-  const physical = realpathSync.native(parent);
-  const temporary = realpathSync.native(tmpdir());
-  return temporary.length < physical.length ? temporary : physical;
+  return process.platform === "win32" ? physicalScratchParent(parent) : parent;
 }
 
 /** Keep a physical workspace on the destination volume when nested tool paths have room. */
 export function createCacheScratch(destinationParent: string, kind: string, preferred?: string): OwnedScratch {
-  mkdirSync(destinationParent, { recursive: true });
-  const destination = realpathSync.native(destinationParent);
-  const device = statSync(destination).dev;
+  // Reserve most of the Win32 path budget for nested compiler and package-manager paths.
+  return createOwnedScratch(physicalScratchParent(destinationParent, preferred, 96), kind);
+}
+
+function physicalScratchParent(parent: string, preferred?: string, sameVolumeBudget?: number): string {
+  mkdirSync(parent, { recursive: true });
+  const destination = realpathSync.native(parent);
   const candidates = [destination, ...(preferred ? [realpathSync.native(preferred)] : [])];
   if (process.platform === "win32") candidates.push(realpathSync.native(tmpdir()));
-  const sameVolume = candidates.filter((path) => statSync(path).dev === device);
-  // Reserve most of the Win32 path budget for nested compiler and package-manager paths.
-  const eligible = process.platform === "win32" ? sameVolume.filter((path) => path.length <= 96) : sameVolume;
-  const shortest = (paths: string[]) => paths.reduce((best, path) => (path.length < best.length ? path : best));
-  const parent =
-    process.platform !== "win32"
-      ? (sameVolume.at(-1) ?? destination)
-      : shortest(eligible.length ? eligible : candidates);
-  return createOwnedScratch(parent, kind);
+  if (sameVolumeBudget !== undefined) {
+    const device = statSync(destination).dev;
+    const sameVolume = [...new Set(candidates)].filter((path) => statSync(path).dev === device);
+    if (process.platform !== "win32") return sameVolume.at(-1) ?? destination;
+    const eligible = sameVolume.filter((path) => path.length <= sameVolumeBudget);
+    if (eligible.length) return eligible.reduce(shorter);
+  }
+  return candidates.reduce(shorter);
+}
+
+function shorter(first: string, second: string): string {
+  return second.length < first.length ? second : first;
 }
 
 export function createOwnedScratch(parent: string, kind: string): OwnedScratch {
@@ -168,9 +171,6 @@ export function createOwnedScratch(parent: string, kind: string): OwnedScratch {
     },
   };
 }
-
-// Win32 includes a backslash and terminator in the working directory budget.
-export const windowsWorkingDirectoryBudget = 258;
 
 /** Use a junction for a qualified Windows tool only when it gives the directory a shorter spelling. */
 export async function createWindowsDirectoryAlias(target: string, pathBudget: number) {

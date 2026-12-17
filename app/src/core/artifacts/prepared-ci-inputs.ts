@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { constants, cpSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { clearCIDependencies, markCIDependencies } from "../execution/ci/ci-workspace.js";
 import { executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
-import { removeOwnedTreeAsync } from "../runtime/owned-scratch.mjs";
-import { withCacheLock } from "../storage/cache-lock.js";
 import { recordCIPhase, type CIPhaseTiming } from "../execution/ci/support/ci-results.mjs";
 import {
   buildStorageRoots,
@@ -14,7 +12,7 @@ import {
   withBuildUse,
   type BuildIdentity,
 } from "./builds.js";
-import { publishCacheInstallation, recoverCacheDestination, withCacheWriter } from "../storage/cache-operations.js";
+import { withCacheWriter } from "../storage/cache-operations.js";
 import { recordResultTools } from "../toolchains/tool-references.js";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { ownedPath } from "../runtime/paths.js";
@@ -104,14 +102,16 @@ export async function withNativeCIInputs(
       const prepared = join(dependencies, "inputs");
       await withCacheWriter(dependencies, async () => {
         prepareBuildDependencies(retained);
-        await recoverCacheDestination(prepared);
-        const entry = lstatSync(prepared, { throwIfNoEntry: false });
-        if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");
-        if (!entry) {
-          await publishCacheInstallation(prepared, (staging) => acquire(bindNativeDependencies(staging)), {
-            externalWriters: true,
-          });
-        }
+        await withCacheWriter(prepared, async (publish) => {
+          const entry = lstatSync(prepared, { throwIfNoEntry: false });
+          if (entry && !entry.isDirectory()) throw new InvalidInput("Invalid retained native dependency cache");
+          if (!entry) {
+            await publish((staging) => acquire(bindNativeDependencies(staging)), {
+              mode: "create",
+              externalWriters: true,
+            });
+          }
+        });
         materialize(prepared, join(prepared, vcpkgToolchainPath));
         recordResultTools({
           directory: dependencies,
@@ -130,15 +130,9 @@ export async function withNativeCIInputs(
   if (seed) {
     const parent = dirname(seed);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
-    await withCacheLock(seed, async () => {
+    await withCacheWriter(seed, async (publish) => {
       if (existsSync(seed)) return;
-      const stage = mkdtempSync(join(parent, "inputs-"));
-      try {
-        await acquire(bindNativeDependencies(stage));
-        renameSync(stage, seed);
-      } finally {
-        await removeOwnedTreeAsync(stage);
-      }
+      await publish((stage) => acquire(bindNativeDependencies(stage)), { mode: "create", externalWriters: true });
     });
     materialize(seed);
     await use(bindNativeDependencies(privateInputs));

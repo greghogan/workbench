@@ -232,6 +232,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
+  "app/src/core/toolchains/cpan-lock.mts",
   ".githooks/push-destination.mts",
   "scripts/ci-diagnostics.mts",
   "scripts/release-rust.mts",

@@ -280,6 +280,7 @@ export function assetFor(
       const selected = pinnedAsset(nativeAssetCatalog(distribution), tool, platform);
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
+      if (asset.format === "tar" && (tool.name === "node" || tool.name === "go")) asset.tarReader = "stream";
       if (
         !asset.signature &&
         !asset.checksums &&

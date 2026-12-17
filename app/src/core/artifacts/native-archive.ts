@@ -6,10 +6,10 @@ import { basename, join, posix } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
-import { archiveDecoder, archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
+import { archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath } from "../toolchains/acquisition/archive-paths.js";
 import { extractZipArchive } from "../toolchains/acquisition/archive-extraction.js";
-import { ByteLimit, DigestStream, TarGuard, artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
+import { ByteLimit, DigestStream, artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import type { offlineProfile } from "./offline-profiles.js";
 import { ciCacheEnvironment } from "../execution/ci/support/ci-layout.mjs";
 import { ciProcessOwner, executeCI } from "../execution/ci/support/ci-lifecycle.mjs";
@@ -18,6 +18,7 @@ import { readLanguageRoots } from "../projects/project-configuration.js";
 import { materializeDistribution } from "../distribution/runtime-distribution.js";
 import { required } from "../runtime/invariants.js";
 import { dockerQuery } from "./docker-query.js";
+import { readTarEntries, writeArchiveEntry } from "../toolchains/acquisition/tar-entries.js";
 import { packZipPaths } from "./release-directory.js";
 import { hashFile, hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
 import { StateConflict } from "../runtime/input-errors.js";
@@ -265,67 +266,40 @@ async function extractNativeTar(
   signal: AbortSignal,
   fileDigests: Map<string, string>,
 ) {
-  const extract = tar.extract();
   const paths = new Map<string, "directory" | "file">();
-  const transfer = settle(
-    transferArchive(
-      createReadStream(archive),
-      extract,
-      (operation) => archiveDecoder(archive, operation, limits.windowLog),
-      signal,
-      [new ByteLimit(limits.compressed, "native archive")],
-      [new TarGuard(limits)],
-    ),
-  );
   let bytes = 0;
-  try {
-    for await (const entry of extract) {
-      const name = archivePath(entry.header.name);
-      const { size, type } = entry.header;
-      const parent = posix.dirname(name);
-      const descriptor =
-        name === installationManifest || name === componentIndexName || name === componentIndexName + ".sig";
-      if (
-        paths.has(name) ||
-        (type !== "file" && type !== "directory") ||
-        (descriptor
-          ? type !== "file" || size > manifestLimit
-          : !allowed.has(name.split("/")[0] ?? "") ||
-            (parent === "." ? type !== "directory" : paths.get(parent) !== "directory"))
-      )
-        throw new Error(`Unsupported native archive entry: ${name}`);
-      if (
-        paths.size >= limits.entries ||
-        size < 0 ||
-        size > limits.file ||
-        !Number.isSafeInteger(size) ||
-        (type === "directory" && size !== 0)
-      )
-        throw new Error("Native archive entry exceeds its limit");
-      bytes += size;
-      if (bytes > limits.retained) throw new Error("Native archive exceeds its retained byte limit");
-      const path = join(cache, name);
-      if (type === "directory") {
-        await mkdir(path, { mode: 0o700 });
-        entry.resume();
-      } else {
-        const bounded = new DigestStream(size, "native archive entry");
-        await pipeline(
-          entry,
-          bounded,
-          createWriteStream(path, { flags: "wx", mode: 0o600 | (entry.header.mode & 0o100) }),
-          { signal },
-        );
-        if (bounded.bytes !== size) throw new Error("Truncated native archive entry");
-        fileDigests.set(name, bounded.hash.digest("hex"));
-      }
-      paths.set(name, type);
+  for await (const { entry, size, signal: writing } of readTarEntries(
+    archive,
+    () => createReadStream(archive),
+    limits,
+    signal,
+  )) {
+    const name = archivePath(entry.header.name);
+    const { type } = entry.header;
+    const parent = posix.dirname(name);
+    const descriptor =
+      name === installationManifest || name === componentIndexName || name === componentIndexName + ".sig";
+    if (
+      paths.has(name) ||
+      (type !== "file" && type !== "directory") ||
+      (descriptor
+        ? type !== "file" || size > manifestLimit
+        : !allowed.has(name.split("/")[0] ?? "") ||
+          (parent === "." ? type !== "directory" : paths.get(parent) !== "directory"))
+    )
+      throw new Error(`Unsupported native archive entry: ${name}`);
+    if (type === "directory" && size !== 0) throw new Error("Native archive entry exceeds its limit");
+    bytes += size;
+    if (bytes > limits.retained) throw new Error("Native archive exceeds its retained byte limit");
+    const path = join(cache, name);
+    if (type === "directory") {
+      await mkdir(path, { mode: 0o700 });
+      entry.resume();
+    } else {
+      const digest = await writeArchiveEntry(entry, path, size, 0o600 | (entry.header.mode & 0o100), true, writing);
+      fileDigests.set(name, required(digest, "Missing native archive entry digest"));
     }
-    await transfer;
-  } catch (error) {
-    extract.destroy(error as Error);
-    await Promise.allSettled([transfer]);
-    throw error;
+    paths.set(name, type);
   }
 }
 

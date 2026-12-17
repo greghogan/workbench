@@ -2,7 +2,6 @@ import { AcquisitionRejected, settleNetworkCleanup } from "./acquisition/network
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { createHash } from "node:crypto";
 import {
-  createWriteStream,
   mkdtempSync,
   renameSync,
   rmSync,
@@ -21,15 +20,12 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import type { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import tar from "tar-stream";
-import { archiveDecoder, transferArchive } from "./acquisition/artifact-decoders.js";
+import type tar from "tar-stream";
+import { readTarEntries, writeArchiveEntry } from "./acquisition/tar-entries.js";
 import {
   artifactLimits,
   withArtifactResponse,
-  ByteLimit,
   DigestStream,
-  TarGuard,
   type ArtifactLimits,
 } from "./acquisition/artifact-streams.js";
 import { authenticateChecksums, signatureVerifier } from "./acquisition/artifact-signatures.js";
@@ -92,11 +88,13 @@ export async function extractFilteredArtifact(
   asset: ToolAsset & { filter: ArchiveFilter },
   destination: string,
   limits: ArtifactLimits = artifactLimits,
+  parent?: AbortSignal,
 ): Promise<string> {
   const patterns = validateFilter(asset.filter);
   const target = join(destination, "content");
   if (existsSync(target)) throw new AcquisitionRejected("Filtered acquisition requires a fresh destination");
-  const signal = AbortSignal.timeout(limits.milliseconds);
+  const deadline = AbortSignal.timeout(limits.milliseconds);
+  const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
   return withArtifactResponse(
     asset.url,
     async (source) => {
@@ -184,10 +182,8 @@ async function extractTar(
   filter?: { patterns: readonly RegExp[]; signature?: Transform },
 ) {
   requestSignal.throwIfAborted();
-  const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, requestSignal]);
+  const signal = requestSignal;
   const incoming = new DigestStream(limits.compressed, "tool download");
-  const parser = tar.extract();
   const content = join(destination, "content");
   const entries: ManifestEntry[] = [];
   const directories: { path: string; mode: number; mtime?: Date }[] = [];
@@ -195,153 +191,115 @@ async function extractTar(
   const links: { path: string; target: string; type: string; original: string }[] = [];
   let retained = 0;
   let top: string | undefined;
-  try {
-    let allowedMode = 0;
-    if (!filter) {
-      // Let the filesystem apply the process's creation mask inside the private staging directory.
-      mkdirSync(content, { mode: 0o777 });
-      allowedMode = lstatSync(content).mode & 0o777;
-      chmodSync(content, 0o700);
-    }
-    const transfers = transferArchive(
-      source(),
-      parser,
-      (operation) => archiveDecoder(input.name, operation, limits.windowLog),
-      signal,
-      filter?.signature ? [incoming, filter.signature] : [incoming],
-      [new TarGuard(limits)],
-    );
-    void transfers.catch(() => {
-      // Observe early rejection while entries are consumed; await transfers below propagates the failure.
-    });
-    try {
-      for await (const entry of parser) {
-        // Archive fields can be absent despite the parser's complete Header declaration.
-        const header: Partial<tar.Header> & Pick<tar.Header, "name"> = entry.header;
-        const size = header.size ?? 0;
-        const full = archivePath(header.name);
-        const components = full.split("/");
-        if (input.strip === 1) {
-          top ??= components[0];
-          if (components[0] !== top) throw new AcquisitionRejected("tool archive has an unexpected directory layout");
-        }
-        const name = components.slice(input.strip).join("/");
-        if (!name) {
-          if (header.type !== "directory") throw new AcquisitionRejected("invalid archive root");
-          entry.resume();
-          continue;
-        }
-        const key = process.platform === "win32" ? name.toLowerCase() : name;
-        if (names.has(key)) throw new AcquisitionRejected("tool archive contains duplicate paths");
-        names.add(key);
-        if (!["file", "directory", "symlink", "link"].includes(header.type ?? ""))
-          throw new AcquisitionRejected("tool archive contains a special file");
-        if (!Number.isSafeInteger(size) || size < 0 || size > limits.file)
-          throw new AcquisitionRejected("archive entry exceeds its size limit");
-        let target: string | undefined;
-        if (header.type === "symlink" || header.type === "link") {
-          const raw = header.linkname ?? "";
-          if (!raw || unsafeArchiveText(raw) || raw.startsWith("/"))
-            throw new AcquisitionRejected("unsafe tool archive link target");
-          const resolved = header.type === "symlink" ? posix.normalize(posix.join(posix.dirname(full), raw)) : raw;
-          archivePath(resolved);
-          if (input.strip === 1 && resolved.split("/")[0] !== top)
-            throw new AcquisitionRejected("tool archive link escapes its top directory");
-          target = resolved.split("/").slice(input.strip).join("/");
-          if (!target) throw new AcquisitionRejected("tool archive link resolves to its root");
-        }
-        if (filter && !filter.patterns.some((pattern) => pattern.test(name))) {
-          entry.resume();
-          continue;
-        }
-        const rootName = name.split("/")[0] ?? "";
-        if (installationMetadata.has(rootName) || cacheBookkeepingLimit(rootName) !== undefined)
-          throw new AcquisitionRejected("tool archive conflicts with installation metadata");
-        const output = join(content, name);
-        const mode = (header.mode ?? (header.type === "directory" ? 0o755 : 0o644)) & (filter ? 0o755 : 0o777);
-        if (header.type === "directory") {
-          if (!filter) {
-            mkdirSync(output, { recursive: true, mode: 0o700 });
-            directories.push({ path: name, mode, ...(header.mtime && { mtime: header.mtime }) });
-          }
-          entry.resume();
-          continue;
-        }
-        if (target !== undefined) {
-          links.push({ path: name, target, type: header.type ?? "", original: header.linkname ?? "" });
-          if (filter) entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
-          entry.resume();
-          continue;
-        }
-        mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
-        retained += size;
-        if (retained > limits.retained) throw new AcquisitionRejected("archive exceeds its retained byte limit");
-        const file = filter ? new DigestStream(size, "retained archive entry") : new ByteLimit(size, "archive entry");
-        await pipeline(entry, file, createWriteStream(output, { flags: "wx", mode }));
-        if (file.bytes !== size) throw new AcquisitionRejected("truncated archive entry");
-        if (!filter && header.mtime) utimesSync(output, header.mtime, header.mtime);
-        if (file instanceof DigestStream)
-          entries.push({
-            path: name,
-            mode: lstatSync(output).mode & 0o777,
-            bytes: file.bytes,
-            sha256: file.hash.digest("hex"),
-            type: "file",
-          });
-      }
-      await transfers;
-    } catch (error) {
-      controller.abort();
-      parser.destroy(error as Error);
-      // Drain canceled transfers while preserving the entry consumer's original error.
-      await Promise.allSettled([transfers]);
-      throw error;
-    }
-    if (incoming.hash.digest("hex") !== input.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
-    const linkNames = new Set(
-      links.map((link) => (process.platform === "win32" ? link.path.toLowerCase() : link.path)),
-    );
-    for (const path of filter ? entries.map((entry) => entry.path) : names) {
-      let parent = posix.dirname(path);
-      while (parent !== ".") {
-        if (linkNames.has(process.platform === "win32" ? parent.toLowerCase() : parent))
-          throw new AcquisitionRejected("tool archive link has a link as its parent");
-        parent = posix.dirname(parent);
-      }
-    }
-    for (const link of links) {
-      const path = join(content, link.path);
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      if (link.type === "symlink") symlinkSync(link.original, path, "file");
-      else {
-        const target = join(content, link.target);
-        if (!existsSync(target) || !lstatSync(target).isFile() || lstatSync(target).isSymbolicLink())
-          throw new AcquisitionRejected("archive hard link requires a retained regular file");
-        linkSync(target, path);
-      }
-    }
-    const canonicalContent = links.length ? realpathSync(content) : content;
-    for (const link of links) {
-      const within = relative(canonicalContent, realpathSync(join(content, link.path)));
-      if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`))
-        throw new AcquisitionRejected("tool archive link escapes installation");
-    }
-    for (const required of requiredPaths)
-      if (!existsSync(join(content, archivePath(required))))
-        throw new AcquisitionRejected(`tool archive is missing required component: ${required}`);
-    if (!filter) {
-      // Apply directory metadata after writing descendants, including for empty directories.
-      directories.sort((left, right) => right.path.length - left.path.length);
-      for (const directory of directories) {
-        const path = join(content, directory.path);
-        if (directory.mtime) utimesSync(path, directory.mtime, directory.mtime);
-        chmodSync(path, directory.mode & allowedMode);
-      }
-    }
-    return { content, entries };
-  } finally {
-    controller.abort();
+  let allowedMode = 0;
+  if (!filter) {
+    // Let the filesystem apply the process's creation mask inside the private staging directory.
+    mkdirSync(content, { mode: 0o777 });
+    allowedMode = lstatSync(content).mode & 0o777;
+    chmodSync(content, 0o700);
   }
+  const filters = filter?.signature ? [incoming, filter.signature] : [incoming];
+  for await (const { entry, size, signal: writing } of readTarEntries(input.name, source, limits, signal, filters)) {
+    const header: Partial<tar.Header> & Pick<tar.Header, "name"> = entry.header;
+    const full = archivePath(header.name);
+    const components = full.split("/");
+    if (input.strip === 1) {
+      top ??= components[0];
+      if (components[0] !== top) throw new AcquisitionRejected("tool archive has an unexpected directory layout");
+    }
+    const name = components.slice(input.strip).join("/");
+    if (!name) {
+      if (header.type !== "directory") throw new AcquisitionRejected("invalid archive root");
+      entry.resume();
+      continue;
+    }
+    const key = process.platform === "win32" ? name.toLowerCase() : name;
+    if (names.has(key)) throw new AcquisitionRejected("tool archive contains duplicate paths");
+    names.add(key);
+    if (!["file", "directory", "symlink", "link"].includes(header.type ?? ""))
+      throw new AcquisitionRejected("tool archive contains a special file");
+    let target: string | undefined;
+    if (header.type === "symlink" || header.type === "link") {
+      const raw = header.linkname ?? "";
+      if (!raw || unsafeArchiveText(raw) || raw.startsWith("/"))
+        throw new AcquisitionRejected("unsafe tool archive link target");
+      const resolved = header.type === "symlink" ? posix.normalize(posix.join(posix.dirname(full), raw)) : raw;
+      archivePath(resolved);
+      if (input.strip === 1 && resolved.split("/")[0] !== top)
+        throw new AcquisitionRejected("tool archive link escapes its top directory");
+      target = resolved.split("/").slice(input.strip).join("/");
+      if (!target) throw new AcquisitionRejected("tool archive link resolves to its root");
+    }
+    if (filter && !filter.patterns.some((pattern) => pattern.test(name))) {
+      entry.resume();
+      continue;
+    }
+    const rootName = name.split("/")[0] ?? "";
+    if (installationMetadata.has(rootName) || cacheBookkeepingLimit(rootName) !== undefined)
+      throw new AcquisitionRejected("tool archive conflicts with installation metadata");
+    const output = join(content, name);
+    const mode = (header.mode ?? (header.type === "directory" ? 0o755 : 0o644)) & (filter ? 0o755 : 0o777);
+    if (header.type === "directory") {
+      if (!filter) {
+        mkdirSync(output, { recursive: true, mode: 0o700 });
+        directories.push({ path: name, mode, ...(header.mtime && { mtime: header.mtime }) });
+      }
+      entry.resume();
+      continue;
+    }
+    if (target !== undefined) {
+      links.push({ path: name, target, type: header.type ?? "", original: header.linkname ?? "" });
+      if (filter) entries.push({ path: name, mode, bytes: 0, type: header.type ?? "", link: target });
+      entry.resume();
+      continue;
+    }
+    mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+    retained += size;
+    if (retained > limits.retained) throw new AcquisitionRejected("archive exceeds its retained byte limit");
+    const sha256 = await writeArchiveEntry(entry, output, size, mode, !!filter, writing);
+    if (!filter && header.mtime) utimesSync(output, header.mtime, header.mtime);
+    if (sha256) entries.push({ path: name, mode: lstatSync(output).mode & 0o777, bytes: size, sha256, type: "file" });
+  }
+  if (incoming.hash.digest("hex") !== input.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
+  const linkNames = new Set(links.map((link) => (process.platform === "win32" ? link.path.toLowerCase() : link.path)));
+  for (const path of filter ? entries.map((entry) => entry.path) : names) {
+    let parent = posix.dirname(path);
+    while (parent !== ".") {
+      if (linkNames.has(process.platform === "win32" ? parent.toLowerCase() : parent))
+        throw new AcquisitionRejected("tool archive link has a link as its parent");
+      parent = posix.dirname(parent);
+    }
+  }
+  for (const link of links) {
+    const path = join(content, link.path);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (link.type === "symlink") symlinkSync(link.original, path, "file");
+    else {
+      const target = join(content, link.target);
+      if (!existsSync(target) || !lstatSync(target).isFile() || lstatSync(target).isSymbolicLink())
+        throw new AcquisitionRejected("archive hard link requires a retained regular file");
+      linkSync(target, path);
+    }
+  }
+  const canonicalContent = links.length ? realpathSync(content) : content;
+  for (const link of links) {
+    const within = relative(canonicalContent, realpathSync(join(content, link.path)));
+    if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`))
+      throw new AcquisitionRejected("tool archive link escapes installation");
+  }
+  for (const required of requiredPaths)
+    if (!existsSync(join(content, archivePath(required))))
+      throw new AcquisitionRejected(`tool archive is missing required component: ${required}`);
+  if (!filter) {
+    // Apply directory metadata after writing descendants, including for empty directories.
+    directories.sort((left, right) => right.path.length - left.path.length);
+    for (const directory of directories) {
+      const path = join(content, directory.path);
+      if (directory.mtime) utimesSync(path, directory.mtime, directory.mtime);
+      chmodSync(path, directory.mode & allowedMode);
+    }
+  }
+  return { content, entries };
 }
 
 export async function verifyFilteredInstallation(

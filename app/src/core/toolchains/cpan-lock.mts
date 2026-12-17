@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readBoundedFile } from "../runtime/file-reads.js";
 import { record, stringRecord, strings } from "../runtime/values.mjs";
 
 export const cpanLockFile = "cpan-archives.json";
@@ -7,7 +7,7 @@ export const cpanInputFiles = ["cpanfile", "cpanfile.snapshot", cpanLockFile] as
 const archivePath = /^([A-Z])\/([A-Z][A-Z0-9])\/([A-Z][A-Z0-9]+)\/([A-Za-z0-9][A-Za-z0-9_.+-]*(?:\.tar\.gz|\.tgz))$/;
 
 export function cpanFile(directory: string, name: (typeof cpanInputFiles)[number]): string {
-  return readFileSync(join(directory, name), "utf8");
+  return readBoundedFile(join(directory, name), 8 * 1024 ** 2, name).toString("utf8");
 }
 
 export function readCpanInputs(directory: string) {
@@ -18,11 +18,17 @@ export function readCpanInputs(directory: string) {
   };
 }
 
-export function readCpanLock(directory: string, inputs?: ReturnType<typeof readCpanInputs>) {
-  const raw = record(
-    JSON.parse(inputs?.[cpanLockFile] ?? cpanFile(directory, cpanLockFile)),
-    "Invalid CPAN archive lock",
-  );
+export function readCpanLock(directory: string) {
+  return parseCpanLock({
+    [cpanLockFile]: cpanFile(directory, cpanLockFile),
+    "cpanfile.snapshot": cpanFile(directory, "cpanfile.snapshot"),
+  });
+}
+
+export function parseCpanLock(
+  inputs: Pick<ReturnType<typeof readCpanInputs>, typeof cpanLockFile | "cpanfile.snapshot">,
+) {
+  const raw = record(JSON.parse(inputs[cpanLockFile]), "Invalid CPAN archive lock");
   if (raw.schema_version !== 1) throw new Error("Unknown CPAN archive lock version");
   const bootstrap = strings(raw.bootstrap, "CPAN archive lock needs an ordered installer bootstrap");
   if (
@@ -30,7 +36,7 @@ export function readCpanLock(directory: string, inputs?: ReturnType<typeof readC
     new Set(bootstrap).size !== bootstrap.length
   )
     throw new Error("CPAN bootstrap must list distinct Carton dependencies and end with Carton");
-  const snapshot = inputs?.["cpanfile.snapshot"] ?? cpanFile(directory, "cpanfile.snapshot");
+  const snapshot = inputs["cpanfile.snapshot"];
   if (!/^# carton snapshot format: version 1\.0\r?\nDISTRIBUTIONS\r?$/m.test(snapshot))
     throw new Error("Expected a Carton 1.0 snapshot");
   const packages = Array.from(snapshot.matchAll(/^ {4}pathname: (\S+)\r?$/gm), ([, path]) => path ?? "");

@@ -3,7 +3,12 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished } from "node:stream/promises";
 import type { ProcessLock } from "../storage/process-lock.js";
-import { spawnWindowsProcess, WindowsSupervisorStartupLost, type WindowsProcess } from "./windows-process.mjs";
+import {
+  InheritedWindowsJob,
+  spawnWindowsProcess,
+  WindowsSupervisorStartupLost,
+  type WindowsProcess,
+} from "./windows-process.mjs";
 import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 
 type OwnedChild = ChildProcessByStdio<Writable | null, Readable | null, Readable | null>;
@@ -25,7 +30,8 @@ export interface OwnedChildOptions {
   inheritOutput?: boolean;
   shutdown?: "cancel" | "drain";
   inheritProcessGroup?: boolean;
-  inheritWindowsJob?: true;
+  inheritWindowsJob?: InheritedWindowsJob;
+  shareWindowsJob?: true;
   stopDescendantsOnExit?: boolean;
   windowsVerbatimArguments?: boolean;
   windowsAdmission?: {
@@ -126,6 +132,7 @@ async function runWindowsOwnedChild(
         : { windowsVerbatimArguments: options.windowsVerbatimArguments }),
       ...(options.stopDescendantsOnExit === undefined ? {} : { stopDescendantsOnExit: options.stopDescendantsOnExit }),
       ...(options.windowsAdmission === undefined ? {} : { machineJobId: options.windowsAdmission.jobId }),
+      ...(options.shareWindowsJob ? { shareJob: true } : {}),
     });
   } catch (failure) {
     try {
@@ -230,10 +237,15 @@ export async function runOwnedChild(
     throw new Error("Only a draining child without a separate owner can inherit its process group");
   if (
     options.inheritWindowsJob &&
-    (process.platform !== "win32" || options.owner || options.stopDescendantsOnExit || options.windowsAdmission)
+    (!(options.inheritWindowsJob instanceof InheritedWindowsJob) ||
+      process.platform !== "win32" ||
+      options.owner ||
+      options.stopDescendantsOnExit ||
+      options.windowsAdmission ||
+      options.shareWindowsJob)
   )
     throw new Error("An inherited Windows job owns descendant processes and admission");
-  const inherited = options.inheritProcessGroup || options.inheritWindowsJob;
+  const inherited = options.inheritWindowsJob !== undefined || options.inheritProcessGroup === true;
   if (process.platform === "win32" && !options.inheritWindowsJob) {
     const input = typeof options.input === "string" ? undefined : options.input;
     // The supervisor starts asynchronously. The caller may destroy the stream before it connects.

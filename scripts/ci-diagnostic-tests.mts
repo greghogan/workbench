@@ -7,16 +7,25 @@ import { runOwnedChild, processCancellation } from "../app/src/core/runtime/owne
 import { processFailure } from "../app/src/core/runtime/process-outcome.mjs";
 import { isMainScript } from "./script-entry.mts";
 import { required } from "../app/src/core/runtime/values.mjs";
+import type { ProcessLock } from "../app/src/core/storage/process-lock.js";
 
 import { diagnosticFiles } from "./ci-diagnostic-groups.mts";
 
 /** Keep the job log live and save a bounded, redacted head and tail as a downloadable artifact. */
-export async function runDiagnosticTests(command: string, args: string[], reports: string, signal: AbortSignal) {
+export async function runDiagnosticTests(
+  command: string,
+  args: string[],
+  reports: string,
+  signal: AbortSignal,
+  options: { env?: NodeJS.ProcessEnv; owner?: ProcessLock; label?: string } = {},
+) {
+  mkdirSync(reports, { recursive: true });
   const logs: Promise<{ error: unknown } | undefined>[] = [];
   const result = await runOwnedChild(command, args, {
     cwd: process.cwd(),
-    env: process.env,
+    env: options.env ?? process.env,
     signal,
+    ...(options.owner ? { owner: options.owner, stopDescendantsOnExit: true } : {}),
     output(stdout, stderr) {
       for (const [name, source, terminal] of [
         ["stdout", stdout, process.stdout],
@@ -45,7 +54,7 @@ export async function runDiagnosticTests(command: string, args: string[], report
     },
   });
   const capture = await Promise.all(logs);
-  const failure = processFailure("Focused Vitest run", result);
+  const failure = processFailure(options.label ?? "Focused Vitest run", result);
   if (failure) throw failure;
   for (const log of capture) if (log) throw log.error;
 }

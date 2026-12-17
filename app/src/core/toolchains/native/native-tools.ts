@@ -1,3 +1,4 @@
+import { processCancellation } from "../../runtime/owned-child.mjs";
 import { nativeArtifactRecordPath, recordNativeArtifact } from "./native-artifact-records.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
 import { currentExecutionEnvironment } from "../../execution/environments/execution-context.js";
@@ -359,7 +360,15 @@ export async function installNativeTools(
     const tools = plan.flatMap((entry) =>
       entry.tools.map(({ tool, destination }) => toolRequirement(tool, destination)),
     );
-    return withToolCacheUseAsync(() => installDeclaredTools(root, plan, selection, onlyTool === undefined), tools);
+    const cancellation = processCancellation();
+    try {
+      return await withToolCacheUseAsync(
+        () => installDeclaredTools(root, plan, selection, onlyTool === undefined, cancellation.signal),
+        tools,
+      );
+    } finally {
+      cancellation.close();
+    }
   });
 }
 
@@ -368,6 +377,7 @@ async function installDeclaredTools(
   plan: ReturnType<typeof resolveNativeInstallation>,
   selection: NativeToolSelection,
   verifyAll: boolean,
+  signal: AbortSignal,
 ): Promise<string[]> {
   const distribution = distributionRoot(root);
   const resolver = new MicrosoftSDKResolver();
@@ -389,7 +399,9 @@ async function installDeclaredTools(
   for (const { directory, tools } of plan) {
     console.log(`Installing declared native tools for ${directory}`);
     for (const installation of tools) {
-      if (installation.provider === "artifact") await installAsset(installation.destination, installation.asset);
+      signal.throwIfAborted();
+      if (installation.provider === "artifact")
+        await installAsset(installation.destination, installation.asset, signal);
     }
     let env = nativeEnvironment(
       directory,

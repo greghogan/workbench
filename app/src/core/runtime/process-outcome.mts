@@ -1,5 +1,6 @@
 import type { ProcessTermination } from "../diagnostics/diagnostic-contract.mjs";
 import { DiagnosticCapture, redact } from "../diagnostics/diagnostics.mjs";
+import { windowsWorkingDirectoryBudget } from "./windows-arguments.mjs";
 
 type ProcessOutcome = Omit<ProcessTermination, "pid"> & { pid: number; error?: Error };
 const windowsStoragePaths = [
@@ -48,7 +49,7 @@ function windowsPathHint(
 ): string {
   const pathError =
     /too long|invalid filename|directory name is invalid|current directory is invalid|os error (?:206|267)|LNK1104|LNK1181|C1083/i;
-  if (cwd.length > 258 && (error?.code === "ENOENT" || pathError.test(output)))
+  if (cwd.length > windowsWorkingDirectoryBudget && (error?.code === "ENOENT" || pathError.test(output)))
     return `\nWindows working directory (${String(cwd.length)} characters): ${redact(cwd)}. Use a shorter checkout path.`;
   if (error?.code !== "ENAMETOOLONG" && !pathError.test(output)) return "";
   const deep = windowsStoragePaths.flatMap((name) => {

@@ -84,7 +84,7 @@ test("streaming release TAR returns the digest of the compressed archive", async
   const signal = AbortSignal.timeout(15_000);
   const digest = await packReleaseDirectory(source, archive, "tar.gz", signal);
   const expected = createHash("sha256").update(readFileSync(archive)).digest("hex");
-  expect(digest).toBe(expected);
+  expect(digest).toEqual({ sha256: expected, bytes: statSync(archive).size });
   const extracted = await unpackReleaseDirectory(archive, destination, "tar.gz", expected, signal);
   expect(readFileSync(join(extracted, "readme.txt"), "utf8")).toBe("verified");
 });

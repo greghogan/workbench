@@ -1,11 +1,11 @@
-import { link, lstat, mkdir, opendir, readlink, rename, symlink } from "node:fs/promises";
+import { link, lstat, mkdir, opendir, readlink, symlink } from "node:fs/promises";
 import { basename, dirname, join, posix, relative, sep } from "node:path";
 import { readLanguageRoots } from "../projects/project-configuration.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { records, strings } from "../runtime/values.mjs";
-import { withCacheInstallation } from "../storage/cache-operations.js";
+import { publishCacheInstallation } from "../storage/cache-operations.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
 import { invalidateCacheSize } from "../storage/cache-size.js";
 import { userDirectory } from "../storage/storage.js";
@@ -204,11 +204,10 @@ export async function importOciComponents(
       }
       for (const { path, destination } of missingRoots) {
         signal.throwIfAborted();
-        await withCacheInstallation(destination, false, async (stage) => {
-          const candidate = join(stage, "component");
-          await rename(join(staged, path), candidate);
-          signal.throwIfAborted();
-          await rename(candidate, destination);
+        await publishCacheInstallation(destination, undefined, {
+          mode: "create",
+          source: join(staged, path),
+          signal,
         });
         invalidateCacheSize(destination);
       }

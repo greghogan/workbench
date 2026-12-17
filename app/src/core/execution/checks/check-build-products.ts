@@ -1,4 +1,4 @@
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { constants, cpSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { publishCacheInstallation, recoverCacheDestinationSync } from "../../storage/cache-operations.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
@@ -71,12 +71,16 @@ export function checkBuildProducts(buildDirectory: string, key: string, director
     },
     async retain(): Promise<string> {
       const digest = productDigest(directories);
-      await publishCacheInstallation(entry, (incoming) => {
-        install(directories, products(incoming));
-        if (productDigest(products(incoming)) !== digest)
-          throw new Error("Check build output changed during retention");
-        writeAtomic(join(incoming, "sha256"), digest, 0o600);
-      });
+      await publishCacheInstallation(
+        entry,
+        (incoming) => {
+          install(directories, products(incoming));
+          if (productDigest(products(incoming)) !== digest)
+            throw new Error("Check build output changed during retention");
+          writeAtomic(join(incoming, "sha256"), digest, 0o600);
+        },
+        { mode: "replace-owned" },
+      );
       return digest;
     },
   };

@@ -58,7 +58,7 @@ appendFileSync(
     `node=${plan.node}`,
     `image=${plan.image ?? ""}`,
     `kind=${plan.operation.kind}`,
-    `signing=${String(["signed-archive", "release", "project", "setup", "consumer"].includes(plan.operation.kind))}`,
+    `signing=${String(["signed-archive", "release", "project", "setup", "consumer", "windows-preparation"].includes(plan.operation.kind))}`,
     `candidate=${String(plan.candidate)}`,
     `msvc=${String(plan.msvc)}`,
     `scope=${scope}`,

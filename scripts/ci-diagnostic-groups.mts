@@ -11,6 +11,7 @@ import { record, records, string } from "../app/src/core/runtime/values.mjs";
 
 type DiagnosticGroup =
   | { kind: "tests"; targets?: readonly string[]; files: readonly string[] }
+  | { kind: "windows-preparation"; language: "perl" | "ruby"; targets: readonly string[] }
   | { kind: "browser"; focus?: "startup"; targets?: readonly string[] }
   | { kind: "consumer"; focus?: "project-pin" | "language"; targets?: readonly string[] }
   | { kind: "project"; targets?: readonly string[] }
@@ -27,6 +28,22 @@ export const diagnosticGroups = {
     targets: ["windows-x64"],
     files: ["app/test/integration/tooling/windows_process.test.mts"],
   },
+  "windows-cache-recovery": {
+    kind: "tests",
+    targets: ["windows-x64"],
+    files: [
+      "app/test/core/storage/cache_operations.test.mts",
+      "app/test/core/toolchains/acquisition/archive_extraction.test.mts",
+      "app/test/server/cache/cache_worker.test.mts",
+    ],
+  },
+  "windows-java-replacement": {
+    kind: "tests",
+    targets: ["windows-x64"],
+    files: ["app/test/core/toolchains/maven/java_execution.test.mts"],
+  },
+  "windows-perl-preparation": { kind: "windows-preparation", language: "perl", targets: ["windows-x64"] },
+  "windows-ruby-preparation": { kind: "windows-preparation", language: "ruby", targets: ["windows-x64"] },
   "rust-tooling-tests": { kind: "tests", files: ["app/test/core/toolchains/rust_release.test.mts"] },
   "browser-startup": { kind: "browser", focus: "startup" },
   "browser-integration": { kind: "browser" },
@@ -70,7 +87,7 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
 }
 
 function requiresHost(operation: DiagnosticGroup): boolean {
-  return operation.kind === "consumer" || operation.kind === "services";
+  return operation.kind === "consumer" || operation.kind === "services" || operation.kind === "windows-preparation";
 }
 
 function needsCandidate(operation: DiagnosticGroup, project: string): boolean {
@@ -182,7 +199,9 @@ export function diagnosticDispatch(
   const registryHost = typeof imageRegistry === "string" ? imageRegistry.split("/")[0] : undefined;
   const destination = typeof hosting?.remote === "string" ? hosting.remote : undefined;
   const selection = { path: project, ...(toolchain ? { toolchain } : {}) };
-  const consumerRoot = language && roots.find((entry) => entry.path !== "." && entry.language === language)?.path;
+  const relatedLanguage = operation.kind === "windows-preparation" ? operation.language : language;
+  const consumerRoot =
+    relatedLanguage && roots.find((entry) => entry.path !== "." && entry.language === relatedLanguage)?.path;
   const msvc =
     [language, selectedRoot?.language].some((value) => value === "c" || value === "cpp" || value === "rust") ||
     declared?.compiler === "msvc";

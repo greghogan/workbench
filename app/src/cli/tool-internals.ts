@@ -211,7 +211,7 @@ export function registerToolInternals(program: Command, root: string): void {
       const legacySetup =
         command.length === 3 && command[0] === "install" && command[1] === "--jobs" && /^\d+$/.test(command[2] ?? "");
       if (options.prepare && command[0] !== "install") throw new Error("Ruby preparation requires bundle install");
-      return executeBundler(process.cwd(), distributionRoot(root), command, options.prepare || legacySetup);
+      return executeBundler(process.cwd(), distributionRoot(root), command, options.prepare ?? legacySetup);
     });
   registerCommand(program, "native-assets-prune", { hidden: true })
     .option("--check", "Reject obsolete entries without changing files")

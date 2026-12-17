@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { cp, readdir, readlink, realpath } from "node:fs/promises";
+import { cp, opendir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readBoundedFile } from "../runtime/file-reads.js";
@@ -61,15 +61,20 @@ export function stageOwnedCacheTree(
 
 async function verifyCopiedLinks(directory: string, signal?: AbortSignal): Promise<void> {
   const root = await realpath(directory);
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    signal?.throwIfAborted();
-    if (!entry.isSymbolicLink()) continue;
-    const path = join(entry.parentPath, entry.name);
-    const link = await readlink(path);
-    const target = relative(root, await realpath(path));
-    if (isAbsolute(link) || isAbsolute(target) || target === ".." || target.startsWith(`..${sep}`))
-      throw new Error(`${path}: cache copy requires a relative link contained in the installation`);
-  }
+  const visit = async (parent: string): Promise<void> => {
+    for await (const entry of await opendir(parent)) {
+      signal?.throwIfAborted();
+      const path = join(parent, entry.name);
+      if (entry.isDirectory()) await visit(path);
+      else if (entry.isSymbolicLink()) {
+        const link = await readlink(path);
+        const target = relative(root, await realpath(path));
+        if (isAbsolute(link) || isAbsolute(target) || target === ".." || target.startsWith(`..${sep}`))
+          throw new Error(`${path}: cache copy requires a relative link contained in the installation`);
+      }
+    }
+  };
+  await visit(root);
 }
 
 async function moveOwnedCacheTree(
@@ -142,8 +147,13 @@ async function moveOwnedCacheTree(
         force: false,
         verbatimSymlinks: true,
         mode: constants.COPYFILE_FICLONE,
+        filter: () => {
+          signal?.throwIfAborted();
+          return true;
+        },
       });
     } catch (copy) {
+      signal?.throwIfAborted();
       throw combineFailures(failure, copy, "Cache tree rename and copy failed");
     }
     signal?.throwIfAborted();
@@ -182,7 +192,7 @@ interface Receipt {
   externalWriters: boolean;
   identity: string | null;
 }
-export function inspectUnownedCache(directory: string, problem: string): CacheOperation | undefined {
+export function inspectUnownedCache(directory: string, problem: string, measure = true): CacheOperation | undefined {
   const stat = lstatSync(directory, { throwIfNoEntry: false });
   if (!stat) return;
   const lock = inspectCacheMetadataLock(directory);
@@ -202,7 +212,7 @@ export function inspectUnownedCache(directory: string, problem: string): CacheOp
     action: "unknown",
     state: lock.state === CacheLockState.Active ? "active" : "uncertain",
     problem,
-    ...(stat.isDirectory() && !stat.isSymbolicLink() ? cachedAmount(directory) : { bytes: stat.size }),
+    ...(measure && ordinary ? cachedAmount(directory) : { bytes: stat.size }),
     digest: createHash("sha256")
       .update(
         JSON.stringify([
@@ -261,11 +271,15 @@ function readReceipt(directory: string, body: string): Receipt {
   return receipt;
 }
 export function inspectCacheOperations(parent: string): CacheOperation[] {
+  return cacheOperations(parent, true);
+}
+
+function cacheOperations(parent: string, measure: boolean): CacheOperation[] {
   const root = join(ownedPath(parent, "."), cacheOperationsDirectory);
   const rootStat = lstatSync(root, { throwIfNoEntry: false });
   if (!rootStat) return [];
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    const entry = inspectUnownedCache(root, "Operation namespace is not an ordinary directory");
+    const entry = inspectUnownedCache(root, "Operation namespace is not an ordinary directory", measure);
     return entry ? [entry] : [];
   }
   const names = operationNames(root);
@@ -273,10 +287,10 @@ export function inspectCacheOperations(parent: string): CacheOperation[] {
   const candidates = new Set(names.filter((name) => !name.endsWith(".lock")));
   for (const name of names)
     if (name.endsWith(".lock") && !present.has(name.slice(0, -5))) candidates.add(name.slice(0, -5));
-  return [...candidates].map((name) => inspectCacheOperation(join(root, name)).entry);
+  return [...candidates].map((name) => inspectCacheOperation(join(root, name), measure).entry);
 }
 
-function inspectCacheOperation(directory: string): { entry: CacheOperation; receipt?: Receipt } {
+function inspectCacheOperation(directory: string, measure = false): { entry: CacheOperation; receipt?: Receipt } {
   const name = basename(directory);
   const parent = dirname(dirname(directory));
   const lock = inspectCacheMetadataLock(directory);
@@ -308,7 +322,7 @@ function inspectCacheOperation(directory: string): { entry: CacheOperation; rece
     digest: createHash("sha256")
       .update(JSON.stringify([stat?.dev, stat?.ino, stat?.birthtimeMs, stat?.mtimeMs, body, lockVersion(lock)]))
       .digest("hex"),
-    ...(payload?.isDirectory() && !payload.isSymbolicLink()
+    ...(measure && payload?.isDirectory() && !payload.isSymbolicLink()
       ? cachedAmount(join(directory, "payload"))
       : { bytes: payload?.size ?? (stat?.isFile() || stat?.isSymbolicLink() ? stat.size : 0) }),
     ...(problem ? { problem } : {}),
@@ -370,7 +384,7 @@ function recoverOperation(
   asynchronous: boolean,
 ): void | Promise<void> {
   if (entry.location === "unowned") {
-    const current = inspectUnownedCache(entry.directory, entry.problem ?? "Uncertain cache ownership");
+    const current = inspectUnownedCache(entry.directory, entry.problem ?? "Uncertain cache ownership", false);
     if (current?.state === "active") throw new CacheBusy(`${entry.directory}: cache writer is active`);
     if (confirmedDigest !== current?.digest || entry.digest !== current?.digest)
       throw new StateConflict("Unowned cache changed; inspect and confirm its deletion again");
@@ -448,7 +462,22 @@ export async function recoverCacheOperation(entry: CacheOperation, confirmedDige
 /** Proven dead local installation owners cannot keep the next installer waiting behind an abandoned mutex. */
 export function recoverCacheAssetLock(directory: string): void {
   const lock = inspectCacheMetadataLock(directory);
-  if (lock.state === CacheLockState.Abandoned) recoverCacheMetadataLock(directory, { expected: lock.digest });
+  if (lock.state === CacheLockState.Abandoned && lock.digest) recoverAbandonedCacheLock(directory, lock.digest);
+}
+
+function recoverAbandonedCacheLock(directory: string, expected: string): void {
+  try {
+    recoverCacheMetadataLock(directory, { expected });
+  } catch (error) {
+    if (!(error instanceof CacheBusy) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const current = inspectCacheMetadataLock(directory);
+    if (current.state === CacheLockState.Uncertain) throw error;
+    if (
+      current.digest === expected &&
+      inspectCacheMetadataLock(`${directory}.recovery`).state !== CacheLockState.Active
+    )
+      throw error;
+  }
 }
 function reportRecovery(entry: CacheOperation, confirmed: boolean): void {
   diagnostic(LogLevel.Info, DiagnosticOperation.CacheRecovery, DiagnosticOutcome.Recovered, {
@@ -459,7 +488,7 @@ function reportRecovery(entry: CacheOperation, confirmed: boolean): void {
 }
 /** A receiptless operation may still be starting. Recover it here only when its owner is known to have exited. */
 function destinationOperations(directory: string): CacheOperation[] {
-  return inspectCacheOperations(dirname(directory)).filter((entry) => {
+  return cacheOperations(dirname(directory), false).filter((entry) => {
     if (!entry.target && entry.state === "uncertain")
       throw new Error(
         `${entry.directory}: uncertain cache operation in this group requires inspection and explicit confirmation before reuse`,
@@ -558,12 +587,11 @@ export function removeOwnedCacheSync(directory: string): void {
   });
 }
 /** The installer verifies staging and owns the destination lock through activation. */
-export async function withCacheInstallation(
+async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
   action: (staging: string) => void | Promise<void>,
 ): Promise<void> {
-  await recoverCacheDestination(directory);
   const operation = begin(directory);
   await operationLock(operation, async () => {
     const staging = join(operation, "payload");
@@ -592,42 +620,73 @@ export async function withCacheInstallation(
 
 export function withCacheWriter<T>(
   directory: string,
-  action: () => Promise<T>,
+  action: (publish: CachePublisher) => Promise<T>,
   { signal, mutable }: { signal?: AbortSignal; mutable?: boolean } = {},
 ): Promise<T> {
-  return withCacheLock(directory, action, undefined, signal, {
-    ...(mutable === undefined ? {} : { mutable }),
-    onAbandoned: (expected) => {
-      recoverCacheMetadataLock(directory, { expected });
+  return withCacheLock(
+    directory,
+    async () => {
+      await recoverCacheDestination(directory);
+      return action((prepare, options) =>
+        publishPreparedCache(directory, prepare, { ...options, signal: options?.signal ?? signal }),
+      );
     },
-  });
+    undefined,
+    signal,
+    {
+      ...(mutable === undefined ? {} : { mutable }),
+      onAbandoned: (expected) => recoverAbandonedCacheLock(directory, expected),
+    },
+  );
 }
 
-// Prepare and verify a transaction-owned tree before touching the previous installation.
+type CachePreparation = (staging: string, method?: "rename" | "copy") => void | string | Promise<void | string>;
+interface CachePublication {
+  mode?: "create" | "replace-owned";
+  source?: string;
+  cache?: string;
+  signal?: AbortSignal | undefined;
+  externalWriters?: boolean;
+}
+export type CachePublisher = (prepare?: CachePreparation, options?: CachePublication) => Promise<void>;
+
+/** Publish under an existing build or multi-cache lease. Cache writers use their bound publisher. */
 export async function publishCacheInstallation(
   directory: string,
-  prepare: (staging: string, method?: "rename" | "copy") => void | Promise<void>,
-  options: { source?: string; cache?: string; signal?: AbortSignal; externalWriters?: boolean } = {},
+  prepare?: CachePreparation,
+  options: CachePublication = {},
 ): Promise<void> {
+  await recoverCacheDestination(directory);
+  await publishPreparedCache(directory, prepare, options);
+}
+
+async function publishPreparedCache(
+  directory: string,
+  prepare: CachePreparation | undefined,
+  options: CachePublication,
+) {
+  options.signal?.throwIfAborted();
   await withCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
     const prepared = options.source === undefined ? staging : join(staging, "content");
     const method =
       options.source === undefined
         ? undefined
         : await stageOwnedCacheTree(options.source, prepared, options.cache ?? "installation", options.signal);
-    await prepare(prepared, method);
+    const candidate = await prepare?.(prepared, method);
+    const selected = candidate === undefined ? prepared : ownedPath(prepared, candidate);
     options.signal?.throwIfAborted();
-    if (identity(prepared) === null) throw new StateConflict(`${prepared}: missing prepared installation`);
-    await withPublicationLock(directory, () => activateCacheTree(prepared, directory));
+    if (identity(selected) === null) throw new StateConflict(`${selected}: missing prepared installation`);
+    await withPublicationLock(directory, () => activateCacheTree(selected, directory, options.mode ?? "create"));
   });
 }
 
-async function activateCacheTree(prepared: string, directory: string): Promise<void> {
+async function activateCacheTree(prepared: string, directory: string, mode: "create" | "replace-owned"): Promise<void> {
   const publish = async () => {
     await moveOwnedCacheTree(prepared, directory, "installation", false);
     syncDirectory(dirname(directory));
   };
   if (identity(directory) === null) return publish();
+  if (mode === "create") throw new StateConflict(`${directory}: cache installation already exists`);
   const operation = begin(directory);
   const previous = join(operation, "payload");
   await operationLock(operation, () =>

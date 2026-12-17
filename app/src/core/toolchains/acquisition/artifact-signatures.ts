@@ -1,3 +1,4 @@
+import type { InheritedWindowsJob } from "../../runtime/windows-process.mjs";
 import { runOwnedChild, captureOwnedChild } from "../../runtime/owned-child.mjs";
 import { randomUUID } from "node:crypto";
 import { processFailure } from "../../runtime/process-outcome.mjs";
@@ -139,7 +140,7 @@ export async function withClearSignedCatalogVerifier<T>(
   signal: AbortSignal,
   historical: boolean,
   action: (verify: (source: ArtifactSource) => Promise<string>) => Promise<T>,
-  inheritedWindowsJob = false,
+  inheritedWindowsJob?: InheritedWindowsJob,
 ): Promise<T> {
   const home = createOwnedScratch(tmpdir(), "workbench-catalog");
   const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
@@ -151,7 +152,9 @@ export async function withClearSignedCatalogVerifier<T>(
         cwd: home.directory,
         env: process.env,
         signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-        ...(inheritedWindowsJob ? { inheritWindowsJob: true } : { owner: home.owner, stopDescendantsOnExit: true }),
+        ...(inheritedWindowsJob
+          ? { inheritWindowsJob: inheritedWindowsJob }
+          : { owner: home.owner, stopDescendantsOnExit: true }),
       },
       limit,
     );
@@ -168,44 +171,55 @@ export async function withClearSignedCatalogVerifier<T>(
       const fetched = performance.now();
       const catalog = join(home.directory, `catalog-${randomUUID()}.asc`);
       writeFileSync(catalog, proof.bytes, { flag: "wx", mode: 0o600 });
-      const decrypt = async (time?: string) => {
-        const verified = await gpg(
-          [
-            ...common,
-            "--no-default-keyring",
-            "--keyring",
-            "./keys.gpg",
-            "--status-fd",
-            "2",
-            ...(time ? ["--faked-system-time", time] : []),
-            "--decrypt",
-            catalog,
-          ],
-          limit + 64 * 1024,
+      let verificationFailure: unknown;
+      try {
+        const decrypt = async (time?: string) => {
+          const verified = await gpg(
+            [
+              ...common,
+              "--no-default-keyring",
+              "--keyring",
+              "./keys.gpg",
+              "--status-fd",
+              "2",
+              ...(time ? ["--faked-system-time", time] : []),
+              "--decrypt",
+              catalog,
+            ],
+            limit + 64 * 1024,
+          );
+          const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
+          if (failure) throw failure;
+          return verified;
+        };
+        let verified = await decrypt();
+        // PAUSE keeps catalogs from retired keys. Honor revocations and errors reported today before retrying.
+        const issued = historical
+          ? expiredCatalogSigningTime(verified.stderr, Math.floor(Date.now() / 1000))
+          : undefined;
+        if (issued) verified = await decrypt(issued);
+        const signatures = verifiedSignatureStatus(verified.stderr, signers);
+        proof.accept({ verifiedAt: new Date().toISOString(), signatures });
+        diagnostic(
+          LogLevel.Debug,
+          DiagnosticOperation.ArtifactConnection,
+          DiagnosticOutcome.Completed,
+          {
+            url: source.url,
+            fetchMs: Math.round(fetched - started),
+            verifyMs: Math.round(performance.now() - fetched),
+          },
+          undefined,
+          "Authenticated upstream checksum catalog",
         );
-        const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
-        if (failure) throw failure;
-        return verified;
-      };
-      let verified = await decrypt();
-      // PAUSE keeps catalogs from retired keys. Honor revocations and errors reported today before retrying.
-      const issued = historical ? expiredCatalogSigningTime(verified.stderr, Math.floor(Date.now() / 1000)) : undefined;
-      if (issued) verified = await decrypt(issued);
-      const signatures = verifiedSignatureStatus(verified.stderr, signers);
-      proof.accept({ verifiedAt: new Date().toISOString(), signatures });
-      diagnostic(
-        LogLevel.Debug,
-        DiagnosticOperation.ArtifactConnection,
-        DiagnosticOutcome.Completed,
-        {
-          url: source.url,
-          fetchMs: Math.round(fetched - started),
-          verifyMs: Math.round(performance.now() - fetched),
-        },
-        undefined,
-        "Authenticated upstream checksum catalog",
-      );
-      return verified.stdout;
+        return verified.stdout;
+      } catch (failure) {
+        verificationFailure = failure;
+        throw failure;
+      } finally {
+        // Keep the keyring for the other authors and release this catalog after verification.
+        await settleCleanup([() => rmSync(catalog, { force: true })], verificationFailure);
+      }
     });
   } catch (error) {
     failure = error;

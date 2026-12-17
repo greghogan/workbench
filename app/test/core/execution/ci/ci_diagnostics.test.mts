@@ -58,6 +58,13 @@ test("diagnostics reject unsupported selections before running tests", () => {
   });
 });
 
+test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
+  const plan = planDiagnostic(repository, "windows-x64", "development", `windows-${language}-preparation`);
+  expect(plan.operation).toMatchObject({ kind: "windows-preparation", language });
+  expect(plan.cacheSelections).toContainEqual({ path: `examples/languages/${language}` });
+  expect(plan.image).toBeUndefined();
+});
+
 test("the lightweight entry point plans a dispatch without application bundles", () => {
   const output = mkdtempSync(join(tmpdir(), "workbench-diagnostic-plan-"));
   try {

@@ -27,7 +27,6 @@ import {
   removeOwnedCache,
   stageOwnedCacheTree,
   publishCacheInstallation,
-  withCacheInstallation,
 } from "../../../src/core/storage/cache-operations.ts";
 import { measureCacheSize } from "../../../src/core/storage/cache-size.ts";
 import { startLogRun, finishLogRun, pruneLogRuns } from "../../../src/core/storage/logs/log-storage.ts";
@@ -106,8 +105,8 @@ test("a changed or malformed receipt needs fresh explicit confirmation and canno
   expect(current.state).toBe("uncertain");
   await expect(recoverCacheOperation(current)).rejects.toThrow(/confirmation/);
   await expect(
-    withCacheInstallation(join(root, "next-asset"), false, (staging) => {
-      renameSync(staging, join(root, "next-asset"));
+    publishCacheInstallation(join(root, "next-asset"), (staging) => {
+      writeFileSync(join(staging, "value"), "next");
     }),
   ).rejects.toThrow(/inspection and explicit confirmation before reuse/);
   await recoverCacheOperation(current, current.digest);
@@ -124,14 +123,13 @@ test("active installation refuses cleanup while unrelated assets can install", a
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const installation = withCacheInstallation(directory, false, async (staging) => {
+  const installation = publishCacheInstallation(directory, async (staging) => {
     writeFileSync(join(staging, "value"), "verified installation");
     const observed = await measureCacheSize({ directory: staging, state: "pending" }, true);
     expect(observed.state).toBe("pending");
     expect(observed.bytes).toBeUndefined();
     started();
     await waiting;
-    renameSync(staging, directory);
   });
   try {
     await ready;
@@ -140,9 +138,8 @@ test("active installation refuses cleanup while unrelated assets can install", a
     expect(entry.state).toBe("active");
     await expect(recoverCacheOperation(entry, entry.digest)).rejects.toThrow(/active/);
     const other = join(root, "another");
-    await withCacheInstallation(other, false, (staging) => {
+    await publishCacheInstallation(other, (staging) => {
       writeFileSync(join(staging, "value"), "independent");
-      renameSync(staging, other);
     });
     expect(readFileSync(join(other, "value"), "utf8")).toBe("independent");
   } finally {
@@ -165,10 +162,41 @@ test("verification failure leaves the previous cache installation available", as
   ).rejects.toThrow("replacement verification failed");
   expect(readFileSync(file, "utf8")).toBe("previous");
 
-  await publishCacheInstallation(directory, (staging) => {
-    writeFileSync(join(staging, "value"), "verified");
-  });
+  await publishCacheInstallation(
+    directory,
+    (staging) => {
+      writeFileSync(join(staging, "value"), "verified");
+    },
+    { mode: "replace-owned" },
+  );
   expect(readFileSync(file, "utf8")).toBe("verified");
+  expect(inspectCacheOperations(root)).toEqual([]);
+});
+
+test("a create-only publication selects an owned subtree and preserves an existing installation", async () => {
+  const { root } = fixture();
+  const destination = join(root, "selected");
+  await publishCacheInstallation(
+    destination,
+    (stage) => {
+      mkdirSync(join(stage, "next"));
+      writeFileSync(join(stage, "next", "tool"), "verified tool");
+      writeFileSync(join(stage, "download"), "temporary input");
+      return "next";
+    },
+    { mode: "create" },
+  );
+  expect(readdirSync(destination)).toEqual(["tool"]);
+  await expect(
+    publishCacheInstallation(
+      destination,
+      (stage) => {
+        writeFileSync(join(stage, "tool"), "different tool");
+      },
+      { mode: "create" },
+    ),
+  ).rejects.toThrow(/already exists/);
+  expect(readFileSync(join(destination, "tool"), "utf8")).toBe("verified tool");
   expect(inspectCacheOperations(root)).toEqual([]);
 });
 
@@ -186,9 +214,13 @@ test.each([true, false])(
       rename(from, to);
     });
     await expect(
-      publishCacheInstallation(directory, (staging) => {
-        writeFileSync(join(staging, "new"), "verified replacement");
-      }),
+      publishCacheInstallation(
+        directory,
+        (staging) => {
+          writeFileSync(join(staging, "new"), "verified replacement");
+        },
+        { mode: "replace-owned" },
+      ),
     ).rejects.toThrow(restore ? "Injected EIO" : "Cache activation and restoration failed");
     if (!restore) {
       expect(existsSync(directory)).toBe(false);
@@ -229,9 +261,11 @@ test("cancelled cache staging leaves the current installation available", async 
     cancellation.abort(new Error("Build stopped"));
   });
 
-  await expect(publishCacheInstallation(directory, () => {}, { source, signal: cancellation.signal })).rejects.toThrow(
+  const prepare = vi.fn();
+  await expect(publishCacheInstallation(directory, prepare, { source, signal: cancellation.signal })).rejects.toThrow(
     "Build stopped",
   );
+  expect(prepare).not.toHaveBeenCalled();
   expect(readFileSync(join(directory, "value"), "utf8")).toBe("old generated files");
   expect(inspectCacheOperations(root)).toEqual([]);
 });
@@ -296,13 +330,13 @@ test.each([
       banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
       logLevel: "silent",
     });
-    const source = `import { withCacheInstallation, withCacheLock } from ${JSON.stringify(pathToFileURL(worker).href)};
+    const source = `import { publishCacheInstallation, withCacheLock } from ${JSON.stringify(pathToFileURL(worker).href)};
     import { writeFileSync, rmSync } from 'node:fs'; import { join, dirname } from 'node:path';
-    await withCacheLock(process.argv[1], () => withCacheInstallation(process.argv[1], ${String(externalWriters)}, async staging => {
+    await withCacheLock(process.argv[1], () => publishCacheInstallation(process.argv[1], async staging => {
       writeFileSync(join(staging, 'value'), 'incomplete installation');
       if (${String(orphanedLock)}) rmSync(dirname(staging), { recursive: true });
       process.exit(23);
-    }));`;
+    }, { externalWriters: ${String(externalWriters)} }));`;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", source, directory], {
       encoding: "utf8",
       timeout: 60000,
@@ -407,7 +441,7 @@ test("installation failure and cleanup failure both remain diagnosable and recov
   rmSync(directory, { recursive: true });
   vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("cleanup storage I/O failure"), { code: "EIO" }));
   await expect(
-    withCacheInstallation(directory, false, (staging) => {
+    publishCacheInstallation(directory, (staging) => {
       writeFileSync(join(staging, "value"), "partial");
       throw new Error("installation failed");
     }),

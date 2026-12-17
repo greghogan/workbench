@@ -1,19 +1,11 @@
-import {
-  createReadStream,
-  createWriteStream,
-  mkdirSync,
-  readdirSync,
-  lstatSync,
-  symlinkSync,
-  realpathSync,
-} from "node:fs";
+import { createReadStream, mkdirSync, readdirSync, lstatSync, symlinkSync, realpathSync } from "node:fs";
 import { dirname, join, posix, relative, isAbsolute } from "node:path";
 import { Writable, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import tar from "tar-stream";
+import type tar from "tar-stream";
 import { openPromise, type Entry, type ZipFile } from "yauzl";
-import { archiveDecoder } from "./artifact-decoders.js";
-import { ByteLimit, DigestStream, TarGuard, type ArtifactLimits } from "./artifact-streams.js";
+import { readTarEntries, writeArchiveEntry } from "./tar-entries.js";
+import { ByteLimit, type ArtifactLimits } from "./artifact-streams.js";
 import { archivePath, unsafeArchiveText } from "./archive-paths.js";
 
 function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefined> {
@@ -50,57 +42,27 @@ function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefi
 
 /** Preflight verified tar bytes before the platform extractor writes any archive member. */
 export async function boundTarArchive(archive: string, limits: ArtifactLimits, parent?: AbortSignal) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new Error("tool extraction exceeded its deadline"));
-  }, limits.milliseconds);
-  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
-  const decoder = archiveDecoder(archive, signal, limits.windowLog);
-  const parser = tar.extract();
-  const tasks = [
-    pipeline(createReadStream(archive), new ByteLimit(limits.compressed, "tool archive"), decoder.input, {
-      signal,
-    }),
-    pipeline(decoder.output, new TarGuard(limits), parser, { signal }),
-    decoder.completed,
-  ];
-  const transfers = Promise.all(tasks);
-  void transfers.catch(() => {
-    // The owning await below propagates failures while the parser consumes entries.
-  });
-  try {
-    let bytes = 0;
-    const entries: { name: string; type: tar.Header["type"] | undefined; linkname: string | undefined }[] = [];
-    for await (const entry of parser) {
-      const header: Partial<tar.Header> & Pick<tar.Header, "name"> = entry.header;
-      const size = header.size ?? 0;
-      if (!Number.isSafeInteger(size) || size < 0 || size > limits.file)
-        throw new Error("archive entry exceeds its size limit");
-      if (entries.length >= limits.entries) throw new Error("archive exceeds its entry limit");
-      entries.push({ name: header.name, type: header.type, linkname: header.linkname });
-      bytes += size;
-      if (bytes > limits.retained) throw new Error("archive exceeds its retained byte limit");
-      await pipeline(
-        entry,
-        new ByteLimit(size, "archive entry"),
-        new Writable({
-          write(_chunk, _encoding, callback) {
-            callback();
-          },
-        }),
-        { signal },
-      );
-    }
-    await transfers;
-    return entries;
-  } catch (error) {
-    controller.abort();
-    parser.destroy(error as Error);
-    await Promise.allSettled(tasks);
-    throw error;
-  } finally {
-    clearTimeout(timer);
+  const deadline = AbortSignal.timeout(limits.milliseconds);
+  const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
+  const entries: { name: string; type: tar.Header["type"] | null; linkname: string | null }[] = [];
+  let bytes = 0;
+  for await (const { entry, size } of readTarEntries(archive, () => createReadStream(archive), limits, signal)) {
+    const { name, type, linkname } = entry.header;
+    entries.push({ name, type: type ?? null, linkname: linkname ?? null });
+    bytes += size;
+    if (bytes > limits.retained) throw new Error("archive exceeds its retained byte limit");
+    await pipeline(
+      entry,
+      new ByteLimit(size, "archive entry"),
+      new Writable({
+        write(_chunk, _encoding, callback) {
+          callback();
+        },
+      }),
+      { signal },
+    );
   }
+  return entries;
 }
 
 /** ZIP uses lazy central-directory iteration and bounded streams, without a platform unzip process. */
@@ -204,12 +166,8 @@ export async function extractZipArchive(
         mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
         const source = await zip.openReadStreamPromise(entry);
         active = source;
-        const measured = fileDigests ? new DigestStream(size, "archive entry") : new ByteLimit(size, "archive entry");
-        await pipeline(source, measured, createWriteStream(output, { flags: "wx", mode: (mode || 0o755) & 0o755 }), {
-          signal,
-        });
-        if (measured.bytes !== size) throw new Error("truncated archive entry");
-        if (measured instanceof DigestStream) fileDigests?.set(name, measured.hash.digest("hex"));
+        const digest = await writeArchiveEntry(source, output, size, (mode || 0o755) & 0o755, !!fileDigests, signal);
+        if (digest) fileDigests?.set(name, digest);
         active = undefined;
       }
     }
