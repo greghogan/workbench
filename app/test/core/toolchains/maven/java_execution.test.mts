@@ -96,6 +96,19 @@ appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify(['docs',...process.argv
   return { root, run };
 }
 
+test.skipIf(process.platform !== "win32")("Java can replace build output in a deep Windows directory", async () => {
+  const f = await fixture();
+  const build = join(f.root, ...Array<string>(11).fill("long-windows-build-directory"));
+  expect(build.length).toBeGreaterThan(260);
+  const output = join(build, "java/target/classes/Count.class");
+  for (const source of ["class Count {}\n", "class Count { int changed; }\n"]) {
+    writeFileSync(join(f.root, "src/Count.java"), source);
+    const result = f.run("docs", { WORKBENCH_BUILD_DIR: build });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe(source);
+  }
+});
+
 test.skipIf(process.platform === "win32").each([false, true])(
   "Java documentation compiles current sources before verification; compiler failure: %s",
   async (fail) => {

@@ -96,3 +96,9 @@ jobs:
           node bin/workbench.mjs shell --path "examples/languages/$LANGUAGE" "${profile[@]}" -- \
             node "$(cygpath -aw "$PWD/scripts/ci-windows-language-paths.mjs")" "$LANGUAGE" "$COMPILER" \
             "$(cygpath -aw "$PWD")" "$(cygpath -aw "$GITHUB_STEP_SUMMARY")" "${VCToolsInstallDir:-}"
+      - name: Check the maintained Java regression
+        if: matrix.language == 'java'
+        run: |
+          node node_modules/vitest/vitest.mjs run --configLoader native \
+            app/test/core/toolchains/maven/java_execution.test.mts \
+            -t 'Java can replace build output in a deep Windows directory'
