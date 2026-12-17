@@ -68,7 +68,7 @@ function commitRunners(root: string) {
 
 test("commit policy defaults and explicit overrides select the declared style and widths", () => {
   expect(validateCommitPolicy(fixture("").root)).toEqual({
-    style: "unrestricted",
+    style: "plain",
     subjectWidth: 50,
     bodyWidth: 72,
     prefixes: undefined,

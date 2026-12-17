@@ -63,6 +63,7 @@ const languageLabels: Record<string, string> = {
   java: "Java",
   javascript: "JavaScript",
   php: "PHP",
+  perl: "Perl",
   python: "Python",
   ruby: "Ruby",
   rust: "Rust",

@@ -215,14 +215,15 @@ setup wait for full completion. Declare overlap only when the roots can safely s
 that rewrite shared source files still need completion ordering.
 
 A test check's optional `coverage` table supplies an alternative command for the same suite. On matching stages,
-operating systems, and environments, it replaces the ordinary command. Its defaults are commit and CI, all supported
-operating systems, and native tools. Development commands such as `make test` explicitly select ordinary tests.
+operating systems, architectures, and environments, it replaces the ordinary command. Its defaults are commit and CI,
+all supported operating systems and architectures, and native tools. Development commands such as `make test`
+explicitly select ordinary tests.
 `coverage.stages = []` permits only explicit coverage runs. Coverage enforces the same behavioral tests plus the
 existing floors, without a suite timing cap.
 
-An optional `coverage.ci` table narrows CI independently of local commit gates. Its `operating_systems` and
-`environments` inherit the common coverage selections when omitted. `architectures` optionally selects `x64` or `arm64`;
-`toolchain = false` selects the default toolchain, while a string selects one named profile. Omission allows all
+An optional `coverage.ci` table narrows CI independently of local commit gates. Its `operating_systems`,
+`architectures`, and `environments` inherit the common coverage selections when omitted. Use `x64` and `arm64` to
+select architectures. Set `toolchain = false` for the default toolchain or name a profile. Omission allows all
 profiles. The reference definitions use coverage for native commit gates and the default Linux x64 CI target for each
 root; other CI targets run ordinary tests. Configured CI coverage must match at least one matrix target. Narrowing
 required stages or targets requires human review.

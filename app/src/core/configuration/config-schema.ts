@@ -293,7 +293,7 @@ export const projectOptionDefaults = {
   "review.task_approvals": value(defaultReviewPolicy.task_approvals),
   "review.serialized_tasks": value(defaultReviewPolicy.serialized_tasks),
   "review.signed_commits": value(defaultReviewPolicy.signed_commits),
-  "commit.style": value<CommitStyle>("unrestricted"),
+  "commit.style": value<CommitStyle>("plain"),
   "commit.prefixes": behavior("Use the commit style's prefix rules"),
   "commit.subject_width": value(50),
   "commit.body_width": value(72),
@@ -333,6 +333,7 @@ const commandFields = {
     stages: array(text),
     operating_systems: array(text),
     environments: array(text),
+    architectures: array(text),
     ci: table({
       operating_systems: array(text),
       environments: array(text),

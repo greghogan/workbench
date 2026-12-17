@@ -70,7 +70,15 @@ import {
   withDevelopmentSelection,
   type CheckEnvironment,
 } from "../environments/environments.js";
-import { checkNumbers, planChecks, type CheckPlan, type CheckSelection } from "./check-plan.js";
+import {
+  checkNumbers,
+  coverageApplies,
+  hostOperatingSystem,
+  planChecks,
+  type CheckPlan,
+  type CheckSelection,
+} from "./check-plan.js";
+import { perlAbi } from "../../toolchains/perl-manager.js";
 import { terminalTable } from "../../diagnostics/terminal-table.js";
 import { readChecks, type ConfiguredCheck } from "./check-configuration.js";
 import { prepareCheckCommand } from "./check-preparation.js";
@@ -571,16 +579,13 @@ async function runConfiguredChecks(
         // A cancelled parent can close IPC before the advisory timing is delivered.
       });
   };
-  const group = await measureCheckPhase(
+  const { group, perlCoverage } = await measureCheckPhase(
     CheckWorkerPhase.Plan,
     () => {
       if (!options.admittedChecks?.length) throw new Error("Missing admitted check session");
-      const definitions = new Map(
-        readChecks(root)
-          .filter((check) => check.directory === directory)
-          .map((check) => [check.name, check]),
-      );
-      return options.admittedChecks.map(({ name, role, maxWorkers }) => {
+      const configured = readChecks(root).filter((check) => check.directory === directory);
+      const definitions = new Map(configured.map((check) => [check.name, check]));
+      const group = options.admittedChecks.map(({ name, role, maxWorkers }) => {
         const check = required(definitions.get(name), "check worker selection differs from configured checks");
         definitions.delete(name);
         const entry = { ...check };
@@ -593,6 +598,14 @@ async function runConfiguredChecks(
         else entry.maxWorkers = maxWorkers;
         return entry;
       });
+      const perlCoverage = configured.some(
+        (check) =>
+          check.coverage?.command.includes("perl-check-exec") &&
+          check.coverage.stages.some((stage) =>
+            coverageApplies(check, stage, hostOperatingSystem(), environment, process.arch, options.toolchain ?? false),
+          ),
+      );
+      return { group, perlCoverage };
     },
     observe,
   );
@@ -620,9 +633,16 @@ async function runConfiguredChecks(
   const scopedChecks = new Map(
     options.isolationGroups?.flatMap(({ backend, checks }) => checks.map((name) => [name, backend.kind] as const)),
   );
+  // Nix Docker moves the checkout to /work and mounts the distribution at its original path.
   const resolveCommand = (command: string[], name?: string) =>
-    resolveCheckCommand(directory, command, distribution, name !== undefined && scopedChecks.get(name) === "macos");
+    resolveCheckCommand(
+      directory,
+      command,
+      distribution,
+      environment === "nix-docker" || (name !== undefined && scopedChecks.get(name) === "macos"),
+    );
   const launcher = resolveCommand([node, "{workbench}/bin/workbench.mjs"]);
+  const perl = group.some(({ command }) => command.includes("perl-check-exec"));
   const projectKey = options.machineJobserver
     ? createHash("sha256").update(registrationRoot(root)).digest("hex")
     : undefined;
@@ -678,6 +698,17 @@ async function runConfiguredChecks(
   ) =>
     [
       ...checkOutputPrelude(total, verbose, logID, control),
+      ...(perl
+        ? [
+            `export WORKBENCH_PERL_COVERAGE=${perlCoverage ? "1" : "0"}`,
+            ...(environment !== "native"
+              ? [
+                  `WORKBENCH_PERL_ABI="$(${[...launcher, "perl-check-exec", "--", "abi"].map(quote).join(" ")})"`,
+                  "export WORKBENCH_PERL_ABI",
+                ]
+              : []),
+          ]
+        : []),
       ...(cleanup
         ? [
             [
@@ -852,6 +883,10 @@ async function runConfiguredChecks(
       );
       // An implicit pnpm install would invalidate the dependency paths captured for scoped checks.
       if (reusePreparedModules) prepared.env.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false";
+      if (perl && environment === "native") {
+        prepared.env.WORKBENCH_PERL_COVERAGE = perlCoverage ? "1" : "0";
+        prepared.env.WORKBENCH_PERL_ABI = perlAbi(directory, prepared.env);
+      }
       const run = async (owner?: ProcessLock) => {
         cancellation.checkpoint();
         const use = async () => {

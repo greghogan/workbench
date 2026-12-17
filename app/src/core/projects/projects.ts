@@ -6,7 +6,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync } from "no
 import { isAbsolute, join } from "node:path";
 import { parse } from "smol-toml";
 import { citationLibrarySetting } from "../citations/citations.js";
-import { projectNameField, type CommitStyle } from "../configuration/config-schema.js";
+import { projectNameField, projectOptionDefaults, type CommitStyle } from "../configuration/config-schema.js";
 import { editToml } from "../configuration/toml-edit.js";
 import { initialToolPin } from "../distribution/project-tool-pin.js";
 import { writeAtomic, writeNew } from "../runtime/file-publication.mjs";
@@ -56,7 +56,7 @@ export function planProject(
         '\n[markdown]\nwrap_width = 120\n\n[checks]\nenvironment = "native"\n' +
         (options.recordsOnly ? "allow_empty = true\n" : "") +
         '\n[compatibility]\nrequired = false\ndata = "ask"\n\n[commit]\n' +
-        `style = "${options.commitStyle ?? "unrestricted"}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n`,
+        `style = "${options.commitStyle ?? projectOptionDefaults["commit.style"].value}"\nsubject_width = 50\nbody_width = 72\n\n[citations]\nlibrary_dir = "library/citations"\n`,
     );
   } else {
     const config = readConfig(root);

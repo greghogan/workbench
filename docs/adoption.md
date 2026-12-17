@@ -84,8 +84,8 @@ For existing hook chains, invoke the corresponding Workbench hooks for `pre-comm
 scripts. Forward Git’s arguments and exit status. If two pre-push hooks read standard input, capture the ref updates
 once and pass the same input to both. Initialization preserves custom hooks.
 
-Commit messages remain unrestricted unless the project selects rules explicitly with `--commit-style conventional`,
-`plain`, `area`, or `unrestricted`. Existing configured rules remain selected. For this repository's own integration,
+New projects use the `plain` commit style. Select another style with `--commit-style conventional`, `area`, or
+`unrestricted`. Existing configured rules remain selected. For this repository's own integration,
 `./bin/workbench init --hooks` retains its declared Conventional Commit policy.
 
 Initialization and synchronization add configured citation-library paths to tracked ignore rules. Personal skill links

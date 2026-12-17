@@ -1,4 +1,6 @@
 import { captureOwnedChild } from "../runtime/owned-child.mjs";
+import { createWindowsDirectoryAlias } from "../runtime/windows-directory-alias.js";
+import type { ProcessLock } from "../storage/process-lock.js";
 import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
 import { execute } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
@@ -23,10 +25,8 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -48,7 +48,7 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp } from "../artifacts/runtime-builds.js";
+import { buildRuby, buildPhp, buildPerl } from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
@@ -64,7 +64,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php";
+  build?: "ruby" | "php" | "perl";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -191,7 +191,7 @@ export async function extractArchive(
     ? join(required(process.env.SystemRoot, "expected process.env.SystemRoot"), "System32/tar.exe")
     : "tar";
   // bsdtar otherwise interprets UTF-8 ustar names using the Windows ANSI code page.
-  const runTar = async (mode: string, args: string[], options: Parameters<typeof execute>[2]) => {
+  const runTar = async (mode: string, args: string[], options: Parameters<typeof execute>[2], owner?: ProcessLock) => {
     const invocation = windows ? [mode, "-", "--options=hdrcharset=UTF-8", ...args] : [mode, resolve(archive), ...args];
     if (signal) {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.milliseconds)]);
@@ -205,6 +205,7 @@ export async function extractArchive(
             cwd: options?.cwd ?? process.cwd(),
             env: { ...process.env, LC_ALL: "C" },
             signal: deadline,
+            ...(owner ? { owner, stopDescendantsOnExit: true } : {}),
             ...(input ? { input } : {}),
           },
           options?.maxBuffer,
@@ -275,18 +276,11 @@ export async function extractArchive(
   }
   // CreateProcessW cannot start tar with a working directory of MAX_PATH or longer.
   // A short junction keeps extraction on the destination volume without copying the payload.
-  const longWindowsPath = windows && resolve(destination).length >= 260;
-  const scratch = longWindowsPath
-    ? mkdtempSync(join(tmpdir(), "workbench-tar-"))
-    : include
-      ? mkdtempSync(join(dirname(destination), ".members-"))
-      : undefined;
+  const alias =
+    windows && resolve(destination).length >= 260 ? await createWindowsDirectoryAlias(destination) : undefined;
+  const scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
   try {
-    let cwd = destination;
-    if (longWindowsPath && scratch) {
-      cwd = join(scratch, "output");
-      symlinkSync(resolve(destination), cwd, "junction");
-    }
+    const cwd = alias?.path ?? destination;
     const list = include && scratch ? join(scratch, "paths") : undefined;
     if (list) writeFileSync(list, members.filter((member) => include?.(archivePath(member))).join("\0") + "\0");
     await runTar(
@@ -299,9 +293,11 @@ export async function extractArchive(
         ...(list ? ["--no-recursion", "--null", "--files-from", relative(cwd, list)] : []),
       ],
       { timeout: limits.milliseconds, cwd },
+      alias?.owner,
     );
   } finally {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    if (alias) alias.release();
+    else if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
   // Detect dangling/escaping links too; installation is published only after validation.
   const canonicalDestination = realpathSync(destination);
@@ -414,6 +410,7 @@ async function installLockedAsset(directory: string, asset: ToolAsset): Promise<
     } else content = await extractArchive(required(archive, "expected verified archive download"), staging, asset);
     if (asset.build === "ruby") content = buildRuby(content, staging, directory, execute);
     if (asset.build === "php") content = buildPhp(content, staging, directory, execute);
+    if (asset.build === "perl") content = buildPerl(content, staging, directory, execute);
     if (asset.phpExtensions) {
       if (process.platform !== "win32" || asset.phpExtensions.some((name) => !/^[a-z]+$/.test(name)))
         throw new Error("invalid native PHP extension configuration");

@@ -30,6 +30,7 @@ import {
 } from "../execution/environments/managed/managed-check-inputs.mjs";
 import { hashFile } from "../runtime/file-reads.js";
 import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createWindowsDirectoryAlias } from "../runtime/windows-directory-alias.js";
 import { managedInputRepository, readManagedInput } from "../execution/environments/managed-inputs.js";
 import { ownedPath } from "../runtime/paths.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
@@ -267,12 +268,24 @@ export async function executeBundler(directory: string, distribution: string, ar
       !env.BUNDLE_CACHE_PATH && (offlineInstall || gems.length)
         ? createOwnedScratch(tmpdir(), "workbench-gems")
         : undefined;
+    let alias: Awaited<ReturnType<typeof createWindowsDirectoryAlias>> | undefined;
     try {
       if (staged) {
         env.BUNDLE_CACHE_PATH = join(staged.directory, "gems");
         stageBundlerArchives(authority, downloads, env.BUNDLE_CACHE_PATH);
         for (const gem of gems)
           copyFileSync(gem.path, join(env.BUNDLE_CACHE_PATH, gem.archive), constants.COPYFILE_FICLONE);
+      }
+      const installation = env.BUNDLE_PATH;
+      // Native gem builders can add deeply nested source paths under Bundler's installation root.
+      if (
+        process.platform === "win32" &&
+        args[0] === "install" &&
+        installation &&
+        installation.length > tmpdir().length + 16
+      ) {
+        mkdirSync(installation, { recursive: true, mode: 0o700 });
+        alias = await createWindowsDirectoryAlias(installation);
       }
       execute(
         "ruby",
@@ -287,7 +300,7 @@ export async function executeBundler(directory: string, distribution: string, ar
               ...args.slice(2),
             ]
           : [executable, ...args, ...(offlineInstall ? ["--local"] : [])],
-        { cwd: directory, env },
+        { cwd: directory, env: alias ? { ...env, BUNDLE_PATH: alias.path } : env },
       );
       if (gems.length && env.BUNDLE_PATH) {
         await mkdir(env.BUNDLE_PATH, { recursive: true, mode: 0o700 });
@@ -306,7 +319,11 @@ export async function executeBundler(directory: string, distribution: string, ar
         );
       }
     } finally {
-      staged?.release();
+      try {
+        alias?.release();
+      } finally {
+        staged?.release();
+      }
     }
   };
   if (!gems || !standardSetup) {

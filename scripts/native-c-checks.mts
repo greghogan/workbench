@@ -15,6 +15,7 @@ import {
   copyFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -60,16 +61,23 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
     await runWindowsUtf8Console(process.argv.slice(1), builds);
     return;
   }
-  await withEngineeringRun(builds, "native-check", async (job) => {
-    const managed = process.env.WORKBENCH_MANAGED_COMPILER === "1";
-    const useVcpkg = !managed && existsSync(join(root, "vcpkg.json"));
+  const managed = process.env.WORKBENCH_MANAGED_COMPILER === "1";
+  const useVcpkg = !managed && existsSync(join(root, "vcpkg.json"));
+  // Windows ports unpack nested sources. Keep their disposable build trees in the short, owned workspace.
+  const windowsPorts = process.platform === "win32" && useVcpkg;
+  await withEngineeringRun(windowsPorts ? tmpdir() : builds, windowsPorts ? "wbc" : "native-check", async (job) => {
     const parallelism = String(cpuBudget());
     process.env.CTEST_PARALLEL_LEVEL = parallelism;
+    const portScratch = (directory: string) => (windowsPorts ? join(job.directory, basename(directory)) : undefined);
     const run = (
       command: string,
       args: string[] = [],
       options: EngineeringCommandOptions & { stdio?: "pipe" } = {},
     ) => {
+      const configure = args.indexOf("-B");
+      const directory = args[0] === "--build" ? args[1] : configure < 0 ? undefined : args[configure + 1];
+      const scratch = command === "cmake" && directory ? portScratch(directory) : undefined;
+      if (scratch) options = { ...options, env: { ...(options.env ?? process.env), WORKBENCH_VCPKG_SCRATCH: scratch } };
       const auth = process.env.WORKBENCH_JOBSERVER_AUTH;
       if (auth && command === "cmake" && args[0] === "--build") {
         const env = { ...(options.env ?? process.env) };
@@ -81,8 +89,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
       }
       return job.run(command, args, { cwd: root, ...options, capture: options.stdio === "pipe" });
     };
-    function collectCMakeFailureLogs(directory: string) {
-      const buildtrees = join(directory, "bt");
+    function collectCMakeFailureLogs(directory: string, buildtrees: string) {
       try {
         const output = join(root, "coverage", "cmake", relative(builds, directory).replaceAll(sep, "-"));
         const portLogs = existsSync(buildtrees)
@@ -149,6 +156,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
         delete process.env.VCPKG_FORCE_DOWNLOADED_BINARIES;
         process.env.VCPKG_MAX_CONCURRENCY = parallelism;
       }
+      const scratch = portScratch(directory);
       try {
         await run("cmake", [
           "-S",
@@ -187,7 +195,7 @@ export async function runNativeChecks(language: "c" | "cpp", distribution: strin
           ...options,
         ]);
       } catch (error) {
-        collectCMakeFailureLogs(directory);
+        collectCMakeFailureLogs(directory, join(scratch ?? directory, "bt"));
         throw error;
       }
     }

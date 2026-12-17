@@ -28,7 +28,7 @@ function substituteRecipe(value: unknown, old: string, version: string): Record<
     recipe.checksums.url = substitute(recipe.checksums.url);
     recipe.checksums.subject = substitute(recipe.checksums.subject);
     if (recipe.checksums.backupUrls) recipe.checksums.backupUrls = recipe.checksums.backupUrls.map(substitute);
-    signature(recipe.checksums.signature);
+    if (recipe.checksums.signature) signature(recipe.checksums.signature);
   }
   if (recipe.attestation) {
     recipe.attestation.url = substitute(recipe.attestation.url);

@@ -32,6 +32,7 @@ import {
 import { executePhpCoverage } from "../core/toolchains/php-coverage.js";
 import { composerBootstrap, executeComposer } from "../core/toolchains/php-manager.js";
 import { executeBundler } from "../core/toolchains/ruby-manager.js";
+import { executePerlCheck } from "../core/toolchains/perl-manager.js";
 import { withToolCacheUse } from "../core/toolchains/tool-cache-lock.js";
 import { execute } from "../core/toolchains/tool-execution.js";
 import { recordResultTools, selectedToolRequirements } from "../core/toolchains/tool-references.js";
@@ -151,6 +152,9 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "native-image-inputs", { hidden: true }).action(() =>
     prepareNativeImageInputs(process.cwd(), distributionRoot(root)),
   );
+  registerCommand(program, "perl-check-exec", { hidden: true })
+    .argument("<command...>")
+    .action((command: string[]) => executePerlCheck(process.cwd(), distributionRoot(root), command));
   registerCommand(program, "image-tool-probe", { hidden: true })
     .addArgument(new Argument("<builder>").choices(["native", "nix", "guix"]))
     .option("--path <path>", "Select registered language roots", collect, [])
