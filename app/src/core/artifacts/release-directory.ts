@@ -6,7 +6,8 @@ import { pipeline } from "node:stream/promises";
 import tar, { type Header } from "tar-stream";
 import { archiveEncoder, transferArchive } from "../toolchains/acquisition/artifact-decoders.js";
 import { archivePath, unsafeArchiveText } from "../toolchains/acquisition/archive-paths.js";
-import { captureOwnedChild } from "../runtime/owned-child.mjs";
+import { runOwnedChild } from "../runtime/owned-child.mjs";
+import { DiagnosticCapture } from "../diagnostics/diagnostic-text.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { required } from "../runtime/values.mjs";
 import { hashFileAsync } from "../runtime/file-reads.js";
@@ -24,7 +25,7 @@ export async function packZipPaths(
   paths: string[],
   format: "zip" | "uncompressed.zip",
   signal: AbortSignal,
-  owner?: ProcessLock,
+  options: { owner?: ProcessLock | undefined; maximum?: number } = {},
 ) {
   const command =
     process.platform === "win32"
@@ -32,25 +33,59 @@ export async function packZipPaths(
       : process.platform === "darwin"
         ? "/usr/bin/tar"
         : "bsdtar";
-  const outcome = await captureOwnedChild(
-    command,
-    [
-      "--format",
-      "zip",
-      "--options",
-      format === "uncompressed.zip" ? "zip:compression=store" : "zip:compression=deflate",
-      "--no-mac-metadata",
-      "-cf",
-      resolve(archive),
-      "--",
-      ...paths,
-    ],
-    { cwd: directory, env: process.env, signal, ...(owner ? { owner } : {}), stopDescendantsOnExit: true },
-    1024 * 1024,
-  );
-  const failure = processFailure("Write ZIP archive", outcome, outcome);
-  if (failure) throw failure;
-  signal.throwIfAborted();
+  const cancellation = new AbortController();
+  const operation = AbortSignal.any([signal, cancellation.signal]);
+  const measured = new DigestStream(options.maximum ?? artifactLimits.compressed, "ZIP archive");
+  const diagnostic = new DiagnosticCapture();
+  let created = false;
+  let failure: unknown;
+  let writing: Promise<void> | undefined;
+  try {
+    const outcome = await runOwnedChild(
+      command,
+      [
+        "--format",
+        "zip",
+        "--options",
+        format === "uncompressed.zip" ? "zip:compression=store" : "zip:compression=deflate",
+        "--no-mac-metadata",
+        "-cf",
+        "-",
+        "--",
+        ...paths,
+      ],
+      {
+        cwd: directory,
+        env: process.env,
+        signal: operation,
+        ...(options.owner ? { owner: options.owner } : {}),
+        stopDescendantsOnExit: true,
+        output(stdout, stderr) {
+          stderr.on("data", (chunk: Buffer) => diagnostic.add(chunk));
+          const output = createWriteStream(archive, { flags: "wx", mode: 0o600 });
+          output.once("open", () => {
+            created = true;
+          });
+          writing = pipeline(stdout, measured, output, { signal: operation }).catch((error: unknown) => {
+            failure = error;
+            cancellation.abort(error);
+          });
+        },
+      },
+    );
+    await writing;
+    signal.throwIfAborted();
+    if (failure) throw failure;
+    const error = processFailure("Write ZIP archive", outcome, { stderr: diagnostic.text() });
+    if (error) throw error;
+    if (!created || !measured.bytes) throw new Error("ZIP packer did not produce an archive");
+    return { sha256: measured.hash.digest("hex"), bytes: measured.bytes };
+  } catch (error) {
+    cancellation.abort();
+    await writing;
+    if (created) await rm(archive, { force: true });
+    throw error;
+  }
 }
 
 async function* releaseEntries(root: string, signal: AbortSignal) {
@@ -101,8 +136,7 @@ export async function packReleaseDirectory(
       if (process.platform === "win32" && header.type === "symlink")
         throw new Error(`Windows release archive cannot preserve the symbolic link ${header.name}`);
     }
-    await packZipPaths(dirname(root), artifact, [basename(root)], format, signal);
-    return;
+    return packZipPaths(dirname(root), artifact, [basename(root)], format, signal);
   }
   const pack = tar.pack();
   const digest = new DigestStream(artifactLimits.compressed, "release archive");

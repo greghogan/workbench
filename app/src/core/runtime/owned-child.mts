@@ -405,26 +405,36 @@ export async function captureOwnedChild(
   args: string[],
   options: Omit<OwnedChildOptions, "output" | "inheritOutput">,
   limit = 1024 * 1024,
+  forwardStderr?: Writable,
 ) {
   const stdout: Buffer[] = [],
     stderr: Buffer[] = [];
   let bytes = 0;
+  let overflow: Error | undefined;
+  const cancellation = new AbortController();
   const outcome = await runOwnedChild(command, args, {
     ...options,
+    signal: AbortSignal.any([options.signal, cancellation.signal]),
     output: (out, err) => {
+      if (forwardStderr) err.pipe(forwardStderr, { end: false });
       for (const [stream, chunks] of [
         [out, stdout],
         [err, stderr],
       ] as const)
         stream.on("data", (chunk: Buffer) => {
+          if (overflow || (forwardStderr && stream === err)) return;
           bytes += chunk.length;
           if (bytes <= limit) chunks.push(chunk);
+          else {
+            overflow = new Error(`${command}: captured output exceeds ${String(limit)} bytes`);
+            cancellation.abort(overflow);
+          }
         });
     },
   });
   return {
     ...outcome,
-    ...(bytes > limit ? { error: new Error(`Captured command output exceeds ${String(limit)} bytes`) } : {}),
+    ...(overflow ? { error: outcome.error ? combineFailures(overflow, outcome.error, overflow.message) : overflow } : {}),
     stdout: Buffer.concat(stdout).toString("utf8"),
     stderr: Buffer.concat(stderr).toString("utf8"),
   };

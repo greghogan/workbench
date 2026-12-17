@@ -44,6 +44,11 @@ export const diagnosticGroups = {
   },
   "windows-perl-preparation": { kind: "windows-preparation", language: "perl", targets: ["windows-x64"] },
   "windows-ruby-preparation": { kind: "windows-preparation", language: "ruby", targets: ["windows-x64"] },
+  "zip-packaging": {
+    kind: "tests",
+    targets: ["macos-arm64", "windows-x64"],
+    files: ["app/test/core/artifacts/zip_stream.test.mts"],
+  },
   "rust-tooling-tests": { kind: "tests", files: ["app/test/core/toolchains/rust_release.test.mts"] },
   "browser-startup": { kind: "browser", focus: "startup" },
   "browser-integration": { kind: "browser" },
@@ -69,7 +74,10 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
   const project = inputs.project === "" ? "." : (inputs.project ?? ".");
   if (
     project !== "." &&
-    ((operation.kind !== "project" && operation.kind !== "setup" && operation.kind !== "release") ||
+    ((operation.kind !== "project" &&
+      operation.kind !== "setup" &&
+      operation.kind !== "release" &&
+      operation.kind !== "windows-preparation") ||
       project.startsWith("-") ||
       !project.split("/").every((part) => part && part !== "." && part !== ".." && !part.includes("\\")))
   )
@@ -122,7 +130,7 @@ export function diagnosticDispatch(
   if (!Object.hasOwn(ciPlatforms, target)) throw new Error(`Unsupported diagnostic platform: ${target}`);
   const platform = ciPlatforms[target as CIPlatform];
   const operation = diagnosticGroup(group, target);
-  const { project, check, language, releasePackage } = diagnosticInputs(operation, inputs);
+  const { project: requestedProject, check, language, releasePackage } = diagnosticInputs(operation, inputs);
   if (profile !== "development") {
     if (operation.kind === "release")
       throw new Error("CI release packages use their configured recipe and require the development selection");
@@ -154,6 +162,13 @@ export function diagnosticDispatch(
   const roots = existsSync(rootFile)
     ? records(parseToml(readFileSync(rootFile, "utf8")).language_root ?? [], "Invalid CI roots")
     : [];
+  let project = requestedProject;
+  if (operation.kind === "windows-preparation") {
+    const examples = roots.filter(({ path, language }) => path !== "." && language === operation.language);
+    const selected = examples.find(({ path }) => path === requestedProject) ??
+      (requestedProject === "." && examples.length === 1 ? examples[0] : undefined);
+    project = string(selected?.path, `Select a registered ${operation.language} root for ${group}`);
+  }
   const selectedRoot = roots.find((entry) => (entry.path ?? ".") === project);
   if (
     ((roots.length || project !== ".") &&
@@ -199,9 +214,7 @@ export function diagnosticDispatch(
   const registryHost = typeof imageRegistry === "string" ? imageRegistry.split("/")[0] : undefined;
   const destination = typeof hosting?.remote === "string" ? hosting.remote : undefined;
   const selection = { path: project, ...(toolchain ? { toolchain } : {}) };
-  const relatedLanguage = operation.kind === "windows-preparation" ? operation.language : language;
-  const consumerRoot =
-    relatedLanguage && roots.find((entry) => entry.path !== "." && entry.language === relatedLanguage)?.path;
+  const consumerRoot = language && roots.find((entry) => entry.path !== "." && entry.language === language)?.path;
   const msvc =
     [language, selectedRoot?.language].some((value) => value === "c" || value === "cpp" || value === "rust") ||
     declared?.compiler === "msvc";

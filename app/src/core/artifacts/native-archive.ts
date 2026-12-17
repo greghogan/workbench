@@ -198,22 +198,21 @@ export async function writeNativeArchive(
     const path = join(cache, installationManifest);
     await writeFile(path, document(), { flag: "wx", mode: 0o600 });
     try {
-      await packZipPaths(
+      return await packZipPaths(
         cache,
         archive,
         [...roots, ...(signing ? componentMetadata : []), installationManifest],
         archive.endsWith(".uncompressed.zip") ? "uncompressed.zip" : "zip",
         signal,
-        ciProcessOwner(),
+        { owner: ciProcessOwner(), maximum: limits.compressed },
       );
-      if ((await lstat(archive)).size > limits.compressed) throw new Error("Native archive exceeds its byte limit");
     } finally {
       await rm(path);
     }
-    return;
   }
 
   const pack = tar.pack();
+  const measured = new DigestStream(limits.compressed, "native archive");
   const transfer = settle(
     transferArchive(
       Readable.from(pack),
@@ -221,7 +220,7 @@ export async function writeNativeArchive(
       (operation) => archiveEncoder(archive, operation, 1),
       signal,
       [new ByteLimit(limits.decompressed, "native archive input")],
-      [new ByteLimit(limits.compressed, "native archive")],
+      [measured],
     ),
   );
   try {
@@ -252,6 +251,7 @@ export async function writeNativeArchive(
     pack.entry({ name: installationManifest, mode: 0o600, mtime: new Date(0) }, document());
     pack.finalize();
     await transfer;
+    return { sha256: measured.hash.digest("hex"), bytes: measured.bytes };
   } catch (error) {
     pack.destroy(error as Error);
     await Promise.allSettled([transfer]);

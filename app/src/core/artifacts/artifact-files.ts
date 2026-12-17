@@ -358,7 +358,7 @@ async function runRecipe(
     const temporary = nativeArchiveScratch(root, "inputs");
     const lifecycle = new CILifecycle();
     try {
-      await withCIProcessOwner(temporary.owner, async () => {
+      return await withCIProcessOwner(temporary.owner, async () => {
         const source = join(temporary.directory, "source");
         await snapshotCIProject(root, source, lifecycle);
         const inputs = expectedInputs ?? inputKey(root, row, toolchain);
@@ -378,14 +378,14 @@ async function runRecipe(
         await lifecycle.checkpoint();
         await runNativeArchivePreparation(root, source, cache, profile, recipe.bootstrapImage, kind, phase);
         await lifecycle.checkpoint();
-        if (phase === "build") await writeNativeArchive(cache, artifact, identity);
+        const packed = phase === "build" ? await writeNativeArchive(cache, artifact, identity) : undefined;
         await lifecycle.checkpoint();
+        return packed;
       });
     } finally {
       lifecycle.close();
       temporary.release();
     }
-    return;
   }
   if (phase === "build" && selected.backend === "store") {
     const { profile, expected } = selected;

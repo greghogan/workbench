@@ -102,12 +102,12 @@ export { verifyDiagnosticCheck } from "../app/src/core/execution/ci/support/ci-r
 
 async function qualifyWindowsPreparation(
   root: string,
+  path: string,
   language: "perl" | "ruby",
   toolchain: string[],
   reports: string,
   signal: AbortSignal,
 ) {
-  const path = `examples/languages/${language}`;
   const cli = join(root, "bin/workbench.mjs");
   const scratch = createOwnedScratch(tmpdir(), "workbench-preparation");
   const env = { ...process.env };
@@ -142,7 +142,11 @@ async function qualifyWindowsPreparation(
       const ruby = (label: string, role: string) =>
         inShell(label, `WORKBENCH_DEPENDENCIES_DIR=${destination}`, ["scripts/check.mjs", role, root]);
       await ruby("cold-preparation", "setup");
-      if (!readdirSync(join(destination, "ruby"), { recursive: true }).some((file) => file.endsWith(".workbench-gems")))
+      if (
+        !readdirSync(join(destination, "ruby"), { recursive: true, encoding: "utf8" }).some((file) =>
+          file.endsWith(".workbench-gems"),
+        )
+      )
         throw new Error("Ruby preparation did not publish to the qualified installation path");
       await ruby("check-native-extensions", "test");
     }
@@ -221,7 +225,7 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
     if (plan.operation.kind === "windows-preparation") {
       const { language } = plan.operation;
       await phase(`Qualify Windows ${language} preparation`, () =>
-        qualifyWindowsPreparation(root, language, toolchain, reports, lifecycle.signal),
+        qualifyWindowsPreparation(root, plan.selection.path, language, toolchain, reports, lifecycle.signal),
       );
     } else if (plan.operation.kind === "consumer") {
       const args = plan.language

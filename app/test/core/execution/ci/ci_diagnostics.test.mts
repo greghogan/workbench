@@ -62,7 +62,11 @@ test("diagnostics reject unsupported selections before running tests", () => {
 test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
   const plan = planDiagnostic(repository, "windows-x64", "development", `windows-${language}-preparation`);
   expect(plan.operation).toMatchObject({ kind: "windows-preparation", language });
-  expect(plan.cacheSelections).toContainEqual({ path: `examples/languages/${language}` });
+  expect(plan.selection).toEqual({ path: `examples/languages/${language}` });
+  expect(plan.cacheSelections).toEqual([plan.selection]);
+  expect(() => planDiagnostic(repository, "windows-x64", "node-22", `windows-${language}-preparation`)).toThrow(
+    "is unavailable for the project root",
+  );
   expect(plan.image).toBeUndefined();
 });
 
