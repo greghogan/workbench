@@ -1,4 +1,6 @@
 import { runOwnedChild, captureOwnedChild } from "../../runtime/owned-child.mjs";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { combineFailures, settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
@@ -138,18 +140,21 @@ export async function withClearSignedCatalogVerifier<T>(
   signal: AbortSignal,
   historical: boolean,
   action: (verify: (source: ArtifactSource) => Promise<string>) => Promise<T>,
+  inheritedWindowsJob = false,
 ): Promise<T> {
   const home = createOwnedScratch(tmpdir(), "workbench-catalog");
   const options = { cwd: home.directory, env: process.env, signal, owner: home.owner, stopDescendantsOnExit: true };
   const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
+  const gpg = (args: string[], limit = 1024 * 1024) => {
+    if (!inheritedWindowsJob) return captureOwnedChild("gpg", args, options, limit);
+    signal.throwIfAborted();
+    // The isolated Windows preparation process owns all descendants through its job object.
+    return spawnSync("gpg", args, { cwd: home.directory, encoding: "utf8", maxBuffer: limit, windowsHide: true });
+  };
   let failure: unknown;
   try {
     writeFileSync(join(home.directory, "keys.asc"), keys, { mode: 0o600 });
-    const imported = await captureOwnedChild(
-      "gpg",
-      [...common, "--dearmor", "--output", "keys.gpg", "keys.asc"],
-      options,
-    );
+    const imported = await gpg([...common, "--dearmor", "--output", "keys.gpg", "keys.asc"]);
     const importFailure = processFailure("GnuPG key preparation", imported);
     if (importFailure) throw importFailure;
     return await action(async (source) => {
@@ -157,9 +162,10 @@ export async function withClearSignedCatalogVerifier<T>(
       const started = performance.now();
       const proof = await artifactProof(source.url, limit, "signed checksum catalog", signal, source.backupUrls);
       const fetched = performance.now();
+      const catalog = join(home.directory, `catalog-${randomUUID()}.asc`);
+      writeFileSync(catalog, proof.bytes, { flag: "wx", mode: 0o600 });
       const decrypt = async (time?: string) => {
-        const verified = await captureOwnedChild(
-          "gpg",
+        const verified = await gpg(
           [
             ...common,
             "--no-default-keyring",
@@ -169,8 +175,8 @@ export async function withClearSignedCatalogVerifier<T>(
             "2",
             ...(time ? ["--faked-system-time", time] : []),
             "--decrypt",
+            catalog,
           ],
-          { ...options, input: Readable.from([proof.bytes]) },
           limit + 64 * 1024,
         );
         const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });

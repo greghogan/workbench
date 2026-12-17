@@ -1,5 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  constants,
+  cpSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -10,6 +13,7 @@ import {
   renameSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -33,6 +37,62 @@ import { diagnostic, LogLevel, DiagnosticOperation, DiagnosticOutcome } from "..
 import { StateConflict } from "../runtime/input-errors.js";
 
 export const cacheOperationsDirectory = ".workbench-cache-operations";
+
+function filesystemDevice(path: string): number | null {
+  try {
+    return statSync(path).dev;
+  } catch {
+    // Diagnostic metadata is best effort after a failed rename.
+    return null;
+  }
+}
+
+/** Transfer a completed private tree into a fresh staging path. */
+export function stageOwnedCacheTree(source: string, target: string, cache: string): "rename" | "copy" {
+  try {
+    renameSync(source, target);
+    return "rename";
+  } catch (error) {
+    const { code, errno, syscall } = error as NodeJS.ErrnoException;
+    if (code !== "EXDEV" && !(process.platform === "win32" && (code === "EPERM" || code === "EACCES"))) throw error;
+    if (process.platform === "win32" && cache === "cpan") {
+      const probe = join(process.env.LOCALAPPDATA ?? "", "workbench-native-rename-probe.exe");
+      if (existsSync(probe)) {
+        const trace = spawnSync(probe, [source, target], { encoding: "utf8", windowsHide: true });
+        console.log(trace.stdout?.trim() || trace.error?.message || "Native move probe had no result");
+        if (trace.status === 0) return "rename";
+      }
+    }
+    diagnostic(
+      LogLevel.Info,
+      DiagnosticOperation.CacheInstall,
+      DiagnosticOutcome.Fallback,
+      {
+        cache,
+        source,
+        target,
+        code,
+        errno: errno ?? null,
+        syscall: syscall ?? null,
+        sourceLength: source.length,
+        targetLength: target.length,
+        sourceDevice: filesystemDevice(source),
+        targetDevice: filesystemDevice(dirname(target)),
+        targetExists: existsSync(target),
+      },
+      error,
+      "Could not move prepared dependencies into cache staging. Copying instead.",
+    );
+    cpSync(source, target, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+      mode: constants.COPYFILE_FICLONE,
+    });
+    return "copy";
+  }
+}
+
 const marker = "operation.json";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function operationNames(directory: string): string[] {
