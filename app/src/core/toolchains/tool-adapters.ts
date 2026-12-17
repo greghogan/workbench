@@ -10,7 +10,7 @@ export interface ToolAdapter {
   installer: "artifact" | "rustup" | "uv" | "visual-studio";
   environment: "artifact" | "rustup" | "python" | "sdk";
   dependencies: readonly string[];
-  artifactEnvironment?: "php" | "go" | "java" | "llvm" | "compiler" | "libraries";
+  artifactEnvironment?: "php" | "perl" | "go" | "java" | "llvm" | "compiler" | "libraries";
   probes: (tool: ProbeTool, purpose: "development" | "compatibility") => ToolProbe[];
 }
 const probeFor =
@@ -56,6 +56,15 @@ const adapters: Record<string, ToolAdapter> = {
         },
       ];
     },
+  },
+  perl: {
+    artifactEnvironment: "perl",
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      { ...probeFor(version)("perl", "Perl"), args: ["-MConfig", "-e", "print $Config{version}"], match: "exact" },
+    ],
   },
   java: {
     artifactEnvironment: "java",

@@ -28,7 +28,7 @@ function substituteRecipe(value: unknown, old: string, version: string): Record<
     recipe.checksums.url = substitute(recipe.checksums.url);
     recipe.checksums.subject = substitute(recipe.checksums.subject);
     if (recipe.checksums.backupUrls) recipe.checksums.backupUrls = recipe.checksums.backupUrls.map(substitute);
-    signature(recipe.checksums.signature);
+    if (recipe.checksums.format !== "cpan") signature(recipe.checksums.signature);
   }
   if (recipe.attestation) {
     recipe.attestation.url = substitute(recipe.attestation.url);
@@ -215,9 +215,10 @@ export async function resolveNativeArtifacts(
           }
         }
       } else if (entry.name === "php" && platform === "win32-x64") {
-        const filename = basename(new URL(string(recipe.url, "Missing Windows PHP archive URL")).pathname);
         const archive = await phpWindowsArchive(release.version, string(before.url, "Missing PHP URL"), sources);
-        Object.assign(recipe, substituteRecipe(recipe, filename, archive.filename));
+        const releases = "https://downloads.php.net/~windows/releases";
+        recipe.url = `${releases}/${archive.filename}`;
+        recipe.backupUrls = [`${releases}/archives/${archive.filename}`];
         checksum = archive.sha256;
         reviewedAuthenticationSource = archive.source;
       } else {

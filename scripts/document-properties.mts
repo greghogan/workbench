@@ -1,3 +1,4 @@
+import { parsePreparedReceipt } from "../app/src/core/toolchains/prepared-receipt.ts";
 import { requirePortableReleaseNames } from "../app/src/core/artifacts/release-assets.mts";
 import { reusableCheckReceipt } from "../app/src/core/execution/checks/check-receipt.ts";
 import { decodeState, hasCurrentAcceptance } from "../app/src/core/tasks/task-decision-state.ts";
@@ -26,6 +27,7 @@ export interface PropertyOutcome {
 }
 export const propertyTitles = {
   "release-names": "asset names are portable and unique on case-insensitive filesystems",
+  "prepared-tree": "only complete dependency proofs for the requested identity permit reuse",
   "cache-reuse": "cached checks require matching input identity and check count",
   "task-decision": "human decisions cannot be attached to a different task",
   "task-readiness": "only current acceptance satisfies a prerequisite",
@@ -53,6 +55,28 @@ export const documentProperties: Record<PropertyID, (options: PropertyOptions) =
           assert.throws(() => {
             requirePortableReleaseNames(["NuL." + id]);
           });
+        }),
+        options,
+      ),
+    ),
+  "prepared-tree": (options) =>
+    outcome(
+      "prepared-tree",
+      fc.check(
+        fc.property(fc.uuid(), (id) => {
+          const shape = "a".repeat(64),
+            content = "b".repeat(64);
+          const raw = [id, shape, content, ""].join("\n");
+          assert.deepEqual(parsePreparedReceipt(raw, id), { shape, content });
+          assert.equal(parsePreparedReceipt(raw, id + "-changed"), undefined);
+          for (const bad of [
+            raw + "\n",
+            raw + "junk",
+            raw.slice(0, -1),
+            raw.replace(content, content.slice(1)),
+            raw.replace(shape, "x".repeat(64)),
+          ])
+            assert.equal(parsePreparedReceipt(bad, id), undefined);
         }),
         options,
       ),

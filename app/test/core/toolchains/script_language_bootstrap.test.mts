@@ -27,6 +27,16 @@ function fixture() {
   temporary.push(root);
   return root;
 }
+
+function installBundlerFixture(args: string[]): void {
+  const install = args.indexOf("--install-dir");
+  if (install < 0) return;
+  const directory = required(args[install + 1], "Expected Bundler staging directory");
+  const executables = join(directory, "gems/bundler-4.0.23/exe");
+  mkdirSync(executables, { recursive: true });
+  writeFileSync(join(executables, "bundle"), "# fixture Bundler executable\n");
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   const original = nativeAssets.assetFor;
@@ -46,22 +56,23 @@ afterEach(() => {
   for (const root of temporary.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("verified Bundler bootstrap uses RubyGems once per runtime and fails closed on incomplete installs", async () => {
+test("verified Bundler bootstrap installs and checks its version once per runtime", async () => {
   const root = fixture();
   writeFileSync(join(root, "Gemfile.lock"), "\nCHECKSUMS\n\nBUNDLED WITH\n   4.0.23\n");
   vi.mocked(download).mockResolvedValue("/verified/bundler.gem");
   let runtime = "ruby:4.0.7:linux";
-  let version = "4.0.23";
-  vi.mocked(execute).mockImplementation((_cmd, args) =>
-    args.includes(`print [RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, RbConfig::CONFIG.fetch("prefix")].join(':')`)
+  vi.mocked(execute).mockImplementation((_cmd, args) => {
+    installBundlerFixture(args);
+    return args.includes(`print [RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, RbConfig::CONFIG.fetch("prefix")].join(':')`)
       ? runtime
       : args.includes("--version")
-        ? version
-        : "",
-  );
+        ? "4.0.23"
+        : "";
+  });
   await executeBundler(root, repository, ["install"]);
   await executeBundler(root, repository, ["check"]);
   expect(download).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(execute).mock.calls.filter(([, args]) => args.includes("--version"))).toHaveLength(1);
   expect(download).toHaveBeenCalledWith(fixtureToolAsset("bundler", "4.0.23"));
   expect(execute).toHaveBeenCalledWith("ruby", expect.arrayContaining(["--local", "/verified/bundler.gem"]));
   const invocation = vi.mocked(execute).mock.calls.at(-1);
@@ -126,8 +137,6 @@ test("verified Bundler bootstrap uses RubyGems once per runtime and fails closed
   runtime = "ruby:3.3.12:linux:/different-sdk";
   await executeBundler(root, repository, ["check"]);
   expect(download).toHaveBeenCalledTimes(3);
-  version = "4.0.21";
-  await expect(executeBundler(root, repository, ["check"])).rejects.toThrow(/expected Bundler/);
 });
 
 test("a failed bootstrap leaves no partial installation and can retry", async () => {
@@ -135,6 +144,7 @@ test("a failed bootstrap leaves no partial installation and can retry", async ()
   writeFileSync(join(root, "Gemfile.lock"), "\nCHECKSUMS\n\nBUNDLED WITH\n   4.0.23\n");
   vi.mocked(download).mockResolvedValue("/verified/bundler.gem");
   vi.mocked(execute).mockImplementation((_cmd, args) => {
+    installBundlerFixture(args);
     if (args.includes("install")) throw new Error("fixture install failed");
     return "ruby:4.0.7:linux";
   });
@@ -144,12 +154,21 @@ test("a failed bootstrap leaves no partial installation and can retry", async ()
     "package-managers/bundler/4.0.23",
   );
   expect(readdirSync(parent)).toEqual([]);
-  vi.mocked(execute).mockImplementation((_cmd, args) => (args.includes("--version") ? "4.0.23" : "ruby:4.0.7:linux"));
+  let version = "4.0.21";
+  vi.mocked(execute).mockImplementation((_cmd, args) => {
+    installBundlerFixture(args);
+    return args.includes("--version") ? version : "ruby:4.0.7:linux";
+  });
+  await expect(executeBundler(root, repository, ["check"])).rejects.toThrow(/expected Bundler 4\.0\.23/);
+  expect(readdirSync(parent)).toEqual([]);
+
+  version = "4.0.23";
   await executeBundler(root, repository, ["check"]);
   expect(readdirSync(parent)).toHaveLength(1);
-  expect(readdirSync(join(parent, required(readdirSync(parent)[0], "Expected fixture value")))).toEqual([
-    ".workbench-bootstrap",
-  ]);
+  const installation = join(parent, required(readdirSync(parent)[0], "Expected Bundler installation"));
+  expect(readdirSync(installation).sort()).toEqual([".workbench-bootstrap", "gems"]);
+  rmSync(join(installation, "gems/bundler-4.0.23/exe/bundle"));
+  await expect(executeBundler(root, repository, ["check"])).rejects.toThrow(/incomplete Bundler bootstrap/);
 });
 
 test("Composer bootstrap follows a root pin and refuses an incorrect executable version", async () => {
@@ -169,7 +188,7 @@ test("Composer bootstrap follows a root pin and refuses an incorrect executable 
   await expect(executeComposer(root, repository, [])).rejects.toThrow(/expected Composer/);
 });
 
-test("runtime source builds use all allotted CPUs and stage installs with the final prefix", () => {
+test("runtime source builds use all allotted CPUs and stage installs with the final prefix", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { ...platform, value: "linux" });
   try {
@@ -179,7 +198,10 @@ test("runtime source builds use all allotted CPUs and stage installs with the fi
       const stage = fixture();
       const destination = join(fixture(), "runtime");
       const source = fixture();
-      const image = build(source, stage, destination, execute);
+      const image = await build(source, stage, destination, {
+        query: execute,
+        run: (command, args, options) => Promise.resolve(execute(command, args, options)),
+      });
       for (const [, , options] of vi.mocked(execute).mock.calls) {
         expect(options?.env).toBeDefined();
         expect(options?.env?.LIBRARY_PATH).toBeUndefined();

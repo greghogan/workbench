@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const markers = { rust: "rust-toolchain.toml", ruby: ".ruby-version", php: ".php-version", go: ".go-version" };
+const markers = {
+  rust: "rust-toolchain.toml",
+  ruby: ".ruby-version",
+  php: ".php-version",
+  perl: ".perl-version",
+  go: ".go-version",
+};
 const packages = {
   linux: [
     "build-essential",
@@ -47,7 +53,7 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
     .filter(
       ([language, marker]) =>
         roots.some((root) => existsSync(join(root, marker))) ||
-        (["ruby", "php"].includes(language) && runtime === language),
+        (["ruby", "php", "perl"].includes(language) && runtime === language),
     )
     .map(([language]) => language);
   if (
@@ -71,6 +77,7 @@ export function nativeHostRequirements(languages: readonly string[], platform: N
         ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
           ? packages[platform]
           : []),
+        ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
       ]),
     ],
