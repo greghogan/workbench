@@ -1,4 +1,5 @@
 import { inputStamp } from "../runtime/file-identity.js";
+import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
 import { microsoftToolset, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../toolchains/msvc.js";
@@ -67,6 +68,7 @@ const languageInputs: Record<string, string[]> = {
   rust: ["rust-toolchain.toml", "rust-toolchain-miri.toml", "Cargo.toml", "Cargo.lock"],
   go: [".go-version", "go.mod", "go.sum"],
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
+  perl: [".perl-version", ...cpanInputFiles],
   java: [
     ".java-version",
     "pom.xml",
@@ -415,7 +417,7 @@ export function buildPaths(
               return languages.includes("rust");
             if (name === "GOFLAGS") return languages.includes("go");
             if (name === "WORKBENCH_CI_TARGET") return true;
-            return languages.some((language) => ["c", "cpp", "rust", "go", "ruby", "php"].includes(language));
+            return languages.some((language) => ["c", "cpp", "rust", "go", "ruby", "php", "perl"].includes(language));
           })
           .map((name) => {
             const value =

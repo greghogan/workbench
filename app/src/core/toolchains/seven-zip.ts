@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { archivePath } from "./acquisition/archive-paths.js";
-import { execute } from "./tool-execution.js";
+import { captureOwnedChild } from "../runtime/owned-child.mjs";
+import { processFailure } from "../runtime/process-outcome.mjs";
 import { artifactLimits } from "./acquisition/artifact-streams.js";
 
 /** Accept only bounded regular files and directories; RubyInstaller archives require no links. */
@@ -47,21 +48,39 @@ export function sevenZipMembers(listing: string, limits = artifactLimits): Map<s
   return members;
 }
 
-export function extractSevenZip(archive: string, destination: string, strip: number, limits = artifactLimits): string {
+export async function extractSevenZip(
+  archive: string,
+  destination: string,
+  strip: number,
+  limits: typeof artifactLimits,
+  signal: AbortSignal,
+): Promise<string> {
   const windows = "C:/Program Files/7-Zip/7z.exe";
   const command = process.platform === "win32" && existsSync(windows) ? windows : "7z";
-  const members = sevenZipMembers(
-    execute(command, ["l", "-slt", "-ba", archive], {
-      capture: true,
-      timeout: limits.milliseconds,
-      maxBuffer: Math.min(32 * 1024 ** 2, limits.entries * 1024),
-    }),
-    limits,
-  );
-  execute(command, ["x", "-y", `-o${destination}`, archive], { timeout: limits.milliseconds });
+  const run = async (args: string[], limit?: number) => {
+    const result = await captureOwnedChild(
+      command,
+      args,
+      {
+        cwd: process.cwd(),
+        env: process.env,
+        signal,
+        stopDescendantsOnExit: true,
+      },
+      limit,
+    );
+    signal.throwIfAborted();
+    const failure = processFailure("Extract 7-Zip archive", result, result);
+    if (failure) throw failure;
+    return result.stdout;
+  };
+  const listing = await run(["l", "-slt", "-ba", archive], Math.min(32 * 1024 ** 2, limits.entries * 1024));
+  const members = sevenZipMembers(listing, limits);
+  await run(["x", "-y", "-bso0", "-bsp0", `-o${destination}`, archive]);
   let files = 0;
   const visit = (directory: string, prefix = "") => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      signal.throwIfAborted();
       const name = `${prefix}${entry.name}`;
       const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) throw new Error("7-Zip extracted a link");

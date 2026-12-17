@@ -100,7 +100,18 @@ export function checkPolicy(entry: CheckDefinition) {
   if (entry.coverage !== undefined) {
     if (entry.role !== "test") throw new InvalidInput(`${entry.name}: coverage requires a test check and a table`);
     for (const key of Object.keys(entry.coverage))
-      if (!["command", "report", "stages", "operating_systems", "environments", "ci", "extensions"].includes(key))
+      if (
+        ![
+          "command",
+          "report",
+          "stages",
+          "operating_systems",
+          "environments",
+          "architectures",
+          "ci",
+          "extensions",
+        ].includes(key)
+      )
         throw new InvalidInput(`${entry.name}: unknown coverage field '${key}'`);
     commandArguments(entry.coverage.command, `${entry.name}: coverage`);
     const report = entry.coverage.report;
@@ -124,6 +135,10 @@ export function checkPolicy(entry: CheckDefinition) {
         ["native", "guix", "nix", "nix-docker", "devcontainer"],
         `${entry.name}: coverage.environments`,
       ),
+      architectures: normalizeTargets(
+        { ...(entry.coverage.architectures ? { architectures: entry.coverage.architectures } : {}) },
+        `${entry.name}: coverage`,
+      ).architectures,
       ci: normalizeTargets(
         {
           ...entry.coverage.ci,
@@ -131,6 +146,9 @@ export function checkPolicy(entry: CheckDefinition) {
             ? { operating_systems: entry.coverage.ci?.operating_systems ?? entry.coverage.operating_systems }
             : {}),
           environments: entry.coverage.ci?.environments ?? entry.coverage.environments ?? ["native"],
+          ...(entry.coverage.architectures && entry.coverage.ci?.architectures === undefined
+            ? { architectures: entry.coverage.architectures }
+            : {}),
         },
         `${entry.name}: coverage.ci`,
       ),

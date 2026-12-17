@@ -107,6 +107,8 @@ export function guardToolchains(
   if (existsSync(phpFile)) add("php", exactVersion(readText(phpFile).trim(), phpFile), ".php-version");
   const rubyFile = join(directory, ".ruby-version");
   if (existsSync(rubyFile)) add("ruby", exactVersion(readText(rubyFile).trim(), rubyFile), ".ruby-version");
+  const perlFile = join(directory, ".perl-version");
+  if (existsSync(perlFile)) add("perl", exactVersion(readText(perlFile).trim(), perlFile), ".perl-version");
   const llvmFile = join(directory, ".llvm-version");
   const compiler = selectedCompiler(directory, selection);
   if (existsSync(llvmFile)) {

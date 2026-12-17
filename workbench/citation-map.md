@@ -15,6 +15,7 @@
 - [workbench-go](../examples/languages/go/workbench/citation-map.md)
 - [workbench-java](../examples/languages/java/workbench/citation-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/citation-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/citation-map.md)
 - [workbench-php](../examples/languages/php/workbench/citation-map.md)
 - [workbench-python](../examples/languages/python/workbench/citation-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/citation-map.md)
