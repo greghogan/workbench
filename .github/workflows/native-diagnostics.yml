@@ -9,7 +9,7 @@ on:
         required: true
       group:
         type: choice
-        options: [project-checks, recheck, native-repair, c, cpp, python, javascript, rust, java, php, go]
+        options: [project-checks, recheck, native-repair, c-family, c, cpp, python, javascript, rust, java, php, go]
         required: true
 
 permissions:
@@ -36,7 +36,8 @@ jobs:
           ];
           const include = variants.filter(([language]) => process.env.GROUP === 'project-checks' || language === process.env.GROUP ||
             (process.env.GROUP === 'recheck' && ['javascript', 'rust', 'go'].includes(language)) ||
-            (process.env.GROUP === 'native-repair' && ['c', 'cpp', 'rust', 'java'].includes(language)))
+            (process.env.GROUP === 'native-repair' && ['c', 'cpp', 'rust', 'java'].includes(language)) ||
+            (process.env.GROUP === 'c-family' && ['c', 'cpp'].includes(language)))
             .map(([language, compiler]) => ({ language, compiler }));
           require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'probes=' + JSON.stringify({ include }) + '\n');
           NODE

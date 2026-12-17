@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -236,6 +236,7 @@ function trial(name, long, alias, otherVolume) {
     if (alias) {
       phase = "run after removal";
       rmSync(link);
+      assert.ok(!lstatSync(link, { throwIfNoEntry: false }), "junction still present");
       assert.ok(existsSync(physicalSource) && existsSync(physicalStorage));
       try {
         verify();
@@ -250,7 +251,8 @@ function trial(name, long, alias, otherVolume) {
     if (alias) row.afterRemoval = "not reached";
     console.log(`DETAIL ${name}\n${String(error)}`);
   } finally {
-    if (existsSync(link)) rmSync(link);
+    // A tool may recreate the path as an ordinary directory while trying to reuse its old configuration.
+    if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(link);
     console.log(`PATH_RESULT ${JSON.stringify(row)}`);
     results.push(row);
   }
