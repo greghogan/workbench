@@ -37,6 +37,8 @@ import { copyBuildOutputReceipt } from "../../artifacts/builds.js";
 import { packageManagerInstallationPlan } from "../../artifacts/package-manager.js";
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
+import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
+import { cpanInstallationReady, perlCheckInstallation } from "../../toolchains/perl-manager.js";
 import {
   gemAttestationUrl,
   publicGemArchives,
@@ -559,7 +561,7 @@ export async function prepareIsolatedChecks(
     const buildOutputs = new Map<string, CheckPathMount[]>();
     const restoredBuilds = new Set<CheckIsolationGroup>();
     const productIdentities = new Map<string, string>();
-    const retainBuildOutputs: (() => void)[] = [];
+    const retainBuildOutputs: (() => void | Promise<void>)[] = [];
     const retainCheckEvidence: (() => void)[] = [];
     // All views are prepared before execution. The first copy verifies the captured bytes and mode.
     const capturedFiles = new Map<string, string>();
@@ -802,6 +804,20 @@ export async function prepareIsolatedChecks(
           environment.BUNDLE_CACHE_PATH = join(privateHome, "gems");
         }
       }
+      if (
+        env.WORKBENCH_PERL_ABI &&
+        env.WORKBENCH_PERL_COVERAGE !== undefined &&
+        existsSync(join(directory, cpanLockFile))
+      ) {
+        const { directory: prepared, identity } = perlCheckInstallation(directory, env);
+        if (!cpanInstallationReady(prepared, identity))
+          throw new Error("Scoped Perl dependencies are missing; run workbench prepare for this root");
+        const mounted = group.backend.kind === "linux" ? "/run/workbench/cpan" : cacheSource(prepared);
+        tools.push({ source: cacheSource(prepared), destination: mounted });
+        environment.WORKBENCH_CHECK_PREPARED_CPAN = mounted;
+        environment.WORKBENCH_PERL_ABI = env.WORKBENCH_PERL_ABI;
+        environment.WORKBENCH_PERL_COVERAGE = env.WORKBENCH_PERL_COVERAGE;
+      }
       const composerCache = env.WORKBENCH_COMPOSER_CACHE;
       if (composerCache && existsSync(join(directory, ".composer-version"))) {
         const { artifact } = composerArchive(directory, toolRoot);
@@ -891,8 +907,8 @@ export async function prepareIsolatedChecks(
             restoredBuilds.add(group);
             productIdentities.set(key, digest);
           } else
-            retainBuildOutputs.push(() => {
-              productIdentities.set(key, retained.retain());
+            retainBuildOutputs.push(async () => {
+              productIdentities.set(key, await retained.retain());
             });
         }
       }

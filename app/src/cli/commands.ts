@@ -145,6 +145,8 @@ const commands: Record<string, Admission> = {
 
   paths: { project: true, registration: true },
 
+  "perl-check-exec": { internal: true, policy: true },
+
   "php-coverage-exec": { internal: true, policy: true },
 
   "php-package-manager-exec": { internal: true, policy: true },

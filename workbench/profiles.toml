@@ -265,6 +265,20 @@ package = {}
 build = ["{node}","{workbench}/scripts/package-managed.mjs","guix"]
 verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","guix"]
 
+[recipes.perl-nix-closure]
+owner = "workbench-perl"
+inputs = ["LICENSE","examples/languages/perl","scripts/package-managed.mjs","scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}","{workbench}/scripts/package-managed.mjs","nix"]
+verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","nix"]
+
+[recipes.perl-guix-portable]
+owner = "workbench-perl"
+inputs = ["LICENSE","examples/languages/perl","scripts/package-managed.mjs","scripts/verify-managed.mjs","channels.scm"]
+package = {}
+build = ["{node}","{workbench}/scripts/package-managed.mjs","guix"]
+verify = ["{node}","{workbench}/scripts/verify-managed.mjs","{artifact}","{source}","{nix_image}","guix"]
+
 [recipes.ruby-nix-closure]
 owner = "workbench-ruby"
 inputs = ["LICENSE","examples/languages/ruby","scripts/package-managed.mjs","scripts/verify-managed.mjs"]
@@ -432,6 +446,16 @@ builder = "guix"
 projects = ["workbench-java"]
 variants = [{ target = "linux-x64", kind = "release", recipe = "java-guix-portable", formats = ["archive"] }]
 
+[profiles.perl-nix-closure]
+builder = "nix"
+projects = ["workbench-perl"]
+variants = [{ target = "linux-x64", kind = "release", recipe = "perl-nix-closure", formats = ["archive"] }]
+
+[profiles.perl-guix-portable]
+builder = "guix"
+projects = ["workbench-perl"]
+variants = [{ target = "linux-x64", kind = "release", recipe = "perl-guix-portable", formats = ["archive"] }]
+
 [profiles.ruby-nix-closure]
 builder = "nix"
 projects = ["workbench-ruby"]
@@ -507,6 +531,10 @@ inputs = [
   "examples/languages/javascript/package.json",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/perl/.perl-version",
+  "examples/languages/perl/cpanfile",
+  "examples/languages/perl/cpanfile.snapshot",
+  "examples/languages/perl/cpan-archives.json",
   "examples/languages/php/.composer",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.php-version",
@@ -609,6 +637,14 @@ inputs = [
   "examples/languages/javascript/package.nix",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/perl/cpanfile",
+  "examples/languages/perl/cpanfile.snapshot",
+  "examples/languages/perl/cpan-archives.json",
+  "examples/languages/perl/check-inputs.nix",
+  "examples/languages/perl/flake.lock",
+  "examples/languages/perl/flake.nix",
+  "examples/languages/perl/managed-check-inputs.json",
+  "examples/languages/perl/package.nix",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.composer/checksums.json",
   "examples/languages/php/check-inputs.nix",
@@ -732,6 +768,13 @@ inputs = [
   "examples/languages/javascript/package.scm",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/perl/cpanfile",
+  "examples/languages/perl/cpanfile.snapshot",
+  "examples/languages/perl/cpan-archives.json",
+  "examples/languages/perl/check-inputs.scm",
+  "examples/languages/perl/managed-check-inputs.json",
+  "examples/languages/perl/manifest.scm",
+  "examples/languages/perl/package.scm",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.composer/checksums.json",
   "examples/languages/php/check-inputs.scm",
@@ -820,6 +863,7 @@ inputs = [
   "examples/languages/java/.java-version",
   "examples/languages/java/.tool-versions",
   "examples/languages/javascript/.node-version",
+  "examples/languages/perl/.perl-version",
   "examples/languages/php/.composer-version",
   "examples/languages/php/.php-version",
   "examples/languages/php/.xdebug-version",
@@ -861,6 +905,8 @@ inputs = [
   "examples/languages/java/flake.nix",
   "examples/languages/javascript/flake.lock",
   "examples/languages/javascript/flake.nix",
+  "examples/languages/perl/flake.lock",
+  "examples/languages/perl/flake.nix",
   "examples/languages/php/flake.lock",
   "examples/languages/php/flake.nix",
   "examples/languages/python/flake.lock",
@@ -899,6 +945,7 @@ inputs = [
   "examples/languages/go/manifest.scm",
   "examples/languages/java/manifest.scm",
   "examples/languages/javascript/manifest.scm",
+  "examples/languages/perl/manifest.scm",
   "examples/languages/php/manifest.scm",
   "examples/languages/python/manifest.scm",
   "examples/languages/ruby/manifest.scm",

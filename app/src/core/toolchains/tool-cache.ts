@@ -437,5 +437,5 @@ export function toolCacheGroup(tool: string): string {
   if (["python", "uv"].includes(tool)) return "python";
   if (["node", "pnpm"].includes(tool)) return "node";
   if (tool === "maven") return "java";
-  return ["ruby", "php", "go", "java"].includes(tool) ? tool : "build-tools";
+  return ["ruby", "php", "perl", "go", "java"].includes(tool) ? tool : "build-tools";
 }

@@ -32,6 +32,7 @@ import {
 import { executePhpCoverage } from "../core/toolchains/php-coverage.js";
 import { composerBootstrap, executeComposer } from "../core/toolchains/php-manager.js";
 import { executeBundler } from "../core/toolchains/ruby-manager.js";
+import { executePerlCheck } from "../core/toolchains/perl-manager.js";
 import { withToolCacheUse } from "../core/toolchains/tool-cache-lock.js";
 import { execute } from "../core/toolchains/tool-execution.js";
 import { recordResultTools, selectedToolRequirements } from "../core/toolchains/tool-references.js";
@@ -151,6 +152,9 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "native-image-inputs", { hidden: true }).action(() =>
     prepareNativeImageInputs(process.cwd(), distributionRoot(root)),
   );
+  registerCommand(program, "perl-check-exec", { hidden: true })
+    .argument("<command...>")
+    .action((command: string[]) => executePerlCheck(process.cwd(), distributionRoot(root), command));
   registerCommand(program, "image-tool-probe", { hidden: true })
     .addArgument(new Argument("<builder>").choices(["native", "nix", "guix"]))
     .option("--path <path>", "Select registered language roots", collect, [])
@@ -200,8 +204,15 @@ export function registerToolInternals(program: Command, root: string): void {
     });
 
   registerCommand(program, "ruby-package-manager-exec", { hidden: true })
+    .option("--prepare", "Prepare the locked check dependencies")
     .argument("<command...>")
-    .action((command: string[]) => executeBundler(process.cwd(), distributionRoot(root), command));
+    .action((command: string[], options: { prepare?: boolean }) => {
+      // Starter scripts generated before the explicit action still use the standard install invocation.
+      const legacySetup =
+        command.length === 3 && command[0] === "install" && command[1] === "--jobs" && /^\d+$/.test(command[2] ?? "");
+      if (options.prepare && command[0] !== "install") throw new Error("Ruby preparation requires bundle install");
+      return executeBundler(process.cwd(), distributionRoot(root), command, options.prepare ?? legacySetup);
+    });
   registerCommand(program, "native-assets-prune", { hidden: true })
     .option("--check", "Reject obsolete entries without changing files")
     .option("--plan", "Emit the read-only replacement plan as JSON")
