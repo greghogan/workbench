@@ -83,13 +83,26 @@ test("the lightweight entry point plans a dispatch without application bundles",
     expect(outputs).toMatch(/^node=22\./m);
     const wire = /^selection=(.+)$/m.exec(outputs)?.[1];
     if (!wire) throw new Error("Missing native diagnostic selection");
-    const selected = { ...(JSON.parse(wire) as object), revision: "expected" };
+    const dispatch = JSON.parse(wire) as { revision: string };
+    const selected = { ...dispatch, revision: "expected" };
     expect(readDiagnosticDispatch(selected, "expected")).toMatchObject({
       target: "windows-x64",
       operation: { kind: "tests" },
     });
     expect(readDiagnosticDispatch(selected, "expected").node).toMatch(/^22\./);
     expect(() => readDiagnosticDispatch(selected, "other")).toThrow(/differs from the checked-out revision/);
+
+    const reports = join(output, "native-diagnostics");
+    mkdirSync(reports);
+    writeFileSync(join(reports, "selection.json"), wire);
+    const result = spawnSync(process.execPath, ["scripts/ci-diagnostics.mjs", "--plan"], {
+      cwd: repository,
+      env: { ...process.env, GITHUB_SHA: dispatch.revision, RUNNER_TEMP: output },
+      encoding: "utf8",
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Selected windows-process-ownership");
   } finally {
     removeOwnedTree(output);
   }

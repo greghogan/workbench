@@ -25,7 +25,7 @@ import { hostTarget, candidateRevision, readCandidate } from "./ci-candidate-sou
 import { runCIEntry } from "./ci-errors.mts";
 import { isMainScript } from "./script-entry.mts";
 import { createOwnedScratch } from "../app/src/core/runtime/owned-scratch.mjs";
-import { runDiagnosticTests } from "./ci-diagnostic-tests.mts";
+import { runDiagnosticTests } from "./ci-diagnostic-command.mts";
 
 export function planDiagnostic(
   root: string,
