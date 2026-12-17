@@ -1,5 +1,5 @@
 name: Native diagnostics
-run-name: Windows cache recovery and developer tool paths
+run-name: Windows toolchain junction probes
 on:
   workflow_dispatch:
     inputs:
@@ -9,63 +9,46 @@ on:
         required: true
       group:
         type: choice
-        options: [project-checks]
+        options: [project-checks, c, cpp, python, javascript, rust, java, php, go]
         required: true
+
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
-jobs:
-  perl:
-    runs-on: windows-2025
-    timeout-minutes: 50
-    steps:
-      - name: Configure checkout text and symlinks
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-      - name: Build Workbench source and register the checkout
-        run: |
-          node scripts/setup-development.mjs --build-only
-          node bin/workbench.mjs project add .
-      - uses: ./.github/actions/prepare-native-checks
-        with:
-          signing: 'true'
-      - name: Select the verified GnuPG distribution
-        run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
 
-      - name: Verify long-path extraction and recoverable cache replacement
-        run: |
-          node node_modules/vitest/vitest.mjs run --configLoader native \
-            app/test/core/toolchains/acquisition/archive_extraction.test.mts \
-            app/test/core/storage/cache_operations.test.mts \
-            app/test/server/cache/cache_worker.test.mts \
-            app/test/integration/tooling/windows_utf8_console.test.mts \
-            -t 'private build consoles|ordinary tar extraction|streaming release tar|verification failure leaves the previous|failed publication preserves|cache copy failure retains|Windows denial gets|pending replacements'
-      - name: Install Strawberry Perl
-        run: node bin/workbench.mjs tools install --path examples/languages/perl
-      - name: Run ordinary cold Perl preparation
-        timeout-minutes: 12
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    outputs:
+      probes: ${{ steps.filter.outputs.probes }}
+    steps:
+      - id: filter
         env:
-          WORKBENCH_LOG_LEVEL: debug
+          GROUP: ${{ inputs.group }}
         run: |
-          export PATH="$(cygpath -u "$WORKBENCH_CI_GNUPG_BIN"):$PATH"
-          mkdir -p "$RUNNER_TEMP/windows-paths"
-          node bin/workbench.mjs prepare --path examples/languages/perl --verbose 2>&1 | tee "$RUNNER_TEMP/windows-paths/prepare.log"
-      - name: Run the configured Perl CI checks
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node bin/workbench.mjs check --path examples/languages/perl --stage ci --no-cache
-  ruby:
+          node <<'NODE'
+          const variants = [
+            ['c', 'msvc'], ['c', 'clang'],
+            ['cpp', 'msvc'], ['cpp', 'clang'],
+            ...['python', 'javascript', 'rust', 'java', 'php', 'go'].map(language => [language, '']),
+          ];
+          const include = variants.filter(([language]) => process.env.GROUP === 'project-checks' || language === process.env.GROUP)
+            .map(([language, compiler]) => ({ language, compiler }));
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'probes=' + JSON.stringify({ include }) + '\n');
+          NODE
+  probe:
+    name: ${{ matrix.language }}${{ matrix.compiler != '' && format(' ({0})', matrix.compiler) || '' }}
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 40
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.probes) }}
+    env:
+      LANGUAGE: ${{ matrix.language }}
+      COMPILER: ${{ matrix.compiler }}
     steps:
       - name: Configure checkout text and symlinks
         run: |
@@ -77,6 +60,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: matrix.compiler != '' || matrix.language == 'rust'
       - name: Build Workbench source and register the checkout
         run: |
           node scripts/setup-development.mjs --build-only
@@ -84,23 +69,27 @@ jobs:
       - uses: ./.github/actions/prepare-native-checks
         with:
           signing: 'true'
-      - name: Select the verified GnuPG distribution
-        run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
-      - name: Install the configured Ruby compiler prerequisites
-        env:
-          CHECK_ROOTS: '["examples/languages/ruby"]'
+      - name: Prepare verified signing tools and native requirements
         run: |
+          printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
+          export CHECK_ROOTS="[\"examples/languages/$LANGUAGE\"]"
           for attempt in 1 2 3; do
             if node scripts/ci-native-prerequisites.mts; then exit 0; fi
             sleep 3
           done
           exit 1
-      - name: Compile and load Ruby native extensions from a long installation path
+      - name: Install declared tools
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node bin/workbench.mjs tools install --path examples/languages/ruby
-          dependency_path="$(cygpath -aw "$RUNNER_TEMP/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop")"
-          distribution="$(cygpath -aw "$PWD")"
-          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs setup "$distribution"
-          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs test "$distribution"
+          profile=()
+          if [[ "$COMPILER" == msvc ]]; then profile+=(--toolchain msvc); fi
+          node bin/workbench.mjs tools install --path "examples/languages/$LANGUAGE" --exclude-tool miri "${profile[@]}"
+      - name: Compare ordinary paths, deep paths, and junctions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          profile=()
+          if [[ "$COMPILER" == msvc ]]; then profile+=(--toolchain msvc); fi
+          node bin/workbench.mjs shell --path "examples/languages/$LANGUAGE" "${profile[@]}" -- \
+            node "$(cygpath -aw "$PWD/scripts/ci-windows-language-paths.mjs")" "$LANGUAGE" "$COMPILER"
