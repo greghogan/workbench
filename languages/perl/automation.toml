@@ -21,6 +21,7 @@ role = "test"
 command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "test"]
 
 [command.coverage]
+report = "coverage-summary.json"
 command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "coverage"]
 stages = ["commit", "ci"]
 operating_systems = ["linux"]
@@ -49,8 +50,13 @@ command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "ru
 stages = ["ci"]
 
 [[command]]
+role = "release"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "release", "scripts/check.pl"]
+stages = []
+
+[[command]]
 role = "release-verify"
-command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "release-verify"]
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "release-verify", "scripts/check.pl"]
 stages = []
 
 [[command]]

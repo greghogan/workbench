@@ -231,6 +231,26 @@ test("session diagnostics distinguish setup and readiness from the remaining par
   });
 });
 
+test("Perl preparation is stable across ordinary, coverage and offline role selection", () => {
+  const root = resolve(import.meta.dirname, "../../../../..");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const checks = readChecks(root);
+  for (const role of [["type"], ["coverage"], ["test", "type"], ["setup"]]) {
+    const session = planChecks(root, checks, {
+      role,
+      offline: true,
+      path: "examples/languages/perl",
+      operatingSystem: "linux",
+      architecture: "x64",
+      environment: "native",
+    }).sessions[0];
+    expect(session?.coverageTools).toBe(true);
+  }
+  const managed = planChecks(root, checks, { role: ["type"], path: "examples/languages/perl", environment: "nix" })
+    .sessions[0];
+  expect(managed?.coverageTools).toBeUndefined();
+});
+
 test("admission detects changes to command, dependencies, isolation and worker limits", () => {
   const root = resolve(import.meta.dirname, "../../../../..");
   vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
