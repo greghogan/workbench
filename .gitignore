@@ -108,6 +108,7 @@ __pycache__/
 !/scripts/java-test-reports.mjs
 !/scripts/java-sources.mjs
 !/app/src/core/execution/environments/managed/managed-check-inputs.mjs
+!/app/src/core/toolchains/cpan-lock.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
 !/app/src/core/execution/environments/managed/guix-manager-cache.mjs
 !/scripts/managed-files.mjs
@@ -191,6 +192,7 @@ __pycache__/
 /examples/languages/go/library/citations/
 /examples/languages/java/library/citations/
 /examples/languages/javascript/library/citations/
+/examples/languages/perl/library/citations/
 /examples/languages/php/library/citations/
 /examples/languages/python/library/citations/
 /examples/frameworks/react/library/citations/

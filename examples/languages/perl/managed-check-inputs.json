@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "cpan-archives.json": "c33ba221e1f3cdc76285708c95d9ccec3d66f90cc767b14e360dcf4c55c07efa",
+    "cpanfile": "5b5c9f9c93bdd2b805a48382f26774744637a7624f6911e0f41270c9d0ec611c",
+    "cpanfile.snapshot": "61eade635b614259b658534c57e6bd9da58737d627550fa8a364c7397afecc6a"
+  },
+  "inputs": [
+    {
+      "url": "https://cpan.metacpan.org/authors/id/A/AT/ATOOMIC/Clone-0.53.tar.gz",
+      "hash": "sha256-LKkA1oBvpd8V06kM/kw1UTeMxnifsnLVGo5dUnyJ6iY=",
+      "destination": "cpan/A/AT/ATOOMIC/Clone-0.53.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/A/AT/ATOOMIC/TimeDate-2.38.tar.gz",
+      "hash": "sha256-OQ0Tr2MdUQQ0kgV4QdAh5MzAr5b/gGr3Ry7qvr9orU0=",
+      "destination": "cpan/A/AT/ATOOMIC/TimeDate-2.38.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/B/BR/BRIANDFOY/CPAN-Audit-20261212.001.tar.gz",
+      "hash": "sha256-zOB0s//N/RdY4ofuPn/8q0x21WOfzX+/St+Gf0AMcZ8=",
+      "destination": "cpan/B/BR/BRIANDFOY/CPAN-Audit-20261212.001.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/B/BR/BRIANDFOY/CPANSA-DB-20261214.001.tar.gz",
+      "hash": "sha256-lmvsnP+bIWEBSn6EWHR4mWZ1bmIwEmepo/N1CpcBnxs=",
+      "destination": "cpan/B/BR/BRIANDFOY/CPANSA-DB-20261214.001.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/B/BR/BRIANDFOY/IO-Interactive-1.027.tar.gz",
+      "hash": "sha256-MKqjRqD2ZPg3dQsbmztRHnjHd5KW+4874xquW3P377c=",
+      "destination": "cpan/B/BR/BRIANDFOY/IO-Interactive-1.027.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/B/BR/BRIANDFOY/Module-Extract-VERSION-1.123.tar.gz",
+      "hash": "sha256-FwaD7P1JfKQrcXnnDPGbcd75nAaus9finsQHwf3J9Ro=",
+      "destination": "cpan/B/BR/BRIANDFOY/Module-Extract-VERSION-1.123.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/C/CJ/CJM/IO-HTML-1.004.tar.gz",
+      "hash": "sha256-yHst9ZRju/LDlZZ3PftcA73g9+EFGvM5+WP1jBy9i/U=",
+      "destination": "cpan/C/CJ/CJM/IO-HTML-1.004.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/CPAN-Common-Index-0.010.tar.gz",
+      "hash": "sha256-xD3bsi/UKwYRj+Y1f1NwD7139TG6PEJ/qvvzA8v06vA=",
+      "destination": "cpan/D/DA/DAGOLDEN/CPAN-Common-Index-0.010.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/Capture-Tiny-0.50.tar.gz",
+      "hash": "sha256-ym6NfOdHHCvlThAJ9kw2fX7iM6KJTKz1Lr5vU7BOgeU=",
+      "destination": "cpan/D/DA/DAGOLDEN/Capture-Tiny-0.50.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/Class-Tiny-1.008.tar.gz",
+      "hash": "sha256-7gWKY5Evofy5pySY9WykIaIFbcf59LZ4N0RtZCGBVhU=",
+      "destination": "cpan/D/DA/DAGOLDEN/Class-Tiny-1.008.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/File-pushd-1.016.tar.gz",
+      "hash": "sha256-1zp/CUQpg7CYJg3z33qDKl9mB3OjE8onP6i1ZmX5fNw=",
+      "destination": "cpan/D/DA/DAGOLDEN/File-pushd-1.016.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/Path-Tiny-0.150.tar.gz",
+      "hash": "sha256-/yBxPRoU0levnHggkAH0DcF35LnRSWEVy9hybVd5Rsc=",
+      "destination": "cpan/D/DA/DAGOLDEN/Path-Tiny-0.150.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DA/DAGOLDEN/Tie-Handle-Offset-0.004.tar.gz",
+      "hash": "sha256-7p85BV3GlaokSiUvVv/Tf4vgcgmzN604eCRyEgbSqJ4=",
+      "destination": "cpan/D/DA/DAGOLDEN/Tie-Handle-Offset-0.004.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DB/DBOOK/PPIx-Utils-0.004.tar.gz",
+      "hash": "sha256-M2kY1WrJSC0kjSym557X8sxnQD+97N1zqcQUoDSts88=",
+      "destination": "cpan/D/DB/DBOOK/PPIx-Utils-0.004.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DC/DCONWAY/Lingua-EN-Inflect-1.905.tar.gz",
+      "hash": "sha256-BcKew0guVyMTpg2iGBsLMMXbfPAfiudhatZ+G2YmMpY=",
+      "destination": "cpan/D/DC/DCONWAY/Lingua-EN-Inflect-1.905.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DR/DROLSKY/Devel-StackTrace-2.05.tar.gz",
+      "hash": "sha256-Y8thlumGp+V4xNKLPHgOcZSDW/x4to7rjwBZnUREiIw=",
+      "destination": "cpan/D/DR/DROLSKY/Devel-StackTrace-2.05.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DR/DROLSKY/Exception-Class-1.46.tar.gz",
+      "hash": "sha256-4vjAcI/43osbt74fqjzbJA/dl3S8dBYnNQV36n4OdqE=",
+      "destination": "cpan/D/DR/DROLSKY/Exception-Class-1.46.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DR/DROLSKY/List-SomeUtils-0.59.tar.gz",
+      "hash": "sha256-+rMDcuTGe/WkYGLaONHQyHVief6tqGbrQ5+ilXGi3Hs=",
+      "destination": "cpan/D/DR/DROLSKY/List-SomeUtils-0.59.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DR/DROLSKY/List-SomeUtils-XS-0.59.tar.gz",
+      "hash": "sha256-HaLSF2L0C1jLyPO6UjnoSeXHPE2+Cl88RRARjmWi6uQ=",
+      "destination": "cpan/D/DR/DROLSKY/List-SomeUtils-XS-0.59.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/D/DR/DROLSKY/Module-Implementation-0.09.tar.gz",
+      "hash": "sha256-wV8aEvDCEwye//PC4a/liHsIzNAzvRMhhtHn1Qh/1m0=",
+      "destination": "cpan/D/DR/DROLSKY/Module-Implementation-0.09.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/E/ET/ETHER/File-ShareDir-Install-0.14.tar.gz",
+      "hash": "sha256-j5UzsZjy1KmlKIy8fSJPdnmtBaeoVzdFWZeJQovFrqA=",
+      "destination": "cpan/E/ET/ETHER/File-ShareDir-Install-0.14.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/E/ET/ETHER/Safe-Isa-1.000010.tar.gz",
+      "hash": "sha256-h/QUiqD/HV5lJyMyLqt9r6OAHJZ9b5GskUejxGe4pmo=",
+      "destination": "cpan/E/ET/ETHER/Safe-Isa-1.000010.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/E/ET/ETHER/Task-Weaken-1.06.tar.gz",
+      "hash": "sha256-I4P+252672RkaOqCSvv3yAEHZyDPug3yp6B0cm3NZr4=",
+      "destination": "cpan/E/ET/ETHER/Task-Weaken-1.06.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/E/ET/ETHER/Try-Tiny-0.32.tar.gz",
+      "hash": "sha256-7y1sqwutGOOrHE5hJcxfaVx+RZiZ9RJFHI+j74P6f8A=",
+      "destination": "cpan/E/ET/ETHER/Try-Tiny-0.32.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/G/GA/GAAS/Encode-Locale-1.05.tar.gz",
+      "hash": "sha256-F2+gJ3H1QqTvsdvCpMko6PQ5G/QHhHO9YEDY8RrbDsE=",
+      "destination": "cpan/G/GA/GAAS/Encode-Locale-1.05.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/G/GB/GBARR/CPAN-DistnameInfo-0.12.tar.gz",
+      "hash": "sha256-LyT76ffurLwmnTX8YWGDIvwXvkme4M2QGPNwk0qfJDU=",
+      "destination": "cpan/G/GB/GBARR/CPAN-DistnameInfo-0.12.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/H/HA/HAARG/Module-Runtime-0.018.tar.gz",
+      "hash": "sha256-C/d+9o5TchkU/1VOraIJc1ljELTizxQB/JWGAYB95Xc=",
+      "destination": "cpan/H/HA/HAARG/Module-Runtime-0.018.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/H/HA/HAARG/Pod-Spell-1.27.tar.gz",
+      "hash": "sha256-fvVskinz77xxoEYs5ESQwN1J+/OyH+hbsIse6sb3sGM=",
+      "destination": "cpan/H/HA/HAARG/Pod-Spell-1.27.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/H/HA/HAARG/Win32-ShellQuote-0.003001.tar.gz",
+      "hash": "sha256-qnSw49wtQc1j9i+FPlIf/Xa42CNHmiYZ4i7bQEm0wNw=",
+      "destination": "cpan/H/HA/HAARG/Win32-ShellQuote-0.003001.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/H/HA/HAARG/local-lib-2.000029.tar.gz",
+      "hash": "sha256-jfh6EMFMjpCcW0fFcB5LgYfVGeUlHofIBwmwK7M+/dc=",
+      "destination": "cpan/H/HA/HAARG/local-lib-2.000029.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/I/IS/ISHIGAKI/ExtUtils-MakeMaker-CPANfile-0.11.tar.gz",
+      "hash": "sha256-h0Z4V8p6Yky2Tl3ucG6vxqC/7tdzZGydbS8ELtcvsT4=",
+      "destination": "cpan/I/IS/ISHIGAKI/ExtUtils-MakeMaker-CPANfile-0.11.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/I/IS/ISHIGAKI/JSON-4.12.tar.gz",
+      "hash": "sha256-mpHBzgkgwUHJMr6g7R3H6SMOOkQ7DaHDFbgIbxswksw=",
+      "destination": "cpan/I/IS/ISHIGAKI/JSON-4.12.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/I/IS/ISHIGAKI/Parse-PMFile-0.48.tar.gz",
+      "hash": "sha256-tFnQtz4Y08afFfWKzwGM21mdVEgjRN5XC4d4dLM8vFM=",
+      "destination": "cpan/I/IS/ISHIGAKI/Parse-PMFile-0.48.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/CPAN-Meta-Check-0.018.tar.gz",
+      "hash": "sha256-9hnS316g/ZHIz4PrVKzMteQ9nm7Bo/cns9CsFdDPN4o=",
+      "destination": "cpan/L/LE/LEONT/CPAN-Meta-Check-0.018.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/ExtUtils-Config-0.010.tar.gz",
+      "hash": "sha256-gufk6Qy+OA4VL13m4+QDdGmC1QLdMBl6EjZS5GYQxm0=",
+      "destination": "cpan/L/LE/LEONT/ExtUtils-Config-0.010.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/ExtUtils-Helpers-0.028.tar.gz",
+      "hash": "sha256-yFdIdczgc+fcU0WnsG1QLlIETWiJT5FgID/KqzeVFP4=",
+      "destination": "cpan/L/LE/LEONT/ExtUtils-Helpers-0.028.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/ExtUtils-InstallPaths-0.015.tar.gz",
+      "hash": "sha256-fWTrLfqH6tAQzfVcihvf3lC3tYUtfLjPIwT1W+ousAc=",
+      "destination": "cpan/L/LE/LEONT/ExtUtils-InstallPaths-0.015.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/Module-Build-0.4234.tar.gz",
+      "hash": "sha256-Zq6sYSdBi+XkcerTdEZIx2a9AUgoJcW2ZlJnXyvIao8=",
+      "destination": "cpan/L/LE/LEONT/Module-Build-0.4234.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/L/LE/LEONT/Module-Build-Tiny-0.053.tar.gz",
+      "hash": "sha256-NybWItpvZV6I/fieT9WXcJxElwtH3mUIIAPo2GteGTo=",
+      "destination": "cpan/L/LE/LEONT/Module-Build-Tiny-0.053.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MA/MAREKR/Pod-Parser-1.67.tar.gz",
+      "hash": "sha256-XezL9V11DOZViM0hHBoD+h7zqqFdGsK42FODpCwUJ+o=",
+      "destination": "cpan/M/MA/MAREKR/Pod-Parser-1.67.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MITHALDU/PPI-1.293.tar.gz",
+      "hash": "sha256-XMEmBaDssQOklbljPw3naCaVJEmjK+CqUuAjoBb3kjY=",
+      "destination": "cpan/M/MI/MITHALDU/PPI-1.293.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MIYAGAWA/Carton-v1.0.35.tar.gz",
+      "hash": "sha256-nEVYypfNCLaf37UrKMPdwgQ+9S8GJ7kOU9BaQIc0QXU=",
+      "destination": "cpan/M/MI/MIYAGAWA/Carton-v1.0.35.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MIYAGAWA/HTTP-Tinyish-0.21.tar.gz",
+      "hash": "sha256-IkLlSxVCucgOqWBEH4DjnMvrRAaZv3r0zpX1/hks0As=",
+      "destination": "cpan/M/MI/MIYAGAWA/HTTP-Tinyish-0.21.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MIYAGAWA/Menlo-1.9019.tar.gz",
+      "hash": "sha256-O1c/aOezo2qHyGC+JYWZMw+sJItRiFTftWV6xIPcpWU=",
+      "destination": "cpan/M/MI/MIYAGAWA/Menlo-1.9019.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MIYAGAWA/Menlo-Legacy-1.9022.tar.gz",
+      "hash": "sha256-pqysP+4xioBLQ53lSsvHwn8LRM/a2FUbvJzUWYarwgE=",
+      "destination": "cpan/M/MI/MIYAGAWA/Menlo-Legacy-1.9022.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MIYAGAWA/Module-CPANfile-1.1004.tar.gz",
+      "hash": "sha256-iO++LppkLc6qGGQw/t/PmZqvDgb2zO0opxS45WtRSSE=",
+      "destination": "cpan/M/MI/MIYAGAWA/Module-CPANfile-1.1004.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/ML/MLEHMANN/Canary-Stability-2013.tar.gz",
+      "hash": "sha256-pckcYs+V/Lho9g6rXIMpCPaQUiEBP+orzj/1cEbXtuo=",
+      "destination": "cpan/M/ML/MLEHMANN/Canary-Stability-2013.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/ML/MLEHMANN/JSON-XS-4.06.tar.gz",
+      "hash": "sha256-B/CbNp9kV1yyaafWVy+yU/50fej6sd2cG6RuWuGc0qA=",
+      "destination": "cpan/M/ML/MLEHMANN/JSON-XS-4.06.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/ML/MLEHMANN/Types-Serialiser-1.01.tar.gz",
+      "hash": "sha256-+McXOwkU0OPZVyggd7Nm8MjHAlZxXq7zKY/zK5I4ioA=",
+      "destination": "cpan/M/ML/MLEHMANN/Types-Serialiser-1.01.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/M/ML/MLEHMANN/common-sense-3.75.tar.gz",
+      "hash": "sha256-qGocTKTzAG10eQZEJaCfpbZonlcmH8uZT+Z9Bhy6Dn4=",
+      "destination": "cpan/M/ML/MLEHMANN/common-sense-3.75.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/N/NW/NWCLARK/PerlIO-gzip-0.20.tar.gz",
+      "hash": "sha256-SEhnmj8gHj87DF9vlSbmAq9Skj/6RxoqNlfbeGvTvcU=",
+      "destination": "cpan/N/NW/NWCLARK/PerlIO-gzip-0.20.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/HTML-Parser-3.87.tar.gz",
+      "hash": "sha256-BDQrMLOxZ1BBsoz+y2k6PToMBRWHzEC3Rqf5pyp+O4o=",
+      "destination": "cpan/O/OA/OALDERS/HTML-Parser-3.87.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/HTTP-Date-6.08.tar.gz",
+      "hash": "sha256-tX2Aym2CHGlJykiydGfUWrp6nHc0ZWIwb6zKeBoAPkQ=",
+      "destination": "cpan/O/OA/OALDERS/HTTP-Date-6.08.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/HTTP-Message-7.04.tar.gz",
+      "hash": "sha256-aZ8zUNu3vY/cnzsBOwyRt8BZeDcIRD45vDlfozNS8AY=",
+      "destination": "cpan/O/OA/OALDERS/HTTP-Message-7.04.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/LWP-MediaTypes-6.05.tar.gz",
+      "hash": "sha256-q7Lc+/BpMX/mWwmOOyrVjF6zPpqDm5GQzObTcfiWbME=",
+      "destination": "cpan/O/OA/OALDERS/LWP-MediaTypes-6.05.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/URI-5.40.tar.gz",
+      "hash": "sha256-710u8Jmhokpug//lQ95zM3gF09OcALhPogXXJa0aG2M=",
+      "destination": "cpan/O/OA/OALDERS/URI-5.40.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/P/PE/PETDANCE/HTML-Tagset-3.24.tar.gz",
+      "hash": "sha256-64nhRaYI7R+PFBpXRy7l9p5nWSpDLc0uix27RF8rIws=",
+      "destination": "cpan/P/PE/PETDANCE/HTML-Tagset-3.24.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/P/PE/PETDANCE/Perl-Critic-1.156.tar.gz",
+      "hash": "sha256-Vyp8h1i6HAq22vC9QCl8Tw3PFRbwhFIt8sK/BNUl4jI=",
+      "destination": "cpan/P/PE/PETDANCE/Perl-Critic-1.156.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/P/PJ/PJCJ/Devel-Cover-1.52.tar.gz",
+      "hash": "sha256-nZC0SrYCyjc/oiElVwjeTRnfhgJvTXEQvvYIhG7tRPs=",
+      "destination": "cpan/P/PJ/PJCJ/Devel-Cover-1.52.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/P/PL/PLICEASE/Class-Inspector-1.36.tar.gz",
+      "hash": "sha256-zCldI6RyaHwkSJ1YIm6tI7n9wliOUi8LXwdHdBcAaU4=",
+      "destination": "cpan/P/PL/PLICEASE/Class-Inspector-1.36.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/P/PL/PLICEASE/File-Which-1.27.tar.gz",
+      "hash": "sha256-MgHxpg4/FkhAguYEXIloQiYfw0Xen7LmIP0qLHrzqTo=",
+      "destination": "cpan/P/PL/PLICEASE/File-Which-1.27.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RE/REHSACK/File-ShareDir-1.118.tar.gz",
+      "hash": "sha256-O7KiC6Nd+VjcCk8jBvwF2QPYuMTePIvu/OF3OdKByVg=",
+      "destination": "cpan/R/RE/REHSACK/File-ShareDir-1.118.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RE/REHSACK/MIME-Base32-1.303.tar.gz",
+      "hash": "sha256-qyH6mRMOM6Cv9s21lvZH5eVl0gfWNLou8Gvb71BCTpk=",
+      "destination": "cpan/R/RE/REHSACK/MIME-Base32-1.303.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RE/REHSACK/Params-Util-1.102.tar.gz",
+      "hash": "sha256-SZuxtILbJP2id6UVJVlq0JLCvVHdUI+o/sLp+EkJdAI=",
+      "destination": "cpan/R/RE/REHSACK/Params-Util-1.102.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RJ/RJBS/IPC-Run3-0.049.tar.gz",
+      "hash": "sha256-nQSK57muY4cbrpdroB4IHYhzktkE5dSLBOItNe0iARo=",
+      "destination": "cpan/R/RJ/RJBS/IPC-Run3-0.049.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RO/ROSCH/String-ShellQuote-1.04.tar.gz",
+      "hash": "sha256-5gY2UDjOINZG0lXIBe/90y+GR18Y1DynVFWwDk2G3TU=",
+      "destination": "cpan/R/RO/ROSCH/String-ShellQuote-1.04.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RS/RSAVAGE/Config-Tiny-2.30.tgz",
+      "hash": "sha256-svc0VhmzuOY23TnqAQcxydwr+48CK8vYauatF4ZuEQ0=",
+      "destination": "cpan/R/RS/RSAVAGE/Config-Tiny-2.30.tgz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RS/RSHERER/Class-Data-Inheritable-0.10.tar.gz",
+      "hash": "sha256-qhrmimETV7e/2aL2SQfMGW3dbQR8rmTvnQrQmdmK5Uo=",
+      "destination": "cpan/R/RS/RSHERER/Class-Data-Inheritable-0.10.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/R/RU/RURBAN/B-Keywords-1.30.tar.gz",
+      "hash": "sha256-9Av5sXGYVO6X6torqBomA6XJyaFwZkklhfNob3zoz38=",
+      "destination": "cpan/R/RU/RURBAN/B-Keywords-1.30.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/S/SA/SANKO/Readonly-2.05.tar.gz",
+      "hash": "sha256-SyNUJJGvAQ1EpcfIYSRHOKzHSrq65riDjTVN+xlGK14=",
+      "destination": "cpan/S/SA/SANKO/Readonly-2.05.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/S/SH/SHANCOCK/Perl-Tidy-20260826.tar.gz",
+      "hash": "sha256-EE4+XuXIRSTV5QMk1mTHhZsaxCKrl6PnokiYWktPf2Q=",
+      "destination": "cpan/S/SH/SHANCOCK/Perl-Tidy-20260826.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/S/SI/SIMONW/Module-Pluggable-6.4.tar.gz",
+      "hash": "sha256-lw/ROszT1TjmN9sIDrvZiYAgyLVZGDfISTo57dc3ki0=",
+      "destination": "cpan/S/SI/SIMONW/Module-Pluggable-6.4.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/S/SR/SREZIC/String-Format-1.18.tar.gz",
+      "hash": "sha256-nkF6j42epiO+6i0TpHwNWmlvyGAsBQm4Js1F+Xt253g=",
+      "destination": "cpan/S/SR/SREZIC/String-Format-1.18.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/T/TI/TINITA/YAML-PP-v0.43.0.tar.gz",
+      "hash": "sha256-9KKm0isyox5BjevL0EuEO6CZf53qD8wflrCLLy68suc=",
+      "destination": "cpan/T/TI/TINITA/YAML-PP-v0.43.0.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/W/WY/WYANT/PPIx-QuoteLike-0.024.tar.gz",
+      "hash": "sha256-tx2ndIvjoKt8Gf6KPd9/7EgBgDQsjnZlTShYIoEVLgc=",
+      "destination": "cpan/W/WY/WYANT/PPIx-QuoteLike-0.024.tar.gz"
+    },
+    {
+      "url": "https://cpan.metacpan.org/authors/id/W/WY/WYANT/PPIx-Regexp-0.092.tar.gz",
+      "hash": "sha256-6cZpwB18lR+b/uiZwUf8jI3dmNPzIyn5QADHsC9TNms=",
+      "destination": "cpan/W/WY/WYANT/PPIx-Regexp-0.092.tar.gz"
+    }
+  ]
+}

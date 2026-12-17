@@ -598,7 +598,7 @@ export function removeOwnedCacheSync(directory: string): void {
   });
 }
 /** The installer verifies staging and owns the destination lock through activation. */
-async function withRecoveredCacheInstallation(
+async function withCacheInstallation(
   directory: string,
   externalWriters: boolean,
   action: (staging: string) => void | Promise<void>,
@@ -713,7 +713,7 @@ async function publishPreparedCache(
   options: CachePublication,
 ) {
   options.signal?.throwIfAborted();
-  await withRecoveredCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
+  await withCacheInstallation(directory, options.externalWriters ?? false, async (staging) => {
     const prepared = options.source === undefined ? staging : join(staging, "content");
     const method =
       options.source === undefined
@@ -769,14 +769,4 @@ async function activateCacheTree(prepared: string, directory: string, mode: "cre
       }
     }),
   );
-}
-
-/** Staging callers acquire the destination lease before recovering its journal. */
-export async function withCacheInstallation(
-  directory: string,
-  externalWriters: boolean,
-  action: (staging: string) => void | Promise<void>,
-): Promise<void> {
-  await recoverCacheDestination(directory);
-  await withRecoveredCacheInstallation(directory, externalWriters, action);
 }

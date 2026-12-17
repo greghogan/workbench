@@ -64,7 +64,7 @@ test("diagnostics reject unsupported selections before running tests", () => {
   });
 });
 
-test.each(["ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
+test.each(["perl", "ruby"] as const)("Windows %s preparation selects its SDK and tool cache", (language) => {
   const plan = planDiagnostic(repository, "windows-x64", "development", `windows-${language}-preparation`);
   expect(plan.operation).toMatchObject({ kind: "windows-preparation", language });
   expect(plan.selection).toEqual({ path: `examples/languages/${language}` });

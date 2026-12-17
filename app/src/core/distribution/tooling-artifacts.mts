@@ -122,6 +122,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/java-test-reports.mts",
   "scripts/java-sources.mts",
   "app/src/core/execution/environments/managed/managed-check-inputs.mts",
+  "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "scripts/managed-files.mts",
@@ -237,6 +238,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
+  "app/src/core/toolchains/cpan-lock.mts",
   ".githooks/push-destination.mts",
   "scripts/ci-diagnostics.mts",
   "scripts/release-rust.mts",

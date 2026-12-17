@@ -334,6 +334,7 @@ const commandFields = {
     stages: array(text),
     operating_systems: array(text),
     environments: array(text),
+    architectures: array(text),
     ci: table({
       operating_systems: array(text),
       environments: array(text),
@@ -363,7 +364,10 @@ export const validateLanguageMetadata = table({
   },
   pass_environment: environmentNames,
 });
-export const validateLanguageAutomation = table({ schema_version: integer, command: array(table(commandFields)) });
+export const validateLanguageAutomation = table({
+  schema_version: integer,
+  command: array(table({ ...commandFields, product: table({ path: text, arguments: array(text) }) })),
+});
 
 /** Shared structural boundary for every reader; role-specific constraints follow in their owners. */
 const configTable = table({

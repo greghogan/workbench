@@ -20,6 +20,20 @@ const mutants = [
     after: "const key = name",
   },
   {
+    name: "reuse an installation for a different lock",
+    property: "prepared-tree",
+    path: "app/src/core/toolchains/prepared-receipt.ts",
+    before: "expected === identity",
+    after: "true",
+  },
+  {
+    name: "accept trailing data in a dependency receipt",
+    property: "prepared-tree",
+    path: "app/src/core/toolchains/prepared-receipt.ts",
+    before: 'end === ""',
+    after: "true",
+  },
+  {
     name: "reuse a partial check selection",
     property: "cache-reuse",
     path: "app/src/core/execution/checks/check-receipt.ts",

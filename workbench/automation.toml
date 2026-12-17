@@ -153,6 +153,7 @@ paths = [
   "examples/languages/go/workbench",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/perl",
   "examples/languages/php",
   "examples/languages/python",
   "examples/languages/ruby",
@@ -232,6 +233,19 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ruby]
 paths = ["examples/languages/ruby"]
+depends_on = ["example-shared"]
+
+[input_groups.example-perl]
+paths = ["examples/languages/perl"]
+depends_on = ["example-shared"]
+
+[input_groups.example-perl-acquire]
+paths = [
+  "examples/languages/perl/.perl-version",
+  "examples/languages/perl/cpanfile",
+  "examples/languages/perl/cpanfile.snapshot",
+  "examples/languages/perl/cpan-archives.json",
+]
 depends_on = ["example-shared"]
 
 [input_groups.example-php]
@@ -645,6 +659,12 @@ path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
 
 [[check_suite]]
+language = "perl"
+path = "examples/languages/perl"
+input_groups = ["example-perl"]
+check_inputs.setup = ["example-perl-acquire"]
+
+[[check_suite]]
 path = "examples/languages/php"
 language = "php"
 input_groups = ["example-php"]
@@ -718,6 +738,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/ruby"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/perl"
 after = "."
 phase = "setup"
 

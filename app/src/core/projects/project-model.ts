@@ -48,6 +48,7 @@ export interface CheckDefinition {
     stages?: string[];
     operating_systems?: string[];
     environments?: string[];
+    architectures?: string[];
     ci?: TargetDefinition;
   };
 }

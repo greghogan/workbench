@@ -10,6 +10,7 @@ No records.
 - [workbench-go](../examples/languages/go/workbench/experiment-map.md)
 - [workbench-java](../examples/languages/java/workbench/experiment-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/experiment-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/experiment-map.md)
 - [workbench-php](../examples/languages/php/workbench/experiment-map.md)
 - [workbench-python](../examples/languages/python/workbench/experiment-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/experiment-map.md)
