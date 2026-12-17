@@ -3,6 +3,8 @@
 Workbench organizes decisions, tasks, experiments, environments, citations, and releases for agentic development. This
 repository develops the executable, record conventions, and reference examples together.
 
+[Supported languages and platforms](docs/languages.md#supported-languages-and-platforms).
+
 Consumers own their records. Adopted collections retain an upstream snapshot and an editable project version:
 
 ```text
