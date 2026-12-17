@@ -1,60 +1,18 @@
 name: Native diagnostics
-run-name: Windows Ruby physical staging and cache rename retry
+run-name: Windows 7-Zip and UTF-8 console path probes
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        type: choice
-        options: [windows-x64]
-        required: true
-      group:
-        type: choice
-        options: [project-checks]
-        required: true
 permissions:
   contents: read
-defaults:
-  run:
-    shell: bash
 jobs:
-  ruby:
+  paths:
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 10
     steps:
-      - name: Configure checkout text and symlinks
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
-      - name: Build Workbench source and register the checkout
-        run: |
-          node scripts/setup-development.mjs --build-only
-          node bin/workbench.mjs project add .
-      - uses: ./.github/actions/prepare-native-checks
-        with:
-          signing: 'true'
-      - name: Select the verified GnuPG distribution
-        run: printf '%s\n' "$WORKBENCH_CI_GNUPG_BIN" >>"$GITHUB_PATH"
-      - name: Install the configured Ruby compiler prerequisites
-        env:
-          CHECK_ROOTS: '["examples/languages/ruby"]'
-        run: |
-          for attempt in 1 2 3; do
-            if node scripts/ci-native-prerequisites.mts; then exit 0; fi
-            sleep 3
-          done
-          exit 1
-      - name: Compile and load Ruby native extensions from a long installation path
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node bin/workbench.mjs tools install --path examples/languages/ruby
-          dependency_path="$(cygpath -aw "$RUNNER_TEMP/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop/ruby-dependencies-abcdefghijklmnop")"
-          distribution="$(cygpath -aw "$PWD")"
-          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs setup "$distribution"
-          node bin/workbench.mjs shell --path examples/languages/ruby -- env "WORKBENCH_DEPENDENCIES_DIR=$dependency_path" node scripts/check.mjs test "$distribution"
+      - run: node scripts/ci-windows-path-probe.mjs
