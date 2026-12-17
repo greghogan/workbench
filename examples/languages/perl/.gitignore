@@ -1,0 +1,15 @@
+/build/
+/dist/
+/cover_db/
+/local/
+/vendor/
+/blib/
+/Makefile.perl
+/Makefile.old
+/MYMETA.*
+/pm_to_blib
+
+.direnv/
+.envrc.local
+/coverage/*
+!/coverage/coverage-summary.json

@@ -10,6 +10,7 @@ No unfinished tasks.
 - [workbench-go](../examples/languages/go/workbench/task-map.md)
 - [workbench-java](../examples/languages/java/workbench/task-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/task-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/task-map.md)
 - [workbench-php](../examples/languages/php/workbench/task-map.md)
 - [workbench-python](../examples/languages/python/workbench/task-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/task-map.md)

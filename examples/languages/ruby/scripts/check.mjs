@@ -26,10 +26,16 @@ const environment = {
   WORKBENCH_JOB_CPUS: workers,
 };
 mkdirSync(build, { recursive: true });
-function bundle(args, cwd = source) {
+function bundle(args, cwd = source, prepare = false) {
   const result = spawnSync(
     process.execPath,
-    [join(distribution, "bin/workbench.mjs"), "ruby-package-manager-exec", "--", ...args],
+    [
+      join(distribution, "bin/workbench.mjs"),
+      "ruby-package-manager-exec",
+      ...(prepare ? ["--prepare"] : []),
+      "--",
+      ...args,
+    ],
     {
       env: environment,
       cwd,
@@ -69,7 +75,7 @@ switch (role) {
     ]);
     break;
   case "setup":
-    bundle(["install", "--jobs", workers]);
+    bundle(["install", "--jobs", workers], source, true);
     break;
   case "format":
   case "lint":

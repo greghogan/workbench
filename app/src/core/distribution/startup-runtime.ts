@@ -43,7 +43,7 @@ export async function withBuildNode<T>(
   const { asset, directory, executable } = nodeRuntime(checkout, tool, "build");
   return withToolCacheUseAsync(async () => {
     signal.throwIfAborted();
-    await installAsset(directory, asset);
+    await installAsset(directory, asset, signal);
     signal.throwIfAborted();
     return build(executable);
   }, [toolRequirement(tool, directory)]);

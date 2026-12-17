@@ -236,7 +236,9 @@ export function prepareCheckCommand({
             identity: localBuilds.identity,
             tools:
               kind === "dependencies"
-                ? tools.filter((tool) => ["node", "python", "ruby", "php", "java", "gcc", "llvm"].includes(tool.tool))
+                ? tools.filter((tool) =>
+                    ["node", "python", "ruby", "php", "perl", "java", "gcc", "llvm"].includes(tool.tool),
+                  )
                 : tools,
           });
       }

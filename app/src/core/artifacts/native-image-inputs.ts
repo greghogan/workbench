@@ -13,6 +13,8 @@ import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { readBoundedFileAsync } from "../runtime/file-reads.js";
 
 import { retainPnpmMetadata } from "./pnpm-metadata.js";
+import { cpanLockFile } from "../toolchains/cpan-lock.mjs";
+import { acquirePerlInputs } from "../toolchains/perl-manager.js";
 
 /** Acquire test and analysis inputs through their locks without running the project checks. */
 export async function prepareNativeImageInputs(directory: string, distribution: string): Promise<void> {
@@ -32,6 +34,8 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
     if (existsSync(join(directory, "pnpm-lock.yaml")))
       await retainPnpmMetadata(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "Cargo.lock"))) await run("cargo", ["fetch", "--locked"]);
+    if (existsSync(join(directory, cpanLockFile)))
+      await acquirePerlInputs(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "go.mod"))) {
       const sums = join(directory, "go.sum");
       // The pruned build graph can omit test dependencies needed by offline go mod tidy.
