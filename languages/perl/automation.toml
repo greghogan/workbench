@@ -1,0 +1,71 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "prepare"]
+
+[[command]]
+role = "format"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "format"]
+
+[[command]]
+role = "lint"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "lint"]
+
+[[command]]
+role = "type"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "syntax"]
+
+[[command]]
+role = "test"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "test"]
+
+[command.coverage]
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "coverage"]
+stages = ["commit", "ci"]
+operating_systems = ["linux"]
+environments = ["native"]
+
+[command.coverage.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+toolchain = false
+
+[[command]]
+role = "build"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "build"]
+
+[[command]]
+role = "docs"
+command = ["node", "{workbench}/bin/workbench.mjs", "docs", "README.md"]
+
+[[command]]
+role = "format-write"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "format-write"]
+stages = []
+
+[[command]]
+role = "advisory"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "advisory"]
+stages = ["ci"]
+
+[[command]]
+role = "acquire"
+environment = "native"
+command = ["node", "{workbench}/bin/workbench.mjs", "native-image-inputs"]
+stages = []
+
+[[command]]
+role = "release-verify"
+command = ["node", "{workbench}/bin/workbench.mjs", "perl-check-exec", "--", "run", "scripts/check.pl", "release-verify"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage", "cover_db", "blib", "Makefile.perl", "Makefile.old", "MYMETA.json", "MYMETA.yml", "pm_to_blib"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage", "cover_db", "blib", "Makefile.perl", "Makefile.old", "MYMETA.json", "MYMETA.yml", "pm_to_blib", "local", "vendor"]
+stages = []

@@ -38,6 +38,7 @@ const files = {
   java: ".java-version",
   ruby: ".ruby-version",
   php: ".php-version",
+  perl: ".perl-version",
 };
 export const nativeToolVersionFiles = [
   ...Object.values(files),

@@ -21,6 +21,7 @@ export interface ArtifactSignature extends ArtifactSource {
 export interface SignedChecksums extends ArtifactSource {
   subject: string;
   signature: ArtifactSignature;
+  format?: "cpan";
 }
 
 /** Verify the publisher's signed catalog before using its artifact digest. */
@@ -29,6 +30,21 @@ export async function authenticateChecksums(
   digest: string,
   signal: AbortSignal,
 ): Promise<void> {
+  if (metadata.format === "cpan") {
+    const separator = metadata.subject.lastIndexOf("/");
+    const author = metadata.subject.slice(0, separator);
+    const archive = metadata.subject.slice(separator + 1);
+    const catalog = await authenticateClearSignedCatalog(
+      metadata,
+      metadata.signature.keys,
+      metadata.signature.signers,
+      signal,
+      true,
+    );
+    if (cpanCatalogChecksums(catalog, author).get(archive) !== digest)
+      throw new AcquisitionRejected("signed PAUSE catalog does not bind the expected author, archive, and digest");
+    return;
+  }
   const bytes = await authenticateCatalog(metadata, signal);
   const entries = bytes
     .toString("utf8")
@@ -72,6 +88,77 @@ export async function authenticateCatalog(
     await verifier.cancel();
   }
   return bytes;
+}
+
+/** Return only the verified plaintext of an OpenPGP clear-signed catalog. */
+export async function authenticateClearSignedCatalog(
+  source: ArtifactSource,
+  keys: string,
+  signers: readonly string[],
+  signal: AbortSignal,
+  historical = false,
+): Promise<string> {
+  const limit = 8 * 1024 ** 2;
+  const proof = await artifactProof(source.url, limit, "signed checksum catalog", signal, source.backupUrls);
+  const home = mkdtempSync(join(realpathSync.native(tmpdir()), "workbench-authentication-"));
+  const options = { cwd: home, env: process.env, signal, stopDescendantsOnExit: true };
+  const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
+  let descendantsActive = false;
+  try {
+    writeFileSync(join(home, "keys.asc"), keys, { mode: 0o600 });
+    writeFileSync(join(home, "catalog.asc"), proof.bytes, { mode: 0o600 });
+    const imported = await captureOwnedChild(
+      "gpg",
+      [...common, "--dearmor", "--output", "keys.gpg", "keys.asc"],
+      options,
+    );
+    descendantsActive = imported.descendantsActive === true;
+    const importFailure = processFailure("GnuPG key preparation", imported);
+    if (importFailure) throw importFailure;
+    const decrypt = async (time?: string) => {
+      const verified = await captureOwnedChild(
+        "gpg",
+        [
+          ...common,
+          "--no-default-keyring",
+          "--keyring",
+          "./keys.gpg",
+          "--status-fd",
+          "2",
+          ...(time ? ["--faked-system-time", time] : []),
+          "--decrypt",
+          "catalog.asc",
+        ],
+        options,
+        limit + 64 * 1024,
+      );
+      descendantsActive = verified.descendantsActive === true;
+      const failure = processFailure("upstream checksum verification", verified, { stderr: verified.stderr });
+      if (failure) throw failure;
+      return verified;
+    };
+    let verified = await decrypt();
+    if (historical && /^\[GNUPG:\] EXPKEYSIG /m.test(verified.stderr)) {
+      const signatures = [...verified.stderr.matchAll(/^\[GNUPG:\] VALIDSIG \S+ \S+ (\d+) 0 /gm)];
+      const issued = Number(signatures[0]?.[1]);
+      // CPAN retains catalogs signed by its retired batch keys. Require a valid historic signature
+      // and reject revocation or any bad signature reported by the verifier today.
+      if (
+        signatures.length !== 1 ||
+        !Number.isSafeInteger(issued) ||
+        issued <= 0 ||
+        issued >= Math.floor(Date.now() / 1000) ||
+        /^\[GNUPG:\] (?:REVKEYSIG|ERRSIG|BADSIG|EXPSIG|FAILURE)\b/m.test(verified.stderr)
+      )
+        throw new AcquisitionRejected("Cannot verify a historical checksum catalog");
+      verified = await decrypt(String(issued));
+    }
+    const signatures = verifiedSignatureStatus(verified.stderr, signers);
+    proof.accept({ verifiedAt: new Date().toISOString(), signatures });
+    return verified.stdout;
+  } finally {
+    if (!descendantsActive) rmSync(home, { recursive: true, force: true });
+  }
 }
 
 /** OpenPGP consumes the original HTTP bytes concurrently with extraction; no archive spool is needed. */
@@ -203,4 +290,22 @@ export async function signatureVerifier(signature: ArtifactSignature, signal: Ab
     }
     throw error;
   }
+}
+
+export function cpanCatalogChecksums(source: string, author: string): ReadonlyMap<string, string> {
+  const result = new Map<string, string>();
+  // PAUSE emits Perl hash syntax. Read only the signed fields needed to bind the exact author and archive;
+  // interpreting the catalog as Perl would execute repository-supplied data.
+  for (const match of source.matchAll(
+    /^ {2}'([A-Za-z0-9_.+-]+(?:\.tar\.gz|\.tgz))' => \{\r?\n((?:^ {4}.+\r?\n)+)^ {2}\},?\r?$/gm,
+  )) {
+    const file = required(match[1], "Missing PAUSE archive name");
+    const fields = required(match[2], "Missing PAUSE archive fields");
+    const paths = [...fields.matchAll(/^ {4}'cpan_path' => '([^']+)',?\r?$/gm)];
+    const digests = [...fields.matchAll(/^ {4}'sha256' => '([a-f0-9]{64})',?\r?$/gm)];
+    if (paths.length !== 1 || paths[0]?.[1] !== author || digests.length !== 1) continue;
+    if (result.has(file)) throw new Error(`Duplicate signed CPAN checksum: ${author}/${file}`);
+    result.set(file, required(digests[0]?.[1], "Missing signed SHA-256"));
+  }
+  return result;
 }

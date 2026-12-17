@@ -10,6 +10,7 @@ No records.
 - [workbench-go](../examples/languages/go/workbench/release-map.md)
 - [workbench-java](../examples/languages/java/workbench/release-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/release-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/release-map.md)
 - [workbench-php](../examples/languages/php/workbench/release-map.md)
 - [workbench-python](../examples/languages/python/workbench/release-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/release-map.md)

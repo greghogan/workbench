@@ -138,7 +138,13 @@ function tryMaterializeScopedAcquisition(
       const directory = path === "." ? "workbench" : `${path}/workbench`;
       return [...selectPaths([directory])].filter((entry) => {
         const name = entry.slice(directory.length + 1);
-        return entry === `${directory}/CHARTER.md` || (!name.includes("/") && /\.(?:json|toml)$/.test(name));
+        // The isolated acquisition checks compatibility against the captured policy, including supporting ADR files.
+        return (
+          name === "CHARTER.md" ||
+          name.startsWith("decisions/") ||
+          /^collections\/[^/]+\/(?:CHARTER\.md$|decisions\/)/.test(name) ||
+          (!name.includes("/") && /\.(?:json|toml)$/.test(name))
+        );
       });
     });
     const selected = new Set(

@@ -21,6 +21,7 @@ export function runtimeBuildEnvironment(
   run: typeof execute,
   source: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  languages: readonly string[] = ["ruby", "php"],
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const name of platformEnvironmentNames) {
@@ -29,11 +30,25 @@ export function runtimeBuildEnvironment(
   }
   env.PATH = platformHostDirectories(env, platform).join(delimiter);
   if (platform === "darwin") {
-    env.PKG_CONFIG_PATH = nativeHostRequirements(["ruby", "php"], platform)
+    env.PKG_CONFIG_PATH = nativeHostRequirements(languages, platform)
       .pkgConfigPackages.map((pkg) => join(hostPackagePrefix(pkg, run, env), "lib/pkgconfig"))
       .join(delimiter);
   }
   return env;
+}
+
+export function buildPerl(source: string, staging: string, destination: string, run: typeof execute): string {
+  if (process.platform === "win32") throw new Error("Windows Perl uses the Strawberry Perl portable distribution");
+  const env = runtimeBuildEnvironment(run, process.env, process.platform, ["perl"]);
+  const image = join(staging, "image");
+  reportImageTool("perl", "configure");
+  run("sh", ["Configure", "-des", `-Dprefix=${destination}`], { cwd: source, env });
+  reportImageTool("perl", "compile");
+  run("make", [`-j${String(cpuBudget())}`], { cwd: source, env });
+  reportImageTool("perl", "install");
+  run("make", ["install.perl", `DESTDIR=${image}`], { cwd: source, env });
+  reportImageTool("perl", "complete");
+  return join(image, destination);
 }
 
 /** Upstream configure/make installs into a private image; only the completed image is activated. */

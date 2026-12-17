@@ -1285,6 +1285,76 @@
       }
     }
   },
+  "perl": {
+    "5.42.3": {
+      "linux-x64": {
+        "url": "https://www.cpan.org/src/5.0/perl-5.42.3.tar.gz",
+        "sha256": "1137740985837b5cdf15f0cfab932279dcb4352f912fed6fc144e8b4f0823627",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "perl",
+        "checksums": {
+          "format": "cpan",
+          "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+          "subject": "S/SH/SHAY/perl-5.42.3.tar.gz",
+          "signature": {
+            "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+            "keys": "scripts/keys/cpan-pause.asc",
+            "signers": ["2E66557AB97C19C791AF8E20328DA867450F89EC"]
+          }
+        }
+      },
+      "linux-arm64": {
+        "url": "https://www.cpan.org/src/5.0/perl-5.42.3.tar.gz",
+        "sha256": "1137740985837b5cdf15f0cfab932279dcb4352f912fed6fc144e8b4f0823627",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "perl",
+        "checksums": {
+          "format": "cpan",
+          "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+          "subject": "S/SH/SHAY/perl-5.42.3.tar.gz",
+          "signature": {
+            "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+            "keys": "scripts/keys/cpan-pause.asc",
+            "signers": ["2E66557AB97C19C791AF8E20328DA867450F89EC"]
+          }
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://www.cpan.org/src/5.0/perl-5.42.3.tar.gz",
+        "sha256": "1137740985837b5cdf15f0cfab932279dcb4352f912fed6fc144e8b4f0823627",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "perl",
+        "checksums": {
+          "format": "cpan",
+          "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+          "subject": "S/SH/SHAY/perl-5.42.3.tar.gz",
+          "signature": {
+            "url": "https://cpan.metacpan.org/authors/id/S/SH/SHAY/CHECKSUMS",
+            "keys": "scripts/keys/cpan-pause.asc",
+            "signers": ["2E66557AB97C19C791AF8E20328DA867450F89EC"]
+          }
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54231_64bit/strawberry-perl-5.42.3.1-64bit-portable.zip",
+        "sha256": "6a081a811781c30aca51dbc036afd93092af91e3297901f02c17043795a10690",
+        "format": "zip",
+        "strip": 0,
+        "bin": "perl/bin",
+        "authenticationUnavailable": {
+          "reason": "Strawberry Perl publishes SHA-256 for the portable ZIP without a detached signature or signed attestation.",
+          "source": "https://strawberryperl.com/releases.html",
+          "checked": "2026-12-17"
+        }
+      }
+    }
+  },
   "php": {
     "8.5.13": {
       "linux-x64": {

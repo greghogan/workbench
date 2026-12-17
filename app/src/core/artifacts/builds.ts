@@ -66,6 +66,7 @@ const languageInputs: Record<string, string[]> = {
   rust: ["rust-toolchain.toml", "rust-toolchain-miri.toml", "Cargo.toml", "Cargo.lock"],
   go: [".go-version", "go.mod", "go.sum"],
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
+  perl: [".perl-version", "cpanfile", "cpanfile.snapshot", "cpan-archives.json"],
   java: [
     ".java-version",
     "pom.xml",
@@ -414,7 +415,7 @@ export function buildPaths(
               return languages.includes("rust");
             if (name === "GOFLAGS") return languages.includes("go");
             if (name === "WORKBENCH_CI_TARGET") return true;
-            return languages.some((language) => ["c", "cpp", "rust", "go", "ruby", "php"].includes(language));
+            return languages.some((language) => ["c", "cpp", "rust", "go", "ruby", "php", "perl"].includes(language));
           })
           .map((name) => {
             const value =

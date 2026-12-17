@@ -620,8 +620,14 @@ async function runConfiguredChecks(
   const scopedChecks = new Map(
     options.isolationGroups?.flatMap(({ backend, checks }) => checks.map((name) => [name, backend.kind] as const)),
   );
+  // Nix Docker moves the checkout to /work and mounts the distribution at its original path.
   const resolveCommand = (command: string[], name?: string) =>
-    resolveCheckCommand(directory, command, distribution, name !== undefined && scopedChecks.get(name) === "macos");
+    resolveCheckCommand(
+      directory,
+      command,
+      distribution,
+      environment === "nix-docker" || (name !== undefined && scopedChecks.get(name) === "macos"),
+    );
   const launcher = resolveCommand([node, "{workbench}/bin/workbench.mjs"]);
   const projectKey = options.machineJobserver
     ? createHash("sha256").update(registrationRoot(root)).digest("hex")

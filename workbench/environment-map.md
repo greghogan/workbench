@@ -10,6 +10,7 @@ No records.
 - [workbench-go](../examples/languages/go/workbench/environment-map.md)
 - [workbench-java](../examples/languages/java/workbench/environment-map.md)
 - [workbench-javascript](../examples/languages/javascript/workbench/environment-map.md)
+- [workbench-perl](../examples/languages/perl/workbench/environment-map.md)
 - [workbench-php](../examples/languages/php/workbench/environment-map.md)
 - [workbench-python](../examples/languages/python/workbench/environment-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/environment-map.md)

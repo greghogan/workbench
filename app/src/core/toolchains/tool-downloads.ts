@@ -48,7 +48,7 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp } from "../artifacts/runtime-builds.js";
+import { buildRuby, buildPhp, buildPerl } from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
@@ -64,7 +64,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php";
+  build?: "ruby" | "php" | "perl";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -414,6 +414,7 @@ async function installLockedAsset(directory: string, asset: ToolAsset): Promise<
     } else content = await extractArchive(required(archive, "expected verified archive download"), staging, asset);
     if (asset.build === "ruby") content = buildRuby(content, staging, directory, execute);
     if (asset.build === "php") content = buildPhp(content, staging, directory, execute);
+    if (asset.build === "perl") content = buildPerl(content, staging, directory, execute);
     if (asset.phpExtensions) {
       if (process.platform !== "win32" || asset.phpExtensions.some((name) => !/^[a-z]+$/.test(name)))
         throw new Error("invalid native PHP extension configuration");
