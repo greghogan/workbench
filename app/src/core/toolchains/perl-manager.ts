@@ -7,7 +7,7 @@ import { processFailure } from "../runtime/process-outcome.mjs";
 import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
 import { recoverCacheDestination, stageOwnedCacheTree, withCacheInstallation } from "../storage/cache-operations.js";
-import { withCacheLock } from "../storage/cache-lock.js";
+import { recoverCacheMetadataLock, withCacheLock } from "../storage/cache-lock.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
 import { createOwnedScratch, shortWindowsScratchParent, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -334,7 +334,7 @@ export async function executePerlCheck(directory: string, distribution: string, 
     }
     mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
     await withCacheLock(
-      `${destination}.lock`,
+      destination,
       async () => {
         if (!existsSync(destination)) await recoverCacheDestination(destination);
         const installed = cpanInstallationReady(destination, installation.identity, true);
@@ -364,6 +364,7 @@ export async function executePerlCheck(directory: string, distribution: string, 
       },
       undefined,
       cancellation.signal,
+      { onAbandoned: (expected) => recoverCacheMetadataLock(destination, { expected }) },
     );
   } finally {
     cancellation.close();

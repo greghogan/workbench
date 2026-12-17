@@ -92,13 +92,15 @@ platforms unavailable locally.
 ## Implementation account
 
 The Perl runtime, dependency verification, and check policy are recorded in
-[workbench:ADR-1A](../../../workbench/decisions/ADR-1A.md). Workbench builds Carton with MakeMaker and deploys the
-frozen snapshot from a local mirror of verified archives. Native acquisition verifies PAUSE's signed catalogs, including
-signatures made by retired subkeys during their validity. Nix and Guix reuse the authenticated SHA-256 pins.
+[workbench:ADR-1A](../../../workbench/decisions/ADR-1A.md). Native preparation verifies the locked archives once, using
+one keyring to authenticate PAUSE's signed catalogs, including signatures made by retired subkeys during their validity.
+Workbench builds Carton with MakeMaker and deploys the frozen snapshot from the verified local mirror. Nix and Guix
+reuse the authenticated SHA-256 pins.
 
-Carton builds and stages installations under a short, owned path on Windows. The prepared installation verifies its file
-inventory on reuse. The check session shares the interpreter ABI and coverage selection across Perl commands and ignores
-inherited Perl library paths.
+Carton builds and stages installations under a short, owned path on Windows, preferring the cache volume when it allows
+enough room for compiler paths. Preparation verifies a replacement before activation and preserves the previous tree for
+recovery until publication succeeds. It checks the installed inventory on reuse. The check session shares the
+interpreter ABI and coverage selection across Perl commands and ignores inherited Perl library paths.
 
 The Perl starter and reference share the same check definitions and lock format. The reference passed on all eight
 targets. The hosted Windows check installed the reference on a different drive from the checkout. The Linux x64 and

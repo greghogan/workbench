@@ -123,7 +123,7 @@ export async function extractFilteredArtifact(
   );
 }
 
-/** Extract acquired tar bytes with the same bounded reader used by filtered downloads. */
+/** Extract acquired tar bytes into private staging with the reader used by filtered downloads. */
 export async function extractVerifiedTar(
   archive: string,
   destination: string,
@@ -159,6 +159,7 @@ async function extractFilteredAttempt(
   const signature = asset.signature ? await signatureVerifier(asset.signature, signal) : undefined;
   const incoming = new DigestStream(limits.compressed, "tool download");
   const parser = tar.extract();
+  const content = join(destination, "content");
   const entries: ManifestEntry[] = [];
   const directories: { path: string; mode: number; mtime?: Date }[] = [];
   const names = new Set<string>();
@@ -169,6 +170,13 @@ async function extractFilteredAttempt(
   let compressedTask: Promise<void> | undefined;
   let decoderDone: Promise<void> | undefined;
   try {
+    let allowedMode = 0;
+    if (!filter) {
+      // Let the filesystem apply the process's creation mask inside the private staging directory.
+      mkdirSync(content, { mode: 0o777 });
+      allowedMode = lstatSync(content).mode & 0o777;
+      chmodSync(content, 0o700);
+    }
     if (asset.attestation) await authenticateAttestation(asset.attestation, asset.sha256, signal);
     if (asset.checksums) await authenticateChecksums(asset.checksums, asset.sha256, signal);
     const url = new URL(asset.url).pathname;
@@ -228,7 +236,7 @@ async function extractFilteredAttempt(
         const rootName = name.split("/")[0] ?? "";
         if (installationMetadata.has(rootName) || cacheBookkeepingLimit(rootName) !== undefined)
           throw new AcquisitionRejected("tool archive conflicts with installation metadata");
-        const output = join(destination, "content", name);
+        const output = join(content, name);
         const mode = (header.mode ?? (header.type === "directory" ? 0o755 : 0o644)) & (filter ? 0o755 : 0o777);
         if (header.type === "directory") {
           if (!filter) {
@@ -269,7 +277,6 @@ async function extractFilteredAttempt(
     }
     if (incoming.hash.digest("hex") !== asset.sha256) throw new AcquisitionRejected("tool artifact checksum mismatch");
     await signature?.finish();
-    const content = join(destination, "content");
     const linkNames = new Set(
       links.map((link) => (process.platform === "win32" ? link.path.toLowerCase() : link.path)),
     );
@@ -306,7 +313,7 @@ async function extractFilteredAttempt(
       for (const directory of directories) {
         const path = join(content, directory.path);
         if (directory.mtime) utimesSync(path, directory.mtime, directory.mtime);
-        chmodSync(path, directory.mode & ~process.umask());
+        chmodSync(path, directory.mode & allowedMode);
       }
       return content;
     }

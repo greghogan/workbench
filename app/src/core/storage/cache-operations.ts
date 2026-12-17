@@ -29,7 +29,7 @@ import {
   releaseAfterFailure,
 } from "./cache-lock.js";
 import { cachedAmount, withCacheMeasurementLocks } from "./cache-size.js";
-import type { CacheOperation } from "./cache-operation-contract.js";
+import { cacheOperationActions, type CacheOperation, type CacheOperationAction } from "./cache-operation-contract.js";
 import { combineFailures } from "../diagnostics/diagnostic-errors.mjs";
 import { cacheDeletionIdentity } from "./cache-plan-identity.js";
 import { isCacheBookkeeping } from "./cache-generation.mjs";
@@ -148,7 +148,7 @@ function lockVersion(lock: ReturnType<typeof inspectCacheMetadataLock>): unknown
 interface Receipt {
   version: 1;
   target: string;
-  action: "install" | "delete" | "replace";
+  action: CacheOperationAction;
   externalWriters: boolean;
   identity: string | null;
 }
@@ -216,7 +216,7 @@ function readReceipt(directory: string): Receipt {
     value.target === ".." ||
     /[/\\]/.test(value.target) ||
     !("action" in value) ||
-    !["install", "delete", "replace"].includes(String(value.action)) ||
+    !cacheOperationActions.some((action) => action === value.action) ||
     !("externalWriters" in value) ||
     typeof value.externalWriters !== "boolean" ||
     !("identity" in value) ||

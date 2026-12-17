@@ -1,6 +1,7 @@
 import { setupFindings } from "../projects/setup-protocol.js";
 import { decodeWorkerFailure } from "../http/error-response.js";
 import { isAbsolute } from "node:path";
+import { cacheOperationActions } from "../../core/storage/cache-operation-contract.js";
 import type { CacheSize } from "../../core/storage/cache-size.js";
 import { InvalidInput } from "../../core/runtime/input-errors.js";
 import { decodeProjectRegistry } from "../../core/projects/project-registry.js";
@@ -56,7 +57,7 @@ function operations(value: unknown): void {
     check(
       path(entry.directory) &&
         member(entry.location, ["operation", "unowned"]) &&
-        member(entry.action, ["install", "delete", "unknown"]) &&
+        (entry.action === "unknown" || member(entry.action, cacheOperationActions)) &&
         member(entry.state, ["active", "pending", "uncertain"]) &&
         hash(entry.digest) &&
         optionalBytes(entry.bytes) &&

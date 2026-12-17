@@ -33,6 +33,7 @@ import { startLogRun, finishLogRun, pruneLogRuns } from "../../../src/core/stora
 import { createHash, randomUUID } from "node:crypto";
 import { userDirectory } from "../../../src/core/storage/storage.ts";
 import { LogCompressionPreference } from "../../../src/core/diagnostics/diagnostic-contract.mjs";
+import { required } from "../../../src/core/runtime/values.mjs";
 
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>();
@@ -43,8 +44,8 @@ vi.mock("node:fs", async (original) => {
   return { ...actual, renameSync: vi.fn(actual.renameSync), cpSync: vi.fn(actual.cpSync) };
 });
 const remove = vi.mocked(rm).getMockImplementation();
-const rename = vi.mocked(renameSync).getMockImplementation()!;
-const copy = vi.mocked(cpSync).getMockImplementation()!;
+const rename = required(vi.mocked(renameSync).getMockImplementation(), "Filesystem rename implementation");
+const copy = required(vi.mocked(cpSync).getMockImplementation(), "Filesystem copy implementation");
 const roots: string[] = [];
 afterEach(() => {
   if (remove) vi.mocked(rm).mockImplementation(remove);

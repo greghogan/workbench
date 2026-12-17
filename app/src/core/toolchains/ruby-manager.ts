@@ -15,7 +15,7 @@ import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { readText } from "../runtime/files.js";
 import { assetFor } from "./native/native-assets.js";
-import { withCacheLock } from "../storage/cache-lock.js";
+import { recoverCacheMetadataLock, withCacheLock } from "../storage/cache-lock.js";
 import { userDirectory } from "../storage/storage.js";
 import { download } from "./tool-downloads.js";
 import { execute } from "./tool-execution.js";
@@ -348,22 +348,28 @@ export async function executeBundler(directory: string, distribution: string, ar
     await run();
     return;
   }
-  await withCacheLock(gems.path, async () => {
-    const verified = join(gems.path, gemReceipt);
-    if (!existsSync(gems.path)) await recoverCacheDestination(gems.path);
-    if (existsSync(verified) && readText(verified) === gems.identity) {
-      try {
-        execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
-        return;
-      } catch {
-        // Bundler will repair an incomplete installation from the verified archives.
+  await withCacheLock(
+    gems.path,
+    async () => {
+      const verified = join(gems.path, gemReceipt);
+      if (!existsSync(gems.path)) await recoverCacheDestination(gems.path);
+      if (existsSync(verified) && readText(verified) === gems.identity) {
+        try {
+          execute("ruby", [executable, "check"], { cwd: directory, env, capture: true });
+          return;
+        } catch {
+          // Bundler will repair an incomplete installation from the verified archives.
+        }
       }
-    }
-    if (process.platform !== "win32") rmSync(verified, { force: true });
-    await run();
-    if (process.platform === "win32") return;
-    verifyIdentity(gems.identity);
-    await mkdir(gems.path, { recursive: true, mode: 0o700 });
-    writeAtomic(verified, gems.identity, 0o600);
-  });
+      if (process.platform !== "win32") rmSync(verified, { force: true });
+      await run();
+      if (process.platform === "win32") return;
+      verifyIdentity(gems.identity);
+      await mkdir(gems.path, { recursive: true, mode: 0o700 });
+      writeAtomic(verified, gems.identity, 0o600);
+    },
+    undefined,
+    undefined,
+    { onAbandoned: (expected) => recoverCacheMetadataLock(gems.path, { expected }) },
+  );
 }
