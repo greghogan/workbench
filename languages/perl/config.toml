@@ -7,7 +7,7 @@ manifests = ["cpanfile", "Makefile.PL", "Build.PL"]
 native_tools = ["perl"]
 starter = [
   ".perl-version", ".gitignore", "cpanfile", "cpanfile.snapshot", "cpan-archives.json",
-  "Makefile.PL", "bin/workbench-count", "lib/Workbench/Count.pm", "t/count.t",
-  "scripts/check.pl", "README.md", "LICENSE",
+  "Makefile.PL", "MANIFEST", "bin/workbench-count", "lib/Workbench/Count.pm", "t/count.t",
+  "scripts/check.pl", ".perlcriticrc", "workbench/quality.json", "README.md", "LICENSE",
 ]
 starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

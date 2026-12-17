@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-L: Add Perl 5 support and document language coverage
@@ -56,7 +56,7 @@ affected language.
 ## Delivery checklist
 
 - [x] Provide pinned Perl interpreters and verified, locked CPAN preparation.
-- [ ] Ship the Perl starter and reference checks, qualify the eight targets, and document support for all bundled
+- [x] Ship the Perl starter and reference checks, qualify the eight targets, and document support for all bundled
       languages.
 
 ## Implementing-agent detail
@@ -101,3 +101,12 @@ Carton builds and stages installations under a short, owned path on Windows, pre
 enough room for compiler paths. Preparation verifies a replacement before activation and preserves the previous tree for
 recovery until publication succeeds. It checks the installed inventory on reuse. The check session shares the
 interpreter ABI and coverage selection across Perl commands and ignores inherited Perl library paths.
+
+The Perl coverage gate measures shipped modules and the command-line entry point using the ordinary tests. The source
+inventory and floor belong to the example project. The release stages files listed in its manifest, and verification
+exercises the resulting installation with the locked dependencies.
+
+The Perl starter and reference share the same check definitions and lock format. The reference passed on all eight
+targets. The hosted Windows check installed the reference on a different drive from the checkout. The Linux x64 and
+ARM64 consumer checks exercised initialization, adoption, and rejection of a broken application. Both Linux x64 managed
+release packages ran offline outside the source tree and package stores.

@@ -21,6 +21,11 @@ To build independently, install Perl 5.36 or newer, JSON::XS 4.0 or newer, a C c
 `perl Makefile.PL FIRST_MAKEFILE=Makefile.perl` and `make -f Makefile.perl test` from the project directory. With
 Strawberry Perl, use `gmake` in place of `make`. Run `perl -Ilib bin/workbench-count '[1,2]'` to check the command.
 
+## Starter checks
+
+Keep Perl::Critic policy in `.perlcriticrc`. Native Linux x64 also runs the TAP tests with statement coverage
+and measures modules under `lib/` and commands under `bin/`. Set the statement floor in `workbench/quality.json`.
+
 ## Refresh locked dependencies
 
 Edit `cpanfile` and resolve the proposed versions with Carton in a separate working copy, using a local CPAN mirror
@@ -31,6 +36,12 @@ signed `CHECKSUMS` catalog for every snapshot archive and each bootstrap archive
 Review both lock files together, then run `workbench prepare` and `workbench check`. Workbench authenticates the
 catalogs and checks the archived bytes again before building dependencies. If you prepare dependencies for Nix or
 Guix, refresh the corresponding managed-input pins with the lock files.
+
+## Release installation
+
+`MANIFEST` lists the project files staged for installation. The release check builds an owned installation and
+runs the installed command with the locked Perl dependencies. Use the `release-verify` role to check that same
+installation again.
 
 ## Distribution metadata
 
