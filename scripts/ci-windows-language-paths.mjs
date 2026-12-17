@@ -40,7 +40,7 @@ function tracked(source) {
 }
 function deep(parent) {
   let path = parent;
-  while (path.length < 290) path = join(path, "path-length-component-0123456789".slice(0, Math.min(32, 289 - path.length)));
+  while (path.length < 290) path = join(path, "path-length-component-0123456789".slice(0, Math.max(1, Math.min(32, 289 - path.length))));
   return path;
 }
 function checkValue(output, wanted) {
@@ -151,22 +151,21 @@ fn main() {
       local(process.execPath, [join(source, "scripts/check.mjs"), "build", distribution], {
         WORKBENCH_MAVEN_REPOSITORY: join(storage, "m2"),
       });
-      const artifact = join(physicalStorage, "java/target/count.jar");
-      const verify = () => checkValue(run("java.exe", ["-jar", artifact, "97", "banana"]), "3");
+      const verify = (base) => checkValue(run("java.exe", ["-jar", join(base, "java/target/count.jar"), "97", "banana"]), "3");
       phase = "run";
-      verify();
-      return verify;
+      verify(storage);
+      return () => verify(physicalStorage);
     }
     case "php": {
       const variables = { COMPOSER_VENDOR_DIR: join(storage, "vendor"), COMPOSER_CACHE_DIR: join(root, "composer") };
       local(process.execPath, [workbench, "php-package-manager-exec", "--",
         "install", "--prefer-dist", "--no-interaction", "--no-progress"], variables);
       phase = "run";
-      const verify = () => checkValue(run("php.exe", ["-r",
+      const verify = (base) => checkValue(run("php.exe", ["-r",
         "require $argv[1]; echo WorkbenchReference\\Arithmetic::countByte('banana', 97), PHP_EOL;",
-        join(physicalStorage, "vendor/autoload.php")]), "3");
-      verify();
-      return verify;
+        join(base, "vendor/autoload.php")]), "3");
+      verify(storage);
+      return () => verify(physicalStorage);
     }
     case "go": {
       const variables = { GOCACHE: join(storage, "cache"), GOMODCACHE: join(storage, "modules"),
