@@ -53,7 +53,7 @@ import { currentExecutionEnvironment } from "../environments/execution-context.j
 import { checkBatches } from "./check-control.js";
 import { inSelectedShell, type CheckEnvironment } from "../environments/environments.js";
 import { type CheckSelection } from "./check-plan.js";
-
+import { checkLanguageSession } from "./check-language-session.js";
 import { prepareCheckCommand } from "./check-preparation.js";
 import { linuxOfflineCommand, prepareIsolatedChecks, usesPreparedCheckModules } from "./check-isolation.js";
 import { checkBaseEnvironment } from "./check-environment.js";
@@ -84,6 +84,7 @@ function resolveAdmittedSession(
     throw new Error("Check definitions changed after admission. Run the checks again.");
   return {
     group,
+    languageSession: checkLanguageSession(root, directory, environment, options.coverageTools === true),
   };
 }
 export async function runConfiguredChecks(
@@ -102,7 +103,7 @@ export async function runConfiguredChecks(
         // A cancelled parent can close IPC before the advisory timing is delivered.
       });
   };
-  const { group } = await measureCheckPhase(
+  const { group, languageSession } = await measureCheckPhase(
     CheckWorkerPhase.Plan,
     () => resolveAdmittedSession(root, options, directory, environment),
     observe,
@@ -195,7 +196,7 @@ export async function runConfiguredChecks(
   ) =>
     [
       ...checkOutputPrelude(total, verbose, logID, control),
-
+      ...(languageSession?.prelude(launcher) ?? []),
       ...(cleanup
         ? [
             [
@@ -370,7 +371,7 @@ export async function runConfiguredChecks(
       );
       // An implicit pnpm install would invalidate the dependency paths captured for scoped checks.
       if (reusePreparedModules) prepared.env.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false";
-
+      if (!cleanup) languageSession?.prepare(prepared.env);
       const run = async (owner?: ProcessLock) => {
         cancellation.checkpoint();
         const use = async () => {
