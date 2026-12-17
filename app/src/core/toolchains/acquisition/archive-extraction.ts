@@ -41,14 +41,16 @@ function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefi
 }
 
 /** Preflight verified tar bytes before the platform extractor writes any archive member. */
-export async function boundTarArchive(archive: string, limits: ArtifactLimits, parent?: AbortSignal) {
-  const deadline = AbortSignal.timeout(limits.milliseconds);
-  const signal = parent ? AbortSignal.any([parent, deadline]) : deadline;
-  const entries: { name: string; type: tar.Header["type"] | null; linkname: string | null }[] = [];
+export async function boundTarArchive(
+  archive: string,
+  limits: ArtifactLimits,
+  signal = AbortSignal.timeout(limits.milliseconds),
+) {
+  const entries: Pick<tar.Header, "name" | "type" | "linkname">[] = [];
   let bytes = 0;
   for await (const { entry, size } of readTarEntries(archive, () => createReadStream(archive), limits, signal)) {
     const { name, type, linkname } = entry.header;
-    entries.push({ name, type: type ?? null, linkname: linkname ?? null });
+    entries.push({ name, type, linkname });
     bytes += size;
     if (bytes > limits.retained) throw new Error("archive exceeds its retained byte limit");
     await pipeline(

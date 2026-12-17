@@ -143,7 +143,16 @@ export async function withClearSignedCatalogVerifier<T>(
   inheritedWindowsJob?: InheritedWindowsJob,
 ): Promise<T> {
   const home = createOwnedScratch(tmpdir(), "workbench-catalog");
-  const common = ["--batch", "--no-options", "--homedir", ".", "--no-auto-key-retrieve", "--no-autostart"];
+  // Concurrent catalog verifiers share public keys. A persisted random seed would add shared mutable state.
+  const common = [
+    "--batch",
+    "--no-options",
+    "--homedir",
+    ".",
+    "--no-auto-key-retrieve",
+    "--no-autostart",
+    "--no-random-seed-file",
+  ];
   const gpg = (args: string[], limit = 1024 * 1024) =>
     captureOwnedChild(
       "gpg",
@@ -218,7 +227,14 @@ export async function withClearSignedCatalogVerifier<T>(
         throw failure;
       } finally {
         // Keep the keyring for the other authors and release this catalog after verification.
-        await settleCleanup([() => rmSync(catalog, { force: true })], verificationFailure);
+        await settleCleanup(
+          [
+            () => {
+              rmSync(catalog, { force: true });
+            },
+          ],
+          verificationFailure,
+        );
       }
     });
   } catch (error) {

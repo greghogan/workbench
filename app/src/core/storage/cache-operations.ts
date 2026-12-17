@@ -635,12 +635,17 @@ export function withCacheWriter<T>(
     signal,
     {
       ...(mutable === undefined ? {} : { mutable }),
-      onAbandoned: (expected) => recoverAbandonedCacheLock(directory, expected),
+      onAbandoned: (expected) => {
+        recoverAbandonedCacheLock(directory, expected);
+      },
     },
   );
 }
 
-type CachePreparation = (staging: string, method?: "rename" | "copy") => void | string | Promise<void | string>;
+type CachePreparation = (
+  staging: string,
+  method?: "rename" | "copy",
+) => string | undefined | Promise<string | undefined> | Promise<void>;
 interface CachePublication {
   mode?: "create" | "replace-owned";
   source?: string;

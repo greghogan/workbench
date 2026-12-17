@@ -32,7 +32,7 @@ export async function* readTarEntries(
     let count = 0;
     for await (const entry of parser) {
       signal.throwIfAborted();
-      const size = entry.header.size ?? 0;
+      const { size } = entry.header;
       if (!Number.isSafeInteger(size) || size < 0 || size > limits.file)
         throw new Error("archive entry exceeds its size limit");
       if (++count > limits.entries) throw new Error("archive exceeds its entry limit");

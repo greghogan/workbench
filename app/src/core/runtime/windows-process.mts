@@ -103,10 +103,10 @@ export class InheritedWindowsJob {
           maxBuffer: 64 * 1024,
           windowsHide: true,
         },
-        (error) =>
-          error
-            ? reject(new Error("Cannot verify membership in the supervised Windows job", { cause: error }))
-            : resolve(),
+        (error) => {
+          if (error) reject(new Error("Cannot verify membership in the supervised Windows job", { cause: error }));
+          else resolve();
+        },
       );
     });
     return new InheritedWindowsJob(name);
