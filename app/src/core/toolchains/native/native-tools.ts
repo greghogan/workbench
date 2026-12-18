@@ -37,7 +37,7 @@ export type NativeToolSelection = CompilerSelection & { excludeTool?: string[] }
 export function nativeEnvironment(
   directory: string,
   distribution: string,
-  selection: NativeToolSelection = {},
+  selection: NativeToolSelection & { onlyTool?: string } = {},
   base: NodeJS.ProcessEnv = currentExecutionEnvironment(),
   microsoft?: ResolvedMicrosoftSDK,
   provisioning = false,
@@ -59,7 +59,7 @@ export function nativeEnvironment(
   const paths: string[] = [];
   let rustBin: string | undefined;
   const tools = nativeTools(directory, distribution, selection).filter(
-    (tool) => !selection.excludeTool?.includes(tool.name),
+    (tool) => (!selection.onlyTool || tool.name === selection.onlyTool) && !selection.excludeTool?.includes(tool.name),
   );
   for (const tool of tools) {
     if (
@@ -590,8 +590,5 @@ export async function installContainerTools(root: string): Promise<void> {
   const asset = assetFor(distribution, tool);
   if (!asset) throw new Error("no verified Workbench Node artifact for this platform");
   await installAsset(toolDirectory(tool, asset), asset);
-  installContainerCLI(
-    distribution,
-    nativeEnvironment(distribution, distribution, {}, currentExecutionEnvironment(), undefined, true),
-  );
+  installContainerCLI(distribution, nativeEnvironment(distribution, distribution, { onlyTool: "node" }));
 }
