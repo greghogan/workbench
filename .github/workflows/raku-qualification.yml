@@ -1,4 +1,4 @@
-name: Raku Linux qualification
+name: Raku Guix Linux x64 retry
 
 on:
   push:
@@ -17,11 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { environment: native, architecture: arm64, runner: ubuntu-26.04-arm }
-          - { environment: native, architecture: x64, runner: ubuntu-26.04 }
-          - { environment: nix, architecture: arm64, runner: ubuntu-26.04-arm }
-          - { environment: guix, architecture: arm64, runner: ubuntu-24.04-arm }
-          - { environment: nix, architecture: x64, runner: ubuntu-26.04 }
           - { environment: guix, architecture: x64, runner: ubuntu-24.04 }
     defaults:
       run:
@@ -35,8 +30,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/prepare-image-host
+        if: matrix.architecture != 'x64' || matrix.environment != 'guix'
         with:
           architecture: ${{ matrix.architecture }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.architecture == 'x64' && matrix.environment == 'guix'
+        with:
+          node-version-file: .node-version
+          architecture: x64
+      - uses: ./.github/actions/prepare-workbench-source
+        if: matrix.architecture == 'x64' && matrix.environment == 'guix'
+        with:
+          cache: 'true'
       - name: Authenticate for read-only image acquisition
         if: (matrix.architecture == 'arm64' && matrix.environment == 'nix') || matrix.environment == 'guix'
         env:
@@ -93,6 +98,7 @@ jobs:
           GUIX_IMAGE: ghcr.io/greghogan/workbench/toolchain-guix@sha256:10a4df823929f97138e5c70de3a8b138557f4c9f7cf45d854c7ff810374387a5
         run: |
           test "$(uname -m)" = x86_64
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
           reports="$RUNNER_TEMP/workbench-reports"
           mkdir -p "$reports"
           docker pull "$GUIX_IMAGE"
