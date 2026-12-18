@@ -1,14 +1,15 @@
 import { posix } from "node:path";
 
-export function unsafeArchiveText(value: string): boolean {
+export function unsafeArchiveText(value: string, { allowPosixColon = false } = {}): boolean {
   return (
-    /[\\:]/.test(value) ||
+    value.includes("\\") ||
+    ((!allowPosixColon || process.platform === "win32") && value.includes(":")) ||
     value.split("").some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
   );
 }
 
-export function archivePath(path: string): string {
-  if (!path || unsafeArchiveText(path) || path.startsWith("/") || path.split("/").includes(".."))
+export function archivePath(path: string, options?: { allowPosixColon?: boolean }): string {
+  if (!path || unsafeArchiveText(path, options) || path.startsWith("/") || path.split("/").includes(".."))
     throw new Error(`unsafe tool archive path: ${JSON.stringify(path)}`);
   const normalized = posix.normalize(path.replace(/^\.\//, "").replace(/\/$/, ""));
   if (!normalized || normalized === ".") throw new Error("unsafe empty tool archive path");

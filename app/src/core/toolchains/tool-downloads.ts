@@ -193,17 +193,22 @@ export async function extractArchive(
   const tar = windows
     ? join(required(process.env.SystemRoot, "SystemRoot is required to locate Windows tar.exe"), "System32/tar.exe")
     : "tar";
-  const members = headers.filter((entry) => entry.name !== "." && entry.name !== "./");
-  const names = members.map((entry) => archivePath(entry.name));
+  // Rakudo Star contains extra distributions with colons in their names. Only
+  // the compiler and Zef sources are extracted, with the ordinary path rules.
+  const allowPosixColon = asset.build === "rakudo" && include !== undefined;
+  const members = headers
+    .filter((entry) => entry.name !== "." && entry.name !== "./")
+    .map((entry) => ({ ...entry, path: archivePath(entry.name, { allowPosixColon }) }));
+  const names = members.map(({ path }) => path);
   const key = (name: string) => (windows ? name.toLowerCase() : name);
   if (new Set(names.map(key)).size !== names.length) throw new Error("tool archive contains duplicate paths");
   const links = new Set<string>();
-  for (const { name, type, linkname } of members) {
+  for (const { name, path, type, linkname } of members) {
     if (type === "file" || type === "directory") continue;
     if (type !== "link" && type !== "symlink") throw new Error("tool archive contains a special file");
     if (!linkname || unsafeArchiveText(linkname) || linkname.startsWith("/"))
       throw new Error("unsafe tool archive link target");
-    links.add(key(archivePath(name)));
+    links.add(key(path));
     const resolved = type === "symlink" ? posix.normalize(posix.join(posix.dirname(name), linkname)) : linkname;
     archivePath(resolved);
     if (asset.strip === 1 && resolved.split("/")[0] !== name.split("/")[0])
@@ -223,14 +228,11 @@ export async function extractArchive(
     scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
     const cwd = alias?.path ?? destination;
     const list = include && scratch ? join(scratch, "paths") : undefined;
-    if (list)
-      writeFileSync(
-        list,
-        members
-          .filter((member) => include?.(archivePath(member.name)))
-          .map((member) => member.name)
-          .join("\0") + "\0",
-      );
+    if (list && include) {
+      const selected = members.filter(({ path }) => include(path));
+      for (const { path } of selected) archivePath(path);
+      writeFileSync(list, selected.map(({ name }) => name).join("\0") + "\0");
+    }
     // Open Windows archives in Node to retain Unicode paths, and tell bsdtar how to interpret member names.
     const input = windows ? createReadStream(archive) : undefined;
     try {

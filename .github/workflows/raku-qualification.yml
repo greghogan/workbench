@@ -52,7 +52,7 @@ jobs:
           fi
           node bin/workbench.mjs project add .
           if [[ "$CHECK_ENVIRONMENT" == native ]]; then
-            node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool raku
+            node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool rakudo
           fi
       - name: Run the Raku reference gate
         run: |
