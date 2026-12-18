@@ -10,7 +10,7 @@ import { artifactLimits } from "../../../../src/core/toolchains/acquisition/arti
 import { extractArchive, installAsset } from "../../../../src/core/toolchains/tool-downloads.ts";
 import { extractVerifiedTar } from "../../../../src/core/toolchains/filtered-artifacts.ts";
 import { packReleaseDirectory, unpackReleaseDirectory } from "../../../../src/core/artifacts/release-directory.ts";
-import { rakudoStarSource } from "../../../../src/core/artifacts/runtime-builds.ts";
+import { buildRakudo, rakudoStarSource } from "../../../../src/core/artifacts/runtime-builds.ts";
 import { createHash } from "node:crypto";
 
 const temporary: string[] = [];
@@ -50,31 +50,43 @@ test("ZIP extraction preserves executable content and supports the declared top 
   expect(readFileSync(join(content, "bin/checker"), "utf8")).toBe("ready");
 });
 
-test.skipIf(process.platform !== "linux")("Rakudo Star extracts only the required source distributions", async () => {
-  const pack = tar.pack();
-  pack.entry({ name: "star/src/rakudo-2026.11/Configure.pl" }, "configure");
-  pack.entry({ name: "star/src/rakudo-star-modules/zef/bin/zef" }, "zef");
-  pack.entry({ name: "star/src/rakudo-star-modules/App::Zef-Deps/META6.json" }, "ignored");
-  pack.finalize();
-  const chunks: Buffer[] = [];
-  for await (const chunk of pack) {
-    if (!Buffer.isBuffer(chunk)) throw new Error("Expected archive bytes");
-    chunks.push(chunk);
-  }
-  const bytes = Buffer.concat(chunks);
-  const { archive, destination } = fixture(bytes, ".tar");
-  const asset = {
-    url: "https://tools.example/rakudo-star.tar",
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    format: "tar" as const,
-    strip: 1,
-    bin: "bin",
-    build: "rakudo" as const,
-  };
-  const content = await extractArchive(archive, destination, asset, rakudoStarSource);
-  expect(readdirSync(join(content, "src/rakudo-star-modules"))).toEqual(["zef"]);
-  expect(readFileSync(join(content, "src/rakudo-2026.11/Configure.pl"), "utf8")).toBe("configure");
-});
+test.skipIf(process.platform !== "linux")(
+  "Rakudo Star builds the bundled compilers and Zef from selected inputs",
+  async () => {
+    const pack = tar.pack();
+    const compilers = ["moarvm-2026.11/MoarVM-2026.11", "nqp-2026.11/nqp-2026.11", "rakudo-2026.11/rakudo-2026.11"];
+    for (const source of compilers) pack.entry({ name: `star/src/${source}/Configure.pl` }, "configure");
+    pack.entry({ name: "star/src/rakudo-star-modules/zef/bin/zef" }, "zef");
+    pack.entry({ name: "star/src/rakudo-star-modules/App::Zef-Deps/META6.json" }, "ignored");
+    pack.finalize();
+    const chunks: Buffer[] = [];
+    for await (const chunk of pack) {
+      if (!Buffer.isBuffer(chunk)) throw new Error("Expected archive bytes");
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks);
+    const { root, archive, destination } = fixture(bytes, ".tar");
+    const asset = {
+      url: "https://tools.example/rakudo-star.tar",
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      format: "tar" as const,
+      strip: 1,
+      bin: "bin",
+      build: "rakudo" as const,
+    };
+    const content = await extractArchive(archive, destination, asset, rakudoStarSource);
+    expect(readdirSync(join(content, "src/rakudo-star-modules"))).toEqual(["zef"]);
+    const buildDirectories: string[] = [];
+    await buildRakudo(content, root, join(root, "runtime"), {
+      query: () => "",
+      run(command, _args, { cwd }) {
+        if (command !== "make") buildDirectories.push(relative(join(content, "src"), cwd));
+        return Promise.resolve();
+      },
+    });
+    expect(buildDirectories).toEqual([...compilers, "rakudo-star-modules/zef"]);
+  },
+);
 
 test("streaming release tar extraction preserves empty directories and executable files", async () => {
   const pack = tar.pack();
