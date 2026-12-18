@@ -47,10 +47,11 @@ jobs:
             --mount "type=bind,src=$PWD,dst=/work" \
             --mount "type=bind,src=$reports,dst=/reports" \
             --workdir /work "$GUIX_IMAGE")
-          trap 'docker rm -f "$container" >/dev/null' EXIT
+          trap 'docker rm -f "$container" >/dev/null; sudo chown -R "$(id -u):$(id -g)" "$reports"' EXIT
           docker exec -i "$container" /bin/bash -se <<'BASH'
           export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
           export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_STORAGE_ROOT=/opt/workbench/cache WORKBENCH_STORAGE_EXTERNAL=true
           export WORKBENCH_DATA_HOME=/opt/workbench/data
           export WORKBENCH_STATE_HOME=/opt/workbench/state
           unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
@@ -80,6 +81,7 @@ jobs:
           docker exec -i "$container" /bin/bash -se <<'BASH'
           export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
           export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_STORAGE_ROOT=/opt/workbench/cache WORKBENCH_STORAGE_EXTERNAL=true
           export WORKBENCH_DATA_HOME=/opt/workbench/data
           export WORKBENCH_STATE_HOME=/opt/workbench/state
           unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
