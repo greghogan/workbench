@@ -53,7 +53,13 @@ jobs:
           node bin/workbench.mjs project add .
           if [[ "$CHECK_ENVIRONMENT" == native ]]; then
             node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool rakudo
+          elif [[ "$CHECK_ENVIRONMENT" == nix-docker ]]; then
+            nix_image=$(sed -n 's/^nix_docker_image = "\([^"]*\)"$/\1/p' workbench/config.toml)
+            test -n "$nix_image"
+            docker pull "$nix_image"
           fi
+      - name: Acquire locked inputs
+        run: node bin/workbench.mjs prepare --path "$CHECK_ROOT" --environment "$CHECK_ENVIRONMENT" --verbose
       - name: Run the Raku reference gate
         run: |
           node bin/workbench.mjs check --path "$CHECK_ROOT" --environment "$CHECK_ENVIRONMENT" \

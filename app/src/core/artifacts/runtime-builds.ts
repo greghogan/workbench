@@ -71,7 +71,7 @@ export async function buildPerl(
 /** Retain the compiler inputs and Zef from Rakudo Star's signed source bundle. */
 export function rakudoStarSource(path: string): boolean {
   return (
-    /^(?:[^/]+\/)?src\/(?:moarvm-[^/]+|nqp-[^/]+|rakudo-[^/]+|rakudo-star-modules\/zef)(?:\/|$)/.test(path) &&
+    /^(?:[^/]+\/)?src\/(?:(?:moarvm|nqp|rakudo)-[0-9][^/]*|rakudo-star-modules\/zef)(?:\/|$)/.test(path) &&
     !path.split("/").some((part) => part === ".git" || part === ".precomp")
   );
 }
