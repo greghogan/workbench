@@ -26,6 +26,16 @@ jobs:
       - uses: ./.github/actions/prepare-workbench-source
         with:
           cache: 'true'
+      - name: Acquire the verified registry image
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          docker pull "$GUIX_IMAGE"
       - name: Qualify Raku against the pinned Guix channel
         shell: bash
         run: |
@@ -33,7 +43,7 @@ jobs:
           test "$(uname -m)" = aarch64
           reports="$RUNNER_TEMP/raku-guix"
           mkdir -p "$reports"
-          container=$(docker run --detach --privileged \
+          container=$(docker run --detach --privileged --pull never --network bridge \
             --mount "type=bind,src=$PWD,dst=/work" \
             --mount "type=bind,src=$reports,dst=/reports" \
             --workdir /work "$GUIX_IMAGE")
@@ -63,6 +73,14 @@ jobs:
           JS
           node bin/workbench.mjs project add .
           node bin/workbench.mjs prepare --path examples/languages/raku --environment guix --verbose
+          BASH
+          docker network disconnect bridge "$container"
+          docker exec -i "$container" /bin/bash -se <<'BASH'
+          export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
+          export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_DATA_HOME=/opt/workbench/data
+          export WORKBENCH_STATE_HOME=/opt/workbench/state
+          unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
           node bin/workbench.mjs check --path examples/languages/raku --environment guix \
             --stage ci --no-cache --plain --verbose --report /reports/checks.json
           BASH
