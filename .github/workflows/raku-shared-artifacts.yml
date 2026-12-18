@@ -1,0 +1,52 @@
+name: Raku shared artifact paths
+
+on:
+  push:
+    branches: [ci/raku-shared-artifacts]
+
+permissions:
+  contents: read
+
+jobs:
+  registry:
+    name: Signed OCI on the containerd image store
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/prepare-workbench-source
+        with:
+          cache: 'true'
+      - name: Exercise signing, transfer, and loading through a real registry
+        env:
+          WORKBENCH_TEST_OCI_REGISTRY: '1'
+        run: |
+          docker info --format '{{json .DriverStatus}}'
+          node node_modules/vitest/vitest.mjs run --configLoader native app/test/core/artifacts/oci_registry.test.mts
+  guix:
+    name: Guix ARM64 release with the hosted account
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare-image-host
+        with:
+          architecture: arm64
+      - name: Verify the offline package using the managed Guix daemon
+        shell: bash
+        run: |
+          id
+          test "$(id -u)" -ne 1000
+          node bin/workbench.mjs config set --scope global preparation.guix_store managed
+          node bin/workbench.mjs artifact build raku-guix-portable --kind release --target linux-arm64 --format archive \
+            --export "$RUNNER_TEMP/raku-archive" --json

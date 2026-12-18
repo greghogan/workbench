@@ -17,6 +17,7 @@ import { managedInputRepository, managedInputSource } from "../execution/environ
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { required } from "../runtime/invariants.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
+import { ownedPath } from "../runtime/paths.js";
 import { createCacheScratch, createOwnedScratch, removeOwnedTree } from "../runtime/owned-scratch.mjs";
 import { stageOwnedCacheTree, withCacheWriter } from "../storage/cache-operations.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
@@ -289,7 +290,7 @@ async function installProject(
   product: boolean,
 ): Promise<void> {
   const output = product
-    ? join(directory, "dist", "raku", "repository")
+    ? ownedPath(directory, "dist/raku/repository")
     : join(required(env.WORKBENCH_BUILD_DIR, "Run installation through a configured Workbench check"), "raku");
   if (!product) assertBuildOutput(output);
   await withCacheWriter(
