@@ -5,7 +5,7 @@ import {
 } from "../execution/environments/host-environment.js";
 import { nativeHostRequirements } from "../toolchains/native/native-host-requirements.mjs";
 import { delimiter, isAbsolute, join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
 import { execute, executeOwnedTool } from "../toolchains/tool-execution.js";
 import { reportImageTool } from "./image-tool-progress.mjs";
@@ -66,6 +66,51 @@ export async function buildPerl(
   await run("make", ["install.perl", `DESTDIR=${image}`], { cwd: source, env });
   reportImageTool("perl", "complete");
   return join(image, destination);
+}
+
+/** Retain the compiler inputs and Zef from Rakudo Star's signed source bundle. */
+export function rakudoStarSource(path: string): boolean {
+  return (
+    /^(?:[^/]+\/)?src\/(?:moarvm-[^/]+|nqp-[^/]+|rakudo-[^/]+|rakudo-star-modules\/zef)(?:\/|$)/.test(path) &&
+    !path.split("/").some((part) => part === ".git" || part === ".precomp")
+  );
+}
+
+export async function buildRakudo(
+  source: string,
+  staging: string,
+  _destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
+  const env = runtimeBuildEnvironment(query, process.env, process.platform, ["raku"]);
+  const prefix = join(staging, "image");
+  const sources = join(source, "src");
+  const releaseDirectories = readdirSync(sources);
+  for (const component of ["moarvm", "nqp", "rakudo"]) {
+    const release = releaseDirectories.find((entry) => entry.startsWith(`${component}-`));
+    if (!release) throw new Error(`Rakudo Star source has no ${component} release`);
+    const directory = join(sources, release);
+    const [name, ...extra] = readdirSync(directory);
+    if (!name || extra.length) throw new Error(`Invalid Rakudo Star source layout for ${component}`);
+    const options = { cwd: join(directory, name), env };
+    const flags = [`--prefix=${prefix}`, "--relocatable"];
+    if (component !== "moarvm") flags.push("--backend=moar");
+    reportImageTool("rakudo", "configure");
+    await run("perl", ["Configure.pl", ...flags], options);
+    reportImageTool("rakudo", "compile");
+    await run("make", [`-j${String(cpuBudget())}`], options);
+    reportImageTool("rakudo", "install");
+    await run("make", ["install"], options);
+  }
+  const home = join(staging, "zef-home");
+  mkdirSync(home);
+  await run(
+    join(prefix, "bin/raku"),
+    ["-Ilib", "bin/zef", "install", "--/update", "--/depends", "--/build-depends", "--/test-depends", "."],
+    { cwd: join(sources, "rakudo-star-modules", "zef"), env: { ...env, HOME: home, TMPDIR: home } },
+  );
+  reportImageTool("rakudo", "complete");
+  return prefix;
 }
 
 /** Upstream configure/make installs into a private image; only the completed image is activated. */

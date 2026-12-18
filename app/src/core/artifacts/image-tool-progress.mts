@@ -1,5 +1,5 @@
 /** Only these fields cross a container build's output boundary. */
-export type ImageTool = "ruby" | "php" | "perl";
+export type ImageTool = "ruby" | "php" | "perl" | "rakudo";
 export type ImageToolPhase = "acquire" | "configure" | "compile" | "install" | "complete";
 
 export function imageToolMarker(tool: ImageTool, phase: ImageToolPhase): string {
@@ -16,7 +16,7 @@ export function imageToolReader(report: (tool: ImageTool, phase: ImageToolPhase)
   return (chunk: string) => {
     const text = tail + chunk;
     for (const match of text.matchAll(
-      /\[workbench-image-tool (ruby|php|perl) (acquire|configure|compile|install|complete)\]/g,
+      /\[workbench-image-tool (ruby|php|perl|rakudo) (acquire|configure|compile|install|complete)\]/g,
     )) {
       if (match.index + match[0].length > tail.length) report(match[1] as ImageTool, match[2] as ImageToolPhase);
     }

@@ -57,6 +57,14 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
     )
     .map(([language]) => language);
   if (
+    runtime === "rakudo" ||
+    roots.some((root) => {
+      const path = join(root, ".tool-versions");
+      return existsSync(path) && /^[\t ]*rakudo[\t ]/m.test(readFileSync(path, "utf8"));
+    })
+  )
+    languages.push("raku");
+  if (
     roots.some((root) => {
       const path = join(root, ".tool-versions");
       return existsSync(path) && /^[\t ]*chromium-headless-shell[\t ]/m.test(readFileSync(path, "utf8"));
@@ -77,6 +85,7 @@ export function nativeHostRequirements(languages: readonly string[], platform: N
         ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
           ? packages[platform]
           : []),
+        ...(platform === "linux" && languages.includes("raku") ? ["build-essential", "perl"] : []),
         ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
       ]),

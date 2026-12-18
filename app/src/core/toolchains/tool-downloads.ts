@@ -51,7 +51,14 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp, buildPerl, runtimeBuildCommands } from "../artifacts/runtime-builds.js";
+import {
+  buildRuby,
+  buildPhp,
+  buildPerl,
+  buildRakudo,
+  rakudoStarSource,
+  runtimeBuildCommands,
+} from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
@@ -67,7 +74,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl";
+  build?: "ruby" | "php" | "perl" | "rakudo";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -400,11 +407,11 @@ async function installLockedAsset(
           required(archive, "expected verified archive download"),
           staging,
           asset,
-          undefined,
+          asset.build === "rakudo" ? rakudoStarSource : undefined,
           signal,
         );
       if (asset.build) {
-        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl }[asset.build];
+        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl, rakudo: buildRakudo }[asset.build];
         content = await build(
           content,
           staging,

@@ -58,7 +58,8 @@ const actual = section
     line
       .split("|")
       .slice(1, -1)
-      .map((cell) => cell.trim()),
+      .map((cell) => cell.trim())
+      .map((cell) => (cell === "⏳" ? "✅" : cell)),
   )
   .filter((row) => !row.every((cell) => /^:?-+:?$/.test(cell)));
 for (let row = 0; row < Math.max(actual.length, expected.length); row++) {

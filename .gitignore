@@ -106,6 +106,7 @@ __pycache__/
 !/scripts/java-sources.mjs
 !/app/src/core/execution/environments/managed/managed-check-inputs.mjs
 !/app/src/core/toolchains/cpan-lock.mjs
+!/app/src/core/toolchains/raku-lock.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
 !/app/src/core/execution/environments/managed/guix-manager-cache.mjs
 !/scripts/managed-files.mjs
@@ -196,3 +197,6 @@ __pycache__/
 /examples/languages/ruby/library/citations/
 /examples/languages/rust/library/citations/
 /examples/languages/typescript/library/citations/
+
+# Local citation documents; bibliographic records remain tracked.
+/examples/languages/raku/library/citations/

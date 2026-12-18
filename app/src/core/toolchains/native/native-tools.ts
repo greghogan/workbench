@@ -113,6 +113,7 @@ export function nativeEnvironment(
               .filter(Boolean)
               .join(delimiter);
           } else paths.push(join(directory, asset.bin));
+          if (adapter.artifactEnvironment === "raku") paths.push(join(directory, "share", "perl6", "site", "bin"));
           if (adapter.artifactEnvironment === "go") env.GOROOT = directory;
           if (adapter.artifactEnvironment === "java") env.JAVA_HOME = resolve(directory, asset.bin, "..");
           if (adapter.artifactEnvironment === "llvm") {
