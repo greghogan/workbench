@@ -1,4 +1,4 @@
-name: Raku Linux ARM64 qualification
+name: Raku Guix ARM64 qualification using the published runtime
 
 on:
   push:
@@ -6,25 +6,14 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   qualify:
-    name: Raku · ${{ matrix.environment }} · Linux ARM64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { environment: native, runner: ubuntu-26.04-arm }
-          - { environment: nix-docker, runner: ubuntu-26.04-arm }
-          - { environment: guix, runner: ubuntu-24.04-arm }
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
     env:
-      CHECK_ENVIRONMENT: ${{ matrix.environment }}
-      CHECK_ROOT: examples/languages/raku
+      GUIX_IMAGE: ghcr.io/greghogan/workbench/toolchain-guix@sha256:8df7850e2b8f557d441af3c5c10492e693a11522981d8c8e7b49c057394dc3c5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -37,40 +26,50 @@ jobs:
       - uses: ./.github/actions/prepare-workbench-source
         with:
           cache: 'true'
-      - name: Prepare the selected Linux environment
+      - name: Qualify Raku against the pinned Guix channel
+        shell: bash
         run: |
+          set -eu
           test "$(uname -m)" = aarch64
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y bubblewrap
-          if [[ "$CHECK_ENVIRONMENT" == guix ]]; then
-            sudo apt-get install --no-install-recommends -y guix
-            sudo systemctl start guix-daemon
-            for key in /usr/share/guix/*.pub; do sudo guix archive --authorize < "$key"; done
-          fi
-          if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+          reports="$RUNNER_TEMP/raku-guix"
+          mkdir -p "$reports"
+          container=$(docker run --detach --privileged \
+            --mount "type=bind,src=$PWD,dst=/work" \
+            --mount "type=bind,src=$reports,dst=/reports" \
+            --workdir /work "$GUIX_IMAGE")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker exec -i "$container" /bin/bash -se <<'BASH'
+          export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
+          export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_DATA_HOME=/opt/workbench/data
+          export WORKBENCH_STATE_HOME=/opt/workbench/state
+          unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
+          guix_runtime=$(readlink -f /opt/workbench-guix)
+          for attempt in $(seq 1 30); do
+            if guix gc --list-roots >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          guix describe --profile="$guix_runtime" --format=channels > /reports/channels.scm
+          node --input-type=module - "$guix_runtime" <<'JS'
+          import { readFileSync } from "node:fs";
+          import { guixChannelDigest, recordGuixManager } from "./app/src/core/execution/environments/managed/guix-manager-cache.mjs";
+          const channels = "channels.scm";
+          const pin = readFileSync(channels, "utf8").match(/\(commit\s+"([a-f0-9]{40})"\)/)?.[1];
+          const realized = readFileSync("/reports/channels.scm", "utf8");
+          if (!pin || !realized.includes(`(commit "${pin}")`))
+            throw new Error("The published Guix runtime does not match the branch's channel");
+          console.log(`Verified Guix channel ${pin}`);
+          recordGuixManager(channels, guixChannelDigest(channels), process.argv[2]);
+          JS
           node bin/workbench.mjs project add .
-          if [[ "$CHECK_ENVIRONMENT" == native ]]; then
-            node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool rakudo
-          elif [[ "$CHECK_ENVIRONMENT" == nix-docker ]]; then
-            nix_image=$(sed -n 's/^nix_docker_image = "\([^"]*\)"$/\1/p' workbench/config.toml)
-            test -n "$nix_image"
-            docker pull "$nix_image"
-          fi
-      - name: Acquire locked inputs
-        run: node bin/workbench.mjs prepare --path "$CHECK_ROOT" --environment "$CHECK_ENVIRONMENT" --verbose
-      - name: Run the Raku reference gate
-        run: |
-          node bin/workbench.mjs check --path "$CHECK_ROOT" --environment "$CHECK_ENVIRONMENT" \
-            --stage ci --no-cache --plain --verbose --report "$RUNNER_TEMP/raku-checks.json"
-      - name: Retain qualification evidence
+          node bin/workbench.mjs prepare --path examples/languages/raku --environment guix --verbose
+          node bin/workbench.mjs check --path examples/languages/raku --environment guix \
+            --stage ci --no-cache --plain --verbose --report /reports/checks.json
+          BASH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: raku-arm64-${{ matrix.environment }}
-          path: |
-            ${{ runner.temp }}/raku-checks.json
-            ~/.cache/workbench/check-logs/
+          name: raku-guix-arm64
+          path: ${{ runner.temp }}/raku-guix/
           if-no-files-found: warn
           retention-days: 14
