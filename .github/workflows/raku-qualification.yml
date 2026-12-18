@@ -1,4 +1,4 @@
-name: Raku managed ARM64 archives and toolchain images
+name: Raku Linux qualification
 
 on:
   push:
@@ -6,25 +6,28 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
-  artifacts:
-    name: ${{ matrix.builder }} ARM64
+  qualify:
+    name: Raku · ${{ matrix.environment }} · Linux ${{ matrix.architecture }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { builder: nix, runner: ubuntu-26.04-arm, archive: raku-nix-closure }
-          - { builder: guix, runner: ubuntu-24.04-arm, archive: raku-guix-portable }
+          - { environment: native, architecture: arm64, runner: ubuntu-26.04-arm }
+          - { environment: native, architecture: x64, runner: ubuntu-26.04 }
+          - { environment: nix, architecture: arm64, runner: ubuntu-26.04-arm }
+          - { environment: guix, architecture: arm64, runner: ubuntu-24.04-arm }
+          - { environment: nix, architecture: x64, runner: ubuntu-26.04 }
+          - { environment: guix, architecture: x64, runner: ubuntu-24.04 }
     defaults:
       run:
         shell: bash
     env:
-      BUILDER: ${{ matrix.builder }}
-      ARCHIVE: ${{ matrix.archive }}
-      TARGET: linux-arm64
+      CHECK_ROOT: examples/languages/raku
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,39 +36,117 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/prepare-image-host
         with:
-          architecture: arm64
-      - name: Configure the managed store
-        id: configure
+          architecture: ${{ matrix.architecture }}
+      - name: Authenticate for read-only image acquisition
+        if: (matrix.architecture == 'arm64' && matrix.environment == 'nix') || matrix.environment == 'guix'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+      - name: Run the standard CI gate with the signed ARM64 toolchain image
+        if: matrix.architecture == 'arm64' && matrix.environment != 'native'
+        env:
+          CI_MATRIX: ${{ toJSON(matrix) }}
         run: |
           test "$(uname -m)" = aarch64
-          node bin/workbench.mjs config set --scope global "preparation.${BUILDER}_store" managed
-          mkdir -p "$RUNNER_TEMP/raku-archive" "$RUNNER_TEMP/toolchain-image"
-      - name: Build and verify the Raku release archive
+          profile=$(node -p 'JSON.parse(process.env.CI_MATRIX).environment + "-toolchain"')
+          reference=$(node bin/workbench.mjs development images "$profile" --architecture arm64 --explain --json |
+            node -p 'JSON.parse(require("node:fs").readFileSync(0))[0].reference')
+          for _ in $(seq 1 40); do
+            if docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then break; fi
+            sleep 15
+          done
+          docker buildx imagetools inspect "$reference"
+          CI_MATRIX=$(node -e 'console.log(JSON.stringify({...JSON.parse(process.env.CI_MATRIX), paths:[process.env.CHECK_ROOT]}))')
+          export CI_MATRIX
+          node scripts/ci-hosted.mts environment
+      - name: Prepare Linux check isolation
+        if: matrix.environment == 'native' || (matrix.architecture == 'x64' && matrix.environment == 'nix')
         run: |
-          node bin/workbench.mjs artifact build "$ARCHIVE" --kind release --target "$TARGET" --format archive \
-            --export "$RUNNER_TEMP/raku-archive" --json 2> >(tee "$RUNNER_TEMP/raku-archive/build.log" >&2) \
-            > "$RUNNER_TEMP/raku-archive/selection.json"
-      - name: Retain the release archive and verification evidence
-        if: always() && steps.configure.outcome == 'success'
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y bubblewrap
+          if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run the native Raku reference gate
+        if: matrix.environment == 'native'
+        run: |
+          mkdir -p "$RUNNER_TEMP/workbench-reports"
+          node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool rakudo
+          node bin/workbench.mjs prepare --path "$CHECK_ROOT" --environment native --verbose
+          node bin/workbench.mjs check --path "$CHECK_ROOT" --environment native \
+            --stage ci --no-cache --plain --verbose --report "$RUNNER_TEMP/workbench-reports/raku-checks.json"
+      - name: Verify the locked Raku inputs and reference under x64 Nix
+        if: matrix.architecture == 'x64' && matrix.environment == 'nix'
+        run: |
+          test "$(uname -m)" = x86_64
+          nix_image=$(sed -n 's/^nix_docker_image = "\([^"]*\)"$/\1/p' workbench/config.toml)
+          test -n "$nix_image"
+          docker pull "$nix_image"
+          mkdir -p "$RUNNER_TEMP/workbench-reports"
+          node bin/workbench.mjs prepare --path "$CHECK_ROOT" --environment nix-docker --verbose
+          node bin/workbench.mjs check --path "$CHECK_ROOT" --environment nix-docker \
+            --stage ci --no-cache --plain --verbose --report "$RUNNER_TEMP/workbench-reports/raku-checks.json"
+      - name: Verify the locked Raku inputs and reference under x64 Guix
+        if: matrix.architecture == 'x64' && matrix.environment == 'guix'
+        env:
+          GUIX_IMAGE: ghcr.io/greghogan/workbench/toolchain-guix@sha256:10a4df823929f97138e5c70de3a8b138557f4c9f7cf45d854c7ff810374387a5
+        run: |
+          test "$(uname -m)" = x86_64
+          reports="$RUNNER_TEMP/workbench-reports"
+          mkdir -p "$reports"
+          docker pull "$GUIX_IMAGE"
+          container=$(docker run --detach --privileged --pull never --network bridge \
+            --mount "type=bind,src=$PWD,dst=/work" \
+            --mount "type=bind,src=$reports,dst=/reports" \
+            --workdir /work "$GUIX_IMAGE")
+          trap 'docker rm -f "$container" >/dev/null; sudo chown -R "$(id -u):$(id -g)" "$reports"' EXIT
+          docker exec -i "$container" /bin/bash -se <<'BASH'
+          export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
+          export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_STORAGE_ROOT=/opt/workbench/cache WORKBENCH_STORAGE_EXTERNAL=true
+          export WORKBENCH_DATA_HOME=/opt/workbench/data
+          export WORKBENCH_STATE_HOME=/opt/workbench/state
+          unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
+          guix_runtime=$(readlink -f /opt/workbench-guix)
+          for _ in $(seq 1 30); do
+            if guix gc --list-roots >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          guix gc --list-roots >/dev/null
+          guix describe --profile="$guix_runtime" --format=channels > /reports/channels.scm
+          node --input-type=module - "$guix_runtime" <<'JS'
+          import { readFileSync } from "node:fs";
+          import { guixChannelDigest, recordGuixManager } from "./app/src/core/execution/environments/managed/guix-manager-cache.mjs";
+          const channels = "channels.scm";
+          const pin = readFileSync(channels, "utf8").match(/\(commit\s+"([a-f0-9]{40})"\)/)?.[1];
+          const realized = readFileSync("/reports/channels.scm", "utf8");
+          if (!pin || !realized.includes(`(commit "${pin}")`)) {
+            throw new Error("The published Guix runtime does not match the branch's channel");
+          }
+          console.log(`Verified Guix channel ${pin}`);
+          recordGuixManager(channels, guixChannelDigest(channels), process.argv[2]);
+          JS
+          git config --global --add safe.directory /work
+          node bin/workbench.mjs project add .
+          node bin/workbench.mjs prepare --path examples/languages/raku --environment guix --verbose
+          BASH
+          docker network disconnect bridge "$container"
+          docker exec -i "$container" /bin/bash -se <<'BASH'
+          export HOME=/root PATH="/opt/workbench-guix/bin:$PATH"
+          export WORKBENCH_CACHE_HOME=/opt/workbench/cache
+          export WORKBENCH_STORAGE_ROOT=/opt/workbench/cache WORKBENCH_STORAGE_EXTERNAL=true
+          export WORKBENCH_DATA_HOME=/opt/workbench/data
+          export WORKBENCH_STATE_HOME=/opt/workbench/state
+          unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
+          node bin/workbench.mjs check --path examples/languages/raku --environment guix \
+            --stage ci --no-cache --plain --verbose --report /reports/raku-checks.json
+          BASH
+      - name: Retain qualification evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: raku-${{ matrix.builder }}-arm64-release
-          path: ${{ runner.temp }}/raku-archive/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-      - name: Build and verify the ARM64 toolchain image
-        if: always() && steps.configure.outcome == 'success' && !cancelled()
-        run: |
-          node bin/workbench.mjs artifact build "$BUILDER" --kind toolchain --target "$TARGET" --format oci --force \
-            --export "$RUNNER_TEMP/toolchain-image" --json 2> >(tee "$RUNNER_TEMP/toolchain-image/build.log" >&2) \
-            > "$RUNNER_TEMP/toolchain-image/selection.json"
-      - name: Retain the verified OCI image and build evidence
-        if: always() && steps.configure.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: raku-${{ matrix.builder }}-arm64-toolchain
-          path: ${{ runner.temp }}/toolchain-image/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
+          name: raku-${{ matrix.environment }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/workbench-reports/
+          if-no-files-found: warn
+          retention-days: 14
