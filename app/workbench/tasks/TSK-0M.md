@@ -38,9 +38,9 @@ coverage does not include the Raku ecosystem. Review the resulting format and ad
 
 ## Delivery checklist
 
-- [ ] Prepare pinned Raku toolchains and locked dependencies. Support verified offline installation into an owned
+- [x] Prepare pinned Raku toolchains and locked dependencies. Support verified offline installation into an owned
       repository and qualify the preparation paths on the intended targets.
-- [ ] Deliver the Raku language definition, starter, reference checks, installed-command verification, and
+- [x] Deliver the Raku language definition, starter, reference checks, installed-command verification, and
       supported-target matrix. Package the reference for Nix and Guix and verify the exported commands offline. Document
       the platform and check policy in a Raku ADR.
 
@@ -73,9 +73,17 @@ the runtime. Cold native preparation reverified the PAUSE catalog from cached in
 the checks with a read-only checkout. The dependency fixture installed a transitive graph, reused it after a checkout
 relocation, and rejected an altered archive.
 
-The packaged consumer walkthrough passed project creation, adoption, and the behavior-check failure case. The Nix
-closure and Guix relocatable archive passed verification in isolated containers without the source checkout or host
-stores.
+The hosted native Linux ARM64, macOS ARM64, Windows x64, and Nix ARM64 reference gates passed, including the
+installed-command check. The Rakudo Star installer selects the versioned compiler sources and bundled Zef. It validates
+the archive layout and extracts only that selection, excluding unrelated distributions bundled with Rakudo Star.
+
+Guix ARM64 passed three complete offline reference gates using the published image's Guix runtime after checking its
+channel against the project pin. A fresh host run prepared the dependencies but encountered a Zef segmentation fault
+during the installed-command check.
+
+The packaged consumer walkthrough passed project creation, adoption, and the behavior-check failure case on native Linux
+x64 and ARM64. The Nix closure and Guix relocatable archive passed verification in isolated containers without the
+source checkout or host stores.
 
 MoarVM bytecode annotations identified the missed branch and executable code in an untouched module and command.
 `Code::Coverable` and `Code::Coverage` counted 12 candidate lines on both runs with those files named explicitly. The
