@@ -71,6 +71,8 @@ jobs:
           console.log(`Verified Guix channel ${pin}`);
           recordGuixManager(channels, guixChannelDigest(channels), process.argv[2]);
           JS
+          git config --global --add safe.directory /work
+          git ls-tree -r --name-only HEAD -- workbench >/dev/null
           node bin/workbench.mjs project add .
           node bin/workbench.mjs prepare --path examples/languages/raku --environment guix --verbose
           BASH
@@ -81,8 +83,24 @@ jobs:
           export WORKBENCH_DATA_HOME=/opt/workbench/data
           export WORKBENCH_STATE_HOME=/opt/workbench/state
           unset WORKBENCH_PREPARED WORKBENCH_DEVCONTAINER WORKBENCH_ENVIRONMENTS WORKBENCH_OFFLINE
-          node bin/workbench.mjs check --path examples/languages/raku --environment guix \
-            --stage ci --no-cache --plain --verbose --report /reports/checks.json
+          for attempt in 1 2 3; do
+            set +e
+            node bin/workbench.mjs check --path examples/languages/raku --environment guix \
+              --stage ci --no-cache --plain --verbose --report "/reports/checks-$attempt.json"
+            status=$?
+            set -e
+            printf 'Reference gate attempt %s: %s\n' "$attempt" "$status"
+            if test "$status" != 0; then
+              mkdir -p /reports/logs
+              cp -r "$WORKBENCH_STATE_HOME/logs/cli/." /reports/logs/
+              profile=$(find /var/guix/profiles/per-user/root -maxdepth 1 -name 'workbench-*' -type l -print -quit)
+              if test -n "$profile"; then
+                cd examples/languages/raku
+                guix shell --profile="$profile" -- raku -e 'say $*RAKU.compiler.version; say $*VM.version'
+              fi
+              exit "$status"
+            fi
+          done
           BASH
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
