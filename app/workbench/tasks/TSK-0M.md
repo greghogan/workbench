@@ -69,23 +69,21 @@ coverage does not include the Raku ecosystem. Review the resulting format and ad
 
 ## Implementation account
 
-Native Linux x64 and the pinned Nix and Guix x64 environments passed the reference gate, including execution through the
-installed launcher. The Linux x64 source-build rehearsal installed Zef from Rakudo Star and ran both after relocating
-the runtime. Cold native preparation reverified the PAUSE catalog from cached inputs with networking disabled and ran
-the checks with a read-only checkout. The dependency fixture installed a transitive graph, reused it after a checkout
-relocation, and rejected an altered archive.
+The hosted reference gates passed on native Linux x64 and ARM64, macOS ARM64, and Windows x64, and under Nix and Guix on
+both Linux architectures, including execution through the installed launcher. The ARM64 managed gates authenticated and
+pulled the published toolchain images before running the reference checks. An earlier Guix ARM64 run using the pinned
+runtime passed three offline reference gates. A separate fresh-host run encountered a Zef segmentation fault during the
+installed-command check.
 
-The hosted native Linux ARM64, macOS ARM64, Windows x64, and Nix ARM64 reference gates passed, including the
-installed-command check. The Rakudo Star installer selects the versioned compiler sources and bundled Zef. It validates
-the archive layout and extracts only that selection, excluding unrelated distributions bundled with Rakudo Star.
-
-Guix ARM64 passed three complete offline reference gates using the published image's Guix runtime after checking its
-channel against the project pin. A fresh host run prepared the dependencies but encountered a Zef segmentation fault
-during the installed-command check.
+The Rakudo Star installer validates the archive layout and extracts the versioned compiler sources and bundled Zef. The
+Linux x64 source-build rehearsal installed both and ran them after relocating the runtime. Cold native preparation
+reverified the PAUSE catalog from cached inputs with networking disabled and ran the checks with a read-only checkout.
+The dependency fixture installed a transitive graph, reused it after a checkout relocation, and rejected an altered
+archive.
 
 The packaged consumer walkthrough passed project creation, adoption, and the behavior-check failure case on native Linux
-x64 and ARM64. The Nix closure and Guix relocatable archive passed verification in isolated containers without the
-source checkout or host stores.
+x64 and ARM64. The Nix closure and Guix relocatable archive passed offline verification on both architectures in
+isolated containers without the source checkout or host stores.
 
 MoarVM bytecode annotations identified the missed branch and executable code in an untouched module and command.
 `Code::Coverable` and `Code::Coverage` counted 12 candidate lines on both runs with those files named explicitly. The

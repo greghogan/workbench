@@ -8,7 +8,7 @@ in pkgs.stdenvNoCC.mkDerivation {
     root = ./.;
     fileset = pkgs.lib.fileset.unions [ ./META6.json ./LICENSE ./bin/workbench-count ./lib/Workbench/Count.rakumod ./scripts/install-release.sh ];
   };
-  nativeBuildInputs = [ pkgs.rakudo ];
+  nativeBuildInputs = [ pkgs.rakudo inputs ];
   dontConfigure = true;
   dontBuild = true;
   installPhase = ''

@@ -58,22 +58,21 @@ release)
             exit 1
         fi
     fi
-    if [ "$builder" = guix ]; then
-        if ! getent group "$gid" >/dev/null; then
-            groupadd -g "$gid" "workbench-client-$gid"
-        fi
-        if ! getent passwd "$uid" >/dev/null; then
-            useradd -u "$uid" -g "$gid" -d /tmp/workbench-builder-home -s /usr/sbin/nologin "workbench-client-$uid"
-        fi
-        # The bootstrap already matches the release's selected channels.
-        export WORKBENCH_RELEASE_GUIX=/opt/workbench-guix/bin/guix
-    fi
     ;;
 *)
     echo 'Expected image or release' >&2
     exit 2
     ;;
 esac
+# Guix resolves the client's numeric credentials against the container's account database.
+if [ "$builder" = guix ]; then
+    if ! getent group "$gid" >/dev/null; then
+        groupadd -g "$gid" "workbench-client-$gid"
+    fi
+    if ! getent passwd "$uid" >/dev/null; then
+        useradd -u "$uid" -g "$gid" -d /tmp/workbench-builder-home -s /usr/sbin/nologin "workbench-client-$uid"
+    fi
+fi
 chown "$uid:$gid" /tmp/workbench-builder-home /output
 export HOME=/tmp/workbench-builder-home NIX_REMOTE=daemon
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"

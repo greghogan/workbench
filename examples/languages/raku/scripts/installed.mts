@@ -3,15 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const launcher = process.argv[2];
-if (!launcher) throw new Error("Expected the Workbench launcher");
+const product = process.argv[2];
+if (!product) throw new Error("Expected the prepared Raku build product");
+const repository = resolve(product);
 
 const work = mkdtempSync(join(tmpdir(), "raku-installed-"));
 try {
-  const repository = join(work, "repository");
-  execFileSync(process.execPath, [resolve(launcher), "raku-check-exec", "--", "install", repository], {
-    stdio: "inherit",
-  });
   const command = join(repository, "bin", process.platform === "win32" ? "workbench-count.exe" : "workbench-count");
   const libraries = [`inst#${repository}`, process.env.RAKULIB].filter(Boolean).join(",");
   // Invoke the installed launcher with both repositories from outside the source tree.

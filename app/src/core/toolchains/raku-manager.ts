@@ -1,17 +1,27 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { assertBuildOutput } from "../artifacts/builds.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { required } from "../runtime/invariants.js";
-import { readBoundedFile } from "../runtime/file-reads.js";
+import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { createCacheScratch, createOwnedScratch, removeOwnedTree } from "../runtime/owned-scratch.mjs";
 import { stageOwnedCacheTree, withCacheWriter } from "../storage/cache-operations.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
-import { cpanCatalogTrust } from "./acquisition/artifact-signatures.js";
+import { verifyPauseArchives } from "./pause-catalog.js";
+import { mapWork } from "../execution/checks/work-admission.mjs";
 import { extractVerifiedTar } from "./filtered-artifacts.js";
 import {
   assertRakuIdentity,
@@ -39,42 +49,65 @@ function privateEnvironment(env: NodeJS.ProcessEnv, directory: string): NodeJS.P
   return { ...env, HOME: directory, USERPROFILE: directory, TMPDIR: directory, TMP: directory, TEMP: directory };
 }
 
-function rakuArchiveResolver(directory: string, distribution: string, signal: AbortSignal) {
+async function acquireRakuArchives(
+  directory: string,
+  distribution: string,
+  archives: readonly RakuArchive[],
+  signal: AbortSignal,
+): Promise<string[]> {
   const managed = managedInputRepository(directory);
-  let trust: ReturnType<typeof cpanCatalogTrust> | undefined;
-  return (archive: RakuArchive): Promise<string> => {
-    signal.throwIfAborted();
-    if (managed) return Promise.resolve(managedInputSource(managed, archive.url, rakuArchiveIntegrity(archive)));
-    if (!archive.pause) return download(archive, { signal });
-    const author = archive.pause.slice(0, archive.pause.lastIndexOf("/"));
-    const url = `https://cpan.metacpan.org/authors/id/${author}/CHECKSUMS`;
-    trust ??= cpanCatalogTrust(distribution);
-    return download(
-      {
-        ...archive,
-        checksums: { format: "cpan", url, subject: archive.pause, signature: { url, ...trust } },
-      },
-      { signal },
-    );
-  };
+  if (managed)
+    return archives.map((archive) => {
+      signal.throwIfAborted();
+      return managedInputSource(managed, archive.url, rakuArchiveIntegrity(archive));
+    });
+
+  await verifyPauseArchives(
+    distribution,
+    archives.flatMap((archive) => (archive.pause ? [[archive.pause, archive] as const] : [])),
+    signal,
+  );
+  return mapWork(archives, { capacity: 4, signal }, (archive) => download(archive, { signal }));
 }
 
 export async function acquireRakuInputs(directory: string, distribution: string, signal: AbortSignal): Promise<void> {
-  const acquire = rakuArchiveResolver(directory, distribution, signal);
-  for (const archive of readRakuLock(directory)) await acquire(archive);
+  await acquireRakuArchives(directory, distribution, readRakuLock(directory), signal);
+}
+
+function rakuToolIdentity(command: string, directory: string, env: NodeJS.ProcessEnv): string {
+  const suffixes = process.platform === "win32" ? ["", ".com", ".exe", ".bat", ".cmd"] : [""];
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1];
+  const search = path?.split(delimiter) ?? [];
+  if (process.platform === "win32") search.unshift(directory);
+  for (const parent of search) {
+    for (const suffix of suffixes) {
+      const candidate = resolve(directory, parent, command + suffix);
+      try {
+        accessSync(candidate, process.platform === "win32" ? constants.F_OK : constants.X_OK);
+        if (!statSync(candidate).isFile()) continue;
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+        throw error;
+      }
+      const executable = realpathSync(candidate);
+      const managed = /^\/(?:nix|gnu)\/store\/[^/]+/.exec(executable);
+      if (managed) return managed[0];
+      const receipt = join(dirname(dirname(executable)), ".workbench-artifact");
+      if (existsSync(receipt)) return readBoundedFile(receipt, 128, "Rakudo tool receipt").toString("utf8").trim();
+      return hashFile(executable, 128 * 1024 ** 2, "Raku tool executable");
+    }
+  }
+  throw new Error(`Required Raku tool '${command}' is unavailable in the selected environment`);
 }
 
 export function rakuCheckInstallation(directory: string, env: NodeJS.ProcessEnv) {
   const runtime =
     env.WORKBENCH_RAKU_RUNTIME ??
-    execute("raku", ["-e", 'put ($*RAKU.compiler.id, $*RAKU.compiler.version, $*VM.version).join(",")'], {
-      cwd: directory,
-      env: cleanEnvironment(env),
-      capture: true,
-      timeout: 10_000,
-    }).trim();
-  if (!/^[A-Za-z0-9.,_+-]+$/.test(runtime)) throw new Error("Invalid Raku runtime identity");
-  const hash = createHash("sha256").update(JSON.stringify([1, process.platform, process.arch, runtime]));
+    createHash("sha256")
+      .update(JSON.stringify(["raku", "zef"].map((command) => rakuToolIdentity(command, directory, env))))
+      .digest("hex");
+  if (!/^[a-f0-9]{64}$/.test(runtime)) throw new Error("Invalid Raku toolchain identity");
+  const hash = createHash("sha256").update(JSON.stringify([2, process.platform, process.arch, runtime]));
   for (const file of rakuInputFiles) {
     const input = readBoundedFile(join(directory, file), 1024 * 1024, "Raku dependency input");
     hash.update(createHash("sha256").update(input).digest());
@@ -154,11 +187,8 @@ async function prepareRaku(
       const installed = rakuInstallationReady(destination, installation.identity);
       if (installed && !env.WORKBENCH_PREPARE_HOST_CACHE) return;
       const lock = readRakuLock(directory);
-      const acquire = rakuArchiveResolver(directory, distribution, signal);
-      if (installed) {
-        for (const archive of lock) await acquire(archive);
-        return;
-      }
+      const archives = await acquireRakuArchives(directory, distribution, lock, signal);
+      if (installed) return;
       const work = createCacheScratch(dirname(destination), "raku", cacheScratchRoot());
       let failure: unknown;
       try {
@@ -171,7 +201,7 @@ async function prepareRaku(
         for (const [index, archive] of lock.entries()) {
           const staging = join(work.directory, String(index));
           mkdirSync(staging);
-          const file = await acquire(archive);
+          const file = required(archives[index], "Missing acquired Raku archive");
           const source = await extractVerifiedTar(
             file,
             staging,
@@ -256,17 +286,12 @@ async function installProject(
   config: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  requested?: string,
+  product: boolean,
 ): Promise<void> {
-  if (requested) {
-    await installDistribution(config, requested, directory, env, signal);
-    return;
-  }
-  const output = join(
-    required(env.WORKBENCH_BUILD_DIR, "Run installation through a configured Workbench check"),
-    "raku",
-  );
-  assertBuildOutput(output);
+  const output = product
+    ? join(directory, "dist", "raku", "repository")
+    : join(required(env.WORKBENCH_BUILD_DIR, "Run installation through a configured Workbench check"), "raku");
+  if (!product) assertBuildOutput(output);
   await withCacheWriter(
     output,
     async (publish) => {
@@ -286,11 +311,11 @@ export async function executeRakuCheck(directory: string, distribution: string, 
   const env = cleanEnvironment(process.env);
   const valid =
     action === "install"
-      ? args.length === 0 || (args.length === 1 && isAbsolute(args[0] ?? ""))
+      ? args.length === 0 || (args.length === 1 && args[0] === "--product")
       : action === "exec"
         ? args.length > 0
         : ["prepare", "syntax", "test"].includes(action ?? "") && args.length === 0;
-  if (!valid) throw new Error("Expected prepare, syntax, test, install [absolute repository], or exec <command>");
+  if (!valid) throw new Error("Expected prepare, syntax, test, install [--product], or exec <command>");
   const cancellation = processCancellation();
   try {
     const installation = rakuCheckInstallation(directory, env);
@@ -324,7 +349,7 @@ export async function executeRakuCheck(directory: string, distribution: string, 
       else {
         const config = join(work.directory, "zef.json");
         writeOfflineConfig(config);
-        await installProject(directory, config, commandEnv, cancellation.signal, args[0]);
+        await installProject(directory, config, commandEnv, cancellation.signal, args[0] === "--product");
       }
     } catch (error) {
       commandFailure = error;

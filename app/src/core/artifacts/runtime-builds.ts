@@ -5,7 +5,7 @@ import {
 } from "../execution/environments/host-environment.js";
 import { nativeHostRequirements } from "../toolchains/native/native-host-requirements.mjs";
 import { delimiter, isAbsolute, join } from "node:path";
-import { mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
 import { execute, executeOwnedTool } from "../toolchains/tool-execution.js";
 import { reportImageTool } from "./image-tool-progress.mjs";
@@ -85,14 +85,19 @@ export async function buildRakudo(
   const env = runtimeBuildEnvironment(query, process.env, process.platform, ["raku"]);
   const prefix = join(staging, "image");
   const sources = join(source, "src");
-  const releaseDirectories = readdirSync(sources);
-  for (const component of ["moarvm", "nqp", "rakudo"]) {
-    const release = releaseDirectories.find((entry) => entry.startsWith(`${component}-`));
-    if (!release) throw new Error(`Rakudo Star source has no ${component} release`);
-    const directory = join(sources, release);
-    const [name, ...extra] = readdirSync(directory);
-    if (!name || extra.length) throw new Error(`Invalid Rakudo Star source layout for ${component}`);
-    const options = { cwd: join(directory, name), env };
+  const releaseDirectories = readdirSync(sources, { withFileTypes: true });
+  const components = ["moarvm", "nqp", "rakudo"].map((component) => {
+    const matches = releaseDirectories.filter((entry) => entry.isDirectory() && entry.name.startsWith(component + "-"));
+    const [release, ...duplicates] = matches;
+    if (!release || duplicates.length) throw new Error(`Expected one Rakudo Star source release for ${component}`);
+    const directory = join(sources, release.name);
+    const [entry, ...extra] = readdirSync(directory, { withFileTypes: true });
+    if (!entry?.isDirectory() || extra.length || !existsSync(join(directory, entry.name, "Configure.pl")))
+      throw new Error(`Invalid Rakudo Star source layout for ${component}`);
+    return { component, cwd: join(directory, entry.name) };
+  });
+  for (const { component, cwd } of components) {
+    const options = { cwd, env };
     const flags = [`--prefix=${prefix}`, "--relocatable"];
     if (component !== "moarvm") flags.push("--backend=moar");
     reportImageTool("rakudo", "configure");

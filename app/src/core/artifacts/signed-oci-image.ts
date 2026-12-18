@@ -29,6 +29,7 @@ import {
   qualifyOfflineProfileImage,
   verifyOfflineProfile,
 } from "./offline-profiles.js";
+import { findDockerImage } from "./image-transfer-archive.js";
 import { imageReference } from "./container-references.js";
 import { publisherSigningPolicy, signPublisherFile, verifyPublisherFiles } from "./publisher-signatures.mts";
 
@@ -220,7 +221,8 @@ async function prepareSignedImage(
   if (!revision) throw new InvalidInput("Sign a prepared image from a clean source revision");
   const originalLayout = join(scratch.directory, "image-layout");
   const pristine = await stageDockerImage(original.image, originalLayout, scratch, signal);
-  if (pristine.configDigest !== original.image) throw new InvalidInput("Prepared image changed during export");
+  if (!ociDockerIdentities(pristine).includes(original.image))
+    throw new InvalidInput("Prepared image changed during export");
   let image = original.image;
   let layout = pristine;
   if (profile.builder === "native") {
@@ -239,12 +241,11 @@ async function prepareSignedImage(
     );
     await rm(payload, { recursive: true });
     layout = await appendOciMetadataLayer(pristine, originalLayout, metadata, parents, signal);
-    image = layout.configDigest;
-    await loadVerifiedLayout(layout, scratch, signal);
+    image = await loadVerifiedLayout(layout, scratch, signal);
   }
   await qualifyOfflineProfileImage(root, name, architecture, image, identity.inputs);
   if (
-    layout.configDigest !== image ||
+    !ociDockerIdentities(layout).includes(image) ||
     offlineInputs(root, profile, architecture) !== identity.inputs ||
     artifactSourceRevision(root) !== revision
   )
@@ -256,6 +257,10 @@ async function prepareSignedImage(
   await verifyPublisherFiles(policy, "release", [{ file, signature: file + ".sig" }], signal);
   const signature = readBoundedFile(file + ".sig", imageSignatureLimit, "image digest signature");
   return { identity, layout, signed: Buffer.from(signed), signature };
+}
+
+function ociDockerIdentities(layout: StagedOciLayout): string[] {
+  return [layout.digest, layout.configDigest];
 }
 
 async function loadVerifiedLayout(
@@ -272,6 +277,9 @@ async function loadVerifiedLayout(
   });
   const failure = processFailure("Load verified OCI image", outcome, outcome);
   if (failure) throw failure;
+  const loaded = await findDockerImage(ociDockerIdentities(layout), signal);
+  if (!loaded) throw new InvalidInput("Docker did not load the authenticated OCI image");
+  return loaded;
 }
 
 /** Retain only the verified blobs from Docker's uncompressed stream. */

@@ -15,7 +15,7 @@ import { withCacheLock } from "../storage/cache-lock.js";
 import { userDirectory } from "../storage/storage.js";
 import { dockerQuery } from "./docker-query.js";
 import { imageDigest, imageHash, imageProfileLock } from "./image-contract.js";
-import { checkImageTransferArchive } from "./image-transfer-archive.js";
+import { checkImageTransferArchive, findDockerImage } from "./image-transfer-archive.js";
 import { preparedImageRecord } from "./local-images.js";
 import {
   offlineCandidateReference,
@@ -254,15 +254,10 @@ export async function importPreparedImage(
     await verifyOfflineProfile(root, name, manifest.image, architecture, {
       inputs: manifest.inputs,
       load: async () => {
-        const findImage = async () => {
-          const listed = await dockerQuery(["image", "ls", "--all", "--quiet", "--no-trunc"], cancellation.signal);
-          const images = new Set(listed.split("\n"));
-          return digest.identities.find((identity) => images.has(identity));
-        };
-        const present = await findImage();
+        const present = await findDockerImage(digest.identities, cancellation.signal);
         if (present) return present;
         await dockerQuery(["image", "load", "--input", archive], cancellation.signal, scratch.owner);
-        loadedImage = await findImage();
+        loadedImage = await findDockerImage(digest.identities, cancellation.signal);
         if (!loadedImage) throw new StateConflict("Docker did not load the authenticated image");
         temporaryTag = `workbench-offline:transfer-${randomUUID()}`;
         await dockerQuery(["image", "tag", loadedImage, temporaryTag], cancellation.signal, scratch.owner);

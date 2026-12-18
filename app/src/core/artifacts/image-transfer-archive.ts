@@ -7,6 +7,7 @@ import { archivePath } from "../toolchains/acquisition/archive-paths.js";
 import { artifactLimits, DigestStream } from "../toolchains/acquisition/artifact-streams.js";
 import { record, records, strings } from "../runtime/values.mjs";
 import { InvalidInput } from "../runtime/input-errors.js";
+import { dockerQuery } from "./docker-query.js";
 import { imageDigest } from "./image-contract.js";
 
 const metadata = new Set(["manifest.json", "index.json", "oci-layout", "repositories"]);
@@ -150,4 +151,11 @@ export async function checkImageTransferArchive(path: string, image: string, max
   }
   if (!identities.includes(image)) throw new InvalidInput("Prepared image archive does not contain the declared image");
   return { sha256: digest.hash.digest("hex"), bytes: digest.bytes, identities };
+}
+
+/** A classic Docker store returns the config ID; a containerd store returns the manifest ID. */
+export async function findDockerImage(identities: readonly string[], signal: AbortSignal): Promise<string | undefined> {
+  const listed = await dockerQuery(["image", "ls", "--all", "--quiet", "--no-trunc"], signal);
+  const available = new Set(listed.split("\n"));
+  return identities.find((identity) => available.has(identity));
 }

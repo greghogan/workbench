@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { preparedImageTag } from "../../../src/core/artifacts/image-contract.ts";
 import { dockerQuery } from "../../../src/core/artifacts/docker-query.ts";
+import { findDockerImage } from "../../../src/core/artifacts/image-transfer-archive.ts";
 import * as offlineProfiles from "../../../src/core/artifacts/offline-profiles.ts";
 import { required } from "../../../src/core/runtime/values.mjs";
 import { recordProject } from "../../fixtures/record-project.mjs";
@@ -47,8 +48,8 @@ test.skipIf(process.env.WORKBENCH_TEST_OCI_REGISTRY !== "1")(
     let signing: ReturnType<typeof publisherSigningFixture> | undefined;
     const oras = (...args: string[]) => withOras(root, signal, (run) => run.command(scratch, args));
     // Leave the default test environment isolated from Docker. Only this fixture owns real containers.
-    const docker = (args: string[], deadline = signal) =>
-      dockerQuery(["--host", "unix:///var/run/docker.sock", ...args], deadline);
+    const daemon = process.env.WORKBENCH_OCI_TEST_DOCKER_HOST ?? "unix:///var/run/docker.sock";
+    const docker = (args: string[], deadline = signal) => dockerQuery(["--host", daemon, ...args], deadline);
     try {
       const tools = process.env.WORKBENCH_OCI_TEST_BIN;
       if (tools) {
@@ -107,7 +108,11 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       const staged = await stageOciLayout(source, join(scratch, "load-layout"), signal);
       await pipeline(streamDockerArchive(staged, signal), createWriteStream(untagged), { signal });
       await docker(["load", "--input", untagged]);
-      loadedImage = image.config.digest;
+      vi.stubEnv("DOCKER_HOST", daemon);
+      loadedImage = required(
+        await findDockerImage([image.manifest.digest, image.config.digest], signal),
+        "Docker did not load the fixture image",
+      );
       const tags: unknown = JSON.parse(
         await docker(["image", "inspect", "--format", "{{json .RepoTags}}", loadedImage]),
       );
@@ -183,7 +188,6 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       }
       git(root, "add", ".");
       git(root, "commit", "-m", "Prepare image signing fixture");
-      vi.stubEnv("DOCKER_HOST", "unix:///var/run/docker.sock");
       const profile = offlineProfiles.offlineProfile(root, "development");
       const inputs = offlineProfiles.offlineInputs(root, profile, architecture);
       vi.spyOn(offlineProfiles, "preparedOfflineProfile").mockReturnValue({
@@ -232,14 +236,14 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       const verify = vi
         .spyOn(offlineProfiles, "verifyOfflineProfile")
         .mockImplementation(async (_root, _name, _image, _architecture, transfer) => {
-          await transfer?.load();
+          expect(await transfer?.load()).toBe(signedImage);
         });
       const target = required(delivery[0], "Missing signed image export");
       await loadSignedOciImage(root, profile.name, architecture, target.directory);
       expect(verify).toHaveBeenCalledWith(
         root,
         profile.name,
-        signedImage,
+        expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
         architecture,
         expect.objectContaining({ inputs }),
       );

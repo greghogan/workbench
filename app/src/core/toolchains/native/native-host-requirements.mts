@@ -75,7 +75,11 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
 }
 
 /** Internal host SDK requirements; selected language/tool pins remain their own authorities. */
-export function nativeHostRequirements(languages: readonly string[], platform: NodeJS.Platform = process.platform) {
+export function nativeHostRequirements(
+  languages: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  architecture: string = process.arch,
+) {
   const goCompiler = platform === "win32" && languages.includes("go");
   const buildTools = languages.some((language) => language === "ruby" || language === "php") || goCompiler;
   return {
@@ -85,7 +89,9 @@ export function nativeHostRequirements(languages: readonly string[], platform: N
         ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
           ? packages[platform]
           : []),
-        ...(platform === "linux" && languages.includes("raku") ? ["build-essential", "perl"] : []),
+        ...(platform === "linux" && architecture === "arm64" && languages.includes("raku")
+          ? ["build-essential", "perl"]
+          : []),
         ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
       ]),

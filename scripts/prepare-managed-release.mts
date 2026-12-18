@@ -28,6 +28,8 @@ await withManagedProcesses(async (scope) => {
       "WORKBENCH_PROJECT_ROOT=/preparation",
       "--env",
       "WORKBENCH_RELEASE_OUTPUT=/output",
+      // Select the built-in runtime only for the reviewed bootstrap bound to these channels.
+      ...(session.channelDigest ? ["--env", "WORKBENCH_RELEASE_GUIX=/opt/workbench-guix/bin/guix"] : []),
       "--env",
       "WORKBENCH_CPUS",
       "--env",
