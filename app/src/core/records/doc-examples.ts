@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { readText } from "../runtime/files.js";
 
 /** Console fences are executable contracts: one shell command and its complete stdout. */
-export function checkDocExamples(file: string): void {
+export function checkDocExamples(file: string, env = process.env): void {
   const path = resolve(file);
   const blocks = new MarkdownIt()
     .parse(readText(path), {})
@@ -21,6 +21,7 @@ export function checkDocExamples(file: string): void {
     const expected = block.content.slice(newline + 1);
     const result = spawnSync("sh", ["-eu", "-c", command], {
       cwd: dirname(path),
+      env,
       encoding: "utf8",
     });
     if (result.error || result.status !== 0 || result.stderr || result.stdout.replaceAll("\r\n", "\n") !== expected)

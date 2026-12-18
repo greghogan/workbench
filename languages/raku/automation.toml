@@ -18,7 +18,7 @@ command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "in
 
 [[command]]
 role = "docs"
-command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "{workbench}/bin/workbench.mjs", "docs", "README.md"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "docs", "README.md"]
 
 [[command]]
 role = "acquire"

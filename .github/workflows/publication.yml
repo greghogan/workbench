@@ -11,7 +11,7 @@ on:
         options: [toolchain, development]
         default: toolchain
   push:
-    branches: ["ci/publication-verification-**"]
+    branches: ["ci/publication-verification-**", "!ci/publication-verification-raku-x64"]
 
 permissions:
   contents: read
