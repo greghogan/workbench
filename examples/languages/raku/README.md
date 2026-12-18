@@ -34,6 +34,6 @@ $ raku -Ilib bin/workbench-count '[1,2,3]'
 
 ## Managed release packages
 
-The `raku-nix-closure` and `raku-guix-portable` profiles package the reference on Linux x64. Each recipe stages the
-locked JSON::Fast archive and includes Rakudo and the installed command. Package verification runs outside the source
-checkout and checks valid arrays and rejection of a non-array argument.
+The `raku-nix-closure` and `raku-guix-portable` profiles package the reference on Linux x64 and ARM64. Each recipe
+stages the locked JSON::Fast archive and includes Rakudo and the installed command. Package verification runs outside
+the source checkout and checks valid arrays and rejection of a non-array argument.

@@ -62,6 +62,8 @@ coverage does not include the Raku ecosystem. Review the resulting format and ad
   Reject altered archives, missing or ambiguous transitive dependencies, and a mismatched runtime receipt.
 - Run the reference checks with the supported Nix and Guix pins on both architectures and on native macOS and Windows.
   Run the installed command with the source directory outside the working-directory and module search paths.
+- Verify the Nix closure and Guix relocatable archive on Linux x64 and ARM64. Run the installed command from each
+  archive in a clean container with networking disabled.
 - Check coverage candidates against a reference with an exercised line, a missed branch, and an untouched shipped file.
   Enable a coverage floor only after accounting for all three.
 

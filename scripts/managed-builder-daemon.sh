@@ -58,6 +58,16 @@ release)
             exit 1
         fi
     fi
+    if [ "$builder" = guix ]; then
+        if ! getent group "$gid" >/dev/null; then
+            groupadd -g "$gid" "workbench-client-$gid"
+        fi
+        if ! getent passwd "$uid" >/dev/null; then
+            useradd -u "$uid" -g "$gid" -d /tmp/workbench-builder-home -s /usr/sbin/nologin "workbench-client-$uid"
+        fi
+        # The bootstrap already matches the release's selected channels.
+        export WORKBENCH_RELEASE_GUIX=/opt/workbench-guix/bin/guix
+    fi
     ;;
 *)
     echo 'Expected image or release' >&2

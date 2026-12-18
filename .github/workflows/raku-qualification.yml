@@ -1,26 +1,71 @@
-name: Probe the ARM64 Docker archive metadata
+name: Raku managed ARM64 archives and toolchain images
+
 on:
   push:
     branches: [ci/raku-qualification]
+
 permissions:
   contents: read
+
 jobs:
-  inspect:
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 10
-    steps:
-      - name: Inspect the archive of an untagged image
+  artifacts:
+    name: ${{ matrix.builder }} ARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { builder: nix, runner: ubuntu-26.04-arm, archive: raku-nix-closure }
+          - { builder: guix, runner: ubuntu-24.04-arm, archive: raku-guix-portable }
+    defaults:
+      run:
         shell: bash
+    env:
+      BUILDER: ${{ matrix.builder }}
+      ARCHIVE: ${{ matrix.archive }}
+      TARGET: linux-arm64
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare-image-host
+        with:
+          architecture: arm64
+      - name: Configure the managed store
+        id: configure
         run: |
-          docker version
-          docker info --format '{{json .DriverStatus}}'
-          export probe="$RUNNER_TEMP/docker-save"
-          mkdir -p "$probe/root"
-          printf 'probe\n' > "$probe/root/example"
-          tar -C "$probe/root" -c . | docker import - workbench-probe:sample
-          image=$(docker image inspect --format '{{.Id}}' workbench-probe:sample)
-          docker image inspect --format '{{json .}}' "$image"
-          docker image save --output "$probe/image.tar" "$image"
-          tar -tf "$probe/image.tar"
-          tar --occurrence=1 -xOf "$probe/image.tar" manifest.json
-          tar --occurrence=1 -xOf "$probe/image.tar" index.json
+          test "$(uname -m)" = aarch64
+          node bin/workbench.mjs config set --scope global "preparation.${BUILDER}_store" managed
+          mkdir -p "$RUNNER_TEMP/raku-archive" "$RUNNER_TEMP/toolchain-image"
+      - name: Build and verify the Raku release archive
+        run: |
+          node bin/workbench.mjs artifact build "$ARCHIVE" --kind release --target "$TARGET" --format archive \
+            --export "$RUNNER_TEMP/raku-archive" --json 2> >(tee "$RUNNER_TEMP/raku-archive/build.log" >&2) \
+            > "$RUNNER_TEMP/raku-archive/selection.json"
+      - name: Retain the release archive and verification evidence
+        if: always() && steps.configure.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raku-${{ matrix.builder }}-arm64-release
+          path: ${{ runner.temp }}/raku-archive/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Build and verify the ARM64 toolchain image
+        if: always() && steps.configure.outcome == 'success' && !cancelled()
+        run: |
+          node bin/workbench.mjs artifact build "$BUILDER" --kind toolchain --target "$TARGET" --format oci --force \
+            --export "$RUNNER_TEMP/toolchain-image" --json 2> >(tee "$RUNNER_TEMP/toolchain-image/build.log" >&2) \
+            > "$RUNNER_TEMP/toolchain-image/selection.json"
+      - name: Retain the verified OCI image and build evidence
+        if: always() && steps.configure.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raku-${{ matrix.builder }}-arm64-toolchain
+          path: ${{ runner.temp }}/toolchain-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
