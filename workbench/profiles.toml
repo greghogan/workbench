@@ -473,12 +473,18 @@ variants = [{ target = "linux-x64", kind = "release", recipe = "perl-guix-portab
 [profiles.raku-nix-closure]
 builder = "nix"
 projects = ["workbench-raku"]
-variants = [{ target = "linux-x64", kind = "release", recipe = "raku-nix-closure", formats = ["archive"] }]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "raku-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "raku-nix-closure", formats = ["archive"] },
+]
 
 [profiles.raku-guix-portable]
 builder = "guix"
 projects = ["workbench-raku"]
-variants = [{ target = "linux-x64", kind = "release", recipe = "raku-guix-portable", formats = ["archive"] }]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "raku-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "raku-guix-portable", formats = ["archive"] },
+]
 
 [profiles.ruby-nix-closure]
 builder = "nix"
