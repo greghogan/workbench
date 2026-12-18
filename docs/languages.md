@@ -18,6 +18,7 @@ artifact formats, see the [profile guide](profiles.md).
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Raku](../examples/languages/raku/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Ruby](../examples/languages/ruby/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Rust](../examples/languages/rust/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [TypeScript](../examples/languages/typescript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -144,14 +145,15 @@ clang-tidy, and LLVM coverage, and also selects Clang development builds. `.gcc-
 GCC installation and compiler compatibility coverage support Linux x64 and arm64 only. Managed GCC development needs GCC
 added to the selected Guix/Nix environment alongside LLVM; its environment pin owns that compiler version.
 
-On Windows x64, `compiler = "msvc"` selects Microsoft's MSVC `cl.exe`. `.msvc-version` pins the installed **MSVC toolset directory version** (for example `14.44.35207`),
-which differs from the compiler's `19.44` banner. `.windows-sdk-version` independently pins the Windows SDK (for example
-`10.0.26100.0`). Install these components with Visual Studio Installer or Visual Studio Build Tools;
-`workbench tools install` verifies the existing installation and reports missing components. The Visual Studio IDE is
-optional. Workbench constructs the selected include, library, compiler, and SDK paths rather than relying on an active
-developer shell. Servicing can replace binaries without changing these directory identifiers. Apply Windows servicing
-through Visual Studio Installer; Workbench fingerprints the selected contents and does not infer a directory-pin update
-from a package release number. Serviced compiler and SDK identities participate in build and dependency caches.
+On Windows x64, `compiler = "msvc"` selects Microsoft's MSVC `cl.exe`. `.msvc-version` pins the installed **MSVC toolset
+directory version** (for example `14.44.35207`), which differs from the compiler's `19.44` banner.
+`.windows-sdk-version` independently pins the Windows SDK (for example `10.0.26100.0`). Install these components with
+Visual Studio Installer or Visual Studio Build Tools; `workbench tools install` verifies the existing installation and
+reports missing components. The Visual Studio IDE is optional. Workbench constructs the selected include, library,
+compiler, and SDK paths rather than relying on an active developer shell. Servicing can replace binaries without
+changing these directory identifiers. Apply Windows servicing through Visual Studio Installer; Workbench fingerprints
+the selected contents and does not infer a directory-pin update from a package release number. Serviced compiler and SDK
+identities participate in build and dependency caches.
 
 The initial Microsoft compiler selection accepts C11/C17 and C++14/C++17/C++20 standards and off/full LTO. Projects must
 also declare the family in `compilers.msvc`; the reference application itself requires C17 or C++20. Clang still

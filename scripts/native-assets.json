@@ -1285,6 +1285,59 @@
       }
     }
   },
+  "rakudo": {
+    "2026.11": {
+      "linux-x64": {
+        "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-linux-x86_64-gcc.tar.gz",
+        "sha256": "09b6c63e1c3a17a5cf1c499839e0f7cbdbd9bb3843934e280c5d7aec80166a81",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "signature": {
+          "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-linux-x86_64-gcc.tar.gz.asc",
+          "keys": "scripts/keys/rakudo.asc",
+          "signers": ["DB2BA39D1ED967B584D65D71C09FF113BB6410D0"]
+        }
+      },
+      "linux-arm64": {
+        "url": "https://rakudo.org/dl/star/rakudo-star-2026.11-01.tar.gz",
+        "sha256": "97d226d46c2d52bb32e7de125e0c817d08f4d61fedff1624dc8d805493074913",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "rakudo",
+        "signature": {
+          "url": "https://rakudo.org/dl/star/rakudo-star-2026.11-01.tar.gz.asc",
+          "keys": "scripts/keys/rakudo.asc",
+          "signers": ["3E7E3C6EAF916676AC549285A2919382E961E2EE"]
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-macos-arm64-clang.tar.gz",
+        "sha256": "cb35381bfb6b38c3e9991e08a3d0c8110d763c9f5927c81d2e316b78caa7c2a3",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "signature": {
+          "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-macos-arm64-clang.tar.gz.asc",
+          "keys": "scripts/keys/rakudo.asc",
+          "signers": ["DB2BA39D1ED967B584D65D71C09FF113BB6410D0"]
+        }
+      },
+      "win32-x64": {
+        "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-win-x86_64-msvc.zip",
+        "sha256": "43976cb7009678ec06d909c3e6b281eeb9ebd6c66d2ba88ef065a4145ae0e647",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "signature": {
+          "url": "https://rakudo.org/dl/rakudo/rakudo-moar-2026.11-01-win-x86_64-msvc.zip.asc",
+          "keys": "scripts/keys/rakudo.asc",
+          "signers": ["DB2BA39D1ED967B584D65D71C09FF113BB6410D0"]
+        }
+      }
+    }
+  },
   "perl": {
     "5.42.3": {
       "linux-x64": {

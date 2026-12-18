@@ -75,7 +75,7 @@ function validateFilter(filter: ArchiveFilter): RegExp[] {
     !filter.required.length
   )
     throw new Error("archive filter requires a revision, inclusion rules, and required components");
-  filter.required.forEach(archivePath);
+  filter.required.forEach((path) => archivePath(path));
   return filter.include.map((pattern) => {
     if (pattern.length > 512 || !pattern.startsWith("^"))
       throw new Error("archive filter requires bounded, anchored expressions");

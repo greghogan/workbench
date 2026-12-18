@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "META6.json": "c1cd62c366b1eaa90a323768e61a073c9b08f36b0eb189d6f11699d04437535e",
+    "raku.lock.json": "3e63bb592deb1d7dadb54af81e2cedb16b0535f689a5e3974fe1763b97a2aaff"
+  },
+  "inputs": [
+    {
+      "url": "https://cpan.metacpan.org/authors/id/T/TI/TIMOTIMO/Perl6/JSON-Fast-0.17.tar.gz",
+      "hash": "sha256-+3snAoTlpwA3zFdG8TR8TzswLVFjEZerLUNj8ZvCJ4Y=",
+      "destination": "raku/fb7b270284e5a70037cc5746f1347c4f3b302d51631197ab2d4363f19bc22786-JSON-Fast-0.17.tar.gz"
+    }
+  ]
+}

@@ -37,6 +37,8 @@ import { copyBuildOutputReceipt } from "../../artifacts/builds.js";
 import { packageManagerInstallationPlan } from "../../artifacts/package-manager.js";
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
+import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
+import { rakuCheckInstallation, rakuInstallationReady } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
 import { cpanInstallationReady, perlCheckInstallation } from "../../toolchains/perl-manager.js";
 import {
@@ -817,6 +819,16 @@ export async function prepareIsolatedChecks(
         environment.WORKBENCH_CHECK_PREPARED_CPAN = mounted;
         environment.WORKBENCH_PERL_ABI = env.WORKBENCH_PERL_ABI;
         environment.WORKBENCH_PERL_COVERAGE = env.WORKBENCH_PERL_COVERAGE;
+      }
+      if (env.WORKBENCH_RAKU_RUNTIME && existsSync(join(directory, rakuLockFile))) {
+        const { directory: prepared, identity, runtime } = rakuCheckInstallation(directory, env);
+        if (!rakuInstallationReady(prepared, identity))
+          throw new Error("Scoped Raku dependencies are missing; run workbench prepare for this root");
+        const source = cacheSource(prepared);
+        const mounted = group.backend.kind === "linux" ? "/run/workbench/raku" : source;
+        tools.push({ source, destination: mounted });
+        environment.WORKBENCH_CHECK_PREPARED_RAKU = mounted;
+        environment.WORKBENCH_RAKU_RUNTIME = runtime;
       }
       const composerCache = env.WORKBENCH_COMPOSER_CACHE;
       if (composerCache && existsSync(join(directory, ".composer-version"))) {

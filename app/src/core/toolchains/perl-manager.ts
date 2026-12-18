@@ -17,12 +17,7 @@ import { execute } from "./tool-execution.js";
 import { download } from "./tool-downloads.js";
 import { extractVerifiedTar } from "./filtered-artifacts.js";
 import { artifactLimits } from "./acquisition/artifact-streams.js";
-import {
-  cpanCatalogChecksums,
-  cpanCatalogTrust,
-  verifyCpanCatalogDigest,
-  withClearSignedCatalogVerifier,
-} from "./acquisition/artifact-signatures.js";
+import { verifyPauseArchives } from "./pause-catalog.js";
 import { required } from "../runtime/invariants.js";
 
 const receipt = ".workbench-cpan";
@@ -45,28 +40,7 @@ async function acquireCpan(
         return [path, managedInputSource(managed, asset.url, integrity)];
       }),
     );
-  const authors = new Map<string, [string, { sha256: string }][]>();
-  for (const [path, asset] of lock.archives) {
-    const author = path.slice(0, path.lastIndexOf("/"));
-    const archives = authors.get(author);
-    if (archives) archives.push([path, asset]);
-    else authors.set(author, [[path, asset]]);
-  }
-  const trust = cpanCatalogTrust(distribution);
-  await withClearSignedCatalogVerifier(
-    trust.keys,
-    trust.signers,
-    signal,
-    true,
-    async (verify) => {
-      await mapWork([...authors], { capacity: 4, signal }, async ([author, archives]) => {
-        const catalog = await verify({ url: `https://cpan.metacpan.org/authors/id/${author}/CHECKSUMS` });
-        const checksums = cpanCatalogChecksums(catalog, author);
-        for (const [path, asset] of archives) verifyCpanCatalogDigest(checksums, path, asset.sha256);
-      });
-    },
-    inheritedWindowsJob,
-  );
+  await verifyPauseArchives(distribution, lock.archives, signal, inheritedWindowsJob);
   return new Map(
     await mapWork([...lock.archives], { capacity: 4, signal }, async ([path, asset]) => {
       const started = performance.now();

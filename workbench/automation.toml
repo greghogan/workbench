@@ -155,6 +155,7 @@ paths = [
   "examples/languages/perl",
   "examples/languages/php",
   "examples/languages/python",
+  "examples/languages/raku",
   "examples/languages/ruby",
   "examples/languages/rust",
   "examples/languages/typescript",
@@ -244,6 +245,22 @@ paths = [
   "examples/languages/perl/cpanfile",
   "examples/languages/perl/cpanfile.snapshot",
   "examples/languages/perl/cpan-archives.json",
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-raku]
+paths = ["examples/languages/raku"]
+depends_on = ["example-shared"]
+
+[input_groups.example-raku-build]
+outputs = ["examples/languages/raku/dist/raku"]
+depends_on = ["example-raku"]
+
+[input_groups.example-raku-acquire]
+paths = [
+  "examples/languages/raku/.tool-versions",
+  "examples/languages/raku/META6.json",
+  "examples/languages/raku/raku.lock.json",
 ]
 depends_on = ["example-shared"]
 
@@ -669,6 +686,76 @@ language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
 check_inputs.setup = ["example-perl-acquire"]
+
+[[check]]
+name = "raku@examples/languages/raku: setup"
+path = "examples/languages/raku"
+role = "setup"
+input_groups = ["example-raku-acquire"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "prepare"]
+
+[[check]]
+name = "raku@examples/languages/raku: type"
+path = "examples/languages/raku"
+role = "type"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "syntax"]
+
+[[check]]
+name = "raku@examples/languages/raku: test"
+path = "examples/languages/raku"
+role = "test"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "test"]
+
+[[check]]
+name = "raku@examples/languages/raku: build"
+path = "examples/languages/raku"
+role = "build"
+input_groups = ["example-raku-build"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "install", "--product"]
+
+[[check]]
+name = "raku@examples/languages/raku: docs"
+path = "examples/languages/raku"
+role = "docs"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "{workbench}/bin/workbench.mjs", "docs", "README.md"]
+
+[[check]]
+name = "raku@examples/languages/raku: clean"
+path = "examples/languages/raku"
+role = "clean"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", ".precomp", "lib/.precomp"]
+stages = []
+
+[[check]]
+name = "raku@examples/languages/raku: distclean"
+path = "examples/languages/raku"
+role = "distclean"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", ".precomp", "lib/.precomp"]
+stages = []
+
+[[check]]
+name = "Raku locked distribution graph"
+path = "examples/languages/raku"
+role = "integration"
+input_groups = ["example-raku"]
+command = ["node", "scripts/locked-graph.mts", "{workbench}/bin/workbench.mjs"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["linux"]
+environments = ["native"]
+
+[[check]]
+name = "Raku installed-command integration"
+path = "examples/languages/raku"
+role = "integration"
+input_groups = ["example-raku"]
+requires_build = ["raku@examples/languages/raku: build"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "scripts/installed.mts", "dist/raku/repository"]
 
 [[check_suite]]
 path = "examples/languages/php"

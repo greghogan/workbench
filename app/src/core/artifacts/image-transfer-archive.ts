@@ -7,6 +7,7 @@ import { archivePath } from "../toolchains/acquisition/archive-paths.js";
 import { artifactLimits, DigestStream } from "../toolchains/acquisition/artifact-streams.js";
 import { record, records, strings } from "../runtime/values.mjs";
 import { InvalidInput } from "../runtime/input-errors.js";
+import { dockerQuery } from "./docker-query.js";
 import { imageDigest } from "./image-contract.js";
 
 const metadata = new Set(["manifest.json", "index.json", "oci-layout", "repositories"]);
@@ -41,7 +42,7 @@ export async function checkImageTransferArchive(path: string, image: string, max
       if (
         entry.header.type === "file" &&
         (metadata.has(name) ||
-          name === `${image.slice("sha256:".length)}.json` ||
+          /^[a-f0-9]{64}\.json$/.test(name) ||
           (blob.test(name) && entry.header.size <= artifactLimits.metadata))
       ) {
         const chunks: Buffer[] = [];
@@ -94,15 +95,20 @@ export async function checkImageTransferArchive(path: string, image: string, max
     (manifest.Parent !== undefined && manifest.Parent !== "")
   )
     throw new InvalidInput("Prepared image archive must contain one untagged image");
-  const config = image.slice("sha256:".length);
+  const config =
+    typeof manifest.Config === "string"
+      ? /^(?:blobs\/sha256\/([a-f0-9]{64})|([a-f0-9]{64})\.json)$/.exec(manifest.Config)
+      : undefined;
+  const configDigest = config?.[1] ?? config?.[2];
   if (
-    (manifest.Config !== `${config}.json` && manifest.Config !== `blobs/sha256/${config}`) ||
-    digestOf(manifest.Config) !== config ||
+    !config ||
+    digestOf(config[0]) !== configDigest ||
     strings(manifest.Layers, "Invalid image layers").some(
       (layer) => !files.has(layer) || (!legacy.test(layer) && !blob.test(layer)),
     )
   )
     throw new InvalidInput("Prepared image archive does not contain the declared image");
+  const identities = [`sha256:${configDigest}`];
   if (documents.has("repositories") && Object.keys(record(json("repositories"), "Invalid image repositories")).length)
     throw new InvalidInput("Prepared image archive contains legacy repository tags");
   if (documents.has("index.json")) {
@@ -131,7 +137,7 @@ export async function checkImageTransferArchive(path: string, image: string, max
       oci.artifactType !== undefined ||
       oci.subject !== undefined ||
       oci.manifests !== undefined ||
-      record(oci.config, "Invalid OCI image config").digest !== image ||
+      record(oci.config, "Invalid OCI image config").digest !== identities[0] ||
       records(oci.layers, "Invalid OCI image layers").some(
         (layer) =>
           typeof layer.digest !== "string" ||
@@ -140,6 +146,16 @@ export async function checkImageTransferArchive(path: string, image: string, max
       )
     )
       throw new InvalidInput("OCI manifest does not describe the declared image");
+    // Docker's containerd store addresses a single-target image by manifest digest.
+    identities.push(descriptor.digest);
   }
-  return { sha256: digest.hash.digest("hex"), bytes: digest.bytes };
+  if (!identities.includes(image)) throw new InvalidInput("Prepared image archive does not contain the declared image");
+  return { sha256: digest.hash.digest("hex"), bytes: digest.bytes, identities };
+}
+
+/** A classic Docker store returns the config ID; a containerd store returns the manifest ID. */
+export async function findDockerImage(identities: readonly string[], signal: AbortSignal): Promise<string | undefined> {
+  const listed = await dockerQuery(["image", "ls", "--all", "--quiet", "--no-trunc"], signal);
+  const available = new Set(listed.split("\n"));
+  return identities.find((identity) => available.has(identity));
 }

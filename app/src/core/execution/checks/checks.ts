@@ -78,6 +78,7 @@ import {
   type CheckPlan,
   type CheckSelection,
 } from "./check-plan.js";
+import { rakuCheckInstallation } from "../../toolchains/raku-manager.js";
 import { perlAbi } from "../../toolchains/perl-manager.js";
 import { terminalTable } from "../../diagnostics/terminal-table.js";
 import { readChecks, type ConfiguredCheck } from "./check-configuration.js";
@@ -883,6 +884,12 @@ async function runConfiguredChecks(
       );
       // An implicit pnpm install would invalidate the dependency paths captured for scoped checks.
       if (reusePreparedModules) prepared.env.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false";
+      if (
+        environment === "native" &&
+        scoped?.length &&
+        group.some(({ command }) => command.includes("raku-check-exec"))
+      )
+        prepared.env.WORKBENCH_RAKU_RUNTIME = rakuCheckInstallation(directory, prepared.env).runtime;
       if (perl && environment === "native") {
         prepared.env.WORKBENCH_PERL_COVERAGE = perlCoverage ? "1" : "0";
         prepared.env.WORKBENCH_PERL_ABI = perlAbi(directory, prepared.env);

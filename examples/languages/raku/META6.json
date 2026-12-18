@@ -1,0 +1,14 @@
+{
+  "name": "Workbench::Count",
+  "version": "0.1.0",
+  "auth": "zef:workbench-example",
+  "api": "1",
+  "description": "Count the elements in a JSON array.",
+  "raku": "6.d",
+  "license": "Apache-2.0",
+  "provides": {
+    "Workbench::Count": "lib/Workbench/Count.rakumod"
+  },
+  "depends": ["JSON::Fast:ver<0.17>:auth<cpan:TIMOTIMO>"],
+  "test-depends": ["Test"]
+}

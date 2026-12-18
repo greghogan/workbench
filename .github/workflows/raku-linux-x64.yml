@@ -1,0 +1,58 @@
+name: Raku x64 prepared-image checks
+
+on:
+  push:
+    branches: [ci/publication-verification-raku-x64]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  qualify:
+    name: Linux x64 · ${{ matrix.builder }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        builder: [native, nix, guix]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILDER: ${{ matrix.builder }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/prepare-workbench-source
+        with:
+          cache: 'true'
+      - name: Prepare the Linux image host
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+      - name: Run the reference through the normal CI image adapter
+        shell: bash
+        run: |
+          export CI_MATRIX
+          CI_MATRIX=$(node -e 'console.log(JSON.stringify({ paths: ["examples/languages/raku"], os: "linux", architecture: "x64", environment: process.env.BUILDER }))')
+          if [[ "$BUILDER" == native ]]; then
+            node scripts/ci-hosted.mts native
+          else
+            node scripts/ci-hosted.mts environment
+          fi
+      - name: Retain run evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: raku-x64-${{ matrix.builder }}
+          path: ${{ runner.temp }}/workbench-reports/
+          if-no-files-found: warn

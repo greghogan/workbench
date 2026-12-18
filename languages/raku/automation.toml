@@ -1,0 +1,36 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "prepare"]
+
+[[command]]
+role = "type"
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "syntax"]
+
+[[command]]
+role = "test"
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "test"]
+
+[[command]]
+role = "build"
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "install"]
+
+[[command]]
+role = "docs"
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "{workbench}/bin/workbench.mjs", "docs", "README.md"]
+
+[[command]]
+role = "acquire"
+command = ["node", "{workbench}/bin/workbench.mjs", "native-image-inputs"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", ".precomp", "lib/.precomp"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", ".precomp", "lib/.precomp"]
+stages = []

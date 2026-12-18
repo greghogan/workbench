@@ -18,6 +18,7 @@
 - [workbench-perl](../examples/languages/perl/workbench/citation-map.md)
 - [workbench-php](../examples/languages/php/workbench/citation-map.md)
 - [workbench-python](../examples/languages/python/workbench/citation-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/citation-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/citation-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/citation-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/citation-map.md)

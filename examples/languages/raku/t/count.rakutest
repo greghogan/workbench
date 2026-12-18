@@ -1,0 +1,10 @@
+use v6.d;
+use Test;
+use Workbench::Count;
+
+is count-items('[]'), 0, 'empty arrays have no items';
+is count-items('[7, {"ok": true}, [8]]'), 3, 'nested values count once';
+dies-ok { count-items('{"value": 42}') }, 'reject objects';
+dies-ok { count-items('[1,]') }, 'reject malformed JSON';
+
+done-testing;
