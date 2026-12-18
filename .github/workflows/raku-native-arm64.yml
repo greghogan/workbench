@@ -1,0 +1,51 @@
+name: Raku on native Linux ARM64
+
+on:
+  push:
+    branches: [ci/publication-verification-raku-x64]
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHECK_ROOT: examples/languages/raku
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          architecture: arm64
+      - uses: ./.github/actions/prepare-workbench-source
+        with:
+          cache: 'true'
+      - name: Prepare the hosted account for isolated source builds and checks
+        shell: bash
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y bubblewrap build-essential perl
+          if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          node bin/workbench.mjs project add .
+      - name: Verify Rakudo Star and run the offline reference gate
+        shell: bash
+        run: |
+          node bin/workbench.mjs tools install --path "$CHECK_ROOT" --tool rakudo
+          node bin/workbench.mjs prepare --path "$CHECK_ROOT" --environment native
+          node bin/workbench.mjs check --path "$CHECK_ROOT" --environment native \
+            --stage ci --no-cache --plain --verbose --report "$RUNNER_TEMP/raku-native.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: raku-native-linux-arm64
+          path: ${{ runner.temp }}/raku-native.json
+          if-no-files-found: warn

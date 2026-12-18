@@ -69,21 +69,22 @@ coverage does not include the Raku ecosystem. Review the resulting format and ad
 
 ## Implementation account
 
-The hosted reference gates passed on native Linux x64 and ARM64, macOS ARM64, and Windows x64, and under Nix and Guix on
-both Linux architectures, including execution through the installed launcher. The ARM64 managed gates authenticated and
-pulled the published toolchain images before running the reference checks. An earlier Guix ARM64 run using the pinned
-runtime passed three offline reference gates. A separate fresh-host run encountered a Zef segmentation fault during the
-installed-command check.
+The Rakudo Star installer validates the archive layout and extracts the versioned compiler sources and bundled Zef.
+Native preparation verifies PAUSE catalogs and keeps a private dependency repository bound to Rakudo, Zef, and the lock.
+The offline graph fixture installs transitive dependencies, reuses them after checkout relocation, and rejects an
+altered archive and a mismatched runtime receipt.
 
-The Rakudo Star installer validates the archive layout and extracts the versioned compiler sources and bundled Zef. The
-Linux x64 source-build rehearsal installed both and ran them after relocating the runtime. Cold native preparation
-reverified the PAUSE catalog from cached inputs with networking disabled and ran the checks with a read-only checkout.
-The dependency fixture installed a transitive graph, reused it after a checkout relocation, and rejected an altered
-archive.
+The reference builds the distribution once. Its installed-command check runs the built launcher outside the source
+checkout, and its documentation check runs snippets with the prepared Raku environment. The Nix and Guix development
+environments derive their project inputs from the package recipes.
 
 The packaged consumer walkthrough passed project creation, adoption, and the behavior-check failure case on native Linux
 x64 and ARM64. The Nix closure and Guix relocatable archive passed offline verification on both architectures in
 isolated containers without the source checkout or host stores.
+
+Signed OCI image transfer keeps the same verified contents across Docker's classic and containerd image stores. The
+managed Guix release build registers the output owner's numeric account before executing the package recipe. The hosted
+ARM64 release exercised this path under a nondefault UID.
 
 MoarVM bytecode annotations identified the missed branch and executable code in an untouched module and command.
 `Code::Coverable` and `Code::Coverage` counted 12 candidate lines on both runs with those files named explicitly. The
