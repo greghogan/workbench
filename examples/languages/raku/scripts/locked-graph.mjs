@@ -110,7 +110,9 @@ try {
   });
   assert.notEqual(mismatch.status, 0);
   assert.match(mismatch.stderr, /dependencies need preparation/);
-  write(join(inputs, archives[0].destination), "altered archive");
+  const [firstArchive] = archives;
+  assert.ok(firstArchive, "The fixture must provide a locked archive");
+  write(join(inputs, firstArchive.destination), "altered archive");
   const corrupt = run(relocated, "prepare", { WORKBENCH_CACHE_HOME: join(scratch, "fresh cache") });
   assert.notEqual(corrupt.status, 0);
   assert.match(corrupt.stderr, /integrity verification failed/);

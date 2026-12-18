@@ -74,5 +74,3 @@
 - `scripts/ci-acquire.mts`, `scripts/ci-errors.mts`: Apply acquisition policy and actionable annotations and summaries at hosted CI boundaries without replaying tests.
 - `scripts/java-test-reports.mts`: Replace complete Java test report sets with run outcomes and rollback, preserving previous evidence when replacement cannot complete.
 - `scripts/java-check.mts`: Run shared frozen Java checks with invocation-owned sibling libraries, per-root formatting, complete test reports, and verified application packaging.
-
-- `.github/workflows/raku-qualification.yml`: Verifies the native, Nix, and Guix Raku reference gates on Linux ARM64.

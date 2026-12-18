@@ -720,7 +720,7 @@ name = "raku@examples/languages/raku: docs"
 path = "examples/languages/raku"
 role = "docs"
 input_groups = ["example-raku"]
-command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "{workbench}/bin/workbench.mjs", "docs", "README.md"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "docs", "README.md"]
 
 [[check]]
 name = "raku@examples/languages/raku: clean"

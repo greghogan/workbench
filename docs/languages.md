@@ -5,8 +5,8 @@ distribution.
 
 ## Supported languages and platforms
 
-✅ indicates support for development and reference checks. ⏳ indicates a configured target awaiting qualification. ❌
-indicates an unsupported target. For release packaging and artifact formats, see the [profile guide](profiles.md).
+✅ indicates support for development and reference checks. ❌ indicates an unsupported target. For release packaging and
+artifact formats, see the [profile guide](profiles.md).
 
 | Language                                                 | Native Linux x64 | Native Linux ARM64 | Native macOS ARM64 | Native Windows x64 | Nix Linux x64 | Nix Linux ARM64 | Guix Linux x64 | Guix Linux ARM64 |
 | -------------------------------------------------------- | ---------------- | ------------------ | ------------------ | ------------------ | ------------- | --------------- | -------------- | ---------------- |

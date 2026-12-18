@@ -194,9 +194,7 @@ __pycache__/
 /examples/languages/php/library/citations/
 /examples/languages/python/library/citations/
 /examples/frameworks/react/library/citations/
+/examples/languages/raku/library/citations/
 /examples/languages/ruby/library/citations/
 /examples/languages/rust/library/citations/
 /examples/languages/typescript/library/citations/
-
-# Local citation documents; bibliographic records remain tracked.
-/examples/languages/raku/library/citations/

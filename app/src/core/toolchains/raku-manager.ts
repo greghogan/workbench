@@ -14,9 +14,11 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { assertBuildOutput } from "../artifacts/builds.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
+import { checkDocExamples } from "../records/doc-examples.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { required } from "../runtime/invariants.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
+import { ownedPath } from "../runtime/paths.js";
 import { createCacheScratch, createOwnedScratch, removeOwnedTree } from "../runtime/owned-scratch.mjs";
 import { stageOwnedCacheTree, withCacheWriter } from "../storage/cache-operations.js";
 import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
@@ -289,7 +291,7 @@ async function installProject(
   product: boolean,
 ): Promise<void> {
   const output = product
-    ? join(directory, "dist", "raku", "repository")
+    ? ownedPath(directory, "dist/raku/repository")
     : join(required(env.WORKBENCH_BUILD_DIR, "Run installation through a configured Workbench check"), "raku");
   if (!product) assertBuildOutput(output);
   await withCacheWriter(
@@ -310,12 +312,11 @@ async function installProject(
 export async function executeRakuCheck(directory: string, distribution: string, [action, ...args]: string[]) {
   const env = cleanEnvironment(process.env);
   const valid =
-    action === "install"
-      ? args.length === 0 || (args.length === 1 && args[0] === "--product")
-      : action === "exec"
-        ? args.length > 0
-        : ["prepare", "syntax", "test"].includes(action ?? "") && args.length === 0;
-  if (!valid) throw new Error("Expected prepare, syntax, test, install [--product], or exec <command>");
+    (args.length === 0 && ["prepare", "syntax", "test"].includes(action ?? "")) ||
+    (action === "install" && (args.length === 0 || (args.length === 1 && args[0] === "--product"))) ||
+    (action === "docs" && args.length === 1) ||
+    (action === "exec" && args.length > 0);
+  if (!valid) throw new Error("Expected prepare, syntax, test, docs <file>, install [--product], or exec <command>");
   const cancellation = processCancellation();
   try {
     const installation = rakuCheckInstallation(directory, env);
@@ -340,6 +341,8 @@ export async function executeRakuCheck(directory: string, distribution: string, 
       };
       if (action === "syntax" || action === "test")
         await runProjectCheck(action, directory, commandEnv, cancellation.signal);
+      else if (action === "docs")
+        checkDocExamples(ownedPath(directory, required(args[0], "Missing Raku documentation file")), commandEnv);
       else if (action === "exec")
         await executeOwnedTool(required(args[0], "Missing Raku check command"), args.slice(1), {
           cwd: directory,
