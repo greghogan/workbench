@@ -75,4 +75,4 @@
 - `scripts/java-test-reports.mts`: Replace complete Java test report sets with run outcomes and rollback, preserving previous evidence when replacement cannot complete.
 - `scripts/java-check.mts`: Run shared frozen Java checks with invocation-owned sibling libraries, per-root formatting, complete test reports, and verified application packaging.
 
-- `.github/workflows/raku-linux-x64.yml`: qualifies the Raku checks with the published x64 toolchain images.
+- `.github/workflows/raku-managed-arm64.yml`: qualifies the Raku checks with the published ARM64 managed images.

@@ -1,4 +1,4 @@
-name: Raku x64 prepared-image checks
+name: Raku ARM64 prepared-image checks
 
 on:
   push:
@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   qualify:
-    name: Linux x64 · ${{ matrix.builder }}
-    runs-on: ubuntu-26.04
+    name: Linux ARM64 · ${{ matrix.builder }}
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        builder: [native]
+        builder: [nix, guix]
     env:
       GH_TOKEN: ${{ github.token }}
       BUILDER: ${{ matrix.builder }}
@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
+          architecture: arm64
       - uses: ./.github/actions/prepare-workbench-source
         with:
           cache: 'true'
@@ -42,13 +43,9 @@ jobs:
       - name: Run the reference through the normal CI image adapter
         shell: bash
         run: |
-          node bin/workbench.mjs project add .
-          reports="$RUNNER_TEMP/workbench-reports"
-          mkdir -p "$reports"
-          node bin/workbench.mjs check matrix --targets |
-            jq '[.[] | select(.kind == "native" and .os == "linux" and .architecture == "x64" and
-              .path == "examples/languages/raku" and .toolchain == null)]' > "$reports/targets.json"
-          node bin/workbench.mjs ci-image-job native-toolchain --targets "$reports/targets.json" --reports "$reports" --operation checks
+          export CI_MATRIX
+          CI_MATRIX=$(node -e 'console.log(JSON.stringify({ paths: ["examples/languages/raku"], os: "linux", architecture: "arm64", environment: process.env.BUILDER }))')
+          node scripts/ci-hosted.mts environment
       - name: Retain run evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
