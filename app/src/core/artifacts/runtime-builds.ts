@@ -87,7 +87,8 @@ export async function buildRakudo(
   const sources = join(source, "src");
   const releaseDirectories = readdirSync(sources, { withFileTypes: true });
   const components = ["moarvm", "nqp", "rakudo"].map((component) => {
-    const matches = releaseDirectories.filter((entry) => entry.isDirectory() && entry.name.startsWith(component + "-"));
+    const versionedRelease = new RegExp(`^${component}-[0-9]`);
+    const matches = releaseDirectories.filter((entry) => entry.isDirectory() && versionedRelease.test(entry.name));
     const [release, ...duplicates] = matches;
     if (!release || duplicates.length) throw new Error(`Expected one Rakudo Star source release for ${component}`);
     const directory = join(sources, release.name);
