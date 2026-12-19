@@ -32,6 +32,7 @@ import {
 import { executePhpCoverage } from "../core/toolchains/php-coverage.js";
 import { composerBootstrap, executeComposer } from "../core/toolchains/php-manager.js";
 import { executeBundler } from "../core/toolchains/ruby-manager.js";
+import { executeRakuCheck } from "../core/toolchains/raku-manager.js";
 import { cleanPerlEnvironment, executePerlCheck, perlAbi } from "../core/toolchains/perl-manager.js";
 import { withToolCacheUse } from "../core/toolchains/tool-cache-lock.js";
 import { execute } from "../core/toolchains/tool-execution.js";
@@ -159,6 +160,16 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "native-image-inputs", { hidden: true }).action(() =>
     prepareNativeImageInputs(process.cwd(), distributionRoot(root)),
   );
+  registerCommand(program, "language-lock-verify", { hidden: true })
+    .addArgument(new Argument("<language>").choices(["perl", "raku"]))
+    .argument("<inputs>")
+    .action((language: "perl" | "raku", inputs: string) => {
+      const prepare = language === "perl" ? executePerlCheck : executeRakuCheck;
+      return prepare(resolve(inputs), distributionRoot(root), ["prepare"]);
+    });
+  registerCommand(program, "raku-check-exec", { hidden: true })
+    .argument("<command...>")
+    .action((command: string[]) => executeRakuCheck(process.cwd(), distributionRoot(root), command));
   registerCommand(program, "perl-check-exec", { hidden: true })
     .argument("<command...>")
     .action((command: string[]) => executePerlCheck(process.cwd(), distributionRoot(root), command));

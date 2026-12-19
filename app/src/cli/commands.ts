@@ -21,8 +21,6 @@ const commands: Record<string, Admission> = {
     children: { list: { registration: false, policy: false }, inspect: { registration: false, policy: false } },
   },
 
-  "build-clean": { internal: true },
-
   "buildkit-build": { internal: true, policy: true },
   "buildkit-verifier-image": { internal: true, policy: true },
 
@@ -146,8 +144,10 @@ const commands: Record<string, Admission> = {
 
   paths: { project: true, registration: true },
 
+  "raku-check-exec": { internal: true, policy: true },
   "perl-check-exec": { internal: true, policy: true },
   "perl-compare-abi": { internal: true, policy: true },
+  "language-lock-verify": { internal: true, policy: true },
 
   "php-coverage-exec": { internal: true, policy: true },
 

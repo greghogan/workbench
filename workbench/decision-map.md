@@ -104,6 +104,7 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-perl](../examples/languages/perl/workbench/decision-map.md)
 - [workbench-php](../examples/languages/php/workbench/decision-map.md)
 - [workbench-python](../examples/languages/python/workbench/decision-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/decision-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/decision-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/decision-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/decision-map.md)

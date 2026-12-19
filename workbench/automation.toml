@@ -155,6 +155,7 @@ paths = [
   "examples/languages/perl",
   "examples/languages/php",
   "examples/languages/python",
+  "examples/languages/raku",
   "examples/languages/ruby",
   "examples/languages/rust",
   "examples/languages/typescript",
@@ -244,6 +245,18 @@ paths = [
   "examples/languages/perl/cpanfile",
   "examples/languages/perl/cpanfile.snapshot",
   "examples/languages/perl/cpan-archives.json",
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-raku]
+paths = ["examples/languages/raku"]
+depends_on = ["example-shared"]
+
+[input_groups.example-raku-acquire]
+paths = [
+  "examples/languages/raku/.tool-versions",
+  "examples/languages/raku/META6.json",
+  "examples/languages/raku/raku.lock.json",
 ]
 depends_on = ["example-shared"]
 
@@ -669,6 +682,27 @@ language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
 check_inputs.setup = ["example-perl-acquire"]
+
+[[check]]
+name = "raku@examples/languages/raku: setup"
+path = "examples/languages/raku"
+role = "setup"
+input_groups = ["example-raku-acquire"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "prepare"]
+
+[[check]]
+name = "raku@examples/languages/raku: type"
+path = "examples/languages/raku"
+role = "type"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "syntax"]
+
+[[check]]
+name = "raku@examples/languages/raku: test"
+path = "examples/languages/raku"
+role = "test"
+input_groups = ["example-raku"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "test"]
 
 [[check_suite]]
 path = "examples/languages/php"

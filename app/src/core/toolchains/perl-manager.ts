@@ -5,23 +5,16 @@ import { readFileTail, hashFile } from "../runtime/file-reads.js";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
 import { InheritedWindowsJob } from "../runtime/windows-process.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
-import { managedInputRepository, managedInputSource } from "../execution/environments/managed-inputs.js";
-import { mapWork } from "../execution/checks/work-admission.mjs";
+import { managedInputRepository } from "../execution/environments/managed-inputs.js";
 import { type CachePublisher, withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
 import type { OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 import { cpanInputFiles, parseCpanLock, readCpanInputs, readCpanLock } from "./cpan-lock.mjs";
 import { execute, executeOwnedTool, findTool } from "./tool-execution.js";
-import { download } from "./tool-downloads.js";
 import { extractVerifiedTar } from "./filtered-artifacts.js";
 import { artifactLimits } from "./acquisition/artifact-streams.js";
-import {
-  cpanCatalogChecksums,
-  cpanCatalogTrust,
-  verifyCpanCatalogDigest,
-  withClearSignedCatalogVerifier,
-} from "./acquisition/artifact-signatures.js";
+import { lockedArchives } from "./locked-archives.js";
 import { required } from "../runtime/invariants.js";
 import {
   preparedDirectory,
@@ -43,55 +36,9 @@ async function acquireCpan(
   signal: AbortSignal,
   inheritedWindowsJob?: InheritedWindowsJob,
 ) {
-  const managed = managedInputRepository(directory);
-  if (managed)
-    return new Map(
-      Array.from(lock.archives, ([path, asset]) => {
-        signal.throwIfAborted();
-        const integrity = `sha256-${Buffer.from(asset.sha256, "hex").toString("base64")}`;
-        return [path, managedInputSource(managed, asset.url, integrity)];
-      }),
-    );
-  const authors = new Map<string, [string, { sha256: string }][]>();
-  for (const [path, asset] of lock.archives) {
-    const author = path.slice(0, path.lastIndexOf("/"));
-    const archives = authors.get(author);
-    if (archives) archives.push([path, asset]);
-    else authors.set(author, [[path, asset]]);
-  }
-  const trust = cpanCatalogTrust(distribution);
-  await withClearSignedCatalogVerifier(
-    trust.keys,
-    trust.signers,
-    signal,
-    true,
-    async (verify) => {
-      await mapWork([...authors], { capacity: 4, signal }, async ([author, archives]) => {
-        const catalog = await verify({ url: `https://cpan.metacpan.org/authors/id/${author}/CHECKSUMS` });
-        const checksums = cpanCatalogChecksums(catalog, author);
-        for (const [path, asset] of archives) verifyCpanCatalogDigest(checksums, path, asset.sha256);
-      });
-    },
-    inheritedWindowsJob,
-  );
-  return new Map(
-    await mapWork([...lock.archives], { capacity: 4, signal }, async ([path, asset]) => {
-      const started = performance.now();
-      const archive = await download(asset, { signal });
-      diagnostic(
-        LogLevel.Debug,
-        DiagnosticOperation.ArtifactConnection,
-        DiagnosticOutcome.Completed,
-        {
-          url: asset.url,
-          elapsedMs: Math.round(performance.now() - started),
-        },
-        undefined,
-        "Acquired locked CPAN archive",
-      );
-      return [path, archive] as const;
-    }),
-  );
+  const assets = Array.from(lock.archives, ([pause, asset]) => ({ ...asset, pause }));
+  const files = await lockedArchives(directory, distribution, assets, signal, inheritedWindowsJob);
+  return new Map(assets.map(({ pause }, index) => [pause, required(files[index], "Missing acquired CPAN archive")]));
 }
 
 export async function acquirePerlInputs(directory: string, distribution: string, signal: AbortSignal) {
@@ -356,7 +303,7 @@ export async function executePerlCheck(directory: string, distribution: string, 
         !acquireInputs &&
         (await withCacheWriter(
           destination,
-          () => verifyCpanInstallation(destination, installation.identity, "shape", signal),
+          () => verifyCpanInstallation(destination, installation.identity, "content", signal),
           { signal },
         ))
       )

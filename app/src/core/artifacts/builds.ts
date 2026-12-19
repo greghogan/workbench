@@ -1,4 +1,5 @@
 import { inputStamp } from "../runtime/file-identity.js";
+import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
 import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
@@ -68,6 +69,7 @@ const languageInputs: Record<string, string[]> = {
   rust: ["rust-toolchain.toml", "rust-toolchain-miri.toml", "Cargo.toml", "Cargo.lock"],
   go: [".go-version", "go.mod", "go.sum"],
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
+  raku: [".tool-versions", ...rakuInputFiles],
   perl: [".perl-version", ...cpanInputFiles],
   java: [
     ".java-version",
@@ -748,7 +750,6 @@ export function withBuildLock<T>(
   return result;
 }
 
-/** Release generations created in a disposable checkout without inspecting neighboring cache entries. */
 export function buildReceiptStamp({ directory, kind }: CheckBuildGeneration) {
   return inputStamp(ownedPath(directory, markers[kind]));
 }

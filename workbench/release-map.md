@@ -13,6 +13,7 @@ No records.
 - [workbench-perl](../examples/languages/perl/workbench/release-map.md)
 - [workbench-php](../examples/languages/php/workbench/release-map.md)
 - [workbench-python](../examples/languages/python/workbench/release-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/release-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/release-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/release-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/release-map.md)
