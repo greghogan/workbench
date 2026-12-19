@@ -4,7 +4,12 @@ import { delimiter, isAbsolute, resolve } from "node:path";
 import { environmentValue } from "../execution/environments/host-environment.js";
 import { required } from "../runtime/invariants.js";
 import { processFailure } from "../runtime/process-outcome.mjs";
-import { captureOwnedChild, ChildDrainUnconfirmed, runOwnedChild } from "../runtime/owned-child.mjs";
+import {
+  captureOwnedChild,
+  ChildDrainUnconfirmed,
+  runOwnedChild,
+  type OwnedChildOptions,
+} from "../runtime/owned-child.mjs";
 import type { ProcessLock } from "../storage/process-lock.js";
 
 /** Resolve the same executable or script used by tool invocation. */
@@ -82,6 +87,7 @@ export async function executeOwnedTool(
     env = process.env,
     signal,
     captureLimit,
+    output,
     inheritInput = false,
     owner,
     input,
@@ -90,6 +96,7 @@ export async function executeOwnedTool(
     env?: NodeJS.ProcessEnv;
     signal: AbortSignal;
     captureLimit?: number;
+    output?: OwnedChildOptions["output"];
     inheritInput?: boolean;
     owner?: ProcessLock;
     input?: string;
@@ -104,16 +111,18 @@ export async function executeOwnedTool(
     inheritInput,
     stopDescendantsOnExit: true,
     ...(owner ? { owner } : {}),
+    ...(output ? { output } : {}),
     ...(input === undefined ? {} : { input }),
   };
+  if (output && captureLimit !== undefined) throw new Error("Choose a streamed or captured tool result");
   const outcome =
     captureLimit === undefined
       ? await runOwnedChild(file, arguments_, options)
       : await captureOwnedChild(file, arguments_, options, captureLimit);
-  const output = "stdout" in outcome ? (outcome as typeof outcome & { stdout: string; stderr: string }) : undefined;
-  const failure = processFailure(command, outcome, output, options);
+  const captured = "stdout" in outcome ? (outcome as typeof outcome & { stdout: string; stderr: string }) : undefined;
+  const failure = processFailure(command, outcome, captured, options);
   if (outcome.descendantsActive) throw new ChildDrainUnconfirmed(command, failure);
   signal.throwIfAborted();
   if (failure) throw failure;
-  return output?.stdout ?? "";
+  return captured?.stdout ?? "";
 }
