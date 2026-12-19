@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { assertBuildOutput } from "../artifacts/builds.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { checkDocExamples } from "../records/doc-examples.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { required } from "../runtime/invariants.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
@@ -348,8 +349,9 @@ export async function executeRakuCheck(directory: string, distribution: string, 
   const valid =
     (args.length === 0 && ["prepare", "syntax", "test"].includes(action ?? "")) ||
     (action === "install" && (args.length === 0 || (args.length === 1 && args[0] === "--product"))) ||
+    (action === "docs" && args.length === 1) ||
     (action === "exec" && args.length > 0);
-  if (!valid) throw new Error("Expected prepare, syntax, test, install [--product], or exec <command>");
+  if (!valid) throw new Error("Expected prepare, syntax, test, docs <file>, install [--product], or exec <command>");
   const cancellation = processCancellation();
   try {
     const scoped = env.WORKBENCH_CHECK_SCOPED === "1";
@@ -381,6 +383,12 @@ export async function executeRakuCheck(directory: string, distribution: string, 
       };
       if (action === "syntax" || action === "test")
         await runProjectCheck(action, directory, commandEnv, cancellation.signal, work);
+      else if (action === "docs")
+        await checkDocExamples(ownedPath(directory, required(args[0], "Missing Raku documentation file")), {
+          env: commandEnv,
+          signal: cancellation.signal,
+          owner: work.owner,
+        });
       else if (action === "exec")
         await executeOwnedTool(required(args[0], "Missing Raku check command"), args.slice(1), {
           cwd: directory,

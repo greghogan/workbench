@@ -252,6 +252,10 @@ depends_on = ["example-shared"]
 paths = ["examples/languages/raku"]
 depends_on = ["example-shared"]
 
+[input_groups.example-raku-build]
+outputs = ["examples/languages/raku/dist/raku"]
+depends_on = ["example-raku"]
+
 [input_groups.example-raku-acquire]
 paths = [
   "examples/languages/raku/.tool-versions",
@@ -683,26 +687,32 @@ path = "examples/languages/perl"
 input_groups = ["example-perl"]
 check_inputs.setup = ["example-perl-acquire"]
 
-[[check]]
-name = "raku@examples/languages/raku: setup"
+[[check_suite]]
+language = "raku"
 path = "examples/languages/raku"
-role = "setup"
-input_groups = ["example-raku-acquire"]
-command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "prepare"]
+input_groups = ["example-raku"]
+check_inputs.setup = ["example-raku-acquire"]
+check_inputs.acquire = ["example-raku-acquire"]
+check_inputs.build = ["example-raku-build"]
 
 [[check]]
-name = "raku@examples/languages/raku: type"
+name = "Raku locked distribution graph"
 path = "examples/languages/raku"
-role = "type"
+role = "integration"
 input_groups = ["example-raku"]
-command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "syntax"]
+command = ["node", "scripts/locked-graph.mts", "{workbench}/bin/workbench.mjs"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["linux"]
+environments = ["native"]
 
 [[check]]
-name = "raku@examples/languages/raku: test"
+name = "Raku installed-command integration"
 path = "examples/languages/raku"
-role = "test"
+role = "integration"
 input_groups = ["example-raku"]
-command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "test"]
+requires_build = ["raku@examples/languages/raku: build"]
+command = ["node", "{workbench}/bin/workbench.mjs", "raku-check-exec", "--", "exec", "node", "scripts/installed.mts", "dist/raku/repository"]
 
 [[check_suite]]
 path = "examples/languages/php"
@@ -783,6 +793,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/perl"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/raku"
 after = "."
 phase = "setup"
 

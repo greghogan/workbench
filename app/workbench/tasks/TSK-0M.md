@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-M: Add Raku language support
@@ -40,7 +40,7 @@ coverage is unavailable through OSV. [RakuAST](https://docs.raku.org/type/RakuAS
 
 - [x] Prepare pinned Raku toolchains and locked dependencies. Support verified offline installation into an owned
       repository and qualify the preparation paths on the intended targets.
-- [ ] Deliver the Raku language definition, starter, reference checks, installed-command verification, and
+- [x] Deliver the Raku language definition, starter, reference checks, installed-command verification, and
       supported-target matrix. Package the reference for Nix and Guix and verify the exported commands offline. Document
       the platform and check policy in a Raku ADR.
 
@@ -69,11 +69,27 @@ coverage is unavailable through OSV. [RakuAST](https://docs.raku.org/type/RakuAS
 
 ## Implementation account
 
-Native acquisition verifies signed Rakudo releases and builds the signed Rakudo Star sources on Linux ARM64. The
-installer qualifies Rakudo and Zef after relocating the runtime. Perl and Raku share PAUSE catalog verification.
+The Rakudo Star installer validates the archive layout and extracts the versioned compiler sources and bundled Zef.
+Native preparation verifies PAUSE catalogs and keeps a private dependency repository bound to Rakudo, Zef, and the lock.
+The offline graph fixture installs transitive dependencies, reuses them after checkout relocation, and rejects an
+altered archive and a mismatched runtime receipt.
 
-Raku prepares its exact locked dependency graph in a private repository. The cache identity includes the selected Rakudo
-and Zef, target and lock inputs. Tests verify dependency identity, resolution order and archive validation.
+The reference builds the distribution once. Its installed-command check runs the built launcher outside the source
+checkout, and its documentation check runs snippets with the prepared Raku environment. The Nix and Guix development
+environments derive their project inputs from the package recipes.
 
-Signed OCI transfers recognize image identities from both Docker image stores. Managed Guix release builds use the
-output owner's numeric account so they can run under the runner's own UID.
+The reference checks passed on all eight targets. The Nix closure and Guix archive each ran the installed command
+offline on both Linux architectures without the checkout or host stores.
+
+Signed OCI transfers recognize image identities from both Docker image stores while verifying the same image contents.
+Managed Guix release builds use the output owner's numeric account so they can run under the runner's own UID.
+
+MoarVM bytecode annotations identified a missed branch and executable lines in untouched files. The coverage tools
+needed those files to be listed explicitly. The count of hit lines changed when a `BEGIN` block ran only during cold
+precompilation, and the tools failed to load with precompilation disabled. Raku checks therefore run without a coverage
+floor. [Code::Coverable](https://github.com/lizmat/Code-Coverable) ·
+[Code::Coverage](https://github.com/lizmat/Code-Coverage)
+
+RakuAST deparsing dropped comments. The `rakufmt` prototype preserved comments and heredocs in the fixtures, but
+compiles source while parsing and has limited round-trip evidence. Raku checks therefore run without a formatting gate.
+[rakufmt](https://github.com/ugexe/Raku-rakufmt)

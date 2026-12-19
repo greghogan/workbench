@@ -1,0 +1,7 @@
+.precomp/
+.direnv/
+.envrc.local
+/build/
+/dist/
+/coverage/*
+!/coverage/coverage-summary.json
