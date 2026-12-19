@@ -25,22 +25,22 @@ export async function verifyOfflineProfile(
   name: string,
   image?: string,
   architecture: string = process.arch,
-  transfer?: { inputs: string; load: () => Promise<void> },
+  transfer?: { inputs: string; load: () => Promise<string> },
 ): Promise<void> {
   await withOfflineProfileLock(root, name, architecture, async () => {
+    let imageToVerify = image;
     if (transfer) {
       if (!image || offlineInputs(root, offlineProfile(root, name), architecture) !== transfer.inputs)
         throw new Error("Prepared image inputs differ from the current profile; transfer a matching image");
       if (architecture !== process.arch && profileRequiresBinfmt(architecture))
         throw new Error("Foreign image verification requires enabled binfmt_misc with a persistent F-flag emulator");
       await assertNativeDockerHost();
-      await transfer.load();
+      imageToVerify = await transfer.load();
     }
     const profile = offlineProfile(root, name);
     const inputs = offlineInputs(root, profile, architecture);
     const candidate = offlineCandidateReference(root, name, inputs, architecture);
     const assembled = preparedImageRecord(root, candidate);
-    let imageToVerify = image;
     if (!imageToVerify && assembled?.image) {
       const images = await executeCI(
         "docker",

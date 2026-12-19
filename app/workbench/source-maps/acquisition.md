@@ -48,6 +48,9 @@
 - `src/core/toolchains/seven-zip.ts`: validates bounded RubyInstaller archive members and contained extraction.
 - `src/core/toolchains/php-manager.ts`: verifies the pinned Composer bootstrap before delegating package operations.
 - `src/core/toolchains/php-coverage.ts`: installs verified Xdebug sources for the selected PHP ABI.
+- `src/core/toolchains/pause-catalog.ts`: shares signed PAUSE catalog verification across Perl and Raku acquisition.
+- `src/core/toolchains/raku-lock.mts`, `src/core/toolchains/raku-manager.ts`: validate the locked distribution graph,
+  prepare it against the selected Rakudo and Zef, and install and check it with local inputs.
 - `src/core/execution/checks/advisory-details.ts`: Fetches and decodes optional advisory enrichment independently of
   finding detection and presentation.
 - `src/core/artifacts/pnpm-metadata.ts` retains publication metadata for offline pnpm policy checks during native preparation.

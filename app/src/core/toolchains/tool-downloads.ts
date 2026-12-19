@@ -2,11 +2,11 @@ import { captureOwnedChild } from "../runtime/owned-child.mjs";
 import { processFailure } from "../runtime/process-outcome.mjs";
 import { createWindowsDirectoryAlias, windowsWorkingDirectoryBudget } from "../runtime/owned-scratch.mjs";
 import { settleNetworkCleanup } from "./acquisition/network-retry.mts";
+import { withDownloadStaging } from "./acquisition/download-staging.mjs";
 import { executeOwnedTool } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
 import { required } from "../runtime/invariants.js";
-import { randomUUID } from "node:crypto";
 import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -51,7 +51,14 @@ import {
   DigestStream,
   type ArtifactSource,
 } from "./acquisition/artifact-streams.js";
-import { buildRuby, buildPhp, buildPerl, runtimeBuildCommands } from "../artifacts/runtime-builds.js";
+import {
+  buildRuby,
+  buildPhp,
+  buildPerl,
+  buildRakudo,
+  rakudoStarSource,
+  runtimeBuildCommands,
+} from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
@@ -67,7 +74,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl";
+  build?: "ruby" | "php" | "perl" | "rakudo";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -82,8 +89,8 @@ export interface ToolAsset extends ArtifactSource {
   tarReader?: "stream";
 }
 
-export function toolDownloadPath(asset: Pick<ToolAsset, "sha256" | "url">): string {
-  return join(userDirectory("cache"), "downloads", `${asset.sha256}-${basename(new URL(asset.url).pathname)}`);
+export function toolDownloadPath(asset: Pick<ToolAsset, "sha256" | "url">, cache = userDirectory("cache")): string {
+  return join(cache, "downloads", `${asset.sha256}-${basename(new URL(asset.url).pathname)}`);
 }
 
 /** Redirects never downgrade transport. Content is verified before extraction or execution. */
@@ -95,7 +102,6 @@ export async function download(
   artifactSourceUrls(asset.url, asset.backupUrls);
   const target = toolDownloadPath(asset);
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const temporary = `${target}.${randomUUID()}.partial`;
   const deadline = AbortSignal.timeout(artifactLimits.milliseconds);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
   if (asset.attestation && !asset.attestation.format)
@@ -105,59 +111,52 @@ export async function download(
   const cached = existsSync(target);
   if (cached && (!lstatSync(target).isFile() || lstatSync(target).isSymbolicLink()))
     throw new Error(`${target}: cached artifact checksum mismatch; remove it and retry installation`);
-  const consume = async (source: import("node:stream").Readable) => {
-    let signature: Awaited<ReturnType<typeof signatureVerifier>> | undefined;
-    let failure: unknown;
-    try {
-      if (asset.signature) {
-        // A response may fail while the detached signature is being acquired,
-        // before pipeline has attached its error listener. Replay the whole
-        // transfer through the existing retry policy if the body was interrupted.
-        const failed = (error: Error) => {
-          failure = error;
-        };
-        source.once("error", failed);
-        try {
-          signature = await signatureVerifier(asset.signature, signal);
-          if (failure instanceof Error) throw failure;
-        } finally {
-          source.off("error", failed);
+  const consume = (source: import("node:stream").Readable) =>
+    withDownloadStaging(target, async (temporary) => {
+      let signature: Awaited<ReturnType<typeof signatureVerifier>> | undefined;
+      let failure: unknown;
+      try {
+        if (asset.signature) {
+          // A response may fail while the detached signature is being acquired,
+          // before pipeline has attached its error listener. Replay the whole
+          // transfer through the existing retry policy if the body was interrupted.
+          const failed = (error: Error) => {
+            failure = error;
+          };
+          source.once("error", failed);
+          try {
+            signature = await signatureVerifier(asset.signature, signal);
+            if (failure instanceof Error) throw failure;
+          } finally {
+            source.off("error", failed);
+          }
         }
+        const incoming = new DigestStream(options.compressed ?? artifactLimits.compressed, "tool download");
+        const output = cached
+          ? new Writable({
+              write(_chunk, _encoding, callback) {
+                callback();
+              },
+            })
+          : createWriteStream(temporary, { flags: "wx", mode: 0o600 });
+        await pipeline([source, incoming, ...(signature ? [signature.relay] : []), output], { signal });
+        if (incoming.hash.digest("hex") !== asset.sha256) {
+          if (cached) throw new Error(`${target}: cached artifact checksum mismatch; remove it and retry installation`);
+          throw new Error(`tool artifact checksum mismatch: ${redact(asset.url)}`);
+        }
+        await signature?.finish();
+        if (asset.attestation?.format === "message-signature")
+          await authenticateAttestation(asset.attestation, asset.sha256, signal, cached ? target : temporary);
+        if (!cached) renameSync(temporary, target);
+        return target;
+      } catch (error) {
+        failure = error;
+        throw error;
+      } finally {
+        source.destroy();
+        await settleNetworkCleanup([() => signature?.cancel()], failure);
       }
-      const incoming = new DigestStream(options.compressed ?? artifactLimits.compressed, "tool download");
-      const output = cached
-        ? new Writable({
-            write(_chunk, _encoding, callback) {
-              callback();
-            },
-          })
-        : createWriteStream(temporary, { flags: "wx", mode: 0o600 });
-      await pipeline([source, incoming, ...(signature ? [signature.relay] : []), output], { signal });
-      if (incoming.hash.digest("hex") !== asset.sha256) {
-        if (cached) throw new Error(`${target}: cached artifact checksum mismatch; remove it and retry installation`);
-        throw new Error(`tool artifact checksum mismatch: ${redact(asset.url)}`);
-      }
-      await signature?.finish();
-      if (asset.attestation?.format === "message-signature")
-        await authenticateAttestation(asset.attestation, asset.sha256, signal, cached ? target : temporary);
-      if (!cached) renameSync(temporary, target);
-      return target;
-    } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      source.destroy();
-      await settleNetworkCleanup(
-        [
-          () => signature?.cancel(),
-          () => {
-            rmSync(temporary, { force: true });
-          },
-        ],
-        failure,
-      );
-    }
-  };
+    });
   return cached
     ? await consume(createReadStream(target))
     : await withArtifactResponse(asset.url, consume, signal, asset.backupUrls);
@@ -186,17 +185,22 @@ export async function extractArchive(
   const tar = windows
     ? join(required(process.env.SystemRoot, "SystemRoot is required to locate Windows tar.exe"), "System32/tar.exe")
     : "tar";
-  const members = headers.filter((entry) => entry.name !== "." && entry.name !== "./");
-  const names = members.map((entry) => archivePath(entry.name));
+  // Rakudo Star contains extra distributions with colons in their names. Only
+  // the compiler and Zef sources are extracted, with the ordinary path rules.
+  const allowPosixColon = asset.build === "rakudo" && include !== undefined;
+  const members = headers
+    .filter((entry) => entry.name !== "." && entry.name !== "./")
+    .map((entry) => ({ ...entry, path: archivePath(entry.name, { allowPosixColon }) }));
+  const names = members.map(({ path }) => path);
   const key = (name: string) => (windows ? name.toLowerCase() : name);
   if (new Set(names.map(key)).size !== names.length) throw new Error("tool archive contains duplicate paths");
   const links = new Set<string>();
-  for (const { name, type, linkname } of members) {
+  for (const { name, path, type, linkname } of members) {
     if (type === "file" || type === "directory") continue;
     if (type !== "link" && type !== "symlink") throw new Error("tool archive contains a special file");
     if (!linkname || unsafeArchiveText(linkname) || linkname.startsWith("/"))
       throw new Error("unsafe tool archive link target");
-    links.add(key(archivePath(name)));
+    links.add(key(path));
     const resolved = type === "symlink" ? posix.normalize(posix.join(posix.dirname(name), linkname)) : linkname;
     archivePath(resolved);
     if (asset.strip === 1 && resolved.split("/")[0] !== name.split("/")[0])
@@ -216,14 +220,11 @@ export async function extractArchive(
     scratch = alias?.directory ?? (include ? mkdtempSync(join(dirname(destination), ".members-")) : undefined);
     const cwd = alias?.path ?? destination;
     const list = include && scratch ? join(scratch, "paths") : undefined;
-    if (list)
-      writeFileSync(
-        list,
-        members
-          .filter((member) => include?.(archivePath(member.name)))
-          .map((member) => member.name)
-          .join("\0") + "\0",
-      );
+    if (list && include) {
+      const selected = members.filter(({ path }) => include(path));
+      for (const { path } of selected) archivePath(path);
+      writeFileSync(list, selected.map(({ name }) => name).join("\0") + "\0");
+    }
     // Open Windows archives in Node to retain Unicode paths, and tell bsdtar how to interpret member names.
     const input = windows ? createReadStream(archive) : undefined;
     try {
@@ -400,11 +401,11 @@ async function installLockedAsset(
           required(archive, "expected verified archive download"),
           staging,
           asset,
-          undefined,
+          asset.build === "rakudo" ? rakudoStarSource : undefined,
           signal,
         );
       if (asset.build) {
-        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl }[asset.build];
+        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl, rakudo: buildRakudo }[asset.build];
         content = await build(
           content,
           staging,

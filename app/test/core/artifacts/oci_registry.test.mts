@@ -1,3 +1,5 @@
+import { requires } from "../../fixtures/prerequisite.mts";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,6 +8,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { preparedImageTag } from "../../../src/core/artifacts/image-contract.ts";
 import { dockerQuery } from "../../../src/core/artifacts/docker-query.ts";
+import { findDockerImage } from "../../../src/core/artifacts/image-transfer-archive.ts";
 import * as offlineProfiles from "../../../src/core/artifacts/offline-profiles.ts";
 import { required } from "../../../src/core/runtime/values.mjs";
 import { recordProject } from "../../fixtures/record-project.mjs";
@@ -18,11 +21,14 @@ import {
   imageProofName,
   orasInstallation,
   registryImageProof,
+  discoverRegistryImageProof,
   withOras,
 } from "../../../src/core/artifacts/oci-signatures.ts";
 import { publisherSigningPolicy, signPublisherFile } from "../../../src/core/artifacts/publisher-signatures.mts";
 import {
   exportPublishedOciImage,
+  confirmRegistryWrite,
+  confirmImageAttachment,
   loadSignedOciImage,
   publishSignedOciImage,
   signAndPublishOciImage,
@@ -35,8 +41,9 @@ const registryImage =
   "docker.io/library/registry@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c";
 const encodings = ["none", "gzip", "bzip2", "zstd"];
 
-test.skipIf(process.env.WORKBENCH_TEST_OCI_REGISTRY !== "1")(
+test(
   "a real registry carries image signatures and authenticated offline exports across compressions",
+  { ...requires("Local registry integration", process.env.WORKBENCH_TEST_OCI_REGISTRY === "1"), timeout: 180_000 },
   async () => {
     const root = recordProject();
     const scratch = await mkdtemp(join(tmpdir(), "workbench-oci-registry-"));
@@ -47,8 +54,8 @@ test.skipIf(process.env.WORKBENCH_TEST_OCI_REGISTRY !== "1")(
     let signing: ReturnType<typeof publisherSigningFixture> | undefined;
     const oras = (...args: string[]) => withOras(root, signal, (run) => run.command(scratch, args));
     // Leave the default test environment isolated from Docker. Only this fixture owns real containers.
-    const docker = (args: string[], deadline = signal) =>
-      dockerQuery(["--host", "unix:///var/run/docker.sock", ...args], deadline);
+    const daemon = process.env.WORKBENCH_OCI_TEST_DOCKER_HOST ?? "unix:///var/run/docker.sock";
+    const docker = (args: string[], deadline = signal) => dockerQuery(["--host", daemon, ...args], deadline);
     try {
       const tools = process.env.WORKBENCH_OCI_TEST_BIN;
       if (tools) {
@@ -107,7 +114,11 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       const staged = await stageOciLayout(source, join(scratch, "load-layout"), signal);
       await pipeline(streamDockerArchive(staged, signal), createWriteStream(untagged), { signal });
       await docker(["load", "--input", untagged]);
-      loadedImage = image.config.digest;
+      vi.stubEnv("DOCKER_HOST", daemon);
+      loadedImage = required(
+        await findDockerImage([image.manifest.digest, image.config.digest], signal),
+        "Docker did not load the fixture image",
+      );
       const tags: unknown = JSON.parse(
         await docker(["image", "inspect", "--format", "{{json .RepoTags}}", loadedImage]),
       );
@@ -183,7 +194,6 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       }
       git(root, "add", ".");
       git(root, "commit", "-m", "Prepare image signing fixture");
-      vi.stubEnv("DOCKER_HOST", "unix:///var/run/docker.sock");
       const profile = offlineProfiles.offlineProfile(root, "development");
       const inputs = offlineProfiles.offlineInputs(root, profile, architecture);
       vi.spyOn(offlineProfiles, "preparedOfflineProfile").mockReturnValue({
@@ -232,14 +242,14 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       const verify = vi
         .spyOn(offlineProfiles, "verifyOfflineProfile")
         .mockImplementation(async (_root, _name, _image, _architecture, transfer) => {
-          await transfer?.load();
+          expect(await transfer?.load()).toBe(signedImage);
         });
       const target = required(delivery[0], "Missing signed image export");
       await loadSignedOciImage(root, profile.name, architecture, target.directory);
       expect(verify).toHaveBeenCalledWith(
         root,
         profile.name,
-        signedImage,
+        expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
         architecture,
         expect.objectContaining({ inputs }),
       );
@@ -257,5 +267,71 @@ ${kind === "toolchain" ? 'kind = "toolchain"\n' : ""}inputs = ["container.json"]
       }
     }
   },
-  180_000,
 );
+
+test("OCI discovery permits repair only while the inventory can still be verified", async () => {
+  const root = await mkdtemp(join(tmpdir(), "proof-inventory-"));
+  try {
+    const digest = "sha256:" + "1".repeat(64),
+      identity = { kind: "toolchain" as const, inputs: "a".repeat(64), profile: "test", target: "linux-x64" };
+    const files = [Buffer.from(imageEnvelope(identity, digest)), Buffer.from("signature")];
+    const layers = files.map((bytes, i) => ({
+      mediaType: i ? "application/pgp-signature" : "application/json",
+      size: bytes.length,
+      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+    }));
+    const manifest = JSON.stringify({ artifactType: imageProofArtifactType, subject: { digest }, layers });
+    async function discover(count: number, valid = false) {
+      const referrers = Array.from({ length: count }, (_, i) => ({
+        digest: "sha256:" + i.toString(16).padStart(64, "0"),
+      }));
+      return discoverRegistryImageProof(
+        "example.org/test@" + digest,
+        identity,
+        root,
+        new AbortController().signal,
+        {
+          command: (_cwd, args) => Promise.resolve(args[0] === "discover" ? JSON.stringify({ referrers }) : manifest),
+          blob: (_cwd, reference) =>
+            Promise.resolve(
+              required(files[layers.findIndex((item) => reference.endsWith(item.digest))], "Unexpected request"),
+            ),
+        },
+        () => (valid ? Promise.resolve() : Promise.reject(new Error("untrusted publisher"))),
+      );
+    }
+    await expect(discover(0)).rejects.toMatchObject({ kind: "missing", repairable: true });
+    await expect(discover(31)).rejects.toMatchObject({ repairable: true });
+    await expect(discover(32)).rejects.toMatchObject({ repairable: false });
+    await expect(discover(32, true)).resolves.toMatchObject({ signature: files[1] });
+    await expect(discover(33, true)).rejects.toMatchObject({ repairable: false });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a lost attachment response cannot replay an OCI write", async () => {
+  const controller = new AbortController();
+  const attach = vi.fn(() => Promise.reject(new Error("connection lost")));
+  const verify = vi.fn(() => Promise.resolve());
+  await confirmImageAttachment(controller.signal, attach, verify);
+  expect(attach).toHaveBeenCalledTimes(1);
+  expect(verify).toHaveBeenCalledTimes(1);
+  controller.abort();
+  await expect(confirmImageAttachment(controller.signal, attach, verify)).rejects.toThrow();
+  expect(attach).toHaveBeenCalledTimes(1);
+});
+
+test("ambiguous registry writes require the exact tag digest without a second write", async () => {
+  const stop = new AbortController();
+  const lost = new Error("lost response");
+  const write = vi.fn(() => Promise.reject(lost));
+  const run = (inspect: () => Promise<string>) =>
+    confirmRegistryWrite(stop.signal, write, "registry/image:v1", "expected", inspect);
+  await run(() => Promise.resolve("expected"));
+  await expect(run(() => Promise.resolve("other"))).rejects.toBe(lost);
+  await expect(run(() => Promise.reject(new Error("unavailable")))).rejects.toBeInstanceOf(AggregateError);
+  stop.abort();
+  await expect(run(() => Promise.resolve("expected"))).rejects.toMatchObject({ name: "AbortError" });
+  expect(write).toHaveBeenCalledTimes(3);
+});

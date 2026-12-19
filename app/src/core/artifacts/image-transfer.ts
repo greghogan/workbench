@@ -17,7 +17,7 @@ import { withCacheLock } from "../storage/cache-lock.js";
 import { userDirectory } from "../storage/storage.js";
 import { dockerQuery } from "./docker-query.js";
 import { imageDigest, imageHash, imageProfileLock } from "./image-contract.js";
-import { checkImageTransferArchive } from "./image-transfer-archive.js";
+import { checkImageTransferArchive, findDockerImage } from "./image-transfer-archive.js";
 import { preparedImageRecord } from "./local-images.js";
 import {
   offlineCandidateReference,
@@ -180,14 +180,20 @@ export async function exportPreparedImage(
         );
         const size = lstatSync(archive);
         if (!size.isFile()) throw new InvalidInput("Docker did not save a regular image archive");
-        const digest = await checkImageTransferArchive(archive, selected.image, size.size, cancellation.signal);
-        if (digest.bytes !== size.size) throw new StateConflict("Saved image archive changed during export");
+        const { bytes, sha256 } = await checkImageTransferArchive(
+          archive,
+          selected.image,
+          size.size,
+          cancellation.signal,
+        );
+        if (bytes !== size.size) throw new StateConflict("Saved image archive changed during export");
         const manifest: ImageTransferManifest = {
           version: 1,
           profile: name,
           platform: `linux-${architecture}`,
           ...selected,
-          ...digest,
+          bytes,
+          sha256,
         };
         const contents = JSON.stringify(manifest, null, 2) + "\n";
         const manifestSha256 = imageHash(contents);
@@ -237,6 +243,7 @@ export async function importPreparedImage(
   const scratch = createOwnedScratch(directory, "import");
   const cancellation = processCancellation();
   let temporaryTag: string | undefined;
+  let loadedImage: string | undefined;
   let failure: unknown;
   try {
     const archive = join(scratch.directory, archiveName);
@@ -264,18 +271,16 @@ export async function importPreparedImage(
     await verifyOfflineProfile(root, name, manifest.image, architecture, {
       inputs: manifest.inputs,
       load: async () => {
-        const present = await dockerQuery(["image", "ls", "--all", "--quiet", "--no-trunc"], cancellation.signal);
-        if (present.split("\n").includes(manifest.image)) return;
+        const present = await findDockerImage(digest.identities, cancellation.signal);
+        if (present) return present;
         await withTransferProgress("load image", manifest.bytes, () =>
           dockerQuery(["image", "load", "--input", archive], cancellation.signal, scratch.owner),
         );
-        const loaded = await dockerQuery(
-          ["image", "inspect", "--format", "{{.Id}}", manifest.image],
-          cancellation.signal,
-        );
-        if (loaded !== manifest.image) throw new StateConflict("Docker did not load the authenticated image");
+        loadedImage = await findDockerImage(digest.identities, cancellation.signal);
+        if (!loadedImage) throw new StateConflict("Docker did not load the authenticated image");
         temporaryTag = `workbench-offline:transfer-${randomUUID()}`;
-        await dockerQuery(["image", "tag", manifest.image, temporaryTag], cancellation.signal, scratch.owner);
+        await dockerQuery(["image", "tag", loadedImage, temporaryTag], cancellation.signal, scratch.owner);
+        return loadedImage;
       },
     });
     return {
@@ -301,7 +306,7 @@ export async function importPreparedImage(
             "--filter",
             `reference=${temporaryTag}`,
           ]);
-          if (listed === manifest.image) await dockerQuery(["image", "rm", temporaryTag]);
+          if (listed === loadedImage) await dockerQuery(["image", "rm", temporaryTag]);
         },
         scratch.release,
       ],

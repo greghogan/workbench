@@ -49,8 +49,8 @@ both supported Linux architectures.
 `llvm.asc` authorizes `FFB3368980F3E6BB5737145A316C56D064CACBA5` for LLVM 22.1.8. The
 [LLVM release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-22.1.8) supplies detached artifact signatures.
 The LLVM 23 releases in the acquisition catalog use the release-tag-bound `release-binaries.yml` Sigstore attestations
-with the pinned trust roots below.
-The LLVM public key's vendored file SHA-256 is `d3e02c6fbcc641935ebd8b5a0d623563f90fef1a51c161917d7d5ed921e36288`.
+with the pinned trust roots below. The LLVM public key's vendored file SHA-256 is
+`d3e02c6fbcc641935ebd8b5a0d623563f90fef1a51c161917d7d5ed921e36288`.
 
 `sigstore-trusted-root.jsonl` is the exact output of `gh attestation trusted-root`, independently refreshed and compared
 on 2026-10-09. The [GitHub CLI](https://cli.github.com/manual/gh_attestation_trusted-root) retrieves the Sigstore public
@@ -119,3 +119,12 @@ Ruby source tarballs, RubyGems distributions, PHP Windows ZIPs and Xdebug source
 signatures or attestations at their recorded publishers. Native metadata explicitly records the checked source and date;
 Bundler's checksummed lock and Composer's independent distribution catalogs pin package archive hashes. This absence
 never disables the recorded SHA-256 requirement.
+
+## rakudo.asc
+
+The Rakudo project publishes detached OpenPGP signatures for its native compiler packages and Rakudo Star source
+releases. [Upstream authority](https://rakudo.org/downloads/verifying).
+
+- Native distribution signer: `DB2BA39D1ED967B584D65D71C09FF113BB6410D0`.
+- Rakudo Star signer: `3E7E3C6EAF916676AC549285A2919382E961E2EE`.
+- Vendored file SHA-256: `4870af4bfac08c9110a5bc3821a8c1db4059e506bf20570a9857a109a91befe0`.

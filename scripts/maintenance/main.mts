@@ -18,6 +18,7 @@ import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { MaintenanceSources, metadataRequests, configureMetadataProxy } from "./sources.mjs";
+import { maintainLanguageLock } from "./language-lock.mjs";
 import { applyMaintenance, readMaintenancePlan } from "./apply.mjs";
 import { captureOwnedChild, processCancellation, runOwnedChild } from "../../app/src/core/runtime/owned-child.mjs";
 import { processFailure } from "../../app/src/core/runtime/process-outcome.mjs";
@@ -66,6 +67,24 @@ export async function maintenanceMain(
         signal,
       );
     });
+  const languageLock = program
+    .command("language-lock")
+    .description("Verify and review proposed Perl or Raku lock inputs");
+  languageLock
+    .command("prepare")
+    .requiredOption("--path <root>", "Registered Perl or Raku root")
+    .requiredOption("--from <directory>", "Directory containing the proposed native lock files")
+    .requiredOption("--output <file>", "New review proposal")
+    .action((options: { path: string; from: string; output: string }) =>
+      maintainLanguageLock(root, options, run, signal),
+    );
+  languageLock
+    .command("apply")
+    .argument("<proposal>")
+    .requiredOption("--expected <sha256>", "SHA-256 of the reviewed proposal")
+    .action((proposal: string, { expected }: { expected: string }) =>
+      maintainLanguageLock(root, { proposal, expected }, run, signal),
+    );
   program
     .command("plan")
     .option("--kind <kind...>", `Limit discovery to: ${Object.values(MaintenanceKind).join(", ")}`)
