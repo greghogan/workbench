@@ -45,6 +45,7 @@ import { imageAcceptanceReceipt } from "../../../src/core/artifacts/image-contra
 import * as localImages from "../../../src/core/artifacts/local-images.ts";
 import { dockerQuery } from "../../../src/core/artifacts/docker-query.ts";
 import { exportPreparedImage, importPreparedImage } from "../../../src/core/artifacts/image-transfer.ts";
+import { checkImageTransferArchive } from "../../../src/core/artifacts/image-transfer-archive.ts";
 import { validateDevelopmentProfiles, type DevelopmentProfile } from "../../../src/core/artifacts/profile-schema.ts";
 import { validateConfig } from "../../../src/core/configuration/config-schema.ts";
 import { inspectArtifactStates } from "../../../src/core/artifacts/artifact-status.ts";
@@ -1445,6 +1446,7 @@ linuxTest("an exported candidate preserves the accepted image until authenticate
   expect(state.calls).not.toContainEqual(["docker", "tag", state.image, reference]);
 
   const transferCalls = vi.mocked(dockerQuery);
+  let loaded = false;
   const writeImageArchive = async (path: string, tags: string[] | null = null) => {
     const pack = tar.pack();
     const written = pipeline(pack, createWriteStream(path));
@@ -1459,7 +1461,8 @@ linuxTest("an exported candidate preserves the accepted image until authenticate
       expect(args.at(-1)).toBe(state.image);
       await writeImageArchive(required(args[3], "Archive destination"));
     }
-    if (args[1] === "inspect") return state.image;
+    if (args[1] === "load") loaded = true;
+    if (args[1] === "ls" && args.includes("--all")) return loaded ? state.image : "";
     if (
       args[1] === "ls" &&
       (args.includes(`reference=${candidate}`) ||
@@ -1499,6 +1502,39 @@ linuxTest("an exported candidate preserves the accepted image until authenticate
   state.fail = "";
   expect((await receiving()).receipt.image).toBe(state.image);
   expect(state.calls).toContainEqual(["docker", "tag", state.image, reference]);
+});
+
+linuxTest("an untagged Docker OCI archive binds both image-store identities to the same config", async () => {
+  const config = JSON.stringify({ architecture: "arm64", os: "linux" });
+  const configDigest = createHash("sha256").update(config).digest("hex");
+  const configPath = `blobs/sha256/${configDigest}`;
+  const mediaType = "application/vnd.oci.image.manifest.v1+json";
+  const manifest = JSON.stringify({ schemaVersion: 2, config: { digest: `sha256:${configDigest}` }, layers: [] });
+  const manifestDigest = createHash("sha256").update(manifest).digest("hex");
+  const path = join(temporary, "image.tar");
+  const pack = tar.pack();
+  const written = pipeline(pack, createWriteStream(path));
+  pack.entry({ name: configPath }, config);
+  pack.entry({ name: `blobs/sha256/${manifestDigest}` }, manifest);
+  pack.entry({ name: "manifest.json" }, JSON.stringify([{ Config: configPath, RepoTags: null, Layers: [] }]));
+  pack.entry(
+    { name: "index.json" },
+    JSON.stringify({ schemaVersion: 2, manifests: [{ mediaType, digest: `sha256:${manifestDigest}` }] }),
+  );
+  pack.finalize();
+  await written;
+
+  const configId = `sha256:${configDigest}`;
+  const manifestId = `sha256:${manifestDigest}`;
+  const size = readFileSync(path).byteLength;
+  const signal = AbortSignal.timeout(10_000);
+  for (const image of [configId, manifestId]) {
+    const checked = await checkImageTransferArchive(path, image, size, signal);
+    expect(checked.identities).toEqual([configId, manifestId]);
+  }
+  await expect(checkImageTransferArchive(path, `sha256:${"7".repeat(64)}`, size, signal)).rejects.toThrow(
+    "does not contain the declared image",
+  );
 });
 
 linuxTest(

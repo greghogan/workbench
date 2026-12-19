@@ -237,7 +237,7 @@ export function prepareCheckCommand({
             tools:
               kind === "dependencies"
                 ? tools.filter((tool) =>
-                    ["node", "python", "ruby", "php", "perl", "java", "gcc", "llvm"].includes(tool.tool),
+                    ["node", "python", "ruby", "php", "perl", "rakudo", "java", "gcc", "llvm"].includes(tool.tool),
                   )
                 : tools,
           });

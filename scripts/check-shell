@@ -12,7 +12,10 @@ files=(
     .githooks/pre-push
     .githooks/commit-msg
 )
-managed_files=(scripts/managed-builder-daemon.sh)
+managed_files=(
+    scripts/managed-builder-daemon.sh
+    examples/languages/raku/scripts/install-release.sh
+)
 for file in .devcontainer/*.sh .devcontainer/*/*.sh; do
     if [[ -f $file ]]; then
         managed_files+=("$file")
