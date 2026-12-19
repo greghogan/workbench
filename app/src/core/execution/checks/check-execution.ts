@@ -1,6 +1,14 @@
+import { ciCoverageOutput } from "../ci/support/ci-reports.mjs";
+import { coverageCheckout } from "./coverage-summary.mjs";
 import { ownDisposableBuild } from "../../storage/disposable-builds.js";
 import { cpuBudget, cpuEnvironment } from "./cpu-budget.mjs";
-import { executionDigest, CheckMessage, CheckWorkerPhase, type CheckWorkerMessage } from "./check-protocol.js";
+import {
+  admissionTag,
+  executionDigest,
+  CheckMessage,
+  CheckWorkerPhase,
+  type CheckWorkerMessage,
+} from "./check-protocol.js";
 import {
   writeDiagnosticText,
   LogLevel,
@@ -18,6 +26,7 @@ import {
   prepareCheckLogs,
   checkLogDirectory,
   buildPaths,
+  cleanBuilds,
   withBuildLock,
   type CheckBuildGeneration,
 } from "../../artifacts/builds.js";
@@ -80,50 +89,24 @@ function resolveAdmittedSession(
     throw new Error("Check definitions changed after admission. Run the checks again.");
   return {
     group,
-    languageSession: checkLanguageSession(root, directory, environment, options.coverageTools === true),
+    languageSession: checkLanguageSession(root, directory, environment, options.coverageTools === true, group),
   };
 }
-export async function runConfiguredChecks(
+/** Compile the admitted commands with the prepared environment. Script creation
+ * owns the numbering, so preparing it again cannot advance a session twice. */
+function sessionScript(
   root: string,
-  options: CheckSelection,
   directory: string,
   environment: CheckEnvironment,
-  cancellation: CheckCancellation,
+  options: CheckSelection,
+  { group, languageSession }: ReturnType<typeof resolveAdmittedSession>,
   control: string,
-  retainedDirectory?: string,
-): Promise<void> {
-  root = realpathSync(root);
-  const observe: CheckPhaseObserver = (phase) => {
-    if (process.send && process.connected)
-      process.send({ type: CheckMessage.Phase, phase } satisfies CheckWorkerMessage, () => {
-        // A cancelled parent can close IPC before the advisory timing is delivered.
-      });
-  };
-  const { group, languageSession } = await measureCheckPhase(
-    CheckWorkerPhase.Plan,
-    () => resolveAdmittedSession(root, options, directory, environment),
-    observe,
-  );
-  const cleanup = group.some(({ role }) => role === "clean" || role === "distclean");
-  if (!cleanup) inSelectedShell(directory, environment);
-  const total = group.length;
-  let completed = 0;
-  const verbose = options.verbose ?? process.env.WORKBENCH_VERBOSE === "1";
-  const logID = randomUUID();
-  let logDirectory: string | undefined;
-  const reusePreparedModules =
-    environment === "native" &&
-    usesPreparedCheckModules(
-      root,
-      group.filter(({ role }) => role === "setup").map(({ command }) => ({ directory, command })),
-    );
+  logID: string,
+  verbose: boolean,
+  report: (message: CheckWorkerMessage) => void,
+) {
   const distribution = distributionRoot(root);
-  const credentialOnly =
-    environment === "native" &&
-    directory === root &&
-    distribution === root &&
-    group.length === 1 &&
-    group.every(isBuiltinCredentialCheck);
+  const total = group.length;
   const node = environment === "native" ? process.execPath.replaceAll("\\", "/") : "node";
   const scopedChecks = new Map(
     options.isolationGroups?.flatMap(({ backend, checks }) => checks.map((name) => [name, backend.kind] as const)),
@@ -161,11 +144,13 @@ export async function runConfiguredChecks(
     }),
   );
   const workerLimits = new Map<WorkerTool, number>();
-  const budget = cpuBudget();
+  const budget = cpuBudget(currentExecutionEnvironment());
   const admitted = (
     launcher: string[],
     command: string[],
     worker?: { tool: WorkerTool; limit: number; claim?: string },
+    step = 0,
+    redirected = false,
   ) =>
     options.machineJobserver && projectKey
       ? [
@@ -174,6 +159,9 @@ export async function runConfiguredChecks(
           "admitted-check",
           options.machineJobserver,
           projectKey,
+          "--admission-tag",
+          admissionTag(control) + ":" + String(step),
+          ...(redirected ? ["--redirected"] : []),
           ...(worker ? ["--workers", worker.tool, "--worker-limit", String(worker.limit)] : []),
           ...(worker?.claim ? ["--worker-claim", worker.claim] : []),
           "--",
@@ -181,30 +169,28 @@ export async function runConfiguredChecks(
         ]
       : command;
   // Authenticate on the host, then run each admitted command with its requested network isolation.
-  const checkCommand = (command: string[], scoped: boolean, worker?: Parameters<typeof admitted>[2]) => {
+  const checkCommand = (
+    command: string[],
+    scoped: boolean,
+    step: number,
+    redirected: boolean,
+    worker?: Parameters<typeof admitted>[2],
+  ) => {
     const admit = environment === "native" && projectKey && !admitSession;
     const invocation = !scoped && (offlinePerCommand || admit) ? [...offline, ...command] : command;
-    return admit ? admitted(launcher, invocation, worker) : invocation;
+    const args = admit ? admitted(launcher, invocation, worker, step, redirected) : invocation;
+    // Step logs capture both child streams. Give the wrapper its own output
+    // channel for live admission transitions while its child is queued.
+    return args.map(quote).join(" ") + (admit && redirected ? " 1>&3" : "");
   };
   const script = (
     checkEnv: NodeJS.ProcessEnv,
     wrap: (name: string, command: string[], workerPipe?: true | string) => string[] = (_name, command) => command,
-  ) =>
-    [
+  ) => {
+    let completed = 0;
+    return [
       ...checkOutputPrelude(total, verbose, logID, control),
       ...(languageSession?.prelude(launcher) ?? []),
-      ...(cleanup
-        ? [
-            [
-              ...launcher,
-              "build-clean",
-              root,
-              ...(group.some((entry) => entry.role === "distclean") ? ["--dependencies"] : []),
-            ]
-              .map(quote)
-              .join(" "),
-          ]
-        : []),
       checkBatches(
         group,
         options.parallelJobs,
@@ -268,9 +254,19 @@ export async function runConfiguredChecks(
                     ...invocation,
                   ]
                 : invocation;
-            const execution = checkCommand(observed, linuxScopes.has(entry.name), worker).map(quote).join(" ");
-            const presentCoverage = entry.role === "coverage";
             const step = ++completed;
+            const ceilingSent = worker?.limit ?? maxWorkers;
+            if (ceilingSent !== undefined)
+              report({
+                type: CheckMessage.Capacity,
+                step,
+                capacity: { budget, limit: ceilingSent, mode: worker ? "jobserver" : "fixed" },
+              });
+            const stream =
+              entry.role === "integration" ||
+              (entry.role === "test" && process.platform === "win32" && process.env.CI === "true");
+            const execution = checkCommand(observed, linuxScopes.has(entry.name), step, !verbose && !stream, worker);
+            const presentCoverage = entry.role === "coverage";
             const coverageCollector = (args: string[]) =>
               checkCommand(
                 wrap(
@@ -278,9 +274,9 @@ export async function runConfiguredChecks(
                   resolveCommand([node, "{workbench}/scripts/check-coverage-summary.mjs", ...args], entry.name),
                 ),
                 linuxScopes.has(entry.name),
-              )
-                .map(quote)
-                .join(" ");
+                step,
+                false,
+              );
             const releaseInput =
               entry.role === "release-verify"
                 ? 'WORKBENCH_DIST_DIR="${WORKBENCH_RELEASE_ARTIFACT:-${WORKBENCH_RELEASE_OUTPUT:-$WORKBENCH_DIST_DIR}}" '
@@ -304,20 +300,158 @@ export async function runConfiguredChecks(
                   '[ "$presentation_status" -eq 0 ] || exit "$presentation_status"',
                 ]
               : [];
-            return checkOutput(
-              body,
-              `${entry.name} (${entry.role})`,
-              step,
-              verbose,
-              after,
-              entry.role === "integration" ||
-                (entry.role === "test" && process.platform === "win32" && process.env.CI === "true"),
-            );
+            return checkOutput(body, `${entry.name} (${entry.role})`, step, verbose, after, stream);
           });
           return steps.length > 1 ? parallelCheckOutput(steps, width) : required(steps[0], "Empty check batch");
         })
         .join("\n"),
     ].join("\n");
+  };
+  return { script, workerTools, workerLimits, projectKey, admitSession, admitted, offlineSession, offlinePerCommand };
+}
+
+/** A live session owns the timer only while its commands are running. */
+function watchCheckLogs(liveLogs: string) {
+  return setInterval(() => {
+    if (!process.connected) return;
+    const writes: [number, number][] = [];
+    try {
+      for (const name of readdirSync(liveLogs)) {
+        const step = /^step-(\d+)\.[A-Za-z0-9]{4,12}$/.exec(name)?.[1];
+        if (!step) continue;
+        const metadata = lstatSync(join(liveLogs, name), { throwIfNoEntry: false });
+        if (metadata?.isFile() && metadata.size) writes.push([Number(step), metadata.mtimeMs]);
+      }
+    } catch {
+      // Logs may be absent before the first output or while the session is closing.
+    }
+    process.send?.({ type: CheckMessage.Activity, writes }, () => {
+      // The parent may have exited since the connection check.
+    });
+  }, 60_000).unref();
+}
+
+async function retainSessionLogs(
+  root: string,
+  directory: string,
+  environment: CheckEnvironment,
+  options: CheckSelection,
+  logID: string,
+  retainedDirectory: string | undefined,
+  logDirectory: string | undefined,
+  publish: boolean,
+) {
+  try {
+    if (!logDirectory || !publish) return;
+    {
+      const paths = buildPaths(root, directory, environment, options);
+      const logs = logDirectory;
+      if (existsSync(logs)) {
+        const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? paths.identity.checkout;
+        const archive = retainedDirectory ?? checkLogDirectory(paths.storageRoot, owner, paths.identity.root, logID);
+        if (retainedDirectory) {
+          const parent = dirname(retainedDirectory);
+          if (
+            !/^session-\d+$/.test(basename(retainedDirectory)) ||
+            resolve(parent) !== resolve(checkLogDirectory(paths.storageRoot, owner, ".", basename(parent)))
+          )
+            throw new Error("invalid parent log directory");
+          requireActiveLogRun(parent);
+        }
+        await withCacheLock(archive, async () => {
+          if (retainedDirectory) mkdirSync(archive, { recursive: true, mode: 0o700 });
+          else {
+            prepareCheckLogs(paths.storageRoot, owner, paths.identity.root, logID);
+            startLogRun(archive);
+          }
+          cpSync(logs, archive, { recursive: true });
+          rmSync(logs, { recursive: true, force: true });
+          const retained = retainedDirectory
+            ? { files: readdirSync(archive).map((name) => ({ name })), errors: [] }
+            : await finishLogRun(archive, logRetention(root));
+          const message: CheckWorkerMessage = {
+            type: CheckMessage.Logs,
+            directory: archive,
+            files: retained.files.map((file) => file.name),
+            errors: retained.errors,
+          };
+          if (process.send && process.connected)
+            process.send(message, (error) => {
+              if (error)
+                diagnostic(
+                  LogLevel.Warn,
+                  DiagnosticOperation.CheckLogs,
+                  DiagnosticOutcome.Unavailable,
+                  {},
+                  error,
+                  "coordinator evidence channel unavailable",
+                );
+            });
+        });
+        writeDiagnosticText(`Full check logs: ${archive}`);
+      }
+    }
+  } catch (error) {
+    diagnostic(
+      LogLevel.Warn,
+      DiagnosticOperation.CheckLogRetention,
+      DiagnosticOutcome.Unavailable,
+      {},
+      error,
+      "evidence may be unavailable",
+    );
+    if (process.send && process.connected)
+      process.send({ type: CheckMessage.LogError, error: diagnosticError(error) }, () => {
+        /* The coordinator may already be gone. */
+      });
+  }
+}
+
+export async function runConfiguredChecks(
+  root: string,
+  options: CheckSelection,
+  directory: string,
+  environment: CheckEnvironment,
+  cancellation: CheckCancellation,
+  control: string,
+  retainedDirectory?: string,
+): Promise<void> {
+  root = realpathSync(root);
+  const report = (message: CheckWorkerMessage) => {
+    if (process.send && process.connected)
+      process.send(message, () => {
+        // A cancelled parent can close IPC before the advisory timing is delivered.
+      });
+  };
+  const observe: CheckPhaseObserver = (phase) => {
+    report({ type: CheckMessage.Phase, phase });
+  };
+  const { group, languageSession } = await measureCheckPhase(
+    CheckWorkerPhase.Plan,
+    () => resolveAdmittedSession(root, options, directory, environment),
+    observe,
+  );
+  const cleanup = group.some(({ role }) => role === "clean" || role === "distclean");
+  if (!cleanup) inSelectedShell(directory, environment);
+  const total = group.length;
+  const verbose = options.verbose ?? process.env.WORKBENCH_VERBOSE === "1";
+  const logID = randomUUID();
+  let logDirectory: string | undefined;
+  const reusePreparedModules =
+    environment === "native" &&
+    usesPreparedCheckModules(
+      root,
+      group.filter(({ role }) => role === "setup").map(({ command }) => ({ directory, command })),
+    );
+  const distribution = distributionRoot(root);
+  const credentialOnly =
+    environment === "native" &&
+    directory === root &&
+    distribution === root &&
+    group.length === 1 &&
+    group.every(isBuiltinCredentialCheck);
+  const { script, workerTools, workerLimits, projectKey, admitSession, admitted, offlineSession, offlinePerCommand } =
+    sessionScript(root, directory, environment, options, { group, languageSession }, control, logID, verbose, report);
   const privateChecks = new Set(options.isolationGroups?.flatMap(({ checks }) => checks));
   const hasCoverage = group.some((entry) => entry.role === "coverage" && !privateChecks.has(entry.name));
   const summaryPath = hasCoverage
@@ -373,7 +507,27 @@ export async function runConfiguredChecks(
       );
       // An implicit pnpm install would invalidate the dependency paths captured for scoped checks.
       if (reusePreparedModules) prepared.env.PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN = "false";
-      if (!cleanup) languageSession?.prepare(prepared.env);
+      if (!cleanup) languageSession?.prepare(prepared.env, Boolean(scoped?.length));
+      if (
+        scoped?.length &&
+        root === distribution &&
+        root === directory &&
+        group.some(({ role }) => role === "coverage")
+      ) {
+        const source = coverageCheckout(root, !!ciCoverageOutput(root));
+        if (source.checkout) {
+          prepared.env.WORKBENCH_COVERAGE_CHECKOUT = source.checkout;
+          prepared.env.WORKBENCH_COVERAGE_PENDING = String(source.pending);
+        }
+      }
+      // Stop measuring at lock entry. The protected work has its own timings.
+      const lockWait = (name: string) => {
+        const started = new Date().toISOString();
+        const start = performance.now();
+        return () => {
+          observe({ name, started, durationMs: performance.now() - start, status: "passed" });
+        };
+      };
       const run = async (owner?: ProcessLock) => {
         cancellation.checkpoint();
         const use = async () => {
@@ -410,6 +564,7 @@ export async function runConfiguredChecks(
                     prepared.builds?.directory,
                     logID,
                     offlinePerCommand,
+                    cancellation.signal,
                   ),
                 observe,
               );
@@ -434,27 +589,17 @@ export async function runConfiguredChecks(
             checkLogSubdirectory(logID),
           );
           logDirectory = liveLogs;
-          const heartbeat =
-            process.send && !verbose
-              ? setInterval(() => {
-                  if (!process.connected) return;
-                  const writes: [number, number][] = [];
-                  try {
-                    for (const name of readdirSync(liveLogs)) {
-                      const step = /^step-(\d+)\.[A-Za-z0-9]{4,12}$/.exec(name)?.[1];
-                      if (!step) continue;
-                      const metadata = lstatSync(join(liveLogs, name), { throwIfNoEntry: false });
-                      if (metadata?.isFile() && metadata.size) writes.push([Number(step), metadata.mtimeMs]);
-                    }
-                  } catch {
-                    // Logs may be absent before the first output or while the session is closing.
-                  }
-                  process.send?.({ type: CheckMessage.Activity, writes }, () => {
-                    // The parent may have exited since the connection check.
-                  });
-                }, 60_000).unref()
-              : undefined;
+          const heartbeat = !verbose && process.send ? watchCheckLogs(liveLogs) : undefined;
           try {
+            // Cleanup always runs natively. The session worker already owns this
+            // checkout and can take the same build lock without a second CLI.
+            if (cleanup) {
+              cancellation.checkpoint();
+              cleanBuilds(
+                buildPaths(root, directory, "native", {}, false),
+                group.some(({ role }) => role === "distclean"),
+              );
+            }
             await cancellation.execute(execution, directory, prepared.env, false, owner);
           } finally {
             clearInterval(heartbeat);
@@ -494,12 +639,25 @@ export async function runConfiguredChecks(
               );
             }
         };
-        if (prepared.profileDependencies && !inSelectedShell(directory, environment))
-          await withCacheLock(prepared.profileDependencies, use, 0);
-        else await use();
+        if (prepared.profileDependencies && !inSelectedShell(directory, environment)) {
+          const acquired = lockWait(CheckWorkerPhase.DependencyLock);
+          await withCacheLock(
+            prepared.profileDependencies,
+            async () => {
+              acquired();
+              await use();
+            },
+            0,
+          );
+        } else await use();
       };
-      if (prepared.builds && !cleanup && !credentialOnly) await withBuildLock(prepared.builds, run);
-      else await run();
+      if (prepared.builds && !cleanup && !credentialOnly) {
+        const acquired = lockWait(CheckWorkerPhase.BuildLock);
+        await withBuildLock(prepared.builds, async (owner) => {
+          acquired();
+          await run(owner);
+        });
+      } else await run();
     };
     if (environment === "native" && !cleanup)
       await withToolCacheUseAsync(
@@ -512,72 +670,6 @@ export async function runConfiguredChecks(
     sessionFailure = error;
     throw error;
   } finally {
-    const retainLogs = async () => {
-      try {
-        if (logDirectory && !cleanup && (!verbose || group.some(({ role }) => role === "coverage"))) {
-          const paths = buildPaths(root, directory, environment, options);
-          const logs = logDirectory;
-          if (existsSync(logs)) {
-            const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT ?? paths.identity.checkout;
-            const archive =
-              retainedDirectory ?? checkLogDirectory(paths.storageRoot, owner, paths.identity.root, logID);
-            if (retainedDirectory) {
-              const parent = dirname(retainedDirectory);
-              if (
-                !/^session-\d+$/.test(basename(retainedDirectory)) ||
-                resolve(parent) !== resolve(checkLogDirectory(paths.storageRoot, owner, ".", basename(parent)))
-              )
-                throw new Error("invalid parent log directory");
-              requireActiveLogRun(parent);
-            }
-            await withCacheLock(archive, async () => {
-              if (retainedDirectory) mkdirSync(archive, { recursive: true, mode: 0o700 });
-              else {
-                prepareCheckLogs(paths.storageRoot, owner, paths.identity.root, logID);
-                startLogRun(archive);
-              }
-              cpSync(logs, archive, { recursive: true });
-              rmSync(logs, { recursive: true, force: true });
-              const retained = retainedDirectory
-                ? { files: readdirSync(archive).map((name) => ({ name })), errors: [] }
-                : await finishLogRun(archive, logRetention(root));
-              const message: CheckWorkerMessage = {
-                type: CheckMessage.Logs,
-                directory: archive,
-                files: retained.files.map((file) => file.name),
-                errors: retained.errors,
-              };
-              if (process.send && process.connected)
-                process.send(message, (error) => {
-                  if (error)
-                    diagnostic(
-                      LogLevel.Warn,
-                      DiagnosticOperation.CheckLogs,
-                      DiagnosticOutcome.Unavailable,
-                      {},
-                      error,
-                      "coordinator evidence channel unavailable",
-                    );
-                });
-            });
-            writeDiagnosticText(`Full check logs: ${archive}`);
-          }
-        }
-      } catch (error) {
-        diagnostic(
-          LogLevel.Warn,
-          DiagnosticOperation.CheckLogRetention,
-          DiagnosticOutcome.Unavailable,
-          {},
-          error,
-          "evidence may be unavailable",
-        );
-        if (process.send && process.connected)
-          process.send({ type: CheckMessage.LogError, error: diagnosticError(error) }, () => {
-            /* The coordinator may already be gone. */
-          });
-      }
-    };
     await settleCleanup(
       [
         // Evidence must be collected before the view disappears. Each cleanup has
@@ -593,7 +685,17 @@ export async function runConfiguredChecks(
         () => {
           if (scriptDirectory) rmSync(scriptDirectory, { recursive: true, force: true });
         },
-        retainLogs,
+        () =>
+          retainSessionLogs(
+            root,
+            directory,
+            environment,
+            options,
+            logID,
+            retainedDirectory,
+            logDirectory,
+            !cleanup && (!verbose || group.some(({ role }) => role === "coverage")),
+          ),
         () => {
           if (credentialLogs) rmSync(credentialLogs, { recursive: true, force: true });
         },

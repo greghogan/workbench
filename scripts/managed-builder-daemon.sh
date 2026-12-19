@@ -64,6 +64,15 @@ release)
     exit 2
     ;;
 esac
+# Guix resolves the client's numeric credentials against the container's account database.
+if [ "$builder" = guix ]; then
+    if ! getent group "$gid" >/dev/null; then
+        groupadd -g "$gid" "workbench-client-$gid"
+    fi
+    if ! getent passwd "$uid" >/dev/null; then
+        useradd -u "$uid" -g "$gid" -d /tmp/workbench-builder-home -s /usr/sbin/nologin "workbench-client-$uid"
+    fi
+fi
 chown "$uid:$gid" /tmp/workbench-builder-home /output
 export HOME=/tmp/workbench-builder-home NIX_REMOTE=daemon
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
