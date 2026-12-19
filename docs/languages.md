@@ -5,8 +5,14 @@ distribution.
 
 ## Supported languages and platforms
 
-✅ indicates support for development and reference checks. ❌ indicates an unsupported target. For release packaging and
-artifact formats, see the [profile guide](profiles.md).
+This table describes configured support. The CI workflow coverage summary reports observed checks by reference
+root and execution target. Its JSON artifact records the revision, job attempt, target IDs and resolved image
+input digests where applicable. An unobserved target has no matching result for that run.
+
+✅ indicates configured support for development and reference checks. ❌ indicates an unsupported target.
+For results on a specific revision, open the hosted CI report artifact and read `check-qualification.json`. It identifies
+the checks' environment and platform and records whether each selected target actually ran and passed. CI package jobs
+report their results separately for each configured package and format. See the [profile guide](profiles.md).
 
 | Language                                                 | Native Linux x64 | Native Linux ARM64 | Native macOS ARM64 | Native Windows x64 | Nix Linux x64 | Nix Linux ARM64 | Guix Linux x64 | Guix Linux ARM64 |
 | -------------------------------------------------------- | ---------------- | ------------------ | ------------------ | ------------------ | ------------- | --------------- | -------------- | ---------------- |
@@ -18,6 +24,7 @@ artifact formats, see the [profile guide](profiles.md).
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Raku](../examples/languages/raku/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Ruby](../examples/languages/ruby/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Rust](../examples/languages/rust/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [TypeScript](../examples/languages/typescript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -35,6 +42,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
 - Python: coverage on Native Linux x64.
+- Raku: no format; no coverage; no advisory.
 - Ruby: coverage on Native Linux x64.
 - Rust: coverage on Native Linux x64.
 - TypeScript: coverage on Native Linux x64.
@@ -77,6 +85,32 @@ Workbench preserves it and retains the example license as `LICENSE.workbench-exa
 
 The native lint configuration is project-owned. Shared language automation invokes it; initialization copies starter
 rules into a new project, and updating Workbench does not rewrite existing copies.
+
+## Refresh Perl and Raku dependencies
+
+Resolve the proposed lock in a separate directory using Carton or Zef. Supply Perl's `cpanfile`,
+`cpanfile.snapshot`, and `cpan-archives.json`, or Raku's `META6.json` and `raku.lock.json`.
+Keep the package identity, archive checksum, and publisher evidence required by the corresponding lock format.
+
+In the Workbench repository, using the pinned Node environment, prepare a proposal for the registered language root:
+
+```sh
+node scripts/maintenance/main.mjs language-lock prepare --path examples/languages/raku \
+  --from /path/to/candidate --output /path/to/proposal.json
+```
+
+Review the native lock and the derived Nix and Guix inputs together. Apply the exact reviewed proposal by passing the
+printed SHA-256 to `node scripts/maintenance/main.mjs language-lock apply /path/to/proposal.json --expected <sha256>`.
+Both commands verify the proposed inputs through the native package preparation path. Apply also checks the baseline
+before updating the checkout.
+
+### Raku coverage
+
+On MoarVM, `MVM_COVERAGE_LOG` records lines that execute. A local Rakudo 2026.11 probe used `--target=mbc` and
+`moar --dump` to find line annotations for a module the test never loaded. Compiling that bytecode can run project
+`BEGIN` blocks. A coverage runner would need the same isolated inputs and dependency environment as the tests, plus a
+verified way to identify executable lines across modules, scripts, and precompiled dependencies. Until then, Raku's
+test results remain separate from percentage coverage reports.
 
 ## Upstream support references
 
@@ -161,14 +195,15 @@ clang-tidy, and LLVM coverage, and also selects Clang development builds. `.gcc-
 GCC installation and compiler compatibility coverage support Linux x64 and arm64 only. Managed GCC development needs GCC
 added to the selected Guix/Nix environment alongside LLVM; its environment pin owns that compiler version.
 
-On Windows x64, `compiler = "msvc"` selects Microsoft's MSVC `cl.exe`. `.msvc-version` pins the installed **MSVC toolset directory version** (for example `14.44.35207`),
-which differs from the compiler's `19.44` banner. `.windows-sdk-version` independently pins the Windows SDK (for example
-`10.0.26100.0`). Install these components with Visual Studio Installer or Visual Studio Build Tools;
-`workbench tools install` verifies the existing installation and reports missing components. The Visual Studio IDE is
-optional. Workbench constructs the selected include, library, compiler, and SDK paths rather than relying on an active
-developer shell. Servicing can replace binaries without changing these directory identifiers. Apply Windows servicing
-through Visual Studio Installer; Workbench fingerprints the selected contents and does not infer a directory-pin update
-from a package release number. Serviced compiler and SDK identities participate in build and dependency caches.
+On Windows x64, `compiler = "msvc"` selects Microsoft's MSVC `cl.exe`. `.msvc-version` pins the installed **MSVC toolset
+directory version** (for example `14.44.35207`), which differs from the compiler's `19.44` banner.
+`.windows-sdk-version` independently pins the Windows SDK (for example `10.0.26100.0`). Install these components with
+Visual Studio Installer or Visual Studio Build Tools; `workbench tools install` verifies the existing installation and
+reports missing components. The Visual Studio IDE is optional. Workbench constructs the selected include, library,
+compiler, and SDK paths rather than relying on an active developer shell. Servicing can replace binaries without
+changing these directory identifiers. Apply Windows servicing through Visual Studio Installer; Workbench fingerprints
+the selected contents and does not infer a directory-pin update from a package release number. Serviced compiler and SDK
+identities participate in build and dependency caches.
 
 The initial Microsoft compiler selection accepts C11/C17 and C++14/C++17/C++20 standards and off/full LTO. Projects must
 also declare the family in `compilers.msvc`; the reference application itself requires C17 or C++20. Clang still

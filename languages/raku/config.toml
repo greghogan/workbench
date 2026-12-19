@@ -1,0 +1,13 @@
+schema_version = 1
+id = "raku"
+name = "Raku"
+summary = "pinned Rakudo and Zef, signed locked sources, and TAP tests"
+reference = "examples/languages/raku"
+manifests = ["META6.json"]
+native_tools = ["rakudo"]
+starter = [
+  ".tool-versions", ".gitignore", "META6.json", "raku.lock.json",
+  "bin/workbench-count", "lib/Workbench/Count.rakumod", "t/count.rakutest",
+  "README.md", "LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

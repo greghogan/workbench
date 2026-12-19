@@ -406,7 +406,7 @@ export function createCLI(root: string = projectRoot()) {
     .description("Verify executable console examples")
     .argument("<file>")
     .action((file: string) => {
-      checkDocExamples(file);
+      return checkDocExamples(file);
     });
   registerCommand(program, "help")
     .description("Print help for the root or a command path")

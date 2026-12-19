@@ -92,6 +92,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   navigation, hypermedia controls, and explicit view choices.
 - [workbench:ADR-1A: Perl](decisions/ADR-1A.md) — Perl runtime support, verified CPAN deployment, and checks with native
   modules.
+- [workbench:ADR-1B: Raku](decisions/ADR-1B.md) — Pinned Rakudo, verified and frozen Raku distributions, and portable
+  reference checks.
 
 ## Subproject decisions maps
 
