@@ -32,21 +32,23 @@ export class ReviewVersions {
       change: ReviewChange;
       document: Pick<ReviewDocument, "before" | "after" | "error">;
       downloadBefore?: boolean;
+      experiment?: string;
     }[],
     head: string,
   ): void {
     const batch = new Map<string, { value: RetainedReview; cost: number }>();
-    for (const { change, document, downloadBefore } of presentations) {
+    for (const { change, document, downloadBefore, experiment } of presentations) {
       if (document.error) throw new WebError(409, document.error);
       const identity = reviewIdentity(change);
       const version: PresentedReview = Object.freeze({
         head,
         change: Object.freeze(identity),
         contents: document.after,
+        ...(experiment ? { experiment } : {}),
       });
       const before = downloadBefore ? document.before : null;
       const value = Object.freeze({ version, before });
-      batch.set(presentedReviewDigest(identity, head), { value, cost: retainedBytes(value) + 256 });
+      batch.set(presentedReviewDigest(identity, head, experiment), { value, cost: retainedBytes(value) + 256 });
     }
     if (!this.versions.setBatch(batch))
       throw new WebError(413, "This complete review exceeds retained capacity; review the group using the CLI");

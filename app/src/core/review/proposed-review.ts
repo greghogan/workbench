@@ -25,6 +25,10 @@ export interface ReviewChange {
   charter: boolean;
   merge?: { tree: string; parents: readonly { tree: string; file: string }[] };
 }
+export function experimentOwner(path: string) {
+  const owner = recordOwnerPath(path, [], []);
+  return owner && /\/experiments\/EXP-[0-9A-Z]+\.md$/.test(owner) ? owner : undefined;
+}
 export const changesDigest = (changes: unknown[]): string =>
   createHash("sha256").update(JSON.stringify(changes)).digest("hex");
 export function reviewGit(root: string, args: string[], input?: string): string {
@@ -46,7 +50,7 @@ export function reviewHead(root: string): string {
   return result.stdout.trim();
 }
 /** Hash raw bytes in bounded memory; reading a workspace must never run Git clean filters. */
-function workingBlob(file: string, algorithm: string): string {
+export function workingBlob(file: string, algorithm: string, observe?: (chunk: Buffer) => void): string {
   const descriptor = openSync(file, "r");
   try {
     const before = fstatSync(descriptor);
@@ -56,7 +60,9 @@ function workingBlob(file: string, algorithm: string): string {
     while (offset < before.size) {
       const count = readSync(descriptor, buffer, 0, Math.min(buffer.length, before.size - offset), offset);
       if (!count) throw new StateConflict("working file changed while reading; refresh the review");
-      hash.update(buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      observe?.(chunk);
       offset += count;
     }
     const after = fstatSync(descriptor);

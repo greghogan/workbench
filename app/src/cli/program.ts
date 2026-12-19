@@ -79,6 +79,7 @@ import { registerReleaseCommands } from "./releases.js";
 import { explainReview, reviewInteractively } from "./review.js";
 import { registerServerCommands } from "./server.js";
 import { registerSetupCommands } from "./setup.js";
+import { refreshSkillLinks } from "../core/skills/skills.js";
 import { registerSkillCommands } from "./skills.js";
 import { registerTaskCommands } from "./tasks.js";
 import { registerToolInternals } from "./tool-internals.js";
@@ -403,7 +404,7 @@ export function createCLI(root: string = projectRoot()) {
     .description("Verify executable console examples")
     .argument("<file>")
     .action((file: string) => {
-      checkDocExamples(file);
+      return checkDocExamples(file);
     });
   registerCommand(program, "help")
     .description("Print help for the root or a command path")
@@ -424,6 +425,8 @@ export function createCLI(root: string = projectRoot()) {
         presentationOptions(command);
         command.outputHelp();
       }
+    if (admission.project && !admission.inspection && !admission.internal && !["update", "sync"].includes(path))
+      refreshSkillLinks(explicitTree ? resolve(explicitTree) : root, distributionRoot(root));
     });
   let showFullHelp = false;
   configureCommandHelp(program, (command, visible) => {

@@ -1,9 +1,15 @@
+import { errorFrom } from "../runtime/values.mjs";
+import { once } from "node:events";
+import type { Readable } from "node:stream";
+import { cpuBudget, positiveInteger } from "../execution/checks/cpu-budget.mjs";
+import { workQueue } from "../execution/checks/work-admission.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { assertBuildOutput } from "../artifacts/builds.js";
-import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { combineFailures, settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { checkDocExamples } from "../records/doc-examples.js";
 import { withProcessCancellation } from "../runtime/owned-child.mjs";
 import { required } from "../runtime/invariants.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
@@ -165,11 +171,11 @@ async function prepareRaku(
     destination,
     cache: "raku",
     signal,
-    refresh: !!env.WORKBENCH_PREPARE_HOST_CACHE,
     verifyInputs: () => {
       if (rakuCheckInstallation(directory, env).identity !== installation.identity)
         throw new Error("Raku runtime or dependency inputs changed during preparation");
     },
+    refresh: !!env.WORKBENCH_PREPARE_HOST_CACHE,
     ready: (level) => verifyRakuInstallation(destination, installation.identity, level, signal),
     acquire: async () => {
       const lock = readRakuLock(directory);
@@ -277,45 +283,98 @@ async function runProjectCheck(
     : [...rakuFiles(directory, "lib", /\.(?:rakumod|pm6)$/i), ...rakuFiles(directory, "bin", /./)];
   if (!files.length) throw new Error(`No Raku ${test ? "tests under t/" : "sources under lib/ or bin/"}`);
   const executable = rakuTool("raku", directory, env);
-  for (const file of files.sort()) {
-    const output = await executeOwnedTool(executable, ["-Ilib", ...(test ? [] : ["-c"]), file], {
-      cwd: directory,
-      env,
-      signal,
-      owner: work.owner,
-      ...(test ? { captureLimit: 16 * 1024 * 1024 } : {}),
-    });
-    if (test) {
-      process.stdout.write(output);
-      requirePassingTap(output, file);
+  const limit = positiveInteger(env.WORKBENCH_CHECK_MAX_WORKERS ?? cpuBudget(env), "Raku worker ceiling");
+  const capacity = Math.min(files.length, limit, cpuBudget(env));
+  await workQueue(files.sort(), { capacity, signal }, async (file) => {
+    const options = { cwd: directory, env, signal, owner: work.owner };
+    if (!test) {
+      await executeOwnedTool(executable, ["-Ilib", "-c", file], options);
+      return;
     }
-  }
+    let transcript: Promise<{ error?: unknown }> | undefined;
+    let processFailure: { error: unknown } | undefined;
+    try {
+      await executeOwnedTool(executable, ["-Ilib", file], {
+        ...options,
+        output(stdout, stderr) {
+          stderr.pipe(process.stderr, { end: false });
+          transcript = streamTap(stdout, file, capacity > 1, signal).then(
+            () => ({}),
+            (error: unknown) => ({ error }),
+          );
+        },
+      });
+    } catch (error) {
+      processFailure = { error };
+    }
+    const result = await transcript;
+    if (processFailure) {
+      if (result?.error !== undefined)
+        throw combineFailures(processFailure.error, result.error, "Raku execution and TAP verification failed");
+      throw errorFrom(processFailure.error);
+    }
+    if (result?.error !== undefined) throw errorFrom(result.error);
+  });
 }
 
-// Rakudo's Test module reports nested subtests through a parent assertion.
-// Only the outer plan owns the top-level count.
-export function requirePassingTap(text: string, file: string) {
-  let plan: number | undefined,
-    count = 0;
-  const fail = (reason: string) => {
-    throw new Error(file + ": " + reason);
+async function streamTap(stream: Readable, file: string, prefix: boolean, signal: AbortSignal) {
+  const tap = tapResult(file);
+  const write = async (text: string) => {
+    if (!process.stdout.write(text)) await once(process.stdout, "drain", { signal });
   };
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*Bail out!/i.test(line)) fail("TAP bailout");
-    const match = /^1\.\.(\d+)\s*(?:#.*)?$/.exec(line);
-    if (match) {
-      if (plan !== undefined) fail("Duplicate TAP plan");
-      plan = Number(match[1]);
-      if (plan === 0 && !/#\s*skip\b/i.test(line)) fail("Empty TAP plan");
-      continue;
-    }
-    const assertion = /^(not )?ok\b(?:\s+(\d+)\b)?/.exec(line);
-    if (!assertion) continue;
-    count++;
-    if (assertion[2] && Number(assertion[2]) !== count) fail("Out-of-order TAP result");
-    if (assertion[1] && !/#\s*TODO\b/i.test(line)) fail("Failed TAP assertion " + String(count));
+  let remainder = "";
+  stream.setEncoding("utf8");
+  for await (const chunk of stream as AsyncIterable<string>) {
+    const lines = (remainder + chunk).split("\n");
+    remainder = lines.pop() ?? "";
+    if (remainder.length > 1024 * 1024) throw new Error(file + ": TAP line exceeds 1 MiB");
+    for (const line of lines) tap.line(line.replace(/\r$/, ""));
+    await write(prefix ? lines.map((line) => file + ": " + line + "\n").join("") : chunk);
   }
-  if (plan === undefined || plan !== count) fail("Missing or incomplete TAP plan");
+  if (remainder) {
+    tap.line(remainder);
+    if (prefix) await write(file + ": " + remainder + "\n");
+  }
+  tap.finish();
+}
+
+// Rakudo reports nested subtests through a parent assertion. Only the outer
+// plan owns the count. Retain the first protocol error while draining output.
+function tapResult(file: string) {
+  let plan: number | undefined;
+  let count = 0;
+  let problem: string | undefined;
+  return {
+    line(line: string) {
+      if (problem) return;
+      if (/^\s*Bail out!/i.test(line)) {
+        problem = "TAP bailout";
+        return;
+      }
+      const match = /^1\.\.(\d+)\s*(?:#.*)?$/.exec(line);
+      if (match) {
+        if (plan !== undefined) problem = "Duplicate TAP plan";
+        plan = Number(match[1]);
+        if (plan === 0 && !/#\s*skip\b/i.test(line)) problem ??= "Empty TAP plan";
+        return;
+      }
+      const assertion = /^(not )?ok\b(?:\s+(\d+)\b)?/.exec(line);
+      if (!assertion) return;
+      count++;
+      if (assertion[2] && Number(assertion[2]) !== count) problem = "Out-of-order TAP result";
+      if (assertion[1] && !/#\s*TODO\b/i.test(line)) problem ??= "Failed TAP assertion " + String(count);
+    },
+    finish() {
+      if (problem) throw new Error(file + ": " + problem);
+      if (plan === undefined || plan !== count) throw new Error(file + ": Missing or incomplete TAP plan");
+    },
+  };
+}
+
+export function requirePassingTap(text: string, file: string) {
+  const tap = tapResult(file);
+  for (const line of text.split(/\r?\n/)) tap.line(line);
+  tap.finish();
 }
 
 async function installProject(
@@ -350,8 +409,9 @@ export async function executeRakuCheck(directory: string, distribution: string, 
   const valid =
     (args.length === 0 && ["prepare", "syntax", "test"].includes(action ?? "")) ||
     (action === "install" && (args.length === 0 || (args.length === 1 && args[0] === "--product"))) ||
+    (action === "docs" && args.length === 1) ||
     (action === "exec" && args.length > 0);
-  if (!valid) throw new Error("Expected prepare, syntax, test, install [--product], or exec <command>");
+  if (!valid) throw new Error("Expected prepare, syntax, test, docs <file>, install [--product], or exec <command>");
   return withProcessCancellation(async (signal) => {
     const scoped = env.WORKBENCH_CHECK_SCOPED === "1";
     const installation = rakuCheckInstallation(
@@ -381,11 +441,17 @@ export async function executeRakuCheck(directory: string, distribution: string, 
         WORKBENCH_RAKU_RUNTIME: installation.runtime,
       };
       if (action === "syntax" || action === "test") await runProjectCheck(action, directory, commandEnv, signal, work);
+      else if (action === "docs")
+        await checkDocExamples(ownedPath(directory, required(args[0], "Missing Raku documentation file")), {
+          env: commandEnv,
+          signal: signal,
+          owner: work.owner,
+        });
       else if (action === "exec")
         await executeOwnedTool(required(args[0], "Missing Raku check command"), args.slice(1), {
           cwd: directory,
           env: commandEnv,
-          signal,
+          signal: signal,
           owner: work.owner,
         });
       else {
