@@ -13,6 +13,7 @@ No records.
 - [workbench-perl](../examples/languages/perl/workbench/experiment-map.md)
 - [workbench-php](../examples/languages/php/workbench/experiment-map.md)
 - [workbench-python](../examples/languages/python/workbench/experiment-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/experiment-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/experiment-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/experiment-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/experiment-map.md)

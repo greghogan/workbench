@@ -34,6 +34,7 @@ import {
   qualifyOfflineProfileImage,
   verifyOfflineProfile,
 } from "./offline-profiles.js";
+import { findDockerImage } from "./image-transfer-archive.js";
 import { imageReference } from "./container-references.js";
 import { checkPublisherKeys, publisherSigningPolicy, verifyPublisherFiles } from "./publisher-signatures.mts";
 
@@ -251,7 +252,8 @@ async function prepareSignedImage(
     undefined,
     () => stageDockerImage(original.image, originalLayout, scratch, signal, compression),
   );
-  if (pristine.configDigest !== original.image) throw new InvalidInput("Prepared image changed during export");
+  if (!ociDockerIdentities(pristine).includes(original.image))
+    throw new InvalidInput("Prepared image changed during export");
   let layout: StagedOciLayout = pristine;
   if (profile.builder === "native") {
     const payload = join(scratch.directory, "original-payload");
@@ -275,11 +277,10 @@ async function prepareSignedImage(
   writeDiagnosticText(
     `OCI ${name} linux-${architecture} ${compression.codec}:${String(compression.level)}: ${String(pristine.rawBytes)} filesystem bytes, ${String(stored.reduce((total, size) => total + size, 0))} stored bytes including metadata, largest layer ${String(Math.max(0, ...stored))} bytes, ${String(Math.round((Date.now() - started) / 1000))}s staging.`,
   );
-  const image = layout.configDigest;
-  await loadVerifiedLayout(layout, scratch, signal);
+  const image = await loadVerifiedLayout(layout, scratch, signal);
   await qualifyOfflineProfileImage(root, name, architecture, image, identity.inputs);
   if (
-    layout.configDigest !== image ||
+    !ociDockerIdentities(layout).includes(image) ||
     offlineInputs(root, profile, architecture) !== identity.inputs ||
     artifactSourceRevision(root) !== revision
   )
@@ -291,6 +292,10 @@ async function prepareSignedImage(
   await verifyPublisherFiles(policy, "release", [{ file, signature: file + ".sig" }], signal);
   const signature = readBoundedFile(file + ".sig", imageSignatureLimit, "image digest signature");
   return { identity, layout, signed: Buffer.from(signed), signature };
+}
+
+function ociDockerIdentities(layout: StagedOciLayout): string[] {
+  return [layout.digest, layout.configDigest];
 }
 
 async function loadVerifiedLayout(
@@ -309,6 +314,9 @@ async function loadVerifiedLayout(
   );
   const failure = processFailure("Load verified OCI image", outcome, outcome);
   if (failure) throw failure;
+  const loaded = await findDockerImage(ociDockerIdentities(layout), signal);
+  if (!loaded) throw new InvalidInput("Docker did not load the authenticated OCI image");
+  return loaded;
 }
 
 /** Retain only the verified blobs from Docker's uncompressed stream. */
@@ -442,6 +450,53 @@ export async function publishSignedOciImage(
   });
 }
 
+export async function confirmImageAttachment(
+  signal: AbortSignal,
+  attach: () => Promise<unknown>,
+  verify: () => Promise<unknown>,
+) {
+  signal.throwIfAborted();
+  try {
+    await attach();
+  } catch (error) {
+    signal.throwIfAborted();
+    try {
+      await verify();
+    } catch (cause) {
+      signal.throwIfAborted();
+      throw new AggregateError(
+        [error, cause],
+        "Could not confirm the OCI proof after attachment. Inspect the registry before retrying.",
+        { cause },
+      );
+    }
+    return;
+  }
+  signal.throwIfAborted();
+  await verify();
+}
+
+export async function confirmRegistryWrite(
+  signal: AbortSignal,
+  write: () => Promise<unknown>,
+  reference: string,
+  digest: string,
+  inspect = registryImageDigest,
+) {
+  try {
+    signal.throwIfAborted();
+    await write();
+  } catch (error) {
+    signal.throwIfAborted();
+    try {
+      if ((await inspect(reference, signal)) === digest) return;
+    } catch (cause) {
+      signal.throwIfAborted();
+      throw new AggregateError([error, cause], "Could not confirm image publication", { cause });
+    }
+    throw error;
+  }
+}
 async function publishImageProof(
   root: string,
   reference: string,
@@ -469,29 +524,48 @@ async function publishImageProof(
               "Prepared image tag already points at another digest; publish a proof for the existing image or supply the current digest with --replace",
             );
           if (!layout) throw new InvalidInput("The registry tag does not point at the signed image digest");
-          await oras.command(scratch, ["cp", "--no-tty", "--from-oci-layout", "image-layout@" + layout.digest, digest]);
+          await confirmRegistryWrite(
+            signal,
+            () =>
+              oras.command(scratch, ["cp", "--no-tty", "--from-oci-layout", "image-layout@" + manifestDigest, digest]),
+            digest,
+            digest,
+          );
         }
 
         try {
           await prove(digest, identity);
         } catch (error) {
-          if (!(error instanceof ImageSignatureError)) throw error;
-          await oras.command(scratch, [
-            "attach",
-            "--no-tty",
-            "--artifact-type",
-            artifactType,
-            digest,
-            proof + ":application/json",
-            proof + ".sig:application/pgp-signature",
-          ]);
-          await prove(digest, identity);
+          if (!(error instanceof ImageSignatureError && error.repairable)) throw error;
+          if ((await registryImageDigest(reference, signal)) !== previous)
+            throw new InvalidInput("Registry tag changed before attaching the proof");
+          // ORAS may have completed the write even when the response was lost.
+          // Read back the immutable subject, never retry the attachment blindly.
+          await confirmImageAttachment(
+            signal,
+            () =>
+              oras.command(scratch, [
+                "attach",
+                "--no-tty",
+                "--artifact-type",
+                artifactType,
+                digest,
+                proof + ":application/json",
+                proof + ".sig:application/pgp-signature",
+              ]),
+            () => prove(digest, identity),
+          );
         }
 
         if ((await registryImageDigest(reference, signal)) !== previous)
           throw new InvalidInput("Registry tag changed during publication");
         if (previous !== digest) {
-          await oras.command(scratch, ["tag", digest, reference.slice(separator + 1)]);
+          await confirmRegistryWrite(
+            signal,
+            () => oras.command(scratch, ["tag", digest, reference.slice(separator + 1)]),
+            reference,
+            digest,
+          );
           if ((await registryImageDigest(reference, signal)) !== digest)
             throw new InvalidInput("Published OCI reference differs from the signed digest");
         }
@@ -540,7 +614,7 @@ export async function signAndPublishOciImage(
             throw new InvalidInput("Registry tag changed during publication");
           return existing;
         } catch (error) {
-          if (!(error instanceof ImageSignatureError)) throw error;
+          if (!(error instanceof ImageSignatureError && error.repairable)) throw error;
           // If local preparation reproduces these exact bytes, publication can repair their proof.
         }
       }

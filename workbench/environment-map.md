@@ -13,6 +13,7 @@ No records.
 - [workbench-perl](../examples/languages/perl/workbench/environment-map.md)
 - [workbench-php](../examples/languages/php/workbench/environment-map.md)
 - [workbench-python](../examples/languages/python/workbench/environment-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/environment-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/environment-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/environment-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/environment-map.md)

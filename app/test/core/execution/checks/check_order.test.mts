@@ -1,3 +1,4 @@
+import { checkLanguageSession } from "../../../../src/core/execution/checks/check-language-session.ts";
 import { executionDigest } from "../../../../src/core/execution/checks/check-protocol.ts";
 import { fixtureExecutablePin } from "../../../fixtures/project-pin.mts";
 import { registerProject } from "../../../../src/core/projects/project-registry.ts";
@@ -285,4 +286,33 @@ test("coordinator grants once, preserves space for setup and stops after cancell
   queue.stop();
   expect(queue.grants()).toEqual([]);
   expect(queue.pending).toBe(1);
+});
+
+test("suite setup at a mixed root follows the checks being run, independent of declaration order", () => {
+  for (const order of [
+    ["go", "perl", "raku"],
+    ["raku", "perl", "go"],
+  ]) {
+    const root = mkdtempSync(join(tmpdir(), "wb-mixed-"));
+    temporary.push(root);
+    mkdirSync(join(root, "workbench"));
+    writeFileSync(
+      join(root, "workbench/projects.toml"),
+      '[[project]]\nid="demo"\nname="demo"\npath="."\n' +
+        order.map((l) => `[[language_root]]\nlanguage="${l}"\npath="."\n`).join(""),
+    );
+    const session = (environment: string, ...languages: string[]) =>
+      checkLanguageSession(
+        root,
+        root,
+        environment,
+        true,
+        languages.length ? languages.map((language) => ({ language })) : [{}],
+      );
+    expect(session("native", "go")).toBeUndefined();
+    expect(session("native", "raku")).toBeDefined();
+    expect(session("nix", "raku")?.prelude(["workbench"])).toEqual([]);
+    expect(session("nix", "raku", "perl")?.prelude(["workbench"]).join(" ")).toContain("WORKBENCH_PERL_ABI");
+    expect(session("guix")?.prelude(["workbench"]).join(" ")).toContain("WORKBENCH_PERL_ABI");
+  }
 });
