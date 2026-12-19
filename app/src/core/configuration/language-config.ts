@@ -21,7 +21,10 @@ export interface Language {
   starter_assets?: { path: string; source: string }[];
   starter_root?: Pick<LanguageRoot, "standard" | "compiler" | "lto" | "compilers">;
   pass_environment?: string[];
-  command: (Omit<CheckDefinition, "name" | "project" | "path"> & { name?: string })[];
+  command: (Omit<CheckDefinition, "name" | "project" | "path"> & {
+    name?: string;
+    product?: { path: string; arguments: string[] };
+  })[];
   directory: string;
   referenceRoot: string;
   source: "shared" | "local replacement" | "local addition";
@@ -151,6 +154,12 @@ export function languageAutomationFromData(value: unknown, automationPath: strin
     if (names.has(name)) throw new InvalidInput(`${automationPath}: duplicate command '${name}'`);
     names.add(name);
     commandArguments(command.command, automationPath);
+    if (command.product) {
+      if (command.role !== "build")
+        throw new InvalidInput(`${automationPath}: only build commands can provide products`);
+      relativePath(command.product.path, `${automationPath}: product path`);
+      commandArguments(command.product.arguments, automationPath);
+    }
     checkPolicy({ ...command, name });
     if (command.environment !== undefined) checkEnvironment(command.environment, automationPath);
   }

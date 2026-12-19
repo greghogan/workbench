@@ -49,6 +49,11 @@ name = "python"
 path = "examples/languages/python"
 
 [[project]]
+id = "workbench-raku"
+name = "raku"
+path = "examples/languages/raku"
+
+[[project]]
 id = "workbench-react"
 name = "react"
 path = "examples/frameworks/react"
@@ -146,3 +151,8 @@ language = "php"
 ci_compatibility = false
 language = "perl"
 path = "examples/languages/perl"
+
+[[language_root]]
+ci_compatibility = false
+language = "raku"
+path = "examples/languages/raku"

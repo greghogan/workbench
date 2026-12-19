@@ -57,6 +57,14 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
     )
     .map(([language]) => language);
   if (
+    runtime === "rakudo" ||
+    roots.some((root) => {
+      const path = join(root, ".tool-versions");
+      return existsSync(path) && /^[\t ]*rakudo[\t ]/m.test(readFileSync(path, "utf8"));
+    })
+  )
+    languages.push("raku");
+  if (
     roots.some((root) => {
       const path = join(root, ".tool-versions");
       return existsSync(path) && /^[\t ]*chromium-headless-shell[\t ]/m.test(readFileSync(path, "utf8"));
@@ -67,7 +75,11 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
 }
 
 /** Internal host SDK requirements; selected language/tool pins remain their own authorities. */
-export function nativeHostRequirements(languages: readonly string[], platform: NodeJS.Platform = process.platform) {
+export function nativeHostRequirements(
+  languages: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  architecture: string = process.arch,
+) {
   const goCompiler = platform === "win32" && languages.includes("go");
   const buildTools = languages.some((language) => language === "ruby" || language === "php") || goCompiler;
   return {
@@ -76,6 +88,9 @@ export function nativeHostRequirements(languages: readonly string[], platform: N
       ...new Set([
         ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
           ? packages[platform]
+          : []),
+        ...(platform === "linux" && architecture === "arm64" && languages.includes("raku")
+          ? ["build-essential", "perl"]
           : []),
         ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),

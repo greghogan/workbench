@@ -460,6 +460,14 @@ test("public installation honors declared pins and checks before altering unsupp
     );
     expect(existsSync(join(userDirectory("data"), "toolchains"))).toBe(false);
     expect(process.env.PATH).toBe(before);
+
+    const toolsFile = join(root, ".tool-versions");
+    writeFileSync(toolsFile, "actionlint 1.7.12\n");
+    expect(() => nativeEnvironment(root, distribution)).toThrow(/Pinned actionlint/);
+    const containerEnv = nativeEnvironment(root, distribution, { onlyTool: "node" });
+    expect(execute("node", ["--version"], { env: containerEnv, capture: true }).trim()).toBe("v9.8.7");
+    rmSync(toolsFile);
+
     fetcher.mockClear();
     rmSync(userDirectory("cache"), { recursive: true });
     expect(() => nativeEnvironment(root, distribution)).toThrow(/not installed.*managed cache/);

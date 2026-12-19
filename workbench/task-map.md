@@ -13,6 +13,7 @@ No unfinished tasks.
 - [workbench-perl](../examples/languages/perl/workbench/task-map.md)
 - [workbench-php](../examples/languages/php/workbench/task-map.md)
 - [workbench-python](../examples/languages/python/workbench/task-map.md)
+- [workbench-raku](../examples/languages/raku/workbench/task-map.md)
 - [workbench-react](../examples/frameworks/react/workbench/task-map.md)
 - [workbench-ruby](../examples/languages/ruby/workbench/task-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/task-map.md)

@@ -1,4 +1,7 @@
 import { acquisitionFiles, variableManifest } from "./ci-acquisition-files.js";
+import { cpanLockFile, readCpanLock } from "../../toolchains/cpan-lock.mjs";
+import { rakuLockFile, readRakuLock } from "../../toolchains/raku-lock.mjs";
+import { toolDownloadPath } from "../../toolchains/tool-downloads.js";
 import { isCompilerFamily } from "../../toolchains/compiler-catalog.mjs";
 import { compareOrdinal, required } from "../../runtime/invariants.js";
 import { classifyCICacheTarget, inspectCICache, type CacheInspectionRequest } from "./ci-cache-inspection.js";
@@ -7,7 +10,7 @@ import { projectPaths } from "../../projects/project-paths.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { ciBuildCachePaths, ciCacheEnvironment } from "./support/ci-layout.mjs";
 import { guixChannelFile } from "../environments/managed/managed-contract.mjs";
 
@@ -96,6 +99,7 @@ export function planCICache(
   };
   const sourceFiles = [...new Set(Object.values(sourceGroups).flat())];
   const inspection = inspectCICache(project, { target, sources: sourceFiles });
+  const defaults = new Map(inspection.defaults.map((entry) => [entry.path, entry]));
   const retained = (tool: string) =>
     inspection.retention[tool] ? inspection.retention[tool] === "cache" : !redownload.has(tool);
   const { runtimeOnly, managed } = classifyCICacheTarget(target);
@@ -123,10 +127,9 @@ export function planCICache(
     for (const { path: root, plan: runtime } of inspection.runtimes) {
       if (target.runtime === "java")
         plan.push(
-          ...required(
-            inspection.defaults.find((entry) => entry.path === root),
-            `Missing defaults for ${root}`,
-          ).plan.filter((entry: { tool: string }) => entry.tool === "maven"),
+          ...required(defaults.get(root), `Missing defaults for ${root}`).plan.filter(
+            (entry: { tool: string }) => entry.tool === "maven",
+          ),
         );
       plan.push({
         root,
@@ -171,13 +174,7 @@ export function planCICache(
   const devcontainerRuntimes: PlannedTool[] =
     target.environment === "devcontainer"
       ? roots
-          .flatMap(
-            (root) =>
-              required(
-                inspection.defaults.find((entry) => entry.path === root),
-                `Missing defaults for ${root}`,
-              ).plan,
-          )
+          .flatMap((root) => required(defaults.get(root), `Missing defaults for ${root}`).plan)
           .filter((entry: { tool: string }) => !["rust", "miri", "python"].includes(entry.tool))
       : [];
   const cachedDevcontainerRuntimes = devcontainerRuntimes.filter((entry) => retained(entry.tool));
@@ -221,10 +218,8 @@ export function planCICache(
     sourceInputs(sourceGroups.ruby),
     sourceInputs(sourceGroups.packageManager),
   ]);
-  const manifests = inputs(acquisitionFiles, true);
-  // Download stores validate their contents through their owning package managers.
-  // Installer edits and runtime patch selections must not invalidate those stores.
-  const downloads = hash(manifests);
+  const { manifests, downloadPaths } = downloadInventory(project, cache, inputs, variables, windows);
+  const downloads = hash([manifests, downloadPaths.map((path) => relative(cache, path))]);
   const builds = hash([
     manifests,
     inputs([
@@ -258,17 +253,7 @@ export function planCICache(
     target.environment,
     inputs([".devcontainer/devcontainer.json", ".devcontainer/Dockerfile"]),
   ]);
-  const measuredPlan: Record<string, string> = {};
-  // Cache entries are immutable: changing the encoder level must create a new identity.
-  if (!/^(?:[1-9]|1[0-9])$/.test(compressionLevel)) throw new Error("ZSTD_CLEVEL must be an integer from 1 to 19");
-  const output = (key: string, value: string) => {
-    if (key.endsWith("-key")) {
-      // Reuse identical contents saved with an older compression policy before saving the new key.
-      output(key.replace(/-key$/, "-restore-keys"), value);
-      value += `-zstd${compressionLevel}`;
-    }
-    measuredPlan[key] = value;
-  };
+  const { measuredPlan, output } = cacheOutput(compressionLevel);
   if (ordinary.length || vcpkgPaths.length || pythonPaths.length || devcontainerRuntimePaths.length)
     // Do not restore the broader installation archives from earlier layouts.
     output("tools-key", `tools-v8-${platform}-${tools}`);
@@ -296,21 +281,10 @@ export function planCICache(
       ].join("\n"),
     );
   }
-  output("downloads-key", `downloads-v${String(windows ? 2 : 1)}-${platform}-${downloads}`);
-  output(
-    "downloads-paths",
-    [
-      ...["uv", "go-mod", "npm", "pip"].map((name) => join(cache, name)),
-      join(cache, "downloads", "pnpm"),
-      ...(windows ? [join(cache, "downloads", "uv-python")] : []),
-      join(cache, "downloads", "maven"),
-      join(cache, "downloads", "composer"),
-      join(cache, "downloads", "bundler"),
-      join(cache, "vcpkg", "downloads"),
-      join(required(variables.CARGO_HOME, "Missing CARGO_HOME"), "registry"),
-      join(required(variables.CARGO_HOME, "Missing CARGO_HOME"), "git"),
-    ].join("\n"),
-  );
+  if (downloadPaths.length) {
+    output("downloads-key", `downloads-v3-${platform}-${downloads}`);
+    output("downloads-paths", downloadPaths.join("\n"));
+  }
   // v3 retains the host container runtime without restoring project dependency trees.
   output("builds-key", `builds-v3-${platform}-${builds}`);
   output("builds-paths", ciBuildCachePaths(cache).join("\n"));
@@ -352,13 +326,7 @@ export function planCICache(
       : target.runtime
         ? []
         : roots
-            .flatMap(
-              (root) =>
-                required(
-                  inspection.defaults.find((entry) => entry.path === root),
-                  `Missing defaults for ${root}`,
-                ).plan,
-            )
+            .flatMap((root) => required(defaults.get(root), `Missing defaults for ${root}`).plan)
             .filter((entry: { tool: string }) => entry.tool === "rust")
             .map((entry) => ({ channel: entry.version }));
   if (rustPins.length && retained("rust")) {
@@ -382,6 +350,22 @@ export function planCICache(
   return measuredPlan;
 }
 
+function cacheOutput(compressionLevel: string) {
+  const measuredPlan: Record<string, string> = {};
+  // Cache entries are immutable: changing the encoder level must create a new identity.
+  if (!/^(?:[1-9]|1[0-9])$/.test(compressionLevel)) throw new Error("ZSTD_CLEVEL must be an integer from 1 to 19");
+  const output = (key: string, value: string) => {
+    if (key.endsWith("-key")) {
+      // Reuse identical contents saved with an older compression policy before saving the new key.
+      output(key.replace(/-key$/, "-restore-keys"), value);
+      value += `-zstd${compressionLevel}`;
+    }
+    measuredPlan[key] = value;
+  };
+  return { measuredPlan, output };
+}
+
+/** A source can contribute to several keys. Reuse both reads and missing entries. */
 function sourceInventory(project: string, roots: readonly string[]) {
   const observed = new Map<string, string | null>();
   return (files: readonly string[], includeVariableNames = false): [string, string][] =>
@@ -399,4 +383,50 @@ function sourceInventory(project: string, roots: readonly string[]) {
         return contents === null ? [] : [[path, contents] as [string, string]];
       });
     });
+}
+
+function downloadInventory(
+  project: string,
+  cache: string,
+  inputs: ReturnType<typeof sourceInventory>,
+  variables: ReturnType<typeof ciCacheEnvironment>,
+  windows: boolean,
+) {
+  const manifests = inputs(acquisitionFiles, true);
+  const names = new Set(manifests.map(([path]) => basename(path)));
+  const paths = new Set<string>();
+  const include = (...parts: string[]) => paths.add(join(cache, ...parts));
+  if (names.has("go.mod")) include("go-mod");
+  if (names.has("package.json") || names.has("pnpm-lock.yaml") || inputs([".node-version"]).length) {
+    include("npm");
+    include("downloads", "pnpm");
+  }
+  if (names.has("pyproject.toml") || names.has("uv.lock") || inputs([".python-version"]).length) {
+    include("uv");
+    include("pip");
+  }
+  if (windows) include("downloads", "uv-python");
+  if (names.has("pom.xml")) include("downloads", "maven");
+  if (names.has("composer.json") || names.has("composer.lock")) include("downloads", "composer");
+  if (names.has("Gemfile") || names.has("Gemfile.lock")) include("downloads", "bundler");
+  if (names.has("vcpkg.json") || inputs([".vcpkg-version"]).length) include("vcpkg", "downloads");
+  if (names.has("Cargo.toml") || inputs(["rust-toolchain.toml"]).length) {
+    const cargo = required(variables.CARGO_HOME, "Missing CARGO_HOME");
+    paths.add(join(cargo, "registry"));
+    paths.add(join(cargo, "git"));
+  }
+  // Restore only the archives named by this job. Installation still checks
+  // every digest and applicable publisher record on the receiving host.
+  for (const [file] of manifests) {
+    const name = basename(file);
+    if (name !== cpanLockFile && name !== rakuLockFile) continue;
+    const directory = resolve(project, file, "..");
+    const assets = name === cpanLockFile ? readCpanLock(directory).archives.values() : readRakuLock(directory);
+    for (const asset of assets) {
+      const path = toolDownloadPath(asset, cache);
+      if (!/^[a-zA-Z0-9_.+-]+$/.test(basename(path))) continue;
+      paths.add(path);
+    }
+  }
+  return { manifests, downloadPaths: [...paths].sort() };
 }

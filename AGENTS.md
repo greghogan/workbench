@@ -176,6 +176,18 @@ Decision map: [workbench-python](examples/languages/python/workbench/decision-ma
 
 Example Python application.
 
+## workbench-raku
+
+Applies to: `examples/languages/raku/` and descendants.
+
+Decision map: [workbench-raku](examples/languages/raku/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Raku application.
+
 ## workbench-react
 
 Applies to: `examples/frameworks/react/` and descendants.
