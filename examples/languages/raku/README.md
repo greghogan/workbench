@@ -39,6 +39,10 @@ under both managed environments.
 A Raku formatter, executable-line coverage gate, and ecosystem advisory scanner are currently unavailable in this
 definition. Compiler diagnostics and TAP tests run across the supported environments.
 
+## Starter checks
+
+The test role runs the TAP suite. The type check verifies syntax, and the build role verifies the installed command.
+
 ## Run the example
 
 In the reference checkout, run the snippet through Workbench's docs check. It uses the prepared dependency repository

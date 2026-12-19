@@ -232,6 +232,15 @@ test("session diagnostics distinguish setup and readiness from the remaining par
   });
 });
 
+test("the reference Raku suite inherits acquisition and stages its declared product", () => {
+  const root = resolve(import.meta.dirname, "../../../../..");
+  vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
+  const checks = readChecks(root).filter((check) => check.location === "examples/languages/raku");
+  expect(checks.find((check) => check.role === "acquire")?.command.at(-1)).toBe("native-image-inputs");
+  expect(checks.find((check) => check.role === "build")?.command.slice(-2)).toEqual(["install", "--product"]);
+  expect(checks.filter((check) => check.role === "integration")).toHaveLength(2);
+});
+
 test("Perl preparation is stable across ordinary, coverage and offline role selection", () => {
   const root = resolve(import.meta.dirname, "../../../../..");
   vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
@@ -255,7 +264,10 @@ test("Perl preparation is stable across ordinary, coverage and offline role sele
 test("admission detects changes to command, dependencies, isolation and worker limits", () => {
   const root = resolve(import.meta.dirname, "../../../../..");
   vi.stubEnv("WORKBENCH_DISTRIBUTION_ROOT", root);
-  const check = required(readChecks(root)[0], "Expected a configured check");
+  const check = required(
+    readChecks(root).find((check) => check.requiresBuild?.length),
+    "Expected a dependent check",
+  );
   const digest = executionDigest([check]);
   expect(executionDigest([{ ...check }])).toEqual(digest);
   for (const edit of [
