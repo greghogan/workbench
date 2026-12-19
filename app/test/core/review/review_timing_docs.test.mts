@@ -2,14 +2,15 @@ import { registerProject } from "../../../src/core/projects/project-registry.ts"
 import { required } from "../../../src/core/runtime/invariants.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { reviewStatus } from "../../../src/cli/review.js";
 import { approveReview } from "../../../src/core/review/review-approval.js";
 import { checkReview } from "../../../src/core/review/review-check.js";
 import { checkDocExamples } from "../../../src/core/records/doc-examples.ts";
+import { createOwnedScratch } from "../../../src/core/runtime/owned-scratch.mjs";
 import { documentationErrors } from "../../../src/core/records/documentation.ts";
 
 const cli = resolve(import.meta.dirname, "../../../../bin/workbench.mjs");
@@ -154,31 +155,53 @@ test("approval binds staged records and charter authorship without protecting im
   }
 });
 
-test("documentation examples reject changed output and failed commands", () => {
+test("documentation examples reject changed output and failed commands", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-docs-"));
   const path = join(root, "README.md");
   try {
     writeFileSync(path, "```console\n$ printf '42\\n'\n42\n```\n");
-    checkDocExamples(path);
+    await checkDocExamples(path);
     const example = readFileSync(path, "utf8");
     writeFileSync(path, example + "\n````md\n```console\n$ exit 1\n```\n````\n");
-    checkDocExamples(path);
+    await checkDocExamples(path);
     writeFileSync(path, example + "\n~~~console\nmissing prompt\n~~~\n");
-    assert.throws(() => {
-      checkDocExamples(path);
-    }, /expected a \$ command/);
+    await assert.rejects(checkDocExamples(path), /expected a \$ command/);
     writeFileSync(path, "```console\n$ printf '43\\n'\n42\n```\n");
-    assert.throws(() => {
-      checkDocExamples(path);
-    }, /example failed/);
+    await assert.rejects(checkDocExamples(path), /example failed/);
     writeFileSync(path, "```console\n$ exit 1\n```\n");
-    assert.throws(() => {
-      checkDocExamples(path);
-    }, /example failed/);
+    await assert.rejects(checkDocExamples(path), /example failed/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "cancelling a console example drains its child before releasing scratch",
+  async () => {
+    const work = createOwnedScratch(tmpdir(), "workbench-doc-cancellation");
+    const cancellation = new AbortController();
+    const file = join(work.directory, "README.md");
+    const ready = join(work.directory, "ready");
+    writeFileSync(file, '```console\n$ sleep 60 & child=$!; touch ready; wait "$child"\n```\n');
+    const reason = new Error("cancel the console example");
+    const running = checkDocExamples(file, { owner: work.owner, signal: cancellation.signal }).catch(
+      (error: unknown) => error,
+    );
+    try {
+      await expect.poll(() => existsSync(ready)).toBe(true);
+      assert.throws(() => {
+        work.owner.assertIdle();
+      }, /active/);
+      cancellation.abort(reason);
+      assert.equal(await running, reason);
+      work.owner.assertIdle();
+    } finally {
+      cancellation.abort(reason);
+      await running;
+      work.release();
+    }
+  },
+);
 
 test("wrapped source-map entries cover every referenced file and still reject omissions", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-source-map-"));

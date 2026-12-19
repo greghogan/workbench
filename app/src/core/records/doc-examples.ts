@@ -1,10 +1,20 @@
 import MarkdownIt from "markdown-it";
-import { spawnSync } from "node:child_process";
+import { captureOwnedChild, withProcessCancellation } from "../runtime/owned-child.mjs";
+import type { ProcessLock } from "../storage/process-lock.js";
 import { dirname, resolve } from "node:path";
 import { readText } from "../runtime/files.js";
 
 /** Console fences are executable contracts: one shell command and its complete stdout. */
-export function checkDocExamples(file: string): void {
+export async function checkDocExamples(
+  file: string,
+  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; owner?: ProcessLock } = {},
+): Promise<void> {
+  await withProcessCancellation(async (cancellationSignal) => {
+    await runExamples(file, options.env ?? process.env, options.signal ?? cancellationSignal, options.owner);
+  });
+}
+
+async function runExamples(file: string, env: NodeJS.ProcessEnv, signal: AbortSignal, owner?: ProcessLock) {
   const path = resolve(file);
   const blocks = new MarkdownIt()
     .parse(readText(path), {})
@@ -19,11 +29,26 @@ export function checkDocExamples(file: string): void {
       );
     const command = firstLine.slice(2);
     const expected = block.content.slice(newline + 1);
-    const result = spawnSync("sh", ["-eu", "-c", command], {
-      cwd: dirname(path),
-      encoding: "utf8",
-    });
-    if (result.error || result.status !== 0 || result.stderr || result.stdout.replaceAll("\r\n", "\n") !== expected)
+    const result = await captureOwnedChild(
+      "sh",
+      ["-eu", "-c", command],
+      {
+        cwd: dirname(path),
+        env,
+        signal,
+        stopDescendantsOnExit: true,
+        ...(owner ? { owner } : {}),
+      },
+      1024 * 1024,
+    );
+    signal.throwIfAborted();
+    if (
+      result.error ||
+      result.status !== 0 ||
+      result.descendantsActive ||
+      result.stderr ||
+      result.stdout.replaceAll("\r\n", "\n") !== expected
+    )
       throw new Error(
         `${file}: example failed: ${command}\n${result.error ?? ""}${result.stderr}\nExpected stdout:\n${expected}Actual stdout:\n${result.stdout}`,
       );
