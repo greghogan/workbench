@@ -74,6 +74,7 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "scalar @{$items}",
     after: "1 + scalar @{$items}",
   },
+  raku: { path: "lib/Workbench/Count.rakumod", before: "$value.elems", after: "$value.elems + 1" },
   php: { path: "src/Arithmetic.php", before: "return array_sum($values);", after: "return -array_sum($values);" },
 };
 
