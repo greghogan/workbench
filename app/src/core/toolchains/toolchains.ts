@@ -72,6 +72,10 @@ export function standaloneTools(directory: string): Map<string, string> {
       if (!version || !/^\d+\.\d+\.\d+\.\d+$/.test(version))
         throw new Error(`${path}: chromium-headless-shell requires an exact four-component version`);
       tools.set(name, version);
+    } else if (name === "rakudo") {
+      if (!version || !/^\d{4}\.(?:0[1-9]|1[0-2])$/.test(version))
+        throw new Error(`${path}: rakudo requires an exact YYYY.MM release`);
+      tools.set(name, version);
     } else tools.set(name, exactVersion(version, path));
   }
   return tools;

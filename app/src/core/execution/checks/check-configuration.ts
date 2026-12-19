@@ -37,6 +37,7 @@ export interface ConfiguredCheck {
   coverage: ReturnType<typeof checkPolicy>["coverage"];
   ciTargets?: import("./check-targets.js").CheckTargets;
   source?: string;
+  language?: string;
   inputs?: DeclaredCheckInputs;
 }
 
@@ -100,7 +101,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   const seen = new Set<string>();
   const directories = new Map<string, string>();
   const definitions: CheckDefinition[] = [...(config.check ?? [])];
-  const sources = new Map<string, string>();
+  const sources = new Map<string, { source: string; language: string }>();
   const automation = ownedPath(root, projectPaths.automation);
   const projectSource =
     existsSync(automation) && Object.hasOwn(readToml(automation) as object, "check")
@@ -122,8 +123,21 @@ function configuredChecks(root: string): ConfiguredCheck[] {
       const label = check.name ?? check.role;
       const name = `${suite.language}@${suite.path}: ${label}`;
       const groups = Object.hasOwn(suite.check_inputs ?? {}, label) ? suite.check_inputs?.[label] : suite.input_groups;
-      definitions.push({ ...check, name, path: suite.path, ...(groups === undefined ? {} : { input_groups: groups }) });
-      sources.set(name, `${language.source}: ${join(language.directory, "automation.toml")}`);
+      const { product, ...definition } = check;
+      const output = product && (suite.path === "." ? product.path : suite.path + "/" + product.path);
+      const argumentsForProduct =
+        product && output && inputGroups(groups, context)?.outputs?.includes(output) ? product.arguments : [];
+      definitions.push({
+        ...definition,
+        command: [...check.command, ...argumentsForProduct],
+        name,
+        path: suite.path,
+        ...(groups === undefined ? {} : { input_groups: groups }),
+      });
+      sources.set(name, {
+        language: suite.language,
+        source: `${language.source}: ${join(language.directory, "automation.toml")}`,
+      });
     }
   }
   const checks = definitions.map((entry) => {
@@ -215,7 +229,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
       ...(maxWorkers === undefined ? {} : { maxWorkers, workerLimitSource: "project" as const }),
       environment: selectedEnvironment,
       dockerImage,
-      source: sources.get(entry.name) ?? `project: ${projectSource}`,
+      ...(sources.get(entry.name) ?? { source: `project: ${projectSource}` }),
       ...(inputs === undefined ? {} : { inputs }),
       ...(requiresBuild === undefined ? {} : { requiresBuild }),
     };
@@ -254,6 +268,7 @@ export function checkExecutionDescription(
 ) {
   return [
     check.name,
+    check.language,
     check.role,
     check.command.map(normalize),
     check.environment,

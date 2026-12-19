@@ -54,7 +54,7 @@ export async function executeDevcontainer(root: string, directory: string, comma
   if (isAbsolute(subdirectory) || subdirectory === ".." || subdirectory.startsWith(`..${sep}`))
     throw new Error(`${directory}: Dev Container check directory must be inside the workspace`);
   const cli = containerCLI(distribution);
-  const env = { ...nativeEnvironment(distribution, distribution), ...executionEnvironment(root) };
+  const env = { ...nativeEnvironment(distribution, distribution, { onlyTool: "node" }), ...executionEnvironment(root) };
   const profile = selectedDevelopmentProfile(root);
   const execution = currentExecutionEnvironment();
   const preparation = execution.WORKBENCH_PREPARE_HOST_CACHE;

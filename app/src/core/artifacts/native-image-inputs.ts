@@ -14,6 +14,8 @@ import { readBoundedFileAsync } from "../runtime/file-reads.js";
 
 import { retainPnpmMetadata } from "./pnpm-metadata.js";
 import { cpanLockFile } from "../toolchains/cpan-lock.mjs";
+import { rakuLockFile } from "../toolchains/raku-lock.mjs";
+import { acquireRakuInputs } from "../toolchains/raku-manager.js";
 import { acquirePerlInputs } from "../toolchains/perl-manager.js";
 
 /** Acquire test and analysis inputs through their locks without running the project checks. */
@@ -34,6 +36,8 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
     if (existsSync(join(directory, "pnpm-lock.yaml")))
       await retainPnpmMetadata(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "Cargo.lock"))) await run("cargo", ["fetch", "--locked"]);
+    if (existsSync(join(directory, rakuLockFile)))
+      await acquireRakuInputs(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, cpanLockFile)))
       await acquirePerlInputs(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, "go.mod"))) {

@@ -80,7 +80,7 @@ export function devcontainerCLI(root: string): { cli: string; env: NodeJS.Proces
   const distribution = distributionRoot(root);
   return {
     cli: containerCLI(distribution),
-    env: { ...nativeEnvironment(distribution, distribution), ...executionEnvironment(root) },
+    env: { ...nativeEnvironment(distribution, distribution, { onlyTool: "node" }), ...executionEnvironment(root) },
   };
 }
 
