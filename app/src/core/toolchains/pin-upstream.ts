@@ -177,6 +177,7 @@ const sources: ReadonlyMap<string, Source> = new Map([
       url: "https://rubygems.org/gems/bundler/versions",
     }),
   ],
+  ["rakudo", releases("rakudo/rakudo", "")],
   ["cmake", releases("Kitware/CMake")],
   ["ninja", releases("ninja-build/ninja")],
   ["uv", releases("astral-sh/uv", "")],

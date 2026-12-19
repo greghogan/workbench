@@ -30,6 +30,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseToml } from "../../../configuration/runtime-parsers.mjs";
 import { pnpmPackages, pnpmIdentity } from "../../../toolchains/pnpm-lock.mjs";
+import {
+  rakuArchiveDestination,
+  rakuArchiveIntegrity,
+  rakuInputFiles,
+  rakuLockFile,
+  readRakuLock,
+} from "../../../toolchains/raku-lock.mjs";
 import { cpanInputFiles, cpanLockFile, readCpanLock } from "../../../toolchains/cpan-lock.mjs";
 
 function packagePlatform(value: Record<string, unknown>): PackagePlatform {
@@ -318,6 +325,14 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
       (root: string) =>
         [...readCpanLock(root).archives].map(([path, entry]) => artifact(entry.url, sri(entry.sha256), `cpan/${path}`)),
       cpanInputFiles,
+    ],
+    [
+      rakuLockFile,
+      (root: string) =>
+        readRakuLock(root).map((entry) =>
+          artifact(entry.url, rakuArchiveIntegrity(entry), rakuArchiveDestination(entry)),
+        ),
+      rakuInputFiles,
     ],
     [".mvn/checksums/checksums.sha256", mavenCheckInputs, ["pom.xml", ".mvn/checksums/checksums.sha256"]],
     [
