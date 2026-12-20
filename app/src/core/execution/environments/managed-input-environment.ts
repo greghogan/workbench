@@ -133,6 +133,8 @@ export async function managedInputEnvironment(directory: string): Promise<NodeJS
       ),
       MAVEN_ARGS: `${process.env.MAVEN_ARGS ?? ""} --offline`.trim(),
     });
+  const ktlint = repository.declaration.inputs.find(({ destination }) => destination === "ktlint/ktlint.jar");
+  if (ktlint) Object.assign(env, { WORKBENCH_KTLINT_JAR: managedInputSource(repository, ktlint.url, ktlint.hash) });
   if (has("cargo/")) Object.assign(env, { CARGO_HOME: await cargoRepository(repository), CARGO_NET_OFFLINE: "true" });
   if (has("composer/")) Object.assign(env, { COMPOSER_DISABLE_NETWORK: "1" });
   return env;

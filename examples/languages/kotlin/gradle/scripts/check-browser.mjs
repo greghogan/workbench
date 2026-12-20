@@ -23,9 +23,13 @@ try {
 <script type="module" src="./${basename(module)}"></script>
 `,
   );
+  // The Linux scoped runner already isolates this local page's browser
+  // process and forbids it from creating nested user namespaces.
+  const isolated = process.platform === "linux" && process.env.WORKBENCH_CHECK_SCOPED === "1";
   const browser = spawnSync(
     "chrome-headless-shell",
     [
+      ...(isolated ? ["--no-sandbox"] : []),
       "--allow-file-access-from-files",
       "--disable-background-networking",
       "--virtual-time-budget=5000",
