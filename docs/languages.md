@@ -58,7 +58,7 @@ with `workbench init --language kotlin --build-system gradle`.
 
 | Gradle output | Build host | Runtime verification | Additional prerequisite |
 | --- | --- | --- | --- |
-| JVM and JavaScript | All eight targets above | JVM, Node.js, and Chromium on the build host | Pinned development tools |
+| JVM, JavaScript, WebAssembly | All eight targets above | JVM, Node.js, Chromium, and WASI on the build host | Pinned development tools |
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
