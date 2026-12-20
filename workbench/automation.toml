@@ -397,6 +397,19 @@ operating_systems = [ "linux" ]
 environments = [ "native" ]
 
 [[check]]
+name = "Kotlin and Lua prepared toolchain fixtures"
+path = "."
+role = "language-tooling"
+command = ["node", "scripts/check-language-tooling.mjs"]
+extended = true
+online = true
+
+[check.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+environments = ["native"]
+
+[[check]]
 name = "Native installed services"
 path = "."
 role = "installed-services"
@@ -737,6 +750,17 @@ path = "examples/languages/kotlin/gradle"
 role = "integration"
 input_groups = ["example-kotlin-gradle"]
 command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "macDesktop"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["macos"]
+architectures = ["arm64"]
+environments = ["native"]
+
+[[check]]
+name = "Kotlin iOS device framework and simulator"
+path = "examples/languages/kotlin/gradle"
+role = "integration"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "iosSimulator"]
 stages = ["ci"]
 [check.ci]
 operating_systems = ["macos"]
