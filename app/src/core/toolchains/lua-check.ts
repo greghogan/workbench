@@ -1,12 +1,14 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { ownedPath } from "../runtime/paths.js";
+import { macosSDK } from "../execution/checks/check-macos-isolation.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { readLanguageRoots } from "../projects/project-configuration.js";
 import { prepareLuaTree, type LuaPreparationTools } from "./lua-manager.js";
+import { readLuaInputs } from "./lua-lock.mjs";
 import { executeOwnedTool, findTool } from "./tool-execution.js";
 
 const luaCovReporter = `
@@ -105,6 +107,8 @@ export async function executeLuaCheck(root: string, directory: string, distribut
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !/^LUA(?:_INIT|_PATH|_CPATH)/i.test(name)),
   );
+  if (process.platform === "darwin" && !env.SDKROOT)
+    env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
   const tools = luaTools(directory, env);
   const rockspec = readLanguageRoots(root).find(
     (entry) => entry.language === "lua" && resolve(root, entry.path) === directory,
@@ -174,16 +178,26 @@ export async function executeLuaCheck(root: string, directory: string, distribut
         const extension = process.platform === "win32" ? "dll" : "so";
         env.LUA_PATH = ["src/?.lua", join(modules, "?.lua"), join(modules, "?/init.lua")].join(";");
         env.LUA_CPATH = join(cmodules, "?." + extension);
-        const test = join(tree.directory, "bin/busted");
+        const executable = role === "lint" ? "luacheck" : "busted";
+        const version = required(readLuaInputs(directory).versions.get(executable), "Missing locked " + executable);
+        // LuaRocks writes wrappers with the private preparation path. Run the
+        // locked entry point from the published tree with its isolated paths.
+        const script = join(
+          tree.directory,
+          "lib/luarocks",
+          "rocks-" + tree.series,
+          executable,
+          version,
+          "bin",
+          executable,
+        );
         if (role === "coverage") {
-          await runLuaCoverage(directory, tools.interpreter, test, env, signal);
+          await runLuaCoverage(directory, tools.interpreter, script, env, signal);
           return;
         }
         await run(
           tools.interpreter,
-          role === "lint"
-            ? [join(tree.directory, "bin/luacheck"), "--std", "lua54+busted", "src", "test"]
-            : [test, "test"],
+          role === "lint" ? [script, "--std", "lua54+busted", "src", "test"] : [script, "test"],
         );
         return;
       }

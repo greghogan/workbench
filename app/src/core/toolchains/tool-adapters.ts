@@ -133,6 +133,28 @@ const adapters: Record<string, ToolAdapter> = {
       ];
     },
   },
+  ktlint: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: ["java"],
+    probes: ({ version }) => [
+      {
+        ...probeFor(version)("ktlint.jar", "ktlint"),
+        windowsSuffix: "",
+        invocation: ([file, ...args]) =>
+          file === "ktlint.jar"
+            ? [
+                "sh",
+                "-eu",
+                "-c",
+                'exec java --enable-native-access=ALL-UNNAMED -jar "$WORKBENCH_KTLINT_JAR" "$@"',
+                "ktlint",
+                ...args,
+              ]
+            : ["java", "--enable-native-access=ALL-UNNAMED", "-jar", file ?? "", ...args],
+      },
+    ],
+  },
   node: {
     installer: "artifact",
     environment: "artifact",

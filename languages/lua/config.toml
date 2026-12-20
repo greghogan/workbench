@@ -6,7 +6,8 @@ reference = "examples/languages/lua"
 manifests = ["luarocks.lock"]
 native_tools = ["llvm", "cmake", "ninja", "lua", "luarocks", "stylua"]
 starter = [
-  "LICENSE", "README.md", ".gitignore", ".llvm-version", ".msvc-version", ".tool-versions", "stylua.toml",
+  "LICENSE", "README.md", ".gitignore", ".llvm-version", ".msvc-version", ".windows-sdk-version",
+  ".tool-versions", "stylua.toml",
   "workbench-count-0.1.0-1.rockspec", "luarocks.lock", "luarocks-archives.json",
   "src/count.lua", "src/main.lua", "test/count_spec.lua",
 ]

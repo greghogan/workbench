@@ -4,7 +4,7 @@ name = "Kotlin"
 summary = "Kotlin/JVM with verified Maven inputs and a Java runtime target"
 reference = "examples/languages/kotlin"
 manifests = ["pom.xml"]
-native_tools = ["java", "maven"]
+native_tools = ["java", "maven", "ktlint"]
 starter = [
   "LICENSE", "README.md", ".gitignore", ".java-version", ".tool-versions", "pom.xml",
   "scripts/check.mjs",

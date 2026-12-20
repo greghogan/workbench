@@ -1773,5 +1773,65 @@
         }
       }
     }
+  },
+  "ktlint": {
+    "2.0.0": {
+      "linux-x64": {
+        "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+        "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "ktlint.jar",
+        "signature": {
+          "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+          "sha256": "167d2fd6c7b5c4c0d7b1c4a9db012d3c4f5476759e148113fc6fed05dac13c9b",
+          "keys": "scripts/keys/ktlint.asc",
+          "signers": ["0F631C1DD2A656869B1F47350FDF10E71780F7FD"]
+        }
+      },
+      "linux-arm64": {
+        "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+        "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "ktlint.jar",
+        "signature": {
+          "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+          "sha256": "167d2fd6c7b5c4c0d7b1c4a9db012d3c4f5476759e148113fc6fed05dac13c9b",
+          "keys": "scripts/keys/ktlint.asc",
+          "signers": ["0F631C1DD2A656869B1F47350FDF10E71780F7FD"]
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+        "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "ktlint.jar",
+        "signature": {
+          "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+          "sha256": "167d2fd6c7b5c4c0d7b1c4a9db012d3c4f5476759e148113fc6fed05dac13c9b",
+          "keys": "scripts/keys/ktlint.asc",
+          "signers": ["0F631C1DD2A656869B1F47350FDF10E71780F7FD"]
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+        "sha256": "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "ktlint.jar",
+        "signature": {
+          "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+          "sha256": "167d2fd6c7b5c4c0d7b1c4a9db012d3c4f5476759e148113fc6fed05dac13c9b",
+          "keys": "scripts/keys/ktlint.asc",
+          "signers": ["0F631C1DD2A656869B1F47350FDF10E71780F7FD"]
+        }
+      }
+    }
   }
 }

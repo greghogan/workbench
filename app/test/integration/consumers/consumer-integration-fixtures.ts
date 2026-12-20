@@ -87,7 +87,7 @@ export function configureConsumerCompiler(
     contents = readFileSync(file, "utf8");
   const registry = parse(contents);
   for (const raw of (registry.language_root as Record<string, unknown>[] | undefined) ?? []) {
-    if (raw.language !== "c" && raw.language !== "cpp") continue;
+    if (raw.language !== "c" && raw.language !== "cpp" && raw.language !== "lua") continue;
     if (raw.compilers === undefined) {
       const template = parse(
         readFileSync(join(distribution, `languages/${raw.language}/config.toml`), "utf8"),
@@ -136,7 +136,7 @@ export function enableAdoptedApplicationChecks(project: string, distribution: st
     automation = parse(contents);
   automation.check_suite = [...((automation.check_suite as TomlTable[] | undefined) ?? []), { language, path: "." }];
   writeFileSync(path, editToml(contents, automation));
-  if (language === "c" || language === "cpp") {
+  if (language === "c" || language === "cpp" || language === "lua") {
     const registry = parse(readFileSync(join(project, "workbench/projects.toml"), "utf8"));
     const entry = (registry.language_root as Record<string, unknown>[]).find((entry) => entry.language === language);
     const compiler = entry?.compiler;

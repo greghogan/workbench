@@ -160,7 +160,9 @@ export function planLanguage(
     roots.push({
       language: languageId,
       path: normalized,
-      ...(!options.adopt ? language.starter_root : {}),
+      ...(!options.adopt || (languageId === "lua" && existsSync(join(directory, ".llvm-version")))
+        ? language.starter_root
+        : {}),
       ...(system ? { build_system: system } : {}),
       ...(rockspec ? { rockspec } : {}),
     });
@@ -258,6 +260,7 @@ export function planLanguage(
         (native ? native + "\n\n" : "") +
         `## Workbench workflow\n\nFrom the project root, run:\n\n\`\`\`sh\n${starterCommands(normalized).join("\n")}\n\`\`\`\n\n` +
         (examples.length ? `## Executable examples\n\n${examples.join("\n\n")}\n` : "");
+      body = body.trimEnd() + "\n";
     }
     const target = `${prefix}${destination}`;
     if (file === ".gitignore" && edits.read(target) !== undefined) {
