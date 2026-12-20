@@ -57,7 +57,7 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
       and Guix qualification.
 - [x] Deliver the Gradle Multiplatform starter and qualify its JVM and JavaScript outputs in Node.js and browsers.
 - [x] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
-- [ ] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
+- [x] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
 - [ ] Deliver the Android APK workflow and qualify it with an emulator.
 - [ ] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
 
@@ -112,6 +112,10 @@ and Plexus versions, and the frozen dependency graph is checked by the normal Ma
 The Gradle starter shares application code across JVM, JavaScript, and WebAssembly. Node.js and Chromium run the same
 JavaScript and WebAssembly outputs. Node.js also runs the WASI command. Workbench prepares the verified compiler and
 library inputs before offline checks. Workbench reads the targets and their operations from the configured Gradle build,
-including targets defined in subprojects. Scoped Linux checks reuse one writable Gradle project view for the same read-
-only inputs. Automatic adoption recognizes Kotlin Gradle plugin declarations and local version-catalog aliases without
-evaluating the build. Frozen check sessions reuse the verified target inventory.
+including targets defined in subprojects. Native release profiles package and verify the generated launchers. Scoped
+Linux checks reuse one writable Gradle project view for the same read-only inputs. Automatic adoption recognizes Kotlin
+Gradle plugin declarations and local version-catalog aliases without evaluating the build. Frozen check sessions reuse
+the verified target inventory.
+
+The desktop reference uses publisher-signed Kotlin/Native inputs. Linux x64 builds the Linux x64, Linux ARM64, and
+Windows x64 executables. Focused CI verifies the cross-built executables on their native runners.
