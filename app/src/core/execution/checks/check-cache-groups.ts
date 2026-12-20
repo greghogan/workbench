@@ -197,7 +197,8 @@ export async function withScopedCheckGroups(
   };
   const isolated = observations.flatMap(({ group, inputs, captured, backend }) => {
     const source = inputs ?? captured;
-    const checks = group.session.checks.filter((check) => freshChecks.has(check)).map((check) => check.name);
+    const fresh = group.session.checks.filter((check) => freshChecks.has(check));
+    const checks = fresh.map((check) => check.name);
     if (!checks.length || !backend || source?.inputScope?.mode !== "scoped" || !source.scopedSource) return [];
     const coveragePath = group.path === "." ? coverageSummaryPath : group.path + "/" + coverageSummaryPath;
     return [
@@ -208,6 +209,17 @@ export async function withScopedCheckGroups(
           outputs: source.inputScope.outputs ?? [],
           source: source.scopedSource,
           backend,
+          luaTrees: fresh
+            .flatMap(({ command }) => {
+              const index = command.indexOf("lua-check-exec");
+              if (index === -1) return [];
+              const role = command[index + 1];
+              if (role === "release") return ["runtime" as const];
+              return role === "lint" || role === "test" || role === "coverage" || role === "setup"
+                ? ["test" as const]
+                : [];
+            })
+            .concat(group.setup.some(({ command }) => command.includes("lua-check-exec")) ? ["test"] : []),
           ...(group.session.checks.some((check) => check.role === "coverage" || check.role === "test")
             ? { coverage: { contents: source.coverageBaselines?.[coveragePath] ?? null } }
             : {}),

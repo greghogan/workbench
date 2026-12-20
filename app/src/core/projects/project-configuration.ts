@@ -162,6 +162,11 @@ export function languageRootsFromData(value: unknown, path: string): LanguageRoo
     if (!validName.test(entry.language) || typeof entry.path !== "string")
       throw new InvalidInput(`${path}: invalid language root`);
     registeredRootPath(entry.path, `${path}: language root`);
+    if (
+      entry.rockspec !== undefined &&
+      (entry.language !== "lua" || !/^[A-Za-z0-9][A-Za-z0-9_.+-]*\.rockspec$/.test(entry.rockspec))
+    )
+      throw new InvalidInput(`${path}: rockspec must name a Lua rockspec in its language root`);
     const key = `${entry.language}:${entry.path}`;
     if (seen.has(key)) throw new InvalidInput(`${path}: duplicate language root '${key}'`);
     seen.add(key);

@@ -94,6 +94,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   modules.
 - [workbench:ADR-1B: Raku](decisions/ADR-1B.md) — Pinned Rakudo, verified and frozen Raku distributions, and portable
   reference checks.
+- [workbench:ADR-1C: Lua](decisions/ADR-1C.md) — Lua runtime declarations, verified LuaRocks locks, and portable checks
+  and packages.
 
 ## Subproject decisions maps
 
@@ -111,3 +113,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-ruby](../examples/languages/ruby/workbench/decision-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/decision-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/decision-map.md)
+- [workbench-lua](../examples/languages/lua/workbench/decision-map.md)

@@ -1613,5 +1613,165 @@
         }
       }
     }
+  },
+  "lua": {
+    "5.4.9": {
+      "linux-x64": {
+        "url": "https://www.lua.org/ftp/lua-5.4.9.tar.gz",
+        "sha256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "lua",
+        "authenticationUnavailable": {
+          "reason": "The Lua download index publishes a SHA-256 digest.",
+          "source": "https://www.lua.org/ftp/",
+          "checked": "2026-12-20"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://www.lua.org/ftp/lua-5.4.9.tar.gz",
+        "sha256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "lua",
+        "authenticationUnavailable": {
+          "reason": "The Lua download index publishes a SHA-256 digest.",
+          "source": "https://www.lua.org/ftp/",
+          "checked": "2026-12-20"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://www.lua.org/ftp/lua-5.4.9.tar.gz",
+        "sha256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "lua",
+        "authenticationUnavailable": {
+          "reason": "The Lua download index publishes a SHA-256 digest.",
+          "source": "https://www.lua.org/ftp/",
+          "checked": "2026-12-20"
+        }
+      },
+      "win32-x64": {
+        "url": "https://www.lua.org/ftp/lua-5.4.9.tar.gz",
+        "sha256": "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "lua",
+        "authenticationUnavailable": {
+          "reason": "The Lua download index publishes a SHA-256 digest.",
+          "source": "https://www.lua.org/ftp/",
+          "checked": "2026-12-20"
+        }
+      }
+    }
+  },
+  "luarocks": {
+    "3.13.0": {
+      "linux-x64": {
+        "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz",
+        "sha256": "245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37",
+        "format": "tar",
+        "strip": 1,
+        "bin": "src/bin",
+        "signature": {
+          "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz.asc",
+          "keys": "scripts/keys/luarocks.asc",
+          "signers": ["8460980B2B79786DE0C7FCC83FD8F43C2BB3C478"]
+        }
+      },
+      "linux-arm64": {
+        "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz",
+        "sha256": "245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37",
+        "format": "tar",
+        "strip": 1,
+        "bin": "src/bin",
+        "signature": {
+          "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz.asc",
+          "keys": "scripts/keys/luarocks.asc",
+          "signers": ["8460980B2B79786DE0C7FCC83FD8F43C2BB3C478"]
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz",
+        "sha256": "245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37",
+        "format": "tar",
+        "strip": 1,
+        "bin": "src/bin",
+        "signature": {
+          "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz.asc",
+          "keys": "scripts/keys/luarocks.asc",
+          "signers": ["8460980B2B79786DE0C7FCC83FD8F43C2BB3C478"]
+        }
+      },
+      "win32-x64": {
+        "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz",
+        "sha256": "245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37",
+        "format": "tar",
+        "strip": 1,
+        "bin": "src/bin",
+        "signature": {
+          "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz.asc",
+          "keys": "scripts/keys/luarocks.asc",
+          "signers": ["8460980B2B79786DE0C7FCC83FD8F43C2BB3C478"]
+        }
+      }
+    }
+  },
+  "stylua": {
+    "2.7.0": {
+      "linux-arm64": {
+        "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-aarch64-musl.zip",
+        "sha256": "04c0c2d6a92a1eed9cdde7062bf3c117001f763cd98385e06757b7efd3a86c5c",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "GitHub supplies the release asset SHA-256 digest.",
+          "source": "https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.7.0",
+          "checked": "2026-12-20"
+        }
+      },
+      "linux-x64": {
+        "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64-musl.zip",
+        "sha256": "aabe53d02e8f13a8a105a4d440f0352cb6eb4f22989f337c79bc5ef659277856",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "GitHub supplies the release asset SHA-256 digest.",
+          "source": "https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.7.0",
+          "checked": "2026-12-20"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-macos-aarch64.zip",
+        "sha256": "34490cc709eecb943296cd4604580a723d875d456a61cf7403875bfd49e486dc",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "GitHub supplies the release asset SHA-256 digest.",
+          "source": "https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.7.0",
+          "checked": "2026-12-20"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-windows-x86_64.zip",
+        "sha256": "137708771affeb81cafae6f16fdc34c8c180a9948f7fb1782379bc46edc43c50",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "GitHub supplies the release asset SHA-256 digest.",
+          "source": "https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.7.0",
+          "checked": "2026-12-20"
+        }
+      }
+    }
   }
 }
