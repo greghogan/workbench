@@ -1,3 +1,4 @@
+import { luaInputFiles } from "../toolchains/lua-lock.mjs";
 import { inputStamp } from "../runtime/file-identity.js";
 import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
 import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
@@ -60,6 +61,14 @@ const compilerInputs = [
   "vcpkg.json",
   "vcpkg-configuration.json",
 ];
+const mavenInputs = [
+  ".java-version",
+  "pom.xml",
+  ".mvn/checksums/checksums.sha256",
+  ".mvn/settings.xml",
+  ".mvn/maven.config",
+  ".mvn/jvm.config",
+];
 const languageInputs: Record<string, string[]> = {
   typescript: nodeInputs,
   javascript: nodeInputs,
@@ -71,14 +80,8 @@ const languageInputs: Record<string, string[]> = {
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
   raku: [".tool-versions", ...rakuInputFiles],
   perl: [".perl-version", ...cpanInputFiles],
-  java: [
-    ".java-version",
-    "pom.xml",
-    ".mvn/checksums/checksums.sha256",
-    ".mvn/settings.xml",
-    ".mvn/maven.config",
-    ".mvn/jvm.config",
-  ],
+  lua: [".tool-versions", ...luaInputFiles],
+  java: mavenInputs,
   php: [
     ".php-version",
     ".composer-version",
@@ -307,11 +310,10 @@ export function buildPaths(
   const subdirectory = relative(root, directory);
   if (isAbsolute(subdirectory) || subdirectory === ".." || subdirectory.startsWith(`..${sep}`))
     throw new Error("build root must belong to the project checkout");
-  const languages = existsSync(join(root, projectPaths.projects))
-    ? readLanguageRoots(root)
-        .filter((entry) => resolve(root, entry.path) === directory)
-        .map((entry) => entry.language)
+  const languageRoots = existsSync(join(root, projectPaths.projects))
+    ? readLanguageRoots(root).filter((entry) => resolve(root, entry.path) === directory)
     : [];
+  const languages = languageRoots.map((entry) => entry.language);
   const environment = selected ?? executionPreference(root) ?? readConfig(root).checks?.environment ?? "native";
   if (!["native", "guix", "nix", "nix-docker", "devcontainer"].includes(environment))
     throw new Error(`invalid build environment: ${environment}`);
@@ -342,6 +344,7 @@ export function buildPaths(
     ...new Set([
       ".tool-versions",
       ...languages.flatMap((language) => languageInputs[language] ?? []),
+      ...languageRoots.flatMap((entry) => (entry.rockspec ? [entry.rockspec] : [])),
       ...(environment === "guix" || profile?.builder === "guix" ? ["manifest.scm"] : []),
       ...(environment === "nix" || environment === "nix-docker" || profile?.builder === "nix"
         ? ["flake.nix", "flake.lock"]

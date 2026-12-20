@@ -22,6 +22,7 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
     .option("--id <id>", "Project namespace (default: directory name)")
     .option("--name <name>", "Human-readable project name, including capitalization")
     .option("--language <id>", "Language starter, or existing language with --adopt")
+    .option("--rockspec <file>", "Select the rockspec when adopting Lua")
     .option("--root <path>", "Language directory inside the project", ".")
     .option("--adopt", "Preserve application files and connect project-owned checks")
     .option("--direnv", "Create or compose direnv hooks for registered build roots")
@@ -118,8 +119,10 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
     .description("Seed a language root and configure checks without overwriting files")
     .argument("<language>", "Any bundled language, or a selected local definition with a starter")
     .argument("[path]", "Existing directory relative to the repository root", ".")
-    .action((selected: string, path: string) => {
-      initLanguage(root, selected, path);
+    .option("--adopt", "Register an existing language root")
+    .option("--rockspec <file>", "Select the rockspec when adopting Lua")
+    .action((selected: string, path: string, options: { adopt?: boolean; rockspec?: string }) => {
+      initLanguage(root, selected, path, options);
       sync();
     });
 }

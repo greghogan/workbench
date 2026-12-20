@@ -157,26 +157,38 @@ export async function verifyLuaInstallation(
   return preparedTreeReady(join(destination, receipt), join(destination, "tree"), identity, "content", signal);
 }
 
-export async function prepareLuaTree(options: {
+interface LuaPreparation {
   directory: string;
   distribution: string;
   tools: LuaPreparationTools;
   signal: AbortSignal;
   rockspec?: string;
-  role: LuaPreparationRole;
   env?: NodeJS.ProcessEnv;
-}) {
-  const { directory, distribution, tools, signal, role } = options;
+}
+
+export async function prepareLuaTrees(options: LuaPreparation, roles: readonly LuaPreparationRole[]) {
+  const { directory, tools, signal } = options;
   const rockspec = selectLuaRockspec(directory, options.rockspec);
   const lock = readLuaInputs(directory);
-  const { identity, destination, series, abi, safeEnv } = luaInstallations(
-    directory,
-    rockspec,
-    tools,
-    options.env ?? process.env,
-    signal,
-  )(role);
-  assertLuaInterpreter(lock.versions, series);
+  const install = luaInstallations(directory, rockspec, tools, options.env ?? process.env, signal);
+  const trees = [];
+  // Publish each tree under its own writer lease. Their interpreter and lock are common.
+  for (const role of new Set(roles)) {
+    const selection = install(role);
+    assertLuaInterpreter(lock.versions, selection.series);
+    trees.push(await prepareLuaInstallation(options, lock, rockspec, role, selection));
+  }
+  return trees;
+}
+
+async function prepareLuaInstallation(
+  options: LuaPreparation,
+  lock: ReturnType<typeof readLuaInputs>,
+  rockspec: string,
+  role: LuaPreparationRole,
+  { identity, destination, series, abi, safeEnv }: ReturnType<ReturnType<typeof luaInstallations>>,
+) {
+  const { directory, distribution, tools, signal } = options;
   const tree = "tree";
   await prepareDependencies({
     destination,

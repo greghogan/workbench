@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    ".tool-versions": "812c97d8c700ddb47483e214a0d9d202136c3ef36e2fbf5831089e66c4847463"
+  },
+  "inputs": [
+    {
+      "url": "https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz",
+      "hash": "sha256-JFv27FYMBCy4lI49ZhGJKSWHxZSRBGd/HuzdxU2+fjc=",
+      "destination": "lua-tools/luarocks.tar.gz"
+    },
+    {
+      "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64-musl.zip",
+      "hash": "sha256-qr5T0C6PE6ihBaTUQPA1LLbrTyKYnzN8ebxe9lkneFY=",
+      "destination": "lua-tools/stylua-linux-x64.zip",
+      "platforms": [
+        "linux-x64"
+      ]
+    },
+    {
+      "url": "https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-aarch64-musl.zip",
+      "hash": "sha256-BMDC1qkqHu2c3ecGK/PBFwAfdjzZg4XgZ1e379OobFw=",
+      "destination": "lua-tools/stylua-linux-arm64.zip",
+      "platforms": [
+        "linux-arm64"
+      ]
+    }
+  ]
+}

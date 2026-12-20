@@ -21,6 +21,7 @@ report their results separately for each configured package and format. See the 
 | [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -39,6 +40,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - Go: coverage on Native Linux x64.
 - Java: coverage on Native Linux x64.
 - JavaScript: coverage on Native Linux x64.
+- Lua: no advisory; coverage on Native Linux x64.
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
 - Python: coverage on Native Linux x64.

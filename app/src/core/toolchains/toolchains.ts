@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { distributionRoot } from "../projects/project-context.js";
 import { readText, readToml } from "../runtime/files.js";
-import { selectedCompiler, type CompilerSelection } from "./compilers.js";
+import { compilerPolicy, selectedCompiler, type CompilerSelection } from "./compilers.js";
 import { probePrelude, probeScript, toolProbes } from "./tool-probes.js";
 import { exactJavaVersion } from "./java-config.js";
 import { selectedToolProfile } from "./tool-profiles.js";
@@ -115,7 +115,10 @@ export function guardToolchains(
   if (existsSync(perlFile)) add("perl", exactVersion(readText(perlFile).trim(), perlFile), ".perl-version");
   const llvmFile = join(directory, ".llvm-version");
   const compiler = selectedCompiler(directory, selection);
-  if (existsSync(llvmFile)) {
+  // Lua uses StyLua and Luacheck. Its GCC-based managed profiles do not
+  // need the LLVM analysis tools required by the C and C++ suites.
+  const needsLLVM = !(managed && compiler?.family === "gcc" && compilerPolicy(directory)?.language === "lua");
+  if (existsSync(llvmFile) && needsLLVM) {
     if (!managed)
       lines.push(
         'for tool_path in "${CPATH-}" "${C_INCLUDE_PATH-}" "${CPLUS_INCLUDE_PATH-}" "${LIBRARY_PATH-}"; do',

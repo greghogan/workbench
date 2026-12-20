@@ -1,0 +1,6 @@
+{
+  "directory": "lua",
+  "command": "workbench-count",
+  "source": "src",
+  "entry": "main.lua"
+}

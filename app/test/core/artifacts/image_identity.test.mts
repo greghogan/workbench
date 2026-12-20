@@ -1,4 +1,4 @@
-import { readConfig } from "../../../src/core/projects/project-configuration.ts";
+import { readConfig, readLanguageRoots } from "../../../src/core/projects/project-configuration.ts";
 import { projectPaths } from "../../../src/core/projects/project-paths.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -37,6 +37,7 @@ function fixture(builder: string) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     cpSync(join(distribution, path), join(root, path));
   }
+  for (const { path } of readLanguageRoots(distribution)) mkdirSync(join(root, path), { recursive: true });
   return { root, profile };
 }
 

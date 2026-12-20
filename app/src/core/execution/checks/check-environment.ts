@@ -220,9 +220,10 @@ export function checkBaseEnvironment(
   directory: string,
   source: NodeJS.ProcessEnv = currentExecutionEnvironment(),
 ): NodeJS.ProcessEnv {
-  const languages = checkLanguages(root, directory);
   // Integration checks can install SDKs for other roots declared by this project.
-  const hostLanguages = readLanguageRoots(root).map((entry) => entry.language);
+  const languages = checkLanguages(root, directory);
+  const roots = readLanguageRoots(root);
+  const hostLanguages = roots.map((entry) => entry.language);
   const requested = readConfig(root).checks?.pass_environment ?? [];
   const names = new Set([
     ...platformEnvironmentNames,
@@ -342,7 +343,8 @@ export function checkConfigurationFiles(root: string, directory: string, env: No
       if (dirname(parent) === parent) break;
     }
   }
-  if (languages.includes("java")) add(join(home, ".m2/settings.xml"), join(home, ".m2/toolchains.xml"));
+  if (readLanguageRoots(root).some((entry) => resolve(root, entry.path) === directory && entry.language === "java"))
+    add(join(home, ".m2/settings.xml"), join(home, ".m2/toolchains.xml"));
   if (languages.includes("ruby")) add(join(home, ".gemrc"), join(home, ".bundle/config"), env.GEMRC);
   if (languages.includes("php")) {
     add(env.COMPOSER_CAFILE);

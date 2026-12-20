@@ -28,6 +28,7 @@ export interface InitOptions {
   id?: string;
   name?: string;
   language?: string;
+  rockspec?: string;
   root?: string;
   adopt?: boolean;
   recordsOnly?: boolean;
@@ -53,6 +54,7 @@ export async function initializeProject(requested: string, options: InitOptions)
       "select --language LANGUAGE, --adopt for existing code, or --records-only; run 'workbench language' for all supported starters",
     );
   const registryPath = join(root, projectPaths.projects);
+  if (!options.language && options.rockspec) throw new Error("--rockspec requires --language");
   const adoptCollection = options.workbenchCollection ?? !existsSync(registryPath);
   const id = options.id ?? (existsSync(registryPath) ? readProjects(root)[0]?.id : undefined) ?? defaultId(root);
   const edits = new ProjectEdits(root);
@@ -88,6 +90,7 @@ export async function initializeProject(requested: string, options: InitOptions)
     planLanguage(edits, language, options.root ?? ".", {
       adopt: options.adopt === true,
       id,
+      ...(options.rockspec === undefined ? {} : { rockspec: options.rockspec }),
       ...(options.check === undefined ? {} : { check: options.check }),
     });
   if (options.direnv) planDirenv(edits);

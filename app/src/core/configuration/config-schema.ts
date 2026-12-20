@@ -416,10 +416,11 @@ export const validateRegistry = table({
     table({
       language: text,
       path: text,
+      rockspec: text,
+      checks: choice("custom"),
       ci_environments: array(text),
       ci_versions: array(text),
       ci_platforms: selection(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"], true),
-      checks: choice("custom"),
       ci_compatibility: boolean,
       standard: text,
       compiler: choice(...compilerFamilies),
