@@ -23,9 +23,10 @@ try {
 <script type="module" src="./${basename(module)}"></script>
 `,
   );
-  // The Linux scoped runner already isolates this local page's browser
-  // process and forbids it from creating nested user namespaces.
-  const isolated = process.platform === "linux" && process.env.WORKBENCH_CHECK_SCOPED === "1";
+  // Scoped Linux checks and offline containers already isolate this local
+  // fixture, and can prevent Chromium from creating a nested user namespace.
+  const offlineContainer = process.env.WORKBENCH_DEVCONTAINER === "1" && process.env.WORKBENCH_OFFLINE === "1";
+  const isolated = process.platform === "linux" && (process.env.WORKBENCH_CHECK_SCOPED === "1" || offlineContainer);
   const browser = spawnSync(
     "chrome-headless-shell",
     [
