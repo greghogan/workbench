@@ -1,3 +1,4 @@
+import { assertMavenAdditionalArtifacts } from "./maven-lock.mjs";
 import { existsSync, mkdirSync, rmSync, realpathSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -117,6 +118,7 @@ function readMavenProposal(root: string, proposal: string) {
   if (current !== authentication.previousChecksums && current !== authentication.checksumSHA256)
     throw new Error("Maven checksum index changed after preparation; reconcile it before activation");
   if (inputs.workspace) assertMavenWorkspaceExternalCoordinates(inputs.workspace, checksums);
+  assertMavenAdditionalArtifacts(inputs.config.additionalArtifacts ?? [], checksums);
   for (const artifact of authentication.artifacts) {
     if (checksums.get(artifact.path) !== artifact.sha256)
       throw new Error("Maven proposal artifact identity is inconsistent or duplicated");

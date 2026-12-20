@@ -1,5 +1,6 @@
 import { onUnix, onWindows } from "../../../fixtures/prerequisite.mts";
 import { required } from "../../../../src/core/runtime/invariants.ts";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -30,10 +31,14 @@ async function fixture() {
   copyFileSync(join(repository, "bin/bundle-runtime.cjs"), join(root, "distribution/bin/bundle-runtime.cjs"));
   for (const file of ["java-check.mjs"])
     await copyScriptClosure(repository, join(root, "distribution"), `scripts/${file}`);
-  writeFileSync(join(root, "pom.xml"), "fixture POM");
+  writeFileSync(join(root, "pom.xml"), "<project/>");
+  const artifact = "org/example/fixture/1/fixture-1.jar";
+  const bytes = Buffer.from("fixture");
+  mkdirSync(join(root, "repository/org/example/fixture/1"), { recursive: true });
+  writeFileSync(join(root, "repository", artifact), bytes);
   writeFileSync(
     join(root, ".mvn/checksums/checksums.sha256"),
-    `${"0".repeat(64)}  org/example/fixture/1/fixture-1.jar\n`,
+    `${createHash("sha256").update(bytes).digest("hex")}  ${artifact}\n`,
   );
   writeFileSync(
     join(root, ".mvn/acquisition.json"),

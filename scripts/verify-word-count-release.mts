@@ -6,12 +6,14 @@ import { join, resolve } from "node:path";
 
 const [language, artifact = process.env.WORKBENCH_RELEASE_ARTIFACT ?? process.env.WORKBENCH_DIST_DIR] =
   process.argv.slice(2);
-if (language !== "lua" || !artifact) throw new Error("Select a Lua release artifact");
+if ((language !== "lua" && language !== "kotlin") || !artifact)
+  throw new Error("Select a Lua or Kotlin release artifact");
 
 const directory = resolve(artifact);
-const windowsLua = process.platform === "win32";
+const windowsLua = language === "lua" && process.platform === "win32";
 
 function launcher(words: readonly string[]): [string, ...string[]] {
+  if (language === "kotlin") return ["java", "-jar", join(directory, "count/count.jar"), ...words];
   if (!windowsLua) return [join(directory, "lua/bin/workbench-count"), ...words];
   const path = join(directory, "lua/bin/workbench-count.cmd");
   const arguments_ = words.map((word) => '"' + word + '"').join(" ");

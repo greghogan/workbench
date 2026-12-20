@@ -12,7 +12,7 @@ import type { ToolAsset } from "../tool-downloads.js";
 import { userDirectory } from "../../storage/storage.js";
 import { miriToolchain, miriToolchainFile } from "../miri.js";
 import { compilerPolicy, selectedCompiler, type CompilerSelection } from "../compilers.js";
-import { catalog } from "../../configuration/language-config.js";
+import { catalog, languageBuildDefinition } from "../../configuration/language-config.js";
 import { ownedPath } from "../../runtime/paths.js";
 import { acquisitionIdentity, filterIdentity, type ArchiveFilter } from "../acquisition/artifact-policy.js";
 import { cpanCatalogTrust } from "../acquisition/artifact-signatures.js";
@@ -52,14 +52,17 @@ export const nativeToolVersionFiles = [
 
 /** Language contracts require effective native selections, independently of selector-file spelling. */
 export function assertNativeToolSelection(root: string, directory: string, selection: CompilerSelection = {}): void {
-  const languages = new Set(
-    readLanguageRoots(root)
-      .filter((entry) => resolve(root, entry.path) === resolve(directory))
-      .map((entry) => entry.language),
-  );
-  if (!languages.size) return;
-  const definitions = catalog(root).filter((definition) => languages.has(definition.id));
-  const requiredTools = [...new Set(definitions.flatMap((definition) => definition.native_tools ?? []))];
+  const registered = readLanguageRoots(root).filter((entry) => resolve(root, entry.path) === resolve(directory));
+  if (!registered.length) return;
+  const definitions = catalog(root);
+  const requiredTools = [
+    ...new Set(
+      registered.flatMap((entry) => {
+        const definition = definitions.find(({ id }) => id === entry.language);
+        return definition ? (languageBuildDefinition(definition, entry.build_system).native_tools ?? []) : [];
+      }),
+    ),
+  ];
   if (!requiredTools.length) return;
   const selected = new Set(nativeTools(directory, distributionRoot(root), selection).map((tool) => tool.name));
   const missing = requiredTools.filter((name) => !selected.has(name));

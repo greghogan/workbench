@@ -1,6 +1,13 @@
 schema_version = 1
 
 [[command]]
+role = "acquire"
+requires_setup = false
+environment = "native"
+command = [ "node", "{workbench}/bin/workbench.mjs", "native-image-inputs" ]
+stages = []
+
+[[command]]
 role = "setup"
 command = [ "node", "scripts/check.mjs", "setup", "{workbench}" ]
 
@@ -88,12 +95,6 @@ stages = []
 name = "compatibility Maven tests"
 role = "compatibility-test"
 command = ["node", "scripts/check.mjs", "test", "{workbench}"]
-stages = []
-
-[[command]]
-role = "acquire"
-environment = "native"
-command = [ "node", "{workbench}/bin/workbench.mjs", "native-image-inputs" ]
 stages = []
 
 [[command]]

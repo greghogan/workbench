@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { retainJavaTestReports } from "../../../../../scripts/java-test-reports.mjs";
+import { javaCoverageSummary } from "../../../../../scripts/java-coverage.mjs";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -20,6 +21,24 @@ vi.mock("node:fs", async (original) => {
 });
 const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
 const temporary: string[] = [];
+
+test("JaCoCo retains distinct Java and Kotlin sources in a mixed Maven package", () => {
+  const xml = `<?xml version="1.0"?>
+<report>
+  <package name="org/example">
+    <sourcefile name="Count.java"><counter type="LINE" missed="1" covered="3"/></sourcefile>
+    <sourcefile name="Count.kt"><counter type="LINE" missed="2" covered="0"/></sourcefile>
+  </package>
+</report>`;
+  const sources = ["src/main/java/org/example/Count.java", "src/main/kotlin/app/Count.kt"];
+  expect(javaCoverageSummary(xml, sources)).toEqual({
+    "src/main/java/org/example/Count.java": { lines: { covered: 3, total: 4 } },
+    "src/main/kotlin/app/Count.kt": { lines: { covered: 0, total: 2 } },
+  });
+  expect(() => javaCoverageSummary(xml, sources.slice(0, 1))).toThrow(/was not staged/);
+  expect(() => javaCoverageSummary(xml, [...sources, "src/main/kotlin/other/Count.kt"])).toThrow(/matches multiple/);
+});
+
 afterEach(() => {
   vi.mocked(renameSync).mockImplementation(actual.renameSync);
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
