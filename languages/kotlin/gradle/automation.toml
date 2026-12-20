@@ -20,6 +20,21 @@ name = "nodeRuntime in Chromium"
 command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "browser", "nodeRuntime"]
 
 [[command]]
+role = "test"
+name = "wasmWeb in Node.js"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "wasmWeb"]
+
+[[command]]
+role = "test"
+name = "wasmCommand in WASI"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "wasmCommand"]
+
+[[command]]
+role = "browser"
+name = "wasmWeb in Chromium"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "browser", "wasmWeb"]
+
+[[command]]
 role = "lint"
 requires_setup = false
 command = ["sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" 'src/**/*.kt'"]
@@ -51,6 +66,18 @@ stages = []
 role = "target-package"
 name = "Package nodeRuntime"
 command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "nodeRuntime"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package wasmWeb"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "wasmWeb"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package wasmCommand"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "wasmCommand"]
 stages = []
 
 [[command]]
