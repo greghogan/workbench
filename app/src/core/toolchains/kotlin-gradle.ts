@@ -1,5 +1,5 @@
 import { kotlinGradleInputs } from "./jvm-build-system.js";
-import { join, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute } from "node:path";
 import { accessSync, constants, copyFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
@@ -88,7 +88,7 @@ function inputIdentity(prepared: PreparedGradle): string {
       throw error;
     }
   });
-  const launcher = hashFile(realpathSync(prepared.command), 1024 * 1024, "Gradle launcher");
+  const launcher = hashFile(gradleLauncher(prepared), 2 * 1024 * 1024, "Gradle launcher");
   const java = hashFile(
     realpathSync(join(prepared.javaHome, "bin", process.platform === "win32" ? "java.exe" : "java")),
     16 * 1024 * 1024,
@@ -99,11 +99,28 @@ function inputIdentity(prepared: PreparedGradle): string {
     .digest("hex");
 }
 
+function gradleLauncher(prepared: PreparedGradle): string {
+  return join(
+    dirname(dirname(realpathSync(prepared.command))),
+    "lib",
+    `gradle-gradle-cli-main-${prepared.version}.jar`,
+  );
+}
+
 function preparedInvocation(prepared: PreparedGradle) {
   for (const path of [prepared.command, prepared.javaHome, prepared.home, prepared.root, prepared.build])
     if (!isAbsolute(path)) throw new Error("Kotlin Gradle requires absolute prepared paths");
   return {
+    command: join(prepared.javaHome, "bin", process.platform === "win32" ? "java.exe" : "java"),
+    // Java receives Unicode arguments directly on Windows without a batch-file round trip.
     args: [
+      "-Xmx64m",
+      "-Xms64m",
+      "-javaagent:" +
+        join(dirname(gradleLauncher(prepared)), `agents/gradle-instrumentation-agent-${prepared.version}.jar`),
+      "-Dorg.gradle.appname=gradle",
+      "-jar",
+      gradleLauncher(prepared),
       "--offline",
       "--dependency-verification=strict",
       "--no-daemon",
@@ -132,7 +149,7 @@ export async function prepareKotlinGradleInventory(prepared: PreparedGradle): Pr
     const file = join(scratch.directory, "targets.json");
     await withGradleProject(prepared, (cwd) =>
       executeOwnedTool(
-        prepared.command,
+        invocation.command,
         [
           ...invocation.args,
           "--project-dir",
@@ -216,7 +233,7 @@ async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) =>
 async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
   const invocation = preparedInvocation(prepared);
   await withGradleProject(prepared, (cwd) =>
-    executeOwnedTool(prepared.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
+    executeOwnedTool(invocation.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
       cwd,
       env: { ...invocation.env, PWD: cwd },
       signal: prepared.signal,

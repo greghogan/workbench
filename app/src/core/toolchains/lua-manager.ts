@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { artifactLimits } from "./acquisition/artifact-streams.js";
 import { packZipPaths } from "../artifacts/release-directory.js";
 import { extractZipArchive } from "./acquisition/archive-extraction.js";
@@ -84,7 +84,7 @@ export function luaInstallationIdentity(
   return createHash("sha256")
     .update(
       JSON.stringify([
-        tools.linker ? [windowsRockFlags, 1] : 1,
+        tools.linker ? [windowsRockFlags, 2] : 2,
         process.platform,
         process.arch,
         abi,
@@ -201,7 +201,13 @@ export async function prepareLuaTree(options: {
       const project = join(work.directory, "project");
       const configuration = join(home, "config.lua");
       for (const path of [home, repository, selected, project]) mkdirSync(path);
-      const settings = ["rocks_servers = {}", "rocks_trees = {}", "wrap_bin_scripts = false"];
+      const settings = [
+        "rocks_servers = {}",
+        "rocks_trees = {}",
+        "wrap_bin_scripts = false",
+        `lua_modules_path = "share/lua/${series}"`,
+        `lib_modules_path = "lib/lua/${series}"`,
+      ];
       if (tools.archiver) {
         const copy = join(work.directory, "copy-rock.cmd");
         // LuaRocks passes a quoted wildcard to its Windows copy utility.
@@ -288,6 +294,17 @@ export async function prepareLuaTree(options: {
       }
       for (const server of servers) await invoke(tools.luaRocksAdmin, ["--tree=" + selected, "make_manifest", server]);
       if (rocks.length) {
+        // Nix and Guix keep the C runtime outside LuaRocks' default search paths.
+        const rtLibrary =
+          process.platform === "linux"
+            ? execute(tools.compiler, ["-print-file-name=librt.a"], {
+                cwd: project,
+                env,
+                capture: true,
+                maxBuffer: 4096,
+                timeout: 10_000,
+              }).trim()
+            : "";
         const spec = "workbench-locked-deps-1.0-1.rockspec";
         writeFileSync(
           join(project, spec),
@@ -312,6 +329,7 @@ export async function prepareLuaTree(options: {
           "LUALIB=" + basename(tools.library),
           "CC=" + compilerCommand(tools.compiler),
           "LD=" + compilerCommand(tools.linker ?? tools.compiler),
+          ...(isAbsolute(rtLibrary) ? ["RT_LIBDIR=" + dirname(rtLibrary)] : []),
           // Native Windows rocks use the CRT file and console APIs. Their
           // declarations must be visible when the sources use POSIX aliases.
           ...(tools.linker ? ["CFLAGS=" + windowsRockFlags] : []),
