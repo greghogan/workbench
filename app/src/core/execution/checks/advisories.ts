@@ -1,3 +1,5 @@
+import { usesMaven, type JvmBuildSystem } from "../../toolchains/jvm-build-system.js";
+import { mavenChecksums } from "../../toolchains/maven/maven-lock.mjs";
 import {
   retryNetwork,
   networkResponse,
@@ -41,7 +43,7 @@ function validResult(value: unknown): value is Result {
 }
 
 /** Query exact locked packages, including tools; advisory absence is not a reachability claim. */
-export function lockedQueries(directory: string, language: string): Query[] {
+export function lockedQueries(directory: string, language: string, buildSystem?: JvmBuildSystem): Query[] {
   if (language === "php") {
     const packages = new Map<string, Query>();
     for (const root of [".", "tools", "tools/compat"]) {
@@ -93,16 +95,12 @@ export function lockedQueries(directory: string, language: string): Query[] {
     }
     return [...packages.values()];
   }
-  if (language === "java") {
-    const checksums = readText(join(directory, ".mvn/checksums/checksums.sha256"));
-    const paths = new Set<string>();
+  if (language === "kotlin" && buildSystem !== "maven")
+    throw new Error("Select a configured Kotlin Maven root for Maven advisory checks");
+  if (usesMaven({ language, ...(buildSystem === undefined ? {} : { build_system: buildSystem }) })) {
     const packages = new Map<string, Query>();
-    for (const line of checksums.trim().split(/\r?\n/)) {
-      const match = /^[a-f0-9]{64} [ *](\S+)$/.exec(line);
-      const path = match?.[1];
-      if (!path || path.split("/").some((part) => !part || part === "." || part === "..") || paths.has(path))
-        throw new Error("invalid Maven trusted checksum entry");
-      paths.add(path);
+    const checksums = mavenChecksums(readText(join(directory, ".mvn/checksums/checksums.sha256")));
+    for (const path of checksums.keys()) {
       // POMs describe graph metadata; only JAR entries represent acquired dependency code.
       if (!path.endsWith(".jar")) continue;
       const parts = path.split("/");
@@ -149,8 +147,12 @@ export function lockedQueries(directory: string, language: string): Query[] {
   throw new Error(`no advisory adapter for '${language}'`);
 }
 
-export async function checkAdvisories(directory: string, language: string): Promise<void> {
-  const queries = lockedQueries(directory, language);
+export async function checkAdvisories(
+  directory: string,
+  language: string,
+  buildSystem?: JvmBuildSystem,
+): Promise<void> {
+  const queries = lockedQueries(directory, language, buildSystem);
   if (!queries.length) {
     console.log("No registry dependencies in this lockfile.");
     return;

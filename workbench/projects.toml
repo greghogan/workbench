@@ -78,6 +78,11 @@ id = "workbench-lua"
 name = "lua"
 path = "examples/languages/lua"
 
+[[project]]
+id = "workbench-kotlin"
+name = "kotlin"
+path = "examples/languages/kotlin"
+
 [[language_root]]
 ci_compatibility = false
 language = "typescript"
@@ -170,3 +175,9 @@ compiler = "clang"
 managed_compilers = { nix = "gcc", guix = "gcc" }
 standard = "17"
 compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
+
+[[language_root]]
+ci_compatibility = false
+language = "kotlin"
+path = "examples/languages/kotlin"
+build_system = "maven"

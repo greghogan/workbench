@@ -96,6 +96,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   reference checks.
 - [workbench:ADR-1C: Lua](decisions/ADR-1C.md) — Lua runtime declarations, verified LuaRocks locks, and portable checks
   and packages.
+- [workbench:ADR-1D: Kotlin](decisions/ADR-1D.md) — Kotlin build systems, verified inputs, runtime targets, and portable
+  verification.
 
 ## Subproject decisions maps
 
@@ -114,3 +116,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-rust](../examples/languages/rust/workbench/decision-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/decision-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/decision-map.md)
+- [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)
