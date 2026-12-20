@@ -21,6 +21,7 @@ report their results separately for each configured package and format. See the 
 | [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -40,6 +41,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - Go: coverage on Native Linux x64.
 - Java: coverage on Native Linux x64.
 - JavaScript: coverage on Native Linux x64.
+- Kotlin: no format; coverage on Native Linux x64.
 - Lua: no advisory; coverage on Native Linux x64.
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
@@ -50,6 +52,8 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - TypeScript: coverage on Native Linux x64.
 
 Perl uses Devel::Cover on native Linux x64. Its other targets run the behavioral and installed-command checks.
+
+The Kotlin row describes the Maven/JVM reference.
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a

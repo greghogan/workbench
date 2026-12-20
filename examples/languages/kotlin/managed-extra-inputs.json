@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    ".tool-versions": "0b9ae3ef676bfab00d6a4c5cdcf813b22118c1ab886e5c2897e70a2da96afb27"
+  },
+  "inputs": [
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+      "hash": "sha256-hj+0Sd/z1oKiju+dAO/shufagCKKQToR0jXtp0ckeOU=",
+      "destination": "ktlint/ktlint.jar"
+    },
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+      "hash": "sha256-Fn0v1se1xMDXscSp2wEtPE9UdnWeFIET/G/tBdrBPJs=",
+      "destination": "ktlint/ktlint.jar.asc"
+    }
+  ]
+}

@@ -24,3 +24,4 @@
 - [workbench-rust](../examples/languages/rust/workbench/citation-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/citation-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/citation-map.md)
+- [workbench-kotlin](../examples/languages/kotlin/workbench/citation-map.md)

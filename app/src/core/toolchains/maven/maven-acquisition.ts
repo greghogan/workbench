@@ -40,7 +40,7 @@ import { nativeEnvironment } from "../native/native-tools.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { commandInvocation } from "../tool-execution.js";
 import { withToolCacheUseAsync } from "../tool-cache-lock.js";
-import { required } from "../../runtime/invariants.js";
+import { compareOrdinal, required } from "../../runtime/invariants.js";
 import { mavenBootstrapPlugin, mavenBootstrapPom } from "./maven-bootstrap.js";
 import {
   assertMavenWorkspaceExternalCoordinates,
@@ -289,6 +289,8 @@ export async function prepareMavenDependencies(
         if (!failure) await Promise.allSettled(pending.values());
         if (authenticationFailure) throw authenticationFailure;
         if (failure) throw failure;
+        // Some plugins resolve their own compiler inputs after go-offline has finished.
+        for (const path of config.additionalArtifacts ?? []) await acquire(path);
       });
       signal.throwIfAborted();
       assertMavenFiles(inputs.files);
@@ -297,7 +299,7 @@ export async function prepareMavenDependencies(
       rmSync(project, { recursive: true });
       rmSync(settings);
       renameSync(downloads, repository);
-      const entries = [...evidence.values()].sort((a, b) => a.path.localeCompare(b.path));
+      const entries = [...evidence.values()].sort((a, b) => compareOrdinal(a.path, b.path));
       const checksumBytes = Buffer.from(entries.map((entry) => `${entry.sha256}  ${entry.path}\n`).join(""));
       writeFileSync(join(scratch, "checksums.sha256"), checksumBytes);
       writeFileSync(

@@ -1,3 +1,4 @@
+import { usesMaven } from "../core/toolchains/jvm-build-system.js";
 import type { Command } from "commander";
 import { relative, resolve } from "node:path";
 import { readLanguageRoots } from "../core/projects/project-configuration.js";
@@ -12,17 +13,17 @@ export function registerMavenCommands(tools: Command, root: string): void {
   const target = (path?: string) => {
     const directory = path === undefined ? process.cwd() : resolve(root, path);
     const relative = safeRelative(root, directory).replaceAll("\\", "/") || ".";
-    if (!readLanguageRoots(root).some((entry) => entry.path === relative && entry.language === "java"))
-      throw new Error("Select a configured Java language root with --path");
+    if (!readLanguageRoots(root).some((entry) => entry.path === relative && usesMaven(entry)))
+      throw new Error("Select a configured Java or Kotlin Maven root with --path");
     return directory;
   };
   const maven = tools
     .command("maven")
-    .description("Prepare authenticated Java dependencies or diagnose a selected test");
+    .description("Prepare authenticated Maven dependencies or diagnose a selected JVM test");
   maven
     .command("test")
-    .description("Run selected tests in one Java root with current sibling sources; does not satisfy the full gate")
-    .option("--path <path>", "Java root relative to the project; defaults to the current directory")
+    .description("Run selected tests in one Maven root with current sibling sources; does not satisfy the full gate")
+    .option("--path <path>", "Maven root relative to the project; defaults to the current directory")
     .requiredOption("--tests <selector>", "Surefire class or method selector for the selected root")
     .action(async (options: { path?: string; tests: string }) => {
       const directory = target(options.path);
@@ -36,7 +37,7 @@ export function registerMavenCommands(tools: Command, root: string): void {
   maven
     .command("prepare")
     .description("Acquire the proposed Maven graph through a verifying mirror; do not run project checks")
-    .option("--path <path>", "Java root relative to the project; defaults to the current directory")
+    .option("--path <path>", "Maven root relative to the project; defaults to the current directory")
     .requiredOption("--output <directory>", "New directory for the reviewable proposal and verified artifacts")
     .action(async (options: { path?: string; output: string }) => {
       const directory = target(options.path);
@@ -52,7 +53,7 @@ export function registerMavenCommands(tools: Command, root: string): void {
   maven
     .command("accept")
     .description("Activate an inspected dependency proposal for subsequent frozen project checks")
-    .option("--path <path>", "Java root relative to the project; defaults to the current directory")
+    .option("--path <path>", "Maven root relative to the project; defaults to the current directory")
     .requiredOption("--proposal <directory>", "Prepared and reviewed Maven proposal")
     .action(async (options: { path?: string; proposal: string }) => {
       await acceptMavenDependencies(target(options.path), options.proposal);

@@ -561,6 +561,10 @@ inputs = [
   "examples/languages/javascript/package.json",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.mvn",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/pom.xml",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/luarocks-archives.json",
@@ -629,6 +633,7 @@ paths = [
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/kotlin",
   "examples/languages/lua",
   "examples/languages/perl",
   "examples/languages/php",
@@ -692,6 +697,15 @@ inputs = [
   "examples/languages/javascript/package.nix",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/kotlin/.mvn/checksums/checksums.sha256",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/check-inputs.nix",
+  "examples/languages/kotlin/flake.lock",
+  "examples/languages/kotlin/flake.nix",
+  "examples/languages/kotlin/managed-check-inputs.json",
+  "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/kotlin/package.nix",
+  "examples/languages/kotlin/pom.xml",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/check-inputs.nix",
   "examples/languages/lua/flake.lock",
@@ -795,6 +809,7 @@ paths = [
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/kotlin",
   "examples/languages/lua",
   "examples/languages/perl",
   "examples/languages/php",
@@ -858,6 +873,14 @@ inputs = [
   "examples/languages/javascript/package.scm",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/kotlin/.mvn/checksums/checksums.sha256",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/check-inputs.scm",
+  "examples/languages/kotlin/managed-check-inputs.json",
+  "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/kotlin/manifest.scm",
+  "examples/languages/kotlin/package.scm",
+  "examples/languages/kotlin/pom.xml",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/check-inputs.scm",
   "examples/languages/lua/luarocks-archives.json",
@@ -970,6 +993,8 @@ inputs = [
   "examples/languages/java/.java-version",
   "examples/languages/java/.tool-versions",
   "examples/languages/javascript/.node-version",
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.tool-versions",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/perl/.perl-version",
@@ -1015,6 +1040,9 @@ inputs = [
   "examples/languages/java/flake.nix",
   "examples/languages/javascript/flake.lock",
   "examples/languages/javascript/flake.nix",
+  "examples/languages/kotlin/flake.lock",
+  "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/kotlin/flake.nix",
   "examples/languages/lua/check-inputs.nix",
   "examples/languages/lua/flake.lock",
   "examples/languages/lua/flake.nix",
@@ -1062,6 +1090,8 @@ inputs = [
   "examples/languages/go/manifest.scm",
   "examples/languages/java/manifest.scm",
   "examples/languages/javascript/manifest.scm",
+  "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/kotlin/manifest.scm",
   "examples/languages/lua/check-inputs.scm",
   "examples/languages/lua/managed-check-inputs.json",
   "examples/languages/lua/manifest.scm",
@@ -1125,4 +1155,60 @@ projects = ["workbench-lua"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+]
+
+[recipes.kotlin-jvm]
+owner = "workbench-kotlin"
+inputs = [
+  "LICENSE",
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.mvn",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/LICENSE",
+  "examples/languages/kotlin/pom.xml",
+  "examples/languages/kotlin/scripts",
+  "examples/languages/kotlin/src",
+]
+package = {}
+build = ["{node}", "scripts/check.mjs", "release", "{workbench}"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "kotlin", "{artifact}"]
+
+[profiles.kotlin-jvm]
+builder = "native"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+]
+
+[recipes.kotlin-nix-closure]
+owner = "workbench-kotlin"
+inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.kotlin-nix-closure]
+builder = "nix"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
+]
+
+[recipes.kotlin-guix-portable]
+owner = "workbench-kotlin"
+inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.kotlin-guix-portable]
+builder = "guix"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
 ]

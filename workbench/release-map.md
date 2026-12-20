@@ -19,3 +19,4 @@ No records.
 - [workbench-rust](../examples/languages/rust/workbench/release-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/release-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/release-map.md)
+- [workbench-kotlin](../examples/languages/kotlin/workbench/release-map.md)

@@ -13,7 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { managedRegistry } from "./managed-registry.js";
-import { withCacheLock, withCacheLockSync } from "../../storage/cache-lock.js";
+import { withCacheLock } from "../../storage/cache-lock.js";
 import {
   managedInputRepository,
   managedInputSource,
@@ -24,27 +24,57 @@ import { userDirectory } from "../../storage/storage.js";
 import { extractArchive } from "../../toolchains/tool-downloads.js";
 import { execute } from "../../toolchains/tool-execution.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
+import { copyFileToDescriptor, hashFileAsync, readBoundedFile } from "../../runtime/file-reads.js";
+import { artifactLimits } from "../../toolchains/acquisition/artifact-streams.js";
 
-export function prepareMavenRepository(
+export async function prepareMavenRepository(
   inputs: readonly ManagedSource[],
-  sourceFile: (source: ManagedSource) => string,
-): string {
+  sourceFile: (source: ManagedSource, sha256: string) => string | Promise<string>,
+  signal?: AbortSignal,
+): Promise<string> {
   const directory = process.env.WORKBENCH_MAVEN_REPOSITORY ?? join(userDirectory("cache"), "downloads", "maven");
-  return withCacheLockSync(directory, () => {
-    for (const source of inputs.filter((entry) => entry.destination.startsWith("maven/"))) {
-      const target = join(directory, source.destination.slice(6));
-      mkdirSync(dirname(target), { recursive: true });
-      // Maven validates canonical coordinate paths; store symlinks do not constitute local repository entries.
-      if (!existsSync(target) || lstatSync(target).isSymbolicLink())
-        writeAtomic(target, readFileSync(sourceFile(source)), 0o644);
-      const marker = join(dirname(target), "_remote.repositories");
-      const line = `${basename(target)}>central-mirror=\n`;
-      const previous = existsSync(marker) ? readFileSync(marker, "utf8") : "";
-      // codeql[js/file-system-race] The surrounding cache lock serializes updates to this project-owned Maven repository marker.
-      if (!previous.includes(line)) writeFileSync(marker, previous + line);
-    }
-    return directory;
-  });
+  await withCacheLock(
+    directory,
+    async () => {
+      for (const source of inputs) {
+        if (!source.destination.startsWith("maven/")) continue;
+        signal?.throwIfAborted();
+        const target = join(directory, source.destination.slice(6));
+        const sha256 = Buffer.from(source.hash.slice("sha256-".length), "base64").toString("hex");
+        const entry = lstatSync(target, { throwIfNoEntry: false });
+        // Maven requires a regular file at the canonical coordinate path.
+        if (!entry || entry.isSymbolicLink()) {
+          const file = await sourceFile(source, sha256);
+          writeAtomic(
+            target,
+            (descriptor) => {
+              const digest = createHash("sha256");
+              let size = 0;
+              copyFileToDescriptor(file, descriptor, (bytes) => {
+                signal?.throwIfAborted();
+                size += bytes.byteLength;
+                if (size > artifactLimits.file) throw new Error(`Maven cache input exceeds its size limit: ${file}`);
+                digest.update(bytes);
+              });
+              if (digest.digest("hex") !== sha256) throw new Error(`Maven source checksum mismatch: ${file}`);
+            },
+            0o644,
+          );
+        } else if ((await hashFileAsync(target, signal, artifactLimits.file)) !== sha256) {
+          throw new Error(`Maven cache checksum mismatch: ${target}`);
+        }
+        const marker = join(dirname(target), "_remote.repositories");
+        const line = `${basename(target)}>central-mirror=\n`;
+        const previous = existsSync(marker)
+          ? readBoundedFile(marker, 1024 * 1024, "Maven cache marker").toString("utf8")
+          : "";
+        if (!previous.includes(line)) writeAtomic(marker, previous + line);
+      }
+    },
+    undefined,
+    signal,
+  );
+  return directory;
 }
 
 async function cargoRepository(repository: ManagedInputRepository): Promise<string> {
@@ -128,11 +158,13 @@ export async function managedInputEnvironment(directory: string): Promise<NodeJS
     });
   if (has("maven/"))
     Object.assign(env, {
-      WORKBENCH_MAVEN_REPOSITORY: prepareMavenRepository(repository.declaration.inputs, (source) =>
+      WORKBENCH_MAVEN_REPOSITORY: await prepareMavenRepository(repository.declaration.inputs, (source) =>
         managedInputSource(repository, source.url),
       ),
       MAVEN_ARGS: `${process.env.MAVEN_ARGS ?? ""} --offline`.trim(),
     });
+  const ktlint = repository.declaration.inputs.find(({ destination }) => destination === "ktlint/ktlint.jar");
+  if (ktlint) Object.assign(env, { WORKBENCH_KTLINT_JAR: managedInputSource(repository, ktlint.url, ktlint.hash) });
   if (has("cargo/")) Object.assign(env, { CARGO_HOME: await cargoRepository(repository), CARGO_NET_OFFLINE: "true" });
   if (has("composer/")) Object.assign(env, { COMPOSER_DISABLE_NETWORK: "1" });
   return env;

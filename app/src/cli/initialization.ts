@@ -29,6 +29,7 @@ export interface InitOptions {
   name?: string;
   language?: string;
   rockspec?: string;
+  buildSystem?: string;
   root?: string;
   adopt?: boolean;
   recordsOnly?: boolean;
@@ -49,12 +50,13 @@ export async function initializeProject(requested: string, options: InitOptions)
   if (options.recordsOnly && (options.language || options.adopt || options.check?.length))
     throw new Error("--records-only cannot be combined with application initialization or checks");
   if (options.root && options.root !== "." && !options.language) throw new Error("--root requires --language");
+  if (!options.language && (options.rockspec || options.buildSystem))
+    throw new Error("--rockspec and --build-system require --language");
   if (!options.language && !options.adopt && !options.recordsOnly)
     throw new Error(
       "select --language LANGUAGE, --adopt for existing code, or --records-only; run 'workbench language' for all supported starters",
     );
   const registryPath = join(root, projectPaths.projects);
-  if (!options.language && options.rockspec) throw new Error("--rockspec requires --language");
   const adoptCollection = options.workbenchCollection ?? !existsSync(registryPath);
   const id = options.id ?? (existsSync(registryPath) ? readProjects(root)[0]?.id : undefined) ?? defaultId(root);
   const edits = new ProjectEdits(root);
@@ -91,6 +93,7 @@ export async function initializeProject(requested: string, options: InitOptions)
       adopt: options.adopt === true,
       id,
       ...(options.rockspec === undefined ? {} : { rockspec: options.rockspec }),
+      ...(options.buildSystem === undefined ? {} : { buildSystem: options.buildSystem }),
       ...(options.check === undefined ? {} : { check: options.check }),
     });
   if (options.direnv) planDirenv(edits);

@@ -1,3 +1,5 @@
+import { describeError } from "../../diagnostics/diagnostic-errors.mjs";
+import { readBoundedFile } from "../../runtime/file-reads.js";
 import { SaxesParser } from "saxes";
 
 export interface PomElement {
@@ -22,7 +24,9 @@ export const pomXml = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** Syntax ranges come from the XML parser; authoritative POMs are never rewritten. */
+const maxPomBytes = 1024 * 1024;
 export function pomDocument(text: string): PomElement {
+  if (Buffer.byteLength(text) > maxPomBytes) throw new Error("Maven project descriptor exceeds 1 MiB");
   const stack: PomElement[] = [];
   let root: PomElement | undefined;
   const parser = new SaxesParser({ xmlns: true });
@@ -30,6 +34,7 @@ export function pomDocument(text: string): PomElement {
     throw new Error("Maven POMs do not accept document types");
   });
   parser.on("opentag", (tag) => {
+    if (stack.length >= 128) throw new Error("Maven project descriptor exceeds 128 nested elements");
     const parent = stack.at(-1),
       namespaces = { ...parent?.namespaces },
       declared = new Set<string>();
@@ -74,6 +79,20 @@ export function pomDocument(text: string): PomElement {
   return root;
 }
 
+/** A concrete Kotlin plugin selects Kotlin for the Maven root, including mixed Java sources. */
+export function mavenDeclaresKotlin(root: PomElement): boolean {
+  const build = pomChild(root, "build");
+  const plugins = build && pomChild(build, "plugins");
+  return (
+    plugins?.children.some(
+      (plugin) =>
+        plugin.name === "plugin" &&
+        pomChild(plugin, "groupId")?.text.trim() === "org.jetbrains.kotlin" &&
+        pomChild(plugin, "artifactId")?.text.trim() === "kotlin-maven-plugin",
+    ) ?? false
+  );
+}
+
 /** Only Maven model elements constrain acquisition; plugin configuration and arbitrary properties are opaque. */
 export function assertStandalonePom(root: PomElement): void {
   const inspect = (node: PomElement, path: string) => {
@@ -95,4 +114,13 @@ export function assertStandalonePom(root: PomElement): void {
 export function pomContents(text: string, node: PomElement, contents: string): string {
   if (node.selfClosing) return text.slice(node.start, node.openEnd - 2) + ">" + contents + `</${node.qualifiedName}>`;
   return text.slice(node.start, node.openEnd) + contents + text.slice(node.closeStart, node.end);
+}
+
+export function readMavenPom(path: string): PomElement {
+  const bytes = readBoundedFile(path, maxPomBytes, "Maven project descriptor");
+  try {
+    return pomDocument(bytes.toString("utf8"));
+  } catch (error) {
+    throw new Error(path + ": " + describeError(error), { cause: error });
+  }
 }

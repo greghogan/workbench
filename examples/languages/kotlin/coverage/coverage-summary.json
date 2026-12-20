@@ -1,0 +1,26 @@
+{
+  "src/main/java/org/example/workbench/WordRules.java": {
+    "lines": {
+      "total": 2,
+      "covered": 2
+    },
+    "functions": {
+      "total": 2,
+      "covered": 2
+    }
+  },
+  "src/main/kotlin/org/example/workbench/Count.kt": {
+    "lines": {
+      "total": 3,
+      "covered": 3
+    },
+    "functions": {
+      "total": 2,
+      "covered": 2
+    },
+    "branches": {
+      "total": 4,
+      "covered": 4
+    }
+  }
+}

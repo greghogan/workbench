@@ -1,4 +1,5 @@
 import { luaInputFiles } from "../toolchains/lua-lock.mjs";
+import { kotlinGradleInputs, usesMaven } from "../toolchains/jvm-build-system.js";
 import { inputStamp } from "../runtime/file-identity.js";
 import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
 import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
@@ -81,7 +82,6 @@ const languageInputs: Record<string, string[]> = {
   raku: [".tool-versions", ...rakuInputFiles],
   perl: [".perl-version", ...cpanInputFiles],
   lua: [".tool-versions", ...luaInputFiles],
-  java: mavenInputs,
   php: [
     ".php-version",
     ".composer-version",
@@ -128,6 +128,7 @@ export interface BuildPaths {
   external: boolean;
   projectDirectory: string;
   languages: string[];
+  maven: boolean;
   storageRoot: string;
   base: string;
   roots: string;
@@ -344,7 +345,11 @@ export function buildPaths(
     ...new Set([
       ".tool-versions",
       ...languages.flatMap((language) => languageInputs[language] ?? []),
-      ...languageRoots.flatMap((entry) => (entry.rockspec ? [entry.rockspec] : [])),
+      ...languageRoots.flatMap((entry) => [
+        ...(usesMaven(entry) ? mavenInputs : []),
+        ...(entry.build_system === "gradle" ? [...kotlinGradleInputs(directory), ...mavenInputs] : []),
+        ...(entry.rockspec ? [entry.rockspec] : []),
+      ]),
       ...(environment === "guix" || profile?.builder === "guix" ? ["manifest.scm"] : []),
       ...(environment === "nix" || environment === "nix-docker" || profile?.builder === "nix"
         ? ["flake.nix", "flake.lock"]
@@ -367,7 +372,7 @@ export function buildPaths(
   const declared =
     environment === "native"
       ? existsSync(join(root, projectPaths.config))
-        ? declaredCheckEnvironment(root, languages)
+        ? declaredCheckEnvironment(root, languageRoots)
         : []
       : undefined;
   const fingerprint = digest(
@@ -449,6 +454,7 @@ export function buildPaths(
     external: storage.external,
     projectDirectory: directory,
     languages,
+    maven: languageRoots.some((entry) => usesMaven(entry) || entry.build_system === "gradle"),
     storageRoot,
     base,
     roots,
@@ -547,9 +553,7 @@ export function buildEnvironment(
     WORKBENCH_STORAGE_EXTERNAL: String(paths.external),
     WORKBENCH_STORAGE_ROOT: paths.storageRoot,
     WORKBENCH_STORAGE_PROJECT: paths.projectDirectory,
-    ...(paths.languages.includes("java")
-      ? { WORKBENCH_MAVEN_REPOSITORY: ownedPath(paths.storageRoot, "downloads/maven") }
-      : {}),
+    ...(paths.maven ? { WORKBENCH_MAVEN_REPOSITORY: ownedPath(paths.storageRoot, "downloads/maven") } : {}),
     ...(paths.languages.includes("php")
       ? { WORKBENCH_COMPOSER_CACHE: ownedPath(paths.storageRoot, "downloads/composer") }
       : {}),
