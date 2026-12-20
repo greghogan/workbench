@@ -234,6 +234,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
@@ -246,6 +247,5 @@ jobs:
           export WORKBENCH_STATE_HOME="$RUNNER_TEMP/kotlin-managed-state" WORKBENCH_CONFIG_HOME="$RUNNER_TEMP/kotlin-managed-config"
           node bin/workbench.mjs project add .
           node bin/workbench.mjs config set "preparation.${WORKBENCH_PROBE_MANAGER}_store" managed
-          python3 scripts/ci-kotlin-managed-browser.py
           node bin/workbench.mjs development prepare "$WORKBENCH_PROBE_MANAGER" --architecture arm64 --build --assemble-only
           node bin/workbench.mjs development verify "$WORKBENCH_PROBE_MANAGER" --architecture arm64
