@@ -2084,5 +2084,57 @@
         }
       }
     }
+  },
+  "gradle": {
+    "9.9.4": {
+      "linux-x64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip",
+        "sha256": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256",
+          "checked": "2026-12-29"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip",
+        "sha256": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256",
+          "checked": "2026-12-29"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip",
+        "sha256": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256",
+          "checked": "2026-12-29"
+        }
+      },
+      "win32-x64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip",
+        "sha256": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip.sha256",
+          "checked": "2026-12-29"
+        }
+      }
+    }
   }
 }

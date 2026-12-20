@@ -17,6 +17,8 @@ const inputs: readonly {
   { path: "package-managers" },
   { path: "toolchains/vcpkg", nativeOnly: true },
   { path: "toolchains/xdebug", nativeOnly: true },
+  // Gradle needs the verified compiler receipt and archives from the acquisition guest.
+  { path: "toolchains/kotlin-native", nativeOnly: true },
   { path: "vcpkg" },
   { path: "ci/cargo/registry", managedPath: "cargo/registry" },
   { path: "ci/cargo/git", managedPath: "cargo/git" },

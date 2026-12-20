@@ -22,7 +22,7 @@ import { projectIdPattern as validId } from "./project-identity.js";
 export function planProject(
   edits: ProjectEdits,
   id: string,
-  options: { name?: string; commitStyle?: CommitStyle; languages?: readonly string[]; recordsOnly?: boolean } = {},
+  options: { name?: string; commitStyle?: CommitStyle; recordsOnly?: boolean } = {},
 ): void {
   const root = edits.root;
   if (!validId.test(id)) throw new Error(`invalid root project ID: ${id}`);
@@ -39,11 +39,9 @@ export function planProject(
       edits.write(projectsPath, editToml(registry, value));
     }
   } else {
-    const languages = options.languages ?? [];
     edits.create(
       projectsPath,
-      `[[project]]\nid = ${JSON.stringify(id)}\n${options.name === undefined ? "" : `name = ${JSON.stringify(options.name)}\n`}path = "."\n` +
-        languages.map((language) => `\n[[language_root]]\nlanguage = "${language}"\npath = "."\n`).join(""),
+      `[[project]]\nid = ${JSON.stringify(id)}\n${options.name === undefined ? "" : `name = ${JSON.stringify(options.name)}\n`}path = "."\n`,
     );
   }
   const configPath = projectPaths.config;

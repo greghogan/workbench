@@ -1,3 +1,5 @@
+import { projectPaths } from "../../projects/project-paths.js";
+import { readLanguageRoots } from "../../projects/project-configuration.js";
 import { coverageReportLimit } from "./coverage-contract.mjs";
 import { spawnSync } from "node:child_process";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
@@ -16,7 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { networkInterfaces, tmpdir } from "node:os";
 import { fileDigest, inputDigest } from "./check-inputs.js";
 import { materializeCheckSource, stagedCheckMounts, stagedCheckSource } from "./check-source-view.js";
@@ -446,6 +448,12 @@ export async function prepareIsolatedChecks(
     const overlayProbes = new Map<string, boolean>();
     const toolRoot = distributionRoot(project);
     const owner = registrationRoot(project);
+    const gradleRoot =
+      existsSync(join(project, projectPaths.projects)) &&
+      readLanguageRoots(project).some(
+        ({ path, language, build_system }) =>
+          language === "kotlin" && build_system === "gradle" && resolve(project, path) === directory,
+      );
     const runtime = new Set<string>(toolRoot === project ? [] : [toolRoot]);
     const developer = groups.some(({ backend }) => backend.kind === "macos") ? macosDeveloperTools(env) : undefined;
     for (const path of (env.PATH ?? "").split(delimiter)) {
@@ -522,6 +530,11 @@ export async function prepareIsolatedChecks(
         if (!value || !isAbsolute(value)) continue;
         const output = appendOutput(value, outputs);
         if (name === "WORKBENCH_BUILD_DIR" && output) {
+          // The group owns this disposable output mount and its read-only source view.
+          if (gradleRoot && group.backend.kind === "linux") {
+            environment.WORKBENCH_CHECK_GRADLE_VIEW = join(value, "gradle-source-view");
+            if (staged) environment.WORKBENCH_CHECK_GRADLE_FROZEN = "1";
+          }
           copyBuildOutputReceipt(value, output);
           if (group.coverage && logRun) {
             const source = join(output, "check-logs", logRun);

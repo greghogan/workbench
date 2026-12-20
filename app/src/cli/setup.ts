@@ -52,7 +52,6 @@ export function registerSetupCommands(program: Command, root: string, sync: () =
           options.recordsOnly = true;
         } else {
           const existing = detected(target, options.root ?? ".");
-          options.detectedLanguages = existing.map(([language]) => language);
           if (
             (initialized && existsSync(resolve(target, options.root ?? "."))) ||
             existing.some(([language]) => !options.language || options.language === language)

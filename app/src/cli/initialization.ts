@@ -17,7 +17,7 @@ import { registerInitializedProject } from "../core/projects/project-registratio
 import { hookStatus, planProject, planGitHooks } from "../core/projects/projects.js";
 import { synchronize } from "../core/records/sync.js";
 import { detail, kinds } from "../core/records/record-identity.js";
-import { detected, planLanguage } from "../core/toolchains/languages.js";
+import { discoverLanguages, planDetectedLanguages, planLanguage } from "../core/toolchains/languages.js";
 
 import { planDirenv } from "../core/execution/environments/direnv.js";
 
@@ -37,7 +37,6 @@ export interface InitOptions {
   commitStyle?: CommitStyle;
   check?: string[];
   plan?: boolean;
-  detectedLanguages?: string[];
 }
 
 /** The preview and application share the same validated file plan; initialization never runs project commands. */
@@ -60,13 +59,9 @@ export async function initializeProject(requested: string, options: InitOptions)
   const adoptCollection = options.workbenchCollection ?? !existsSync(registryPath);
   const id = options.id ?? (existsSync(registryPath) ? readProjects(root)[0]?.id : undefined) ?? defaultId(root);
   const edits = new ProjectEdits(root);
-  const languages =
-    options.adopt && !options.language
-      ? (options.detectedLanguages ?? detected(root, ".").map(([language]) => language))
-      : [];
+  const languages = options.adopt && !options.language ? discoverLanguages(root, ".") : [];
   planProject(edits, id, {
     ...(options.name === undefined ? {} : { name: options.name }),
-    languages,
     ...(options.commitStyle === undefined ? {} : { commitStyle: options.commitStyle }),
     ...(options.recordsOnly ? { recordsOnly: true } : {}),
   });
@@ -86,14 +81,17 @@ export async function initializeProject(requested: string, options: InitOptions)
   if (!language && options.adopt && options.check?.length) {
     if (languages.length !== 1)
       throw new Error("select --language LANGUAGE to associate --check with an existing root");
-    language = languages[0];
+    language = languages[0]?.[0];
   }
+  if (options.adopt && !options.language) planDetectedLanguages(edits, ".", language);
+  const discovered = languages.find(([id]) => id === language)?.[2];
+  const buildSystem = options.buildSystem ?? (discovered?.length === 1 ? discovered[0] : undefined);
   if (language)
     planLanguage(edits, language, options.root ?? ".", {
       adopt: options.adopt === true,
       id,
       ...(options.rockspec === undefined ? {} : { rockspec: options.rockspec }),
-      ...(options.buildSystem === undefined ? {} : { buildSystem: options.buildSystem }),
+      ...(buildSystem === undefined ? {} : { buildSystem }),
       ...(options.check === undefined ? {} : { check: options.check }),
     });
   if (options.direnv) planDirenv(edits);
@@ -117,8 +115,7 @@ export async function initializeProject(requested: string, options: InitOptions)
   const packageRoot = options.root ?? ".";
   if (
     !options.language &&
-    !languages.includes("javascript") &&
-    !languages.includes("typescript") &&
+    !languages.some(([id]) => id === "javascript" || id === "typescript") &&
     existsSync(join(root, packageRoot, "package.json")) &&
     !options.recordsOnly
   )
