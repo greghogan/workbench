@@ -32,7 +32,7 @@ test("Java support keeps full upstream build pins separate from compiler release
     [pom(11, "11.0.29+7"), /at least 17/],
     [pom(17, "21.0.12.1+1"), /agree/],
     [pom("${target}", "17.0.20.1+1"), /at least 17/],
-    [pom(17, "17.0.20.1+1", "<java.minimum>17.0.20.1+1</java.minimum>"), /one literal/],
+    [pom(17, "17.0.20.1+1", "<java.minimum>17.0.20.1+1</java.minimum>"), /duplicate Maven java.minimum/i],
     ["<project/>", /one literal/],
     [
       `<project><profiles><profile>${pom(17, "17.0.20.1+1").replace(/<\/?project>/g, "")}</profile></profiles></project>`,
@@ -113,7 +113,7 @@ test("Maven advisory queries describe resolved JARs and deduplicate classifiers 
     line("org/example/a/1.0/a-1.0.jar").repeat(2),
   ]) {
     writeFileSync(path, invalid);
-    expect(() => lockedQueries(root, "java")).toThrow(/invalid Maven/);
+    expect(() => lockedQueries(root, "java")).toThrow(/(?:invalid|duplicate) Maven/i);
   }
 });
 
@@ -121,7 +121,7 @@ test("JaCoCo summaries preserve source identities and method coverage without in
   const counters =
     '<counter type="LINE" missed="1" covered="3"/><counter type="BRANCH" missed="0" covered="2"/><counter type="METHOD" missed="0" covered="1"/>';
   const xml = `<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="reference"><package name="org/example"><class name="Count">${counters}</class><sourcefile name="Count.java">${counters}</sourcefile></package>${counters}</report>`;
-  const summary = javaCoverageSummary(xml);
+  const summary = javaCoverageSummary(xml, ["src/main/java/org/example/Count.java"]);
   expect(summary).toEqual({
     "src/main/java/org/example/Count.java": {
       lines: { total: 4, covered: 3 },
@@ -135,5 +135,5 @@ test("JaCoCo summaries preserve source identities and method coverage without in
     xml.replace(`<sourcefile name="Count.java">${counters}`, '<sourcefile name="Count.java">'),
     xml.replace(/<sourcefile[^>]*>[\s\S]*?<\/sourcefile>/, ""),
   ])
-    expect(() => javaCoverageSummary(invalid)).toThrow();
+    expect(() => javaCoverageSummary(invalid, ["src/main/java/org/example/Count.java"])).toThrow();
 });
