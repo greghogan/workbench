@@ -175,9 +175,7 @@ project scope.
 - **Plans** lists the backlog, oldest first by Added date. Open a plan and choose **Request approval** under **Show plan
   actions** to send it to Reviews. **Return to Plans** defers a first request. You can also approve directly from the
   backlog.
-- **Work** shows the local execution queue, progress, and prerequisites. Use the row controls to reorder tasks and experiments together.
-  Approved experiments stay in Work through execution. A changed protocol needs renewed approval and keeps its place.
-  Recording a result removes the experiment from Work and sends its outcome to Reviews.
+- **Work** shows the local execution queue, progress, and prerequisites. Move tasks up or down with the row controls.
   Agents claim work and record progress through the CLI, as directed in chat.
 - **Reviews** shows **Awaiting approval** first and **Awaiting acceptance** second. A revised task retains its queue
   position while awaiting approval. Each task outcome group lists pending documents before the outcome. Standalone
@@ -333,10 +331,8 @@ reviews return to Reviews. Submitting with comments copies a single-line instruc
 Workbench looks up each requested review ID in the current checkout. If any ID is missing, the command names the
 checkout it searched and returns no comments. **Awaiting agent** at the top of each page can copy an individual
 instruction or all open instructions in the selected scope, including when the initial copy fails. The counts cover both
-queues. Follow the other queue’s link to see its remaining comments. Use **Open review** to read
-comments and original passages even when the document shows no changes. **Cancel** discards edits. **Submit review**
-replaces changed comments and copies a new instruction. Send it to the agent. Addressing the old ID leaves the new
-review open. **Withdraw review** removes a review from the open list while keeping it retrievable by ID. A single-review instruction includes the actual ID in both
+queues. Follow the other queue’s link to see its remaining comments. Use **Close review** to remove a submitted entry
+from the open list while keeping it retrievable by ID. A single-review instruction includes the actual ID in both
 commands. **Copy all instructions** includes comments from **both Plans and Reviews** in the selected scope, even on
 later pages. It copies `workbench review comments --all --checkout ID` with `--project ID` for a project and its
 descendants or `--collection ID` for a collection. The CLI checks the checkout ID and reads the reviews open when the

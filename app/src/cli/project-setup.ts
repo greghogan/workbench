@@ -11,11 +11,9 @@ import { ProjectHierarchy, projectName } from "../core/projects/project-hierarch
 import { defaultId, projectIdPattern as validId } from "../core/projects/project-identity.js";
 import { registerInitializedProject } from "../core/projects/project-registration.js";
 import { planProject } from "../core/projects/projects.js";
-import { writeAtomic } from "../core/runtime/file-publication.mjs";
-import { readText } from "../core/runtime/files.js";
 import { required } from "../core/runtime/invariants.js";
 import { registeredRootPath } from "../core/runtime/paths.js";
-import { detected } from "../core/toolchains/languages.js";
+import { planDetectedLanguages } from "../core/toolchains/languages.js";
 import { reportLanguages } from "./language-output.js";
 import { prompt } from "./terminal/project-prompt.js";
 
@@ -41,7 +39,8 @@ export async function setupProject(root: string, idInput?: string): Promise<void
     : undefined;
   const id = idInput ?? existing ?? (await prompt("Root project ID", defaultId(root)));
   const edits = new ProjectEdits(root);
-  planProject(edits, id, { languages: detected(root, ".").map(([language]) => language) });
+  planProject(edits, id);
+  planDetectedLanguages(edits, ".");
   edits.apply();
   console.log(
     `Configured ${projectName(required(readProjects(root)[0], "root project"))}. Existing project files and automation remain project-owned.`,
@@ -60,27 +59,20 @@ export async function addProject(root: string, idInput?: string, pathInput?: str
   if (!validId.test(id) || path === ".") throw new Error(`invalid subproject ID or path: ${id}, ${path}`);
   registeredRootPath(path, `invalid subproject ID or path: ${id}`);
   const projects = readProjects(root);
+  readLanguageRoots(root);
   if (projects.some((project) => project.id === id || project.path === path)) {
     throw new Error(`project ID or path already registered: ${id}, ${path}`);
   }
-  const registeredLanguages = new Set(
-    readLanguageRoots(root)
-      .filter((entry) => entry.path === path)
-      .map((entry) => entry.language),
-  );
-  makeSafeDirectories(root, `${path}/workbench`);
-  const languages = detected(root, path)
-    .map(([language]) => language)
-    .filter((language) => !registeredLanguages.has(language));
-  const registryPath = join(root, projectPaths.projects);
-  const old = readText(registryPath);
-  writeAtomic(
+  const edits = new ProjectEdits(root);
+  const registryPath = projectPaths.projects;
+  const old = required(edits.read(registryPath), "missing project registry");
+  edits.write(
     registryPath,
-    `${old.trimEnd()}\n\n[[project]]\nid = "${id}"\n${name === undefined ? "" : `name = ${JSON.stringify(name)}\n`}path = ${JSON.stringify(path)}\n` +
-      languages
-        .map((language) => `\n[[language_root]]\nlanguage = "${language}"\npath = ${JSON.stringify(path)}\n`)
-        .join(""),
+    `${old.trimEnd()}\n\n[[project]]\nid = "${id}"\n${name === undefined ? "" : `name = ${JSON.stringify(name)}\n`}path = ${JSON.stringify(path)}\n`,
   );
+  if (existsSync(join(root, path))) planDetectedLanguages(edits, path);
+  makeSafeDirectories(root, `${path}/workbench`);
+  edits.apply();
   const registered = required(
     readProjects(root).find((project) => project.id === id),
     "registered subproject",

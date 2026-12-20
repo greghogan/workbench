@@ -1,3 +1,7 @@
+import {
+  bundledLanguageVariants,
+  bundledStarterFiles,
+} from "../app/src/core/configuration/bundled-language-layout.mts";
 import { createHash } from "node:crypto";
 import { isMainScript } from "./script-entry.mts";
 import {
@@ -14,7 +18,6 @@ import { build, transform, version as esbuildVersion } from "esbuild";
 import { format, resolveConfig, version as prettierVersion } from "prettier";
 import type { CoverageSourceMap } from "./node-coverage-reports.mjs";
 import { readInlineSourceMap, sourceMatchesMap } from "./authored-source-map.mts";
-import { parse } from "smol-toml";
 import { parseArgs } from "node:util";
 import {
   generatedBanner,
@@ -230,20 +233,16 @@ export async function buildTooling({
     }
   }
   const languages = join(root, "languages");
-  for (const language of !maintainersOnly && existsSync(languages)
-    ? readdirSync(languages, { withFileTypes: true })
-    : []) {
-    if (!language.isDirectory()) continue;
-    const directory = join(root, "languages", language.name);
-    const metadata = parse(readFileSync(join(directory, "config.toml"), "utf8")) as {
-      reference: string;
-      starter_assets?: { path: string; source: string }[];
-    };
-    for (const asset of metadata.starter_assets ?? []) {
-      const target = join(directory, asset.source);
-      const contents = readFileSync(join(root, metadata.reference, asset.path));
+  const index = join(languages, "index.toml");
+  for (const { directory } of !maintainersOnly && existsSync(index) ? bundledLanguageVariants(root) : []) {
+    for (const { reference, asset } of bundledStarterFiles(root, directory)) {
+      const source = join(root, reference);
+      // Read each starter from its validated descriptor, including files shipped without a copy.
+      const contents = readBoundedFile(source, 16 * 1024 * 1024, "starter file");
+      if (!asset) continue;
+      const target = join(root, asset);
       if (check) {
-        if (!existsSync(target) || !readFileSync(target).equals(contents))
+        if (!readBoundedFile(target, 16 * 1024 * 1024, "starter asset").equals(contents))
           throw new Error(`${relative(root, target)} is stale; run pnpm run tooling:build`);
       } else writeAtomic(target, contents);
     }

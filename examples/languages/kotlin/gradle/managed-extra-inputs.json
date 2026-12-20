@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    ".tool-versions": "6deea407bfeda209ae2b61889db0352aeac36a3b1871c07a293c37d3f96f253c"
+  },
+  "inputs": [
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+      "hash": "sha256-hj+0Sd/z1oKiju+dAO/shufagCKKQToR0jXtp0ckeOU=",
+      "destination": "ktlint/ktlint.jar"
+    },
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+      "hash": "sha256-Fn0v1se1xMDXscSp2wEtPE9UdnWeFIET/G/tBdrBPJs=",
+      "destination": "ktlint/ktlint.jar.asc"
+    },
+    {
+      "url": "https://downloads.gradle.org/distributions/gradle-9.9.4-bin.zip",
+      "hash": "sha256-sulIhJiiSV0S9JnVXJoW/Eixlh7wUdOE4TJ24zPen5s=",
+      "destination": "gradle/gradle-9.9.4-bin.zip"
+    }
+  ]
+}

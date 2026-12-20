@@ -98,12 +98,16 @@ test("local CI shares verified vcpkg tools read-only and gives each job a privat
       { sharesHostIdentity: true, seed: undefined, retained: selection },
       (mounts) => {
         acquisitions++;
+        writeFileSync(join(mount(mounts, "/toolchains/kotlin-native").source, ".prepared"), "verified");
         expect(mount(mounts, "/toolchains/vcpkg").readOnly).toBeUndefined();
         writeFileSync(join(mount(mounts, "/toolchains/vcpkg").source, "port"), "verified tool");
         writeFileSync(join(mount(mounts, "/downloads").source, "package"), "verified");
         return Promise.resolve();
       },
       (mounts) => {
+        expect(readFileSync(join(mount(mounts, "/toolchains/kotlin-native").source, ".prepared"), "utf8")).toBe(
+          "verified",
+        );
         const toolchain = mount(mounts, "/toolchains/vcpkg");
         expect(toolchain).toMatchObject({
           source: join(selection.dependencies, "inputs/toolchains/vcpkg"),

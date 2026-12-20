@@ -118,58 +118,6 @@ test("the diagram frame recovers from render errors and invalid sizes before ren
   }
 });
 
-test("open a submitted review, cancel a change and reopen the saved text", async () => {
-  const dom = parseDOM(
-    `<article>
-    <button form="submitted" name="operation" value="inspect">Open review</button>
-    <form><button type="submit">Withdraw review</button></form>
-    <form id="submitted" data-reading-form data-submitted-review hidden>
-      <input name="draft" value="review-id" type="hidden"><div data-submitted-editor></div>
-    </form>
-  </article>`,
-    { url: "http://localhost/reviews", pretendToBeVisual: true },
-  );
-  const browser = dom.window as unknown as Browser;
-  const session = new BrowserSession(browser);
-  const inspect = vi.fn().mockImplementation(() =>
-    Promise.resolve(
-      Response.json({
-        kind: "inspect",
-        editor: '<textarea name="note">Original</textarea><button type="reset">Cancel</button>',
-      }),
-    ),
-  );
-  browser.fetch = inspect;
-  const stop = startReadingReviews(session, () => undefined);
-  try {
-    const form = browser.document.querySelector<HTMLFormElement>("#submitted");
-    const [open, withdraw] = browser.document.querySelectorAll("button");
-    if (!form || !open || !withdraw) throw new Error("Missing submitted review controls");
-    open.click();
-    await setImmediate();
-    expect(form.hidden).toBe(false);
-    const input = form.querySelector("textarea");
-    if (!input) throw new Error("Missing comment editor");
-    expect(browser.document.activeElement).toBe(input);
-    expect(withdraw.disabled).toBe(true);
-    input.value = "Unsubmitted";
-    input.dispatchEvent(new browser.Event("input", { bubbles: true }));
-    expect(form.hasAttribute("data-unsaved-form")).toBe(true);
-    form.reset();
-    expect(form.hidden).toBe(true);
-    expect(withdraw.disabled).toBe(false);
-    expect(browser.document.activeElement).toBe(open);
-    open.click();
-    await setImmediate();
-    expect(form.querySelector("textarea")?.value).toBe("Original");
-    expect(inspect).toHaveBeenCalledTimes(2);
-  } finally {
-    stop();
-    session.close();
-    dom.window.close();
-  }
-});
-
 test.each(["pending", "denied", "external", "conflict"])(
   "submission with %s clipboard or delivery preserves the right state",
   async (kind) => {

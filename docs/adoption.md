@@ -309,10 +309,6 @@ preference changes; reopen the checklist to review the latest selection.
 checkouts refresh on their next synchronization. There is no separate skill synchronization command. If link refresh
 fails after saving preferences, the command reports that partial success and directs you to `workbench sync`.
 
-After a branch switch or manual pin edit, the next regular project command refreshes managed links if the selected
-Workbench installation changed. Run `workbench sync` before opening an agent to refresh them immediately. If validation
-reports a stale link, the same command repairs it.
-
 Applicability follows the skill's location in the distribution:
 
 | Location                                    | Required project configuration                                             |

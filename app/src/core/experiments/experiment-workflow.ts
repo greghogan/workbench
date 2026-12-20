@@ -11,7 +11,6 @@ import { parseReference } from "../records/record-files.js";
 import { selectProject } from "../projects/project-configuration.js";
 import { taskDigest } from "../tasks/task-model.js";
 import { ProjectEdits } from "../projects/project-edits.js";
-import { orderExperiment } from "../tasks/task-queue-state.js";
 import { withTaskLock, readTaskQueue, publishTaskTransition } from "../tasks/task-queue.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { experimentEvidenceSections, section } from "../records/record-content.js";
@@ -76,10 +75,6 @@ export function changeExperimentStatus(root: string, value: string, status: Expe
     edits.replace(path, Buffer.from(experiment.contents), contents);
     // Reuse durable workflow publication so record changes and derived maps recover together, without task decisions.
     const queue = readTaskQueue(root);
-    const next =
-      status === "Planned"
-        ? queue
-        : orderExperiment(queue, experiment.reference, new Date().toISOString(), experimentIsResult(status));
-    publishTaskTransition(root, edits, queue, next);
+    publishTaskTransition(root, edits, queue, queue);
   });
 }
