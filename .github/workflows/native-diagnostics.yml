@@ -91,7 +91,6 @@ jobs:
         run: node scripts/ci-diagnostic-plan.mts
 
   diagnose:
-    if: "!(inputs.target == 'linux-arm64' && inputs.project == 'examples/languages/kotlin/gradle' && inputs.group == 'project-setup')"
     name: ${{ inputs.target }} / ${{ inputs.profile }} / ${{ inputs.group }}
     needs: plan
     runs-on: ${{ needs.plan.outputs.runner }}
@@ -218,34 +217,3 @@ jobs:
       - name: Remove transient registry credentials
         if: always() && steps.registry.outcome == 'success'
         run: docker logout ghcr.io
-
-  managed-arm-browser:
-    name: Kotlin browser on native ARM64 (${{ matrix.manager }})
-    if: inputs.group == 'project-setup' && inputs.target == 'linux-arm64' && inputs.project == 'examples/languages/kotlin/gradle'
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        manager: [nix, guix]
-    env:
-      WORKBENCH_PROBE_MANAGER: ${{ matrix.manager }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-workbench-source
-        with:
-          cache: 'true'
-      - name: Assemble the managed profile and run WebAssembly in Chromium offline
-        run: |
-          set -euo pipefail
-          export WORKBENCH_STATE_HOME="$RUNNER_TEMP/kotlin-managed-state" WORKBENCH_CONFIG_HOME="$RUNNER_TEMP/kotlin-managed-config"
-          node bin/workbench.mjs project add .
-          node bin/workbench.mjs config set "preparation.${WORKBENCH_PROBE_MANAGER}_store" managed
-          node bin/workbench.mjs development prepare "$WORKBENCH_PROBE_MANAGER" --architecture arm64 --build --assemble-only
-          node bin/workbench.mjs development verify "$WORKBENCH_PROBE_MANAGER" --architecture arm64
