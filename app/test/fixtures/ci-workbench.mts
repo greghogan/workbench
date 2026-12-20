@@ -21,6 +21,9 @@ if (args[0] === "paths") {
 } else if (args[0] === "prepare") {
   if (readFileSync("draft", "utf8") !== "pending input")
     throw new Error("preparation did not receive the pending snapshot");
+} else if (args[0] === "image-tool-probe") {
+  if (args[1] !== "native" || !args.includes("--inspect-abi"))
+    throw new Error("the compatibility tool probe must inspect the native ABI");
 } else if (args[0] === "ci-checks" || args[0] === "check") {
   if (readFileSync("draft", "utf8") !== "pending input") throw new Error("check did not receive the pending snapshot");
   const coverage = join(process.cwd(), "coverage");

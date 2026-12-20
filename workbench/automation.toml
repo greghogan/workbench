@@ -743,6 +743,26 @@ operating_systems = ["macos"]
 architectures = ["arm64"]
 environments = ["native"]
 
+[[check]]
+name = "Prepare Kotlin Android SDK inputs"
+path = "examples/languages/kotlin/gradle"
+role = "android-prepare"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "android-prepare"]
+requires_setup = false
+online = true
+stages = []
+environment = "native"
+
+[[check]]
+name = "Kotlin Android APK on an emulator"
+path = "examples/languages/kotlin/gradle"
+role = "android-emulator"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "android-check"]
+requires_setup = false
+online = true
+stages = []
+environment = "native"
+
 [[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
