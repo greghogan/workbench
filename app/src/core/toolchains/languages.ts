@@ -2,7 +2,7 @@ import { starterMarkdown } from "../records/markdown-links.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { ProjectHierarchy } from "../projects/project-hierarchy.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
-import { kotlinBuildSystems, type JvmBuildSystem } from "./jvm-build-system.js";
+import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync } from "node:fs";
@@ -25,7 +25,9 @@ import { mavenDeclaresKotlin, readMavenPom } from "./maven/maven-pom.js";
 export { catalog } from "../configuration/language-config.js";
 export type { Language } from "../configuration/language-config.js";
 
-export function detected(root: string, path: string): [string, string][] {
+type LanguageEvidence = [id: string, reason: string, buildSystems?: readonly JvmBuildSystem[]];
+
+export function discoverLanguages(root: string, path: string): LanguageEvidence[] {
   const directory = path === "." ? root : join(root, path);
   const languages = catalog(root);
   const pom = join(directory, "pom.xml");
@@ -39,7 +41,7 @@ export function detected(root: string, path: string): [string, string][] {
       invalidPom = true;
     }
   }
-  return languages.flatMap((language) => {
+  return languages.flatMap<LanguageEvidence>((language) => {
     const manifest = language.manifests.find((name) => existsSync(join(directory, name)));
     if (language.id === "lua" && lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
       const rockspecs = luaRockspecs(directory);
@@ -48,8 +50,15 @@ export function detected(root: string, path: string): [string, string][] {
       if (rockspecs[0]) return [["lua", `${rockspecs[0]} is present`]];
     }
     if (language.id === "kotlin") {
-      const evidence = [...(kotlinMaven ? ["pom.xml declares the Kotlin Maven plugin"] : [])];
-      return evidence.length ? [["kotlin", evidence.join(". ")]] : [];
+      const gradle = kotlinGradleEvidence(directory);
+      const systems: JvmBuildSystem[] = [];
+      if (kotlinMaven) systems.push("maven");
+      if (gradle) systems.push("gradle");
+      const evidence = [
+        ...(kotlinMaven ? ["pom.xml declares the Kotlin Maven plugin"] : []),
+        ...(gradle ? [gradle] : []),
+      ];
+      return evidence.length ? [["kotlin", evidence.join(". "), systems]] : [];
     }
     if (manifest === "pom.xml" && (invalidPom || kotlinMaven)) return [];
     if (manifest && ["c", "cpp"].includes(language.id)) {
@@ -74,6 +83,10 @@ export function detected(root: string, path: string): [string, string][] {
     }
     return manifest ? [[language.id, `${manifest} is present`]] : [];
   });
+}
+
+export function detected(root: string, path: string): [string, string][] {
+  return discoverLanguages(root, path).map(([id, reason]) => [id, reason]);
 }
 
 export function languageReport(root: string, selected?: string) {
@@ -139,13 +152,13 @@ export function planLanguage(
   if (options.buildSystem && languageId !== "kotlin") throw new Error("--build-system applies to Kotlin roots");
   let system: JvmBuildSystem | undefined;
   if (languageId === "kotlin") {
-    const available = options.adopt ? kotlinBuildSystems(directory) : ["maven"];
+    const available = options.adopt ? kotlinBuildSystems(directory) : ["maven", "gradle"];
     const selected =
       options.buildSystem ??
       registered?.build_system ??
       (options.adopt && available.length !== 1 ? undefined : available[0]);
     if (selected !== "maven" && selected !== "gradle")
-      throw new Error("Select a Kotlin build with --build-system maven");
+      throw new Error("Select a Kotlin build with --build-system maven or --build-system gradle");
     if (!available.includes(selected)) throw new Error(`Kotlin ${selected} is unavailable for this selection`);
     system = selected;
     if (!options.adopt) language = languageBuildDefinition(language, system);
@@ -278,6 +291,20 @@ export function planLanguage(
       if (added.length)
         edits.write(target, `${original.trimEnd()}\n\n# ${language.name} starter outputs\n${added.join("\n")}\n`);
     } else edits.create(target, body, metadata.mode & 0o777);
+  }
+}
+
+/** Apply discovery through the same validator used by explicit language adoption. */
+export function planDetectedLanguages(edits: ProjectEdits, path: string, except?: string): void {
+  const registered = parse(required(edits.read(projectPaths.projects), "missing project registry")).language_root as
+    { language: string; path: string }[] | undefined;
+  for (const [language, , systems] of discoverLanguages(edits.root, path)) {
+    if (language === except || registered?.some((entry) => entry.language === language && entry.path === path))
+      continue;
+    const buildSystem = systems?.length === 1 ? systems[0] : undefined;
+    if (systems && !buildSystem)
+      throw new Error("Select a Kotlin build with --language kotlin --build-system maven or gradle");
+    planLanguage(edits, language, path, { adopt: true, ...(buildSystem ? { buildSystem } : {}) });
   }
 }
 

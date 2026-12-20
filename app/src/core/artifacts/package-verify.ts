@@ -1,12 +1,23 @@
+import { bundledLanguageVariants, bundledStarterFiles } from "../configuration/bundled-language-layout.mts";
+import { ownedPath } from "../runtime/paths.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { verificationCharterPath } from "../distribution/verification-resources.js";
 import { createOwnedScratch, removeOwnedTreeAsync, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { captureOwnedChild, processCancellation } from "../runtime/owned-child.mjs";
 import { settleCleanup } from "../diagnostics/diagnostics.mjs";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { redact } from "../diagnostics/diagnostic-text.mjs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { cacheScratchRoot } from "../storage/storage.js";
 import { dirname, join, resolve } from "node:path";
-import { parse } from "smol-toml";
 import { npmCommand } from "../toolchains/npm-command.js";
 import { readDistributionManifest } from "../distribution/distribution-source-manifest.js";
 import { readReleaseChecksum, stageReleaseArchive } from "../distribution/release-archive.js";
@@ -23,7 +34,6 @@ export interface VerifiedWorkbenchPackage {
 }
 
 /** Execute the checksummed release archive outside the source checkout. */
-import { redact } from "../diagnostics/diagnostic-text.mjs";
 export async function verifyWorkbenchPackage(
   artifacts?: string,
   source = process.cwd(),
@@ -196,40 +206,58 @@ export async function verifyWorkbenchPackage(
       "npm install",
     );
     const installed = join(prefix, ...(process.platform === "win32" ? [] : ["lib"]), "node_modules/@workbench/cli");
+    const variants = bundledLanguageVariants(installed);
+    for (const { directory } of variants)
+      for (const { file, reference, asset } of bundledStarterFiles(installed, directory))
+        if (!lstatSync(ownedPath(installed, asset ?? reference), { throwIfNoEntry: false })?.isFile())
+          throw new Error(`Installed starter ${directory} is missing ${file}`);
     const launcher = join(installed, "bin/workbench.mjs");
     if (readDistributionManifest(installed).sha256 !== manifest.sha256)
       throw new Error("npm installation changed the candidate's original source manifest");
-    const index = parse(readFileSync(join(installed, "languages/index.toml"), "utf8")) as { languages: string[] };
-    const starters = options.starterLanguages ?? (full ? index.languages : []);
+    const languages = [...new Set(variants.map(({ language }) => language))];
+    const starters = options.starterLanguages ?? (full ? languages : []);
     for (const language of starters)
-      if (!index.languages.includes(language)) throw new Error(`The installed package does not provide '${language}'`);
+      if (!languages.includes(language)) throw new Error(`The installed package does not provide '${language}'`);
     if (starters.length) {
       const charterContents = readFileSync(fixtureCharter);
-      await workQueue(starters, { capacity: cpuBudget(env), signal }, async (language) => {
-        const project = join(temporary, `consumer-${language}`);
-        // Init synchronizes agent context. Give it the actual charter on its first pass.
-        const charter = join(project, projectPaths.charter);
-        mkdirSync(dirname(charter), { recursive: true });
-        writeFileSync(charter, charterContents);
-        await run(
-          process.execPath,
-          [launcher, "init", project, "--language", language, "--no-workbench-collection"],
-          temporary,
-          `${language}: init`,
-        );
-        if (!readFileSync(charter).equals(charterContents))
-          throw new Error(`${language}: starter replaced the existing charter`);
-        await run(process.execPath, [launcher, "validate"], project, `${language}: validate`);
-        const plan = await run(
-          process.execPath,
-          [launcher, "check", "--list", "--stage", "commit"],
-          project,
-          `${language}: check --list`,
-        );
-        if (!plan.includes(`${language}@.`)) throw new Error(`${language}: installed starter has no configured checks`);
-        if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
-          throw new Error("Ruby starter omits its coverage helper");
-      });
+      await workQueue(
+        variants.filter(({ language }) => starters.includes(language)),
+        { capacity: cpuBudget(env), signal },
+        async ({ language, buildSystem: build }) => {
+          const project = join(temporary, `consumer-${language}${build ? "-" + build : ""}`);
+          // Init synchronizes agent context. Give it the actual charter on its first pass.
+          const charter = join(project, projectPaths.charter);
+          mkdirSync(dirname(charter), { recursive: true });
+          writeFileSync(charter, charterContents);
+          await run(
+            process.execPath,
+            [
+              launcher,
+              "init",
+              project,
+              "--language",
+              language,
+              "--no-workbench-collection",
+              ...(build ? ["--build-system", build] : []),
+            ],
+            temporary,
+            `${language}: init`,
+          );
+          if (!readFileSync(charter).equals(charterContents))
+            throw new Error(`${language}: starter replaced the existing charter`);
+          await run(process.execPath, [launcher, "validate"], project, `${language}: validate`);
+          const plan = await run(
+            process.execPath,
+            [launcher, "check", "--list", "--stage", "commit"],
+            project,
+            `${language}: check --list`,
+          );
+          if (!plan.includes(`${language}@.`))
+            throw new Error(`${language}: installed starter has no configured checks`);
+          if (language === "ruby" && !existsSync(join(project, "test/coverage_helper.rb")))
+            throw new Error("Ruby starter omits its coverage helper");
+        },
+      );
     }
 
     await exercise?.({
@@ -238,7 +266,7 @@ export async function verifyWorkbenchPackage(
       launcher,
       prefix,
       environment: env,
-      languages: index.languages,
+      languages,
     });
     console.log(
       `Verified release artifacts from ${root} outside the source checkout${full ? ", including npm-installed starters for every bundled language." : "."}`,

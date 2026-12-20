@@ -155,6 +155,14 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  gradle: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: ["java"],
+    probes: ({ version }) => [
+      { ...probeFor(version)("gradle", "Gradle"), match: "contains", expected: "Gradle " + version, windowsSuffix: "" },
+    ],
+  },
   node: {
     installer: "artifact",
     environment: "artifact",

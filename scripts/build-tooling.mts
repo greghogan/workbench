@@ -1,3 +1,7 @@
+import {
+  bundledLanguageVariants,
+  bundledStarterFiles,
+} from "../app/src/core/configuration/bundled-language-layout.mts";
 import { createHash } from "node:crypto";
 import { isMainScript } from "./script-entry.mts";
 import {
@@ -8,13 +12,12 @@ import {
   toolingIgnores,
   type ToolingArtifact,
 } from "../app/src/core/distribution/tooling-artifacts.mts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { build, transform, version as esbuildVersion } from "esbuild";
 import { format, resolveConfig, version as prettierVersion } from "prettier";
 import type { CoverageSourceMap } from "./node-coverage-reports.mjs";
 import { readInlineSourceMap, sourceMatchesMap } from "./authored-source-map.mts";
-import { parse } from "smol-toml";
 import { parseArgs } from "node:util";
 import {
   generatedBanner,
@@ -228,18 +231,15 @@ export async function buildTooling({
     }
   }
   const languages = join(root, "languages");
-  for (const language of !maintainersOnly && existsSync(languages)
-    ? readdirSync(languages, { withFileTypes: true })
-    : []) {
-    if (!language.isDirectory()) continue;
-    const directory = join(root, "languages", language.name);
-    const metadata = parse(readFileSync(join(directory, "config.toml"), "utf8")) as {
-      reference: string;
-      starter_assets?: { path: string; source: string }[];
-    };
-    for (const asset of metadata.starter_assets ?? []) {
-      const target = join(directory, asset.source);
-      const contents = readFileSync(join(root, metadata.reference, asset.path));
+  const index = join(languages, "index.toml");
+  for (const { directory } of !maintainersOnly && existsSync(index) ? bundledLanguageVariants(root) : []) {
+    for (const { reference, asset } of bundledStarterFiles(root, directory)) {
+      const source = join(root, reference);
+      if (!lstatSync(source, { throwIfNoEntry: false })?.isFile())
+        throw new Error(`Missing starter file: ${reference}`);
+      if (!asset) continue;
+      const target = join(root, asset);
+      const contents = readFileSync(source);
       if (check) {
         if (!existsSync(target) || !readFileSync(target).equals(contents))
           throw new Error(`${relative(root, target)} is stale; run pnpm run tooling:build`);

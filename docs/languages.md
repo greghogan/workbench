@@ -53,7 +53,12 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 
 Perl uses Devel::Cover on native Linux x64. Its other targets run the behavioral and installed-command checks.
 
-The Kotlin row describes the Maven/JVM reference.
+The Kotlin row describes the Maven/JVM reference. Select the [Gradle Multiplatform starter](../examples/languages/kotlin/gradle/README.md)
+with `workbench init --language kotlin --build-system gradle`.
+
+| Gradle output | Build host | Runtime verification | Additional prerequisite |
+| --- | --- | --- | --- |
+| JVM and JavaScript | All eight targets above | JVM, Node.js, and Chromium on the build host | Pinned development tools |
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
