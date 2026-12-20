@@ -26,11 +26,21 @@ repositories {
 kotlin {
   jvm("backend")
   js("nodeRuntime") { nodejs(); binaries.executable(); useEsModules() }
+  wasmJs("wasmWeb") { nodejs(); binaries.executable() }
+  wasmWasi("wasmCommand") { nodejs(); binaries.executable() }
   sourceSets {
     commonMain.kotlin.srcDir("src/verification/kotlin")
     nodeRuntimeMain {
       kotlin.srcDir("src/portableMain/kotlin")
       dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-js:2.5.0") }
+    }
+    wasmWebMain {
+      kotlin.srcDir("src/portableMain/kotlin")
+      dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-wasm-js:2.5.0") }
+    }
+    wasmCommandMain {
+      kotlin.srcDir("src/portableMain/kotlin")
+      dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-wasm-wasi:2.5.0") }
     }
   }
 }
@@ -72,7 +82,36 @@ tasks.register("checkBrowser", Exec) {
   args("scripts/check-browser.mjs", "nodeRuntime", javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
 }
 
+// The reference links executable modules directly. Running them through the
+// project's pinned runtimes avoids Gradle provisioning a second Node or optimizer.
+def wasmTargets = [
+  [name: "WasmWeb", output: "wasmWeb", module: "wasm-web", link: "wasmWebDevelopmentExecutableCompileSync"],
+  [name: "Wasi", output: "wasmCommand", module: "wasm-command", link: "compileDevelopmentExecutableKotlinWasmCommand"],
+]
+wasmTargets.each { target ->
+  def modules = layout.buildDirectory.dir("compileSync/${target.output}/main/developmentExecutable/kotlin")
+  def entry = modules.map { it.file("workbench-kotlin-reference-${target.module}.mjs").asFile }
+  tasks.register("check${target.name}", Exec) {
+    dependsOn(target.link)
+    executable("node")
+    args(entry.get())
+  }
+  if (target.output == "wasmWeb") {
+    tasks.register("checkWasmBrowser", Exec) {
+      dependsOn(target.link)
+      executable("node")
+      args("scripts/check-browser.mjs", "wasmWeb", entry.get())
+    }
+  }
+  tasks.register("package${target.name}", Sync) {
+    dependsOn(target.link)
+    from(modules)
+    into(new File(releaseDirectory, target.output))
+  }
+}
 ext.workbenchKotlinTasks = [
   backend: [test: ["checkBackend"], package: ["packageBackend"]],
   nodeRuntime: [test: ["checkNodeRuntime"], browser: ["checkBrowser"], package: ["packageNodeRuntime"]],
+  wasmWeb: [test: ["checkWasmWeb"], browser: ["checkWasmBrowser"], package: ["packageWasmWeb"]],
+  wasmCommand: [test: ["checkWasi"], package: ["packageWasi"]],
 ]
