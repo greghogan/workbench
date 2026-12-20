@@ -74,6 +74,12 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "scalar @{$items}",
     after: "1 + scalar @{$items}",
   },
+  lua: { compiler: true, path: "src/count.lua", before: "words = words + 1", after: "words = words - 1" },
+  kotlin: {
+    path: "src/main/kotlin/org/example/workbench/Count.kt",
+    before: "arguments.sumOf",
+    after: "-arguments.sumOf",
+  },
   raku: { path: "lib/Workbench/Count.rakumod", before: "$value.elems", after: "$value.elems + 1" },
   php: { path: "src/Arithmetic.php", before: "return array_sum($values);", after: "return -array_sum($values);" },
 };

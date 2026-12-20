@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { required } from "../runtime/invariants.js";
 import { isAbsolute, join } from "node:path";
 import { mavenCheckInputs } from "../execution/environments/managed/managed-check-inputs.mjs";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
@@ -8,13 +9,14 @@ import { ciProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { download } from "../toolchains/tool-downloads.js";
 import { prepareMavenRepository } from "../execution/environments/managed-input-environment.js";
 import { managedInputRepository } from "../execution/environments/managed-inputs.js";
-import { required } from "../runtime/invariants.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { readBoundedFileAsync } from "../runtime/file-reads.js";
 
 import { retainPnpmMetadata } from "./pnpm-metadata.js";
 import { cpanLockFile } from "../toolchains/cpan-lock.mjs";
 import { rakuLockFile } from "../toolchains/raku-lock.mjs";
+import { luaArchiveInputs, luaLockFile, readLuaArchives } from "../toolchains/lua-lock.mjs";
+import { lockedArchives } from "../toolchains/locked-archives.js";
 import { acquireRakuInputs } from "../toolchains/raku-manager.js";
 import { acquirePerlInputs } from "../toolchains/perl-manager.js";
 
@@ -40,6 +42,13 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
       await acquireRakuInputs(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, cpanLockFile)))
       await acquirePerlInputs(directory, distribution, cancellation.signal);
+    if (existsSync(join(directory, luaLockFile)))
+      await lockedArchives(
+        directory,
+        distribution,
+        readLuaArchives(directory).flatMap(luaArchiveInputs),
+        cancellation.signal,
+      );
     if (existsSync(join(directory, "go.mod"))) {
       const sums = join(directory, "go.sum");
       // The pruned build graph can omit test dependencies needed by offline go mod tidy.

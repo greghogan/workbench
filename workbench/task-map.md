@@ -18,3 +18,4 @@ No unfinished tasks.
 - [workbench-ruby](../examples/languages/ruby/workbench/task-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/task-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/task-map.md)
+- [workbench-lua](../examples/languages/lua/workbench/task-map.md)

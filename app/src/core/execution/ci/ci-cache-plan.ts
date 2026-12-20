@@ -1,6 +1,8 @@
 import { acquisitionFiles, variableManifest } from "./ci-acquisition-files.js";
+import { artifactProofPath } from "../../toolchains/acquisition/artifact-proofs.js";
 import { cpanLockFile, readCpanLock } from "../../toolchains/cpan-lock.mjs";
 import { rakuLockFile, readRakuLock } from "../../toolchains/raku-lock.mjs";
+import { luaArchiveInputs, luaLockFile, readLuaArchives } from "../../toolchains/lua-lock.mjs";
 import { toolDownloadPath } from "../../toolchains/tool-downloads.js";
 import { isCompilerFamily } from "../../toolchains/compiler-catalog.mjs";
 import { compareOrdinal, required } from "../../runtime/invariants.js";
@@ -417,15 +419,23 @@ function downloadInventory(
   }
   // Restore only the archives named by this job. Installation still checks
   // every digest and applicable publisher record on the receiving host.
+  const archiveReaders = new Map<
+    string,
+    (directory: string) => { url: string; sha256: string; signature?: { url: string } }[]
+  >([
+    [cpanLockFile, (directory: string) => [...readCpanLock(directory).archives.values()]],
+    [rakuLockFile, readRakuLock],
+    [luaLockFile, (directory) => readLuaArchives(directory).flatMap(luaArchiveInputs)],
+  ]);
   for (const [file] of manifests) {
-    const name = basename(file);
-    if (name !== cpanLockFile && name !== rakuLockFile) continue;
+    const read = archiveReaders.get(basename(file));
+    if (!read) continue;
     const directory = resolve(project, file, "..");
-    const assets = name === cpanLockFile ? readCpanLock(directory).archives.values() : readRakuLock(directory);
-    for (const asset of assets) {
+    for (const asset of read(directory)) {
       const path = toolDownloadPath(asset, cache);
       if (!/^[a-zA-Z0-9_.+-]+$/.test(basename(path))) continue;
       paths.add(path);
+      if (asset.signature) paths.add(artifactProofPath(asset.signature.url, cache));
     }
   }
   return { manifests, downloadPaths: [...paths].sort() };

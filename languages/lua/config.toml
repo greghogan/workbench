@@ -1,0 +1,23 @@
+schema_version = 1
+id = "lua"
+name = "Lua"
+summary = "Lua 5.4 and LuaRocks with verified dependency inputs"
+reference = "examples/languages/lua"
+manifests = ["luarocks.lock"]
+native_tools = ["llvm", "cmake", "ninja", "lua", "luarocks", "stylua"]
+starter = [
+  "LICENSE", "README.md", ".gitignore", ".llvm-version", ".msvc-version", ".windows-sdk-version",
+  ".tool-versions", "stylua.toml",
+  "workbench-count-0.1.0-1.rockspec", "luarocks.lock", "luarocks-archives.json",
+  "release-layout.json", "src/count.lua", "src/main.lua", "test/count_spec.lua", ".luacheckrc",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]
+
+[starter_root]
+compiler = "clang"
+standard = "17"
+
+[starter_root.compilers.clang]
+minimum = "23.1.4"
+ci_versions = ["23.1.4"]
+ci_architectures = ["x64", "arm64"]

@@ -88,17 +88,22 @@ export function signCheckShell(parent: string, readOnly: readonly string[], writ
 
 export const macosCheckTools = [shell, codesign] as const;
 
+function macosDeveloperPath(env: NodeJS.ProcessEnv, args: string[]) {
+  const result = spawnSync(xcrun, args, { env, encoding: "utf8", timeout: 5000, maxBuffer: 8192 });
+  if (result.status !== 0) return;
+  const value = result.stdout.trim();
+  return value && isAbsolute(value) ? realpathSync(value) : undefined;
+}
+
+export function macosSDK(env: NodeJS.ProcessEnv) {
+  return macosDeveloperPath(env, ["--sdk", "macosx", "--show-sdk-path"]);
+}
+
 /** Resolve Apple tool shims before entering the App Sandbox, where xcrun cannot run. */
 export function macosDeveloperTools(env: NodeJS.ProcessEnv) {
-  const path = (args: string[]) => {
-    const result = spawnSync(xcrun, args, { env, encoding: "utf8", timeout: 5000, maxBuffer: 8192 });
-    if (result.status !== 0) return;
-    const value = result.stdout.trim();
-    return value && isAbsolute(value) ? realpathSync(value) : undefined;
-  };
-  const git = path(["--find", "git"]);
-  const clang = path(["--find", "clang"]);
-  const sdk = path(["--sdk", "macosx", "--show-sdk-path"]);
+  const git = macosDeveloperPath(env, ["--find", "git"]);
+  const clang = macosDeveloperPath(env, ["--find", "clang"]);
+  const sdk = macosSDK(env);
   const binaries = [...new Set([git, clang].flatMap((tool) => (tool ? [dirname(tool)] : [])))];
   const runtime = [...binaries.map(dirname), ...(sdk ? [sdk] : [])];
   const target = process.arch === "arm64" ? "AARCH64" : "X86_64";
