@@ -272,7 +272,6 @@ jobs:
     if: inputs.group == 'release-package' && inputs.project == 'examples/languages/kotlin/gradle' && inputs.target == 'linux-x64'
     runs-on: ubuntu-26.04
     timeout-minutes: 25
-    env:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
         with:
