@@ -1,5 +1,5 @@
 import { CILifecycle, executeCI } from "../app/src/core/execution/ci/support/ci-lifecycle.mjs";
-import { readHostedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import { readPublishedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { runCIEntry } from "./ci-errors.mts";
 import { CIOperation } from "../app/src/core/execution/ci/support/ci-operations.mjs";
 import {
@@ -88,10 +88,9 @@ await runCIEntry("Hosted CI operation", async () => {
       const prepared = raw.images === undefined ? undefined : join(reports, "image.json");
       if (prepared) {
         const image = records(raw.images, "Invalid CI image handoff")
-          .map(readHostedCIImage)
+          .map(readPublishedCIImage)
           .find((entry) => entry.profile === profile && entry.platform === `linux-${process.arch}`);
         if (!image) throw new Error(`CI pipeline did not resolve the image for '${profile}'`);
-        if ("failure" in image) throw new Error(image.failure);
         writeFileSync(prepared, JSON.stringify(image) + "\n");
       }
       const resultFile = join(reports, "results.json");

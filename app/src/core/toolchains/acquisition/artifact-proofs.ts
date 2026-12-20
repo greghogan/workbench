@@ -6,8 +6,8 @@ import { withArtifactResponse, artifactSourceUrls } from "./artifact-streams.js"
 import { userDirectory } from "../../storage/storage.js";
 import { ownedPath } from "../../runtime/paths.js";
 
-export function artifactProofPath(url: string): string {
-  return ownedPath(userDirectory("cache"), `authentication/${createHash("sha256").update(url).digest("hex")}`);
+export function artifactProofPath(url: string, cache = userDirectory("cache")): string {
+  return ownedPath(cache, `authentication/${createHash("sha256").update(url).digest("hex")}`);
 }
 
 /** Retain authenticated proof bytes for offline reuse; callers reverify them against their current trust policy. */
