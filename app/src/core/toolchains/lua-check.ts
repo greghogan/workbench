@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { ownedPath } from "../runtime/paths.js";
 import { macosSDK } from "../execution/checks/check-macos-isolation.js";
@@ -9,6 +9,9 @@ import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { languageRootsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { readToml } from "../runtime/files.js";
+import { readBoundedFile } from "../runtime/file-reads.js";
+import { writeAtomic } from "../runtime/file-publication.mjs";
+import { artifactLimits } from "./acquisition/artifact-streams.js";
 import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
 import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
 import { sevenZipCommand } from "./seven-zip.js";
@@ -191,7 +194,9 @@ export async function executeLuaCheck(root: string, directory: string, distribut
           if (existsSync(join(tree.directory, name)))
             cpSync(join(tree.directory, name), join(output, name), { recursive: true });
         const runtime = basename(tools.interpreter);
-        cpSync(tools.interpreter, join(output, "bin", runtime));
+        // Managed profiles can expose Lua through a link to an immutable store.
+        const executable = readBoundedFile(realpathSync(tools.interpreter), artifactLimits.file, "Lua interpreter");
+        writeAtomic(join(output, "bin", runtime), executable, 0o755);
         if (process.platform === "win32") {
           const dll = join(dirname(tools.interpreter), "lua54.dll");
           if (existsSync(dll)) cpSync(dll, join(output, "bin/lua54.dll"));
@@ -200,7 +205,6 @@ export async function executeLuaCheck(root: string, directory: string, distribut
             '@echo off\r\n"%~dp0' + runtime + '" -E "%~dp0..\\app\\main.lua" %*\r\n',
           );
         } else {
-          chmodSync(join(output, "bin", runtime), 0o755);
           writeFileSync(
             join(output, "bin/workbench-count"),
             '#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$here/' +
