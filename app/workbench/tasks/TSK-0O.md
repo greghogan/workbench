@@ -56,7 +56,7 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
 - [x] Deliver JVM support through Maven, including the starter, verified dependencies, runnable JAR, and native, Nix,
       and Guix qualification.
 - [x] Deliver the Gradle Multiplatform starter and qualify its JVM and JavaScript outputs in Node.js and browsers.
-- [ ] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
+- [x] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
 - [ ] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
 - [ ] Deliver the Android APK workflow and qualify it with an emulator.
 - [ ] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
@@ -109,7 +109,9 @@ and cause the coverage gate to fail.
 The Maven starter runs ktlint with a verified standalone distribution. Its Kotlin compiler plugin uses reviewed Guava
 and Plexus versions, and the frozen dependency graph is checked by the normal Maven advisory gate.
 
-The Gradle starter shares code across the JVM and JavaScript. The same JavaScript package runs in Node.js and Chromium.
-Workbench reads the configured targets and their operations, including targets declared in subprojects. Scoped Linux
-checks reuse one writable Gradle project view for the same read-only inputs. Automatic adoption recognizes Kotlin Gradle
-plugin declarations without evaluating them.
+The Gradle starter shares application code across JVM, JavaScript, and WebAssembly. Node.js and Chromium run the same
+JavaScript and WebAssembly outputs. Node.js also runs the WASI command. Workbench prepares the verified compiler and
+library inputs before offline checks. Workbench reads the targets and their operations from the configured Gradle build,
+including targets defined in subprojects. Scoped Linux checks reuse one writable Gradle project view for the same read-
+only inputs. Automatic adoption recognizes Kotlin Gradle plugin declarations and local version-catalog aliases without
+evaluating the build. Frozen check sessions reuse the verified target inventory.
