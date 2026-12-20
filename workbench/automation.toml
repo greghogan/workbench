@@ -719,6 +719,30 @@ language = "kotlin"
 path = "examples/languages/kotlin/gradle"
 input_groups = ["example-kotlin-gradle"]
 
+[[check]]
+name = "Kotlin/Native Linux desktop"
+path = "examples/languages/kotlin/gradle"
+role = "integration"
+input_groups = ["example-kotlin-gradle"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "linuxDesktop"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+environments = ["native"]
+
+[[check]]
+name = "Kotlin/Native macOS desktop"
+path = "examples/languages/kotlin/gradle"
+role = "integration"
+input_groups = ["example-kotlin-gradle"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "macDesktop"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["macos"]
+architectures = ["arm64"]
+environments = ["native"]
+
 [[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
