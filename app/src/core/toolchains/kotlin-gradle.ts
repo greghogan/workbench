@@ -283,15 +283,10 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       home: join(build, "gradle-home"),
     };
     mkdirSync(prepared.home, { recursive: true });
-    prepared.native = await kotlinNativeToolchain(
-      root,
-      build,
-      distribution,
-      role === "setup" && process.env.WORKBENCH_OFFLINE !== "1",
-      cancellation.signal,
-    );
+    const acquire = role === "setup" && process.env.WORKBENCH_PREPARE_HOST_CACHE === "1";
+    prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
     if (role === "setup") {
-      if (process.env.WORKBENCH_OFFLINE !== "1") await prepareNativeImageInputs(root, distribution);
+      if (acquire) await prepareNativeImageInputs(root, distribution);
       await prepareKotlinGradleInventory(prepared);
     } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
       await runGradleTasks(prepared, [selection]);

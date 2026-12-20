@@ -173,4 +173,10 @@ if (nativeHost == "macos-arm64") {
     from(layout.buildDirectory.dir("bin/iosDevice/releaseFramework"))
     into(new File(releaseDirectory, "ios-arm64"))
   }
+  tasks.register("checkIosSimulator", Exec) {
+    dependsOn("linkReleaseFrameworkIosDevice", "linkReleaseFrameworkIosSimulator")
+    executable("node")
+    args("scripts/check-ios.mjs", layout.buildDirectory.dir("bin/iosDevice/releaseFramework").get().asFile,
+      layout.buildDirectory.dir("bin/iosSimulator/releaseFramework").get().asFile)
+  }
 }

@@ -741,6 +741,17 @@ operating_systems = ["macos"]
 architectures = ["arm64"]
 environments = ["native"]
 
+[[check]]
+name = "Kotlin iOS device framework and simulator"
+path = "examples/languages/kotlin/gradle"
+role = "integration"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkIosSimulator"]
+stages = ["ci"]
+[check.ci]
+operating_systems = ["macos"]
+architectures = ["arm64"]
+environments = ["native"]
+
 [[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
