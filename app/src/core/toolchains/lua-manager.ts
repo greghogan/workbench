@@ -297,15 +297,18 @@ export async function prepareLuaTree(options: {
         if (process.platform !== "win32" && !findTool("find", env, project))
           throw new Error("LuaRocks needs find to inventory and deploy the locked modules");
         // Nix and Guix keep the C runtime outside LuaRocks' default search paths.
-        const rtLibrary =
+        const rtDirectory =
           process.platform === "linux"
-            ? execute(tools.compiler, ["-print-file-name=librt.a"], {
-                cwd: project,
-                env,
-                capture: true,
-                maxBuffer: 4096,
-                timeout: 10_000,
-              }).trim()
+            ? (env.WORKBENCH_LUA_RT_LIBDIR ??
+              dirname(
+                execute(tools.compiler, ["-print-file-name=librt.a"], {
+                  cwd: project,
+                  env,
+                  capture: true,
+                  maxBuffer: 4096,
+                  timeout: 10_000,
+                }).trim(),
+              ))
             : "";
         const spec = "workbench-locked-deps-1.0-1.rockspec";
         writeFileSync(
@@ -331,7 +334,7 @@ export async function prepareLuaTree(options: {
           "LUALIB=" + basename(tools.library),
           "CC=" + compilerCommand(tools.compiler),
           "LD=" + compilerCommand(tools.linker ?? tools.compiler),
-          ...(isAbsolute(rtLibrary) ? ["RT_LIBDIR=" + dirname(rtLibrary)] : []),
+          ...(isAbsolute(rtDirectory) ? ["RT_LIBDIR=" + rtDirectory] : []),
           // Native Windows rocks use the CRT file and console APIs. Their
           // declarations must be visible when the sources use POSIX aliases.
           ...(tools.linker ? ["CFLAGS=" + windowsRockFlags] : []),

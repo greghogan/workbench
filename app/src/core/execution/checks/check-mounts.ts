@@ -11,6 +11,7 @@ import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree } from "../../toolchains/lua-check.js";
+import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
 import { verifyCpanInstallation, perlCheckInstallation } from "../../toolchains/perl-manager.js";
@@ -442,6 +443,8 @@ interface PreparedMount {
 export async function preparedMounts(project: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const mounts: PreparedMount[] = [];
+  const konan = env.WORKBENCH_PREPARE_HOST_CACHE ? undefined : scopedKotlinNative(directory);
+  if (konan) mounts.push({ name: "konan", path: konan, variable: "WORKBENCH_CHECK_KONAN", environment: {} });
   for (const { role, series, path } of (await scopedLuaTree(project, directory, env, signal)) ?? []) {
     mounts.push({
       name: "lua-" + role,

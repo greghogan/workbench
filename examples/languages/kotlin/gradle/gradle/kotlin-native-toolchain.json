@@ -73,10 +73,10 @@
         "signature_sha256": "c0d5f34065d9bfbc46ce0ce50be5cdab997f72c92459b1710a03f39fe6c1c996"
       },
       {
-        "name": "llvm-21-aarch64-macos-dev-97",
-        "url": "https://download.jetbrains.com/kotlin/native/resources/llvm/21-aarch64-macos/llvm-21-aarch64-macos-dev-97.tar.gz",
-        "sha256": "ea38d0f448553599aba97a821d73b6ae08c30bd6b1ee005bfdd7a053499bf5c2",
-        "signature_sha256": "2be87dde408d1cde9eb2f114dfb25f37a20acb00f83e0cec9f301a0c141f71c8"
+        "name": "llvm-21-aarch64-macos-essentials-97",
+        "url": "https://download.jetbrains.com/kotlin/native/resources/llvm/21-aarch64-macos/llvm-21-aarch64-macos-essentials-97.tar.gz",
+        "sha256": "62fd78f090353aa7b2c6601ad6f95bd7a0b0558b18f86978043cc878321b408a",
+        "signature_sha256": "e0f5249af676dc5ad0fe1b883202698937811a1f3a855d4456029d0aac5e8aef"
       }
     ]
   }
