@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-N: Add Lua language support
@@ -34,7 +34,7 @@ tests never load before enforcing a coverage floor. OSV does not list a LuaRocks
 
 - [x] Prepare pinned Lua and LuaRocks and a verified, repeatable installation path for the locked rock graph on native
       and managed environments.
-- [ ] Deliver the Lua definition, starter, reference checks, and native and managed packages. Qualify the target matrix
+- [x] Deliver the Lua definition, starter, reference checks, and native and managed packages. Qualify the target matrix
       and document the Lua policy and supported checks.
 
 ## Implementing-agent detail
@@ -66,5 +66,14 @@ tests never load before enforcing a coverage floor. OSV does not list a LuaRocks
 
 ## Implementation account
 
-The pinned Lua runtime builds with the selected C compiler. LuaRocks stages reviewed source archives and installs
-dependency groups separately. Each prepared tree is bound to the interpreter ABI, platform, compiler, and lock.
+LuaRocks preparation preserves dependency groups, stages only reviewed archives, and binds each installed tree to the
+selected interpreter ABI, compiler, and inputs. The Linux qualification uses a namespaced pure-Lua rock and a C
+extension. It exercises dependency-group separation, cache reuse, missing input rejection, and distinct trees for two
+Lua 5.4 ABIs. The alternate interpreter rejects a C module built for the other ABI.
+
+The Lua starter uses the verified LuaRocks tree in the same check suite as the reference. LuaCov reports covered and
+missed executable lines in the application modules and counts shipped modules that Busted never loads. Scoped checks
+mount the verified prepared trees read-only. The native release includes its interpreter and runtime rocks. Its command
+and entry point come from the project’s release layout. The launcher finds packaged Lua modules and native rocks after
+relocation. Runtime and test trees share toolchain and lock inspection during preparation. The Nix closure and Guix
+package use the same source locks and run the installed command with networking disabled.

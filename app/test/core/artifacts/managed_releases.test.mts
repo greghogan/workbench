@@ -10,7 +10,7 @@ import { managedPreparationFixtures } from "../../fixtures/managed-preparation.m
 import { expect, test } from "vitest";
 
 const repository = resolve(import.meta.dirname, "../../../..");
-test("every example declares both managed release builders and source-owned behavioral verification", () => {
+test("each reference project declares both managed release builders and source-owned behavioral verification", () => {
   const config = readConfig(repository);
   const packages = releasePackageRows(readArtifactCatalog(repository));
   const owners = new Map(readProjects(repository).map(({ id, path }) => [path, id]));
@@ -20,6 +20,7 @@ test("every example declares both managed release builders and source-owned beha
       required(config.development, "Expected fixture value: config.development").profiles,
       "Expected fixture value",
     ).filter((profile) => profile.offline && profile.offline.kind !== "toolchain")) {
+      if (profile.offline?.paths && !profile.offline.paths.includes(root.path)) continue;
       const names =
         profile.builder === "nix"
           ? ["package.nix"]
@@ -32,7 +33,12 @@ test("every example declares both managed release builders and source-owned beha
           expect(required(profile.offline, "Expected fixture value").inputs).toContain(authority);
       }
     }
-    const owner = required(owners.get(root.path), `${root.path} must own its packaging recipes`);
+    const owner = owners.get(root.path);
+    if (!owner) {
+      // A secondary build root shares the enclosing example's packaging owner.
+      expect([...owners.keys()].some((path) => path !== "." && root.path.startsWith(path + "/"))).toBe(true);
+      continue;
+    }
     const builders = packages.filter(({ definition }) => definition.owner === owner).map(({ builder }) => builder);
     expect(builders).toEqual(expect.arrayContaining(["nix", "guix"]));
     if (root.language === "go") continue;

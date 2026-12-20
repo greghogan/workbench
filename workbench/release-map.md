@@ -18,3 +18,4 @@ No records.
 - [workbench-ruby](../examples/languages/ruby/workbench/release-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/release-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/release-map.md)
+- [workbench-lua](../examples/languages/lua/workbench/release-map.md)

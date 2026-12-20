@@ -10,6 +10,7 @@ import { packageManagerInstallationPlan } from "../../artifacts/package-manager.
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
+import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
 import { verifyCpanInstallation, perlCheckInstallation } from "../../toolchains/perl-manager.js";
@@ -57,6 +58,7 @@ export interface CheckIsolationGroup {
   backend: CheckIsolationBackend;
   coverage?: { contents: string | null };
   instrumented?: boolean;
+  luaTrees?: LuaTreeRole[];
   setup: { directory: string; command: string[] }[];
   preparedSetup?: "ruby-gems";
   build?: { name: string; outputs: string[]; key: string; reuse: boolean };
@@ -181,7 +183,11 @@ export function prepareCheckMounts(options: {
     return source;
   };
   const mavenRepository = env.WORKBENCH_MAVEN_REPOSITORY;
-  if (existsSync(join(directory, "pom.xml")) && mavenRepository && existsSync(mavenRepository)) {
+  if (
+    mavenRepository &&
+    existsSync(mavenRepository) &&
+    (existsSync(join(directory, "pom.xml")) || existsSync(join(directory, ".mvn/checksums/checksums.sha256")))
+  ) {
     tools.push({ source: cacheSource(mavenRepository), destination: mavenRepository });
   }
   if (existsSync(join(directory, "go.mod"))) {
@@ -430,13 +436,29 @@ interface PreparedMount {
   variable: string;
   path: string;
   environment: Record<string, string>;
+  luaTree?: LuaTreeRole;
 }
 
 // Validate each tree once at the mount boundary. The producer verified its bytes
 // during publication. Commands in the read-only view only need the bound receipt.
-export async function preparedMounts(directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+export async function preparedMounts(
+  project: string,
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  luaTrees: readonly LuaTreeRole[],
+  signal?: AbortSignal,
+) {
   signal?.throwIfAborted();
   const mounts: PreparedMount[] = [];
+  for (const { role, series, path } of await scopedLuaTree(project, directory, env, luaTrees, signal)) {
+    mounts.push({
+      name: "lua-" + role,
+      path,
+      variable: role === "test" ? "WORKBENCH_CHECK_LUA_TEST" : "WORKBENCH_CHECK_LUA_RUNTIME",
+      environment: { WORKBENCH_CHECK_LUA_SERIES: series },
+      luaTree: role,
+    });
+  }
   if (
     env.WORKBENCH_PERL_ABI &&
     env.WORKBENCH_PERL_COVERAGE !== undefined &&
