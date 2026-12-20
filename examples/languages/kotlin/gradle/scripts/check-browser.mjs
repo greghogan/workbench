@@ -29,6 +29,7 @@ try {
   const offlineContainer =
     linux && process.env.WORKBENCH_DEVCONTAINER === "1" && process.env.WORKBENCH_OFFLINE === "1";
   const isolated = offlineContainer || (linux && process.env.WORKBENCH_CHECK_SCOPED === "1");
+  const timeout = 30_000;
   const browser = spawnSync(
     "chrome-headless-shell",
     [
@@ -42,8 +43,12 @@ try {
       "--user-data-dir=" + join(scratch, "profile"),
       pathToFileURL(page).href,
     ],
-    { encoding: "utf8", timeout: 30_000 },
+    { encoding: "utf8", timeout },
   );
+  if (browser.error?.code === "ETIMEDOUT")
+    throw new Error(`Kotlin browser did not finish within ${timeout} ms.\n${browser.stdout}\n${browser.stderr}`, {
+      cause: browser.error,
+    });
   if (browser.error) throw browser.error;
   if (browser.status !== 0 || !browser.stdout.includes('<output id="result">3</output>')) {
     throw new Error(

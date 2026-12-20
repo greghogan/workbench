@@ -103,7 +103,8 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
 
 The shared Maven runner verifies late compiler artifacts and maps coverage to staged Java and Kotlin sources. The
 offline fixture exercises a mixed project, runs its packaged JAR on the declared Java 17 runtime and the development
-JDK, and rejects a post-Java-17 API.
+JDK, and rejects a post-Java-17 API. A missed method and an untouched source file appear in the retained JaCoCo report
+and cause the coverage gate to fail.
 
 The Maven starter runs ktlint with a verified standalone distribution. Its Kotlin compiler plugin uses reviewed Guava
 and Plexus versions, and the frozen dependency graph is checked by the normal Maven advisory gate.

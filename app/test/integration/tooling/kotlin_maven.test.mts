@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { javaCoverageSummary } from "../../../../scripts/java-coverage.mjs";
 
 const configured = process.env.WORKBENCH_TEST_KOTLIN_MAVEN_TOOLS;
 
@@ -83,12 +84,12 @@ await runJavaCheckCommand({
       }
       const coverage = JSON.parse(readFileSync(join(project, "coverage/coverage-summary.json"), "utf8")) as Record<
         string,
-        unknown
+        { lines: { total: number; covered: number } }
       >;
-      expect(Object.keys(coverage)).toEqual([
-        "src/main/java/org/example/workbench/WordRules.java",
-        "src/main/kotlin/org/example/workbench/Count.kt",
-      ]);
+      const javaSource = "src/main/java/org/example/workbench/WordRules.java";
+      const kotlinSource = "src/main/kotlin/org/example/workbench/Count.kt";
+      const unusedSource = "src/main/kotlin/org/example/workbench/Unused.kt";
+      expect(Object.keys(coverage)).toEqual([javaSource, kotlinSource]);
       const jar = join(release, "count", "count.jar");
       for (const java of [tools.minimumJava, join(tools.javaHome, "bin/java")]) {
         const result = spawnSync(java, ["-jar", jar, "97", "banana"], {
@@ -100,6 +101,18 @@ await runJavaCheckCommand({
         expect(result.status, result.error?.message ?? result.stderr).toBe(0);
         expect(result.stdout.trim()).toBe("2");
       }
+
+      appendFileSync(join(project, kotlinSource), "\nfun unusedInCount(): Int = 42\n");
+      writeFileSync(join(project, unusedSource), "package org.example.workbench\nfun unusedWordCount(): Int = 1\n");
+      const incomplete = offline("coverage");
+      expect(incomplete.status).toBe(1);
+      expect(incomplete.stdout + incomplete.stderr).toMatch(/lines covered ratio/);
+      const report = readFileSync(join(project, "coverage/jacoco.xml"), "utf8");
+      const lines = javaCoverageSummary(report, [javaSource, kotlinSource, unusedSource]);
+      const counted = lines[kotlinSource]?.lines;
+      expect(counted?.covered).toBeGreaterThan(0);
+      expect(counted?.total).toBeGreaterThan(counted?.covered ?? 0);
+      expect(lines[unusedSource]?.lines).toEqual({ covered: 0, total: 1 });
 
       writeFileSync(
         join(project, "src/main/kotlin/org/example/workbench/TooNew.kt"),
