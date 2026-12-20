@@ -86,6 +86,7 @@ gh workflow run native-diagnostics.yml --ref ci/browser-fix \
 | `windows-ruby-preparation` | Select `windows-x64`. | Builds and checks Ruby native extensions with a deep installation destination. |
 | `project-checks` | `project` is a registered language root. Set `check` to an exact configured name to run one check. | The selected root's CI checks and their prerequisites. Linux uses the configured offline and online partitions. |
 | `consumer-language` | `language` is one bundled starter ID, such as `ruby` or `cpp`. | The installed candidate's consumer scenarios for that language, including real checks and rejection of an introduced test failure. |
+| `kotlin-android` | Select `linux-x64` and the development profile. | Prepare SDK inputs, assemble the debug APK, and run it on a disposable emulator. |
 | `kotlin-native-cross` | Select `linux-x64` and the development profile. | Build the Linux and Windows desktop packages and run the cross-built executables on their native runners. |
 | `installed-services` | Select the native target. | The service installation and lifecycle suite on a disposable hosted runner. |
 | `signed-archive-import` | Select the native target. | Builds and signs a native toolchain archive and verifies offline import into an empty cache. Linux uses the configured verified toolchain image. |
