@@ -130,20 +130,24 @@ export async function prepareKotlinGradleInventory(prepared: PreparedGradle): Pr
   let failure: unknown;
   try {
     const file = join(scratch.directory, "targets.json");
-    await executeOwnedTool(
-      prepared.command,
-      [
-        ...invocation.args,
-        "--init-script",
-        join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"),
-        "workbenchKotlinTargets",
-      ],
-      {
-        cwd: prepared.root,
-        signal: prepared.signal,
-        owner: scratch.owner,
-        env: { ...invocation.env, WORKBENCH_KOTLIN_TARGETS_OUTPUT: file },
-      },
+    await withGradleProject(prepared, (cwd) =>
+      executeOwnedTool(
+        prepared.command,
+        [
+          ...invocation.args,
+          "--project-dir",
+          cwd,
+          "--init-script",
+          join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"),
+          "workbenchKotlinTargets",
+        ],
+        {
+          cwd,
+          signal: prepared.signal,
+          owner: scratch.owner,
+          env: { ...invocation.env, PWD: cwd, WORKBENCH_KOTLIN_TARGETS_OUTPUT: file },
+        },
+      ),
     );
     const model: unknown = JSON.parse(
       readBoundedFile(file, 1024 * 1024, "Kotlin Gradle target inventory").toString("utf8"),
@@ -183,16 +187,7 @@ function writableProject(path: string): boolean {
   }
 }
 
-async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
-  const invocation = preparedInvocation(prepared);
-  const run = (cwd: string) =>
-    executeOwnedTool(prepared.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
-      cwd,
-      env: { ...invocation.env, PWD: cwd },
-      signal: prepared.signal,
-    });
-  if (process.env.WORKBENCH_GRADLE_TRACE === "1")
-    console.error("Gradle source " + prepared.root + " writable " + String(writableProject(prepared.root)));
+async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) => Promise<unknown>) {
   if (writableProject(prepared.root)) {
     await run(prepared.root);
     return;
@@ -211,12 +206,22 @@ async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]
       if (/^(settings|build)\.gradle(?:\.kts)?$/.test(entry)) copyFileSync(source, destination);
       else symlinkSync(source, destination);
     }
-    if (process.env.WORKBENCH_GRADLE_TRACE === "1") console.error("Gradle workspace " + workspace.directory);
     await run(workspace.directory);
   } catch (error) {
     failure = error;
   }
   await settleCleanup([workspace.release], failure);
+}
+
+async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
+  const invocation = preparedInvocation(prepared);
+  await withGradleProject(prepared, (cwd) =>
+    executeOwnedTool(prepared.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
+      cwd,
+      env: { ...invocation.env, PWD: cwd },
+      signal: prepared.signal,
+    }),
+  );
 }
 
 export async function runPreparedKotlinGradleTarget(prepared: PreparedGradle, target: string, operation: Operation) {

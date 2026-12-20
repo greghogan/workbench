@@ -11,12 +11,12 @@ command = [ "node", "scripts/check.mjs", "type", "{workbench}" ]
 [[command]]
 role = "lint"
 requires_setup = false
-command = [ "sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" 'src/**/*.kt'" ]
+command = [ "sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"${WORKBENCH_KTLINT_JAR:-${WORKBENCH_CHECK_INPUTS:?Prepare ktlint for the selected environment}/ktlint/ktlint.jar}\" 'src/**/*.kt'" ]
 
 [[command]]
 role = "format-write"
 requires_setup = false
-command = [ "sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" --format 'src/**/*.kt'" ]
+command = [ "sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"${WORKBENCH_KTLINT_JAR:-${WORKBENCH_CHECK_INPUTS:?Prepare ktlint for the selected environment}/ktlint/ktlint.jar}\" --format 'src/**/*.kt'" ]
 stages = []
 
 [[command]]

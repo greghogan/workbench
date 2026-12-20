@@ -716,6 +716,10 @@ input_groups = ["example-kotlin"]
 language = "kotlin"
 path = "examples/languages/kotlin/gradle"
 input_groups = ["example-kotlin-gradle"]
+# Chromium creates its own namespaces. The browser checks keep the offline
+# network boundary without nesting Chromium inside a scoped mount namespace.
+check_inputs."JavaScript in Chromium" = []
+check_inputs."WebAssembly in Chromium" = []
 
 [[check_suite]]
 language = "perl"

@@ -2,9 +2,21 @@
   "schema_version": 1,
   "source_hashes": {
     ".mvn/checksums/checksums.sha256": "8b8f0d0969b061ac67fcd1771c53751771d433ae20bf94833c8f7a5ad6f8552a",
+    ".tool-versions": "0b9ae3ef676bfab00d6a4c5cdcf813b22118c1ab886e5c2897e70a2da96afb27",
+    "managed-extra-inputs.json": "da011e4ed0ea45b1a84ec097cde3ed56053106de24bb04925652a39633db28f7",
     "pom.xml": "fbc87eda7d4e527c47a1fc9588a905ae0a9f6f04a4da20ffb17985b7daae48df"
   },
   "inputs": [
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+      "hash": "sha256-hj+0Sd/z1oKiju+dAO/shufagCKKQToR0jXtp0ckeOU=",
+      "destination": "ktlint/ktlint.jar"
+    },
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+      "hash": "sha256-Fn0v1se1xMDXscSp2wEtPE9UdnWeFIET/G/tBdrBPJs=",
+      "destination": "ktlint/ktlint.jar.asc"
+    },
     {
       "url": "https://maven-central.storage-download.googleapis.com/maven2/com/fasterxml/jackson/jackson-bom/2.19.2/jackson-bom-2.19.2.pom",
       "hash": "sha256-IgBr5w/QGAmemcbCesCYIyDzoPPCzgU8VXA1eaXuowM=",
