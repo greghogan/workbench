@@ -33,8 +33,9 @@ report their results separately for each configured package and format. See the 
 
 Perl runs its Devel::Cover gate on native Linux x64. Its other targets run the behavioral and installed-command checks.
 
-The Kotlin row describes the Maven/JVM reference. The Gradle Multiplatform reference runs JVM, Node.js, and Chromium
-checks on native Linux x64. Select it with `workbench init --language kotlin --build-system gradle`.
+The Kotlin row describes the Maven/JVM reference. The [Gradle Multiplatform reference](../examples/languages/kotlin/gradle/README.md)
+runs JVM, Node.js, Chromium, and WASI checks on the four native platforms. Desktop and mobile builds use the compiler
+hosts and SDKs described in the reference. Select the Gradle starter with `workbench init --language kotlin --build-system gradle`.
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a

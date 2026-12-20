@@ -4,6 +4,7 @@ import {
   accessSync,
   constants,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -23,6 +24,7 @@ import { processCancellation } from "../runtime/owned-child.mjs";
 import { prepareNativeImageInputs } from "../artifacts/native-image-inputs.js";
 import { standaloneTools } from "./toolchains.js";
 import { kotlinNativeToolchain } from "./kotlin-native.js";
+import { managedInputRepository } from "../execution/environments/managed-inputs.js";
 
 const platforms = new Set(["jvm", "js", "wasm", "native", "androidJvm", "common"]);
 const operations = ["compile", "test", "package"] as const;
@@ -238,7 +240,8 @@ function writableProject(path: string): boolean {
 }
 
 async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) => Promise<unknown>) {
-  if (writableProject(prepared.root)) {
+  const windowsSnapshot = process.platform === "win32" && /[^\x20-\x7e]/u.test(prepared.root);
+  if (!windowsSnapshot && writableProject(prepared.root)) {
     await run(prepared.root);
     return;
   }
@@ -252,8 +255,11 @@ async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) =>
       if (outputs.has(entry)) continue;
       const source = join(prepared.root, entry);
       const destination = join(workspace.directory, entry);
+      // On Windows Gradle canonicalizes the project directory and follows junctions.
+      // An owned copy keeps Unicode paths out of the failing canonicalization step.
+      if (windowsSnapshot) cpSync(source, destination, { recursive: true, verbatimSymlinks: true });
       // Gradle uses the canonical paths of its project entry scripts.
-      if (/^(settings|build)\.gradle(?:\.kts)?$/.test(entry)) copyFileSync(source, destination);
+      else if (/^(settings|build)\.gradle(?:\.kts)?$/.test(entry)) copyFileSync(source, destination);
       else symlinkSync(source, destination);
     }
     await run(workspace.directory);
@@ -292,7 +298,9 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       build,
       signal: cancellation.signal,
       command: required(findTool("gradle"), "Install the selected Gradle with workbench tools install"),
-      javaHome: required(process.env.JAVA_HOME, "Select a JDK for Kotlin Gradle"),
+      javaHome:
+        process.env.JAVA_HOME ??
+        dirname(dirname(realpathSync(required(findTool("java"), "Select a JDK for Kotlin Gradle")))),
       version: required(standaloneTools(root).get("gradle"), "Declare the exact Gradle version in .tool-versions"),
       home: join(build, "gradle-home"),
     };
@@ -313,9 +321,11 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       else await runGradleTasks(prepared, [":assembleDebug"]);
     } else {
       const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
-      prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
+      const managed = managedInputRepository(root);
+      if (!managed)
+        prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
       if (role === "setup") {
-        if (acquire) await prepareNativeImageInputs(root, distribution);
+        if (acquire && !managed) await prepareNativeImageInputs(root, distribution);
         await prepareKotlinGradleInventory(prepared);
       } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
         await runGradleTasks(prepared, [selection]);

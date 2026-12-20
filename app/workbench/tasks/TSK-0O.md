@@ -112,3 +112,8 @@ The Gradle starter shares application code between the JVM and JavaScript builds
 JavaScript output. The build locks the compiler and library inputs, including Kotlin libraries distributed as `.klib`
 files. Workbench prepares those inputs before running the target checks offline and takes the target inventory from the
 configured Gradle build.
+
+The desktop reference uses publisher-signed Kotlin/Native inputs and mounts the prepared compiler and dependencies
+read-only during scoped checks. Linux x64 builds the Linux x64, Linux ARM64, and Windows x64 executables. macOS ARM64
+uses the selected Xcode to build the desktop binary and iOS frameworks. The Android build shares the common Kotlin
+source and uses a verified dependency graph for the Android Gradle plugin.
