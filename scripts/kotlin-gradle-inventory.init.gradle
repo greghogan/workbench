@@ -11,34 +11,34 @@ gradle.projectsEvaluated {
                 def configured = project.extensions.extraProperties.has('workbenchKotlinTasks') ?
                     project.extensions.extraProperties.get('workbenchKotlinTasks') : [:]
                 kotlin.targets.collect { target ->
-                def tasks = target.compilations.collect { it.compileTaskProvider.get() }.findAll { it.enabled }.collect { it.path }
-                def tests = target.hasProperty('testRuns') ? target.testRuns.collectMany { run ->
-                    def task = run.hasProperty('executionTask') ? run.executionTask.get() : null
-                    task != null && task.enabled ? [task.path] : []
-                } : []
-                def artifact = target.hasProperty('artifactsTaskName') ?
-                    project.tasks.findByName(target.artifactsTaskName) : null
-                def selected = { role, defaults ->
-                    def overrides = configured[target.name]?.get(role)
-                    if (overrides == null) return defaults
-                    overrides.collect { name ->
-                        def task = project.tasks.findByName(name)
-                        if (task == null || !task.enabled) {
-                            throw new GradleException("Unavailable Kotlin " + role + " task " + name + " for " + project.path + " / " + target.name)
+                    def tasks = target.compilations.collect { it.compileTaskProvider.get() }.findAll { it.enabled }.collect { it.path }
+                    def tests = target.hasProperty('testRuns') ? target.testRuns.collectMany { run ->
+                        def task = run.hasProperty('executionTask') ? run.executionTask.get() : null
+                        task != null && task.enabled ? [task.path] : []
+                    } : []
+                    def artifact = target.hasProperty('artifactsTaskName') ?
+                        project.tasks.findByName(target.artifactsTaskName) : null
+                    def selected = { role, defaults ->
+                        def overrides = configured[target.name]?.get(role)
+                        if (overrides == null) return defaults
+                        overrides.collect { name ->
+                            def task = project.tasks.findByName(name)
+                            if (task == null || !task.enabled) {
+                                throw new GradleException("Unavailable Kotlin " + role + " task " + name + " for " + project.path + " / " + target.name)
+                            }
+                            task.path
                         }
-                        task.path
                     }
-                }
-                [
-                    project: project.path,
-                    name: target.name,
-                    platform: target.platformType.toString(),
-                    nativeTarget: target.hasProperty('konanTarget') ? target.konanTarget.name : null,
-                    compile: selected('compile', tasks).unique().sort(),
-                    test: selected('test', tests).unique().sort(),
-                    browser: selected('browser', []).unique().sort(),
-                    package: selected('package', artifact == null || !artifact.enabled ? [] : [artifact.path]).unique().sort(),
-                ]
+                    [
+                        project: project.path,
+                        name: target.name,
+                        platform: target.platformType.toString(),
+                        nativeTarget: target.hasProperty('konanTarget') ? target.konanTarget.name : null,
+                        compile: selected('compile', tasks).unique().sort(),
+                        test: selected('test', tests).unique().sort(),
+                        browser: selected('browser', []).unique().sort(),
+                        package: selected('package', artifact == null || !artifact.enabled ? [] : [artifact.path]).unique().sort(),
+                    ]
                 }
             }.sort { left, right -> (left.project <=> right.project) ?: (left.name <=> right.name) }
             def output = System.getenv('WORKBENCH_KOTLIN_TARGETS_OUTPUT')

@@ -69,8 +69,7 @@ tests never load before enforcing a coverage floor. OSV does not list a LuaRocks
 LuaRocks preparation preserves dependency groups, stages only reviewed archives, and binds each installed tree to the
 selected interpreter ABI, compiler, and inputs. The Linux qualification uses a namespaced pure-Lua rock and a C
 extension. It exercises dependency-group separation, cache reuse, missing input rejection, and distinct trees for two
-Lua 5.4 ABIs. The extended language tooling check builds the second ABI and verifies that its interpreter rejects a C
-module built for the first.
+Lua 5.4 ABIs. The alternate interpreter rejects a C module built for the other ABI.
 
 The Lua starter uses the verified LuaRocks tree in the same check suite as the reference. LuaCov reports covered and
 missed executable lines in the application modules and counts shipped modules that Busted never loads. Scoped checks

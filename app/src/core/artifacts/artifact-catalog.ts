@@ -468,7 +468,7 @@ export function readArtifactCatalog(root: string, alternate?: string): ArtifactC
   const catalog = decodeArtifactCatalog(readConfigurationToml(path), new Set(projects.keys()));
   let roots: Set<string> | undefined;
   for (const [name, recipe] of Object.entries(catalog.recipes)) {
-    if (!("path" in recipe) || recipe.path === undefined) continue;
+    if (!("path" in recipe)) continue;
     roots ??= new Set(readLanguageRoots(root).map(({ path }) => path));
     const owner = required(projects.get(recipe.owner), "Missing artifact recipe owner");
     if (!roots.has(recipe.path) || (owner !== "." && recipe.path !== owner && !recipe.path.startsWith(owner + "/")))

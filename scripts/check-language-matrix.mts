@@ -43,7 +43,7 @@ const rows = referenceLanguages(process.cwd())
 const expected = [["Language", ...platforms.map(([name]) => name)], ...rows.map(({ row }) => row)];
 const guide = readFileSync("docs/languages.md", "utf8");
 const section = guide.split(/^## Supported languages and platforms\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-const table = section.match(/^\|[^\r\n]*(?:\r?\n\|[^\r\n]*)*/m)?.[0] ?? "";
+const table = /^\|[^\r\n]*(?:\r?\n\|[^\r\n]*)*/m.exec(section)?.[0] ?? "";
 const actual = table
   .split(/\r?\n/)
   .filter((line) => line.startsWith("|"))
