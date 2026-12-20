@@ -1,0 +1,14 @@
+{
+  "src/count.lua": {
+    "lines": {
+      "total": 13,
+      "covered": 13
+    }
+  },
+  "src/main.lua": {
+    "lines": {
+      "total": 3,
+      "covered": 0
+    }
+  }
+}
