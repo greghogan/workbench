@@ -167,17 +167,13 @@ export async function prepareKotlinGradleInventory(prepared: PreparedGradle): Pr
   let failure: unknown;
   try {
     const file = join(scratch.directory, "targets.json");
+    // The Gradle launcher can lose Unicode in the installed npm prefix on Windows.
+    const init = join(scratch.directory, "kotlin-targets.gradle");
+    copyFileSync(join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"), init);
     await withGradleProject(prepared, (cwd) =>
       executeOwnedTool(
         invocation.command,
-        [
-          ...invocation.args,
-          "--project-dir",
-          cwd,
-          "--init-script",
-          join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"),
-          "workbenchKotlinTargets",
-        ],
+        [...invocation.args, "--project-dir", cwd, "--init-script", init, "workbenchKotlinTargets"],
         {
           cwd,
           signal: prepared.signal,
