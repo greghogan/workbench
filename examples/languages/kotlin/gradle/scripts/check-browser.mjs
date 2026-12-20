@@ -25,12 +25,16 @@ try {
   );
   // Scoped Linux checks and offline containers already isolate this local
   // fixture, and can prevent Chromium from creating a nested user namespace.
-  const offlineContainer = process.env.WORKBENCH_DEVCONTAINER === "1" && process.env.WORKBENCH_OFFLINE === "1";
-  const isolated = process.platform === "linux" && (process.env.WORKBENCH_CHECK_SCOPED === "1" || offlineContainer);
+  const linux = process.platform === "linux";
+  const offlineContainer =
+    linux && process.env.WORKBENCH_DEVCONTAINER === "1" && process.env.WORKBENCH_OFFLINE === "1";
+  const isolated = offlineContainer || (linux && process.env.WORKBENCH_CHECK_SCOPED === "1");
   const browser = spawnSync(
     "chrome-headless-shell",
     [
       ...(isolated ? ["--no-sandbox"] : []),
+      // Direct child startup also works under user-mode emulation.
+      ...(offlineContainer ? ["--no-zygote"] : []),
       "--allow-file-access-from-files",
       "--disable-background-networking",
       "--virtual-time-budget=5000",
@@ -43,7 +47,7 @@ try {
   if (browser.error) throw browser.error;
   if (browser.status !== 0 || !browser.stdout.includes('<output id="result">3</output>')) {
     throw new Error(
-      `Kotlin browser verification failed (exit ${browser.status})\n${browser.stdout}\n${browser.stderr}`,
+      `Kotlin browser verification failed (${browser.signal ?? `exit ${browser.status}`})\n${browser.stdout}\n${browser.stderr}`,
     );
   }
   console.log("Kotlin JavaScript returned 3 in Chromium");

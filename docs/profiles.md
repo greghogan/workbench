@@ -348,9 +348,9 @@ executable and project sources are supplied when starting the container; updatin
 image. Preparation establishes matching offline verification evidence; publication verifies the current checkout through
 a fresh offline build and execution. By default, verification uses the shared recipe's `build` and `smoke` roles for the
 profile's `offline.paths`, or all registered language roots when paths are omitted. It does not require matching CI
-targets. All ten bundled language starters use executable README console examples as their smoke commands, reusing their
-ordinary documentation checks. Project-owned language definitions or additional checks can supply application smoke
-commands; `offline.verify` optionally replaces the complete verifier. The native shared preparation recipe also runs
+targets. Starters with executable README console examples can reuse their documentation checks as smoke commands.
+Project-owned language definitions or additional checks can supply application smoke commands. Set `offline.verify`
+to replace the complete verifier. The native shared preparation recipe also runs
 each root's `acquire` role to retain locked inputs without executing full test suites. Complete lint, unit, coverage,
 and browser suites run through CI, independently of image qualification.
 

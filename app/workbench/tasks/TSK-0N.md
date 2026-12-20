@@ -32,9 +32,9 @@ tests never load before enforcing a coverage floor. OSV does not list a LuaRocks
 
 ## Delivery checklist
 
-- [ ] Prepare pinned Lua and LuaRocks and a verified, repeatable installation path for the locked rock graph on native
+- [x] Prepare pinned Lua and LuaRocks and a verified, repeatable installation path for the locked rock graph on native
       and managed environments.
-- [ ] Deliver the Lua definition, starter, reference checks, and native and managed packages. Qualify the target matrix
+- [x] Deliver the Lua definition, starter, reference checks, and native and managed packages. Qualify the target matrix
       and document the Lua policy and supported checks.
 
 ## Implementing-agent detail
