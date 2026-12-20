@@ -108,12 +108,12 @@ JDK, and rejects a post-Java-17 API.
 The Maven starter runs ktlint with a verified standalone distribution. Its Kotlin compiler plugin uses reviewed Guava
 and Plexus versions, and the frozen dependency graph is checked by the normal Maven advisory gate.
 
-The Gradle starter shares application code between the JVM and JavaScript builds. Node.js and Chromium run the same
-JavaScript output. The build locks the compiler and library inputs, including Kotlin libraries distributed as `.klib`
-files. Workbench prepares those inputs before running the target checks offline and takes the target inventory from the
-configured Gradle build.
+The Gradle starter shares application code across JVM, JavaScript, and WebAssembly. Node.js and Chromium run the same
+JavaScript and WebAssembly outputs. Node.js also runs the WASI command. Workbench prepares the verified compiler and
+library inputs before offline checks and takes the target inventory from the configured Gradle build.
 
 The desktop reference uses publisher-signed Kotlin/Native inputs and mounts the prepared compiler and dependencies
 read-only during scoped checks. Linux x64 builds the Linux x64, Linux ARM64, and Windows x64 executables. macOS ARM64
-uses the selected Xcode to build the desktop binary and iOS frameworks. The Android build shares the common Kotlin
-source and uses a verified dependency graph for the Android Gradle plugin.
+uses the selected Xcode to build the desktop binary and the iOS device and simulator frameworks. The simulator app calls
+the shared word-count function through the Kotlin framework. The Android build shares that function and uses a verified
+dependency graph for the Android Gradle plugin. Its emulator check launches the APK and verifies the result.

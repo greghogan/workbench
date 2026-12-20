@@ -6,16 +6,14 @@ targets. The example in this repository includes the additional targets.
 
 ## Native build and run
 
-```sh
-workbench tools install
-workbench prepare
-workbench check
-```
-
 The checks compile shared sources for the JVM, JavaScript, and WebAssembly. The JavaScript and Wasm Web targets both
 run in Node.js and Chromium. The WASI command uses Node.js's WASI runtime. Gradle uses a dedicated home and an
 offline repository prepared from checksummed inputs. The Gradle distribution and compiler dependencies have
 separate pins.
+
+## Desktop and iOS
+
+Run `workbench tools install`, `workbench prepare`, and `workbench check` to check the reference.
 
 `workbench check --role release` packages the Wasm modules and their launchers. Run each packaged `.mjs` launcher
 with Node.js from any directory. The reference prepares the signed Kotlin/Native compiler on Linux x64 and macOS ARM64.

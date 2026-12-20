@@ -73,4 +73,5 @@ Lua 5.4 ABIs. The interpreter rejects a C module built for the other ABI.
 
 The Lua starter uses the verified LuaRocks tree in the same check suite as the reference. LuaCov reports covered and
 missed executable lines in the application modules and counts shipped modules that Busted never loads. Scoped checks
-mount the verified prepared trees read-only. The native release includes its interpreter and runtime rocks.
+mount the verified prepared trees read-only. The native release includes its interpreter and runtime rocks. The Nix
+closure and Guix package use the same source locks and run the installed command with networking disabled.
