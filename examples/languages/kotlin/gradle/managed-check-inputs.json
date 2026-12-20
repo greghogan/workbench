@@ -1,9 +1,26 @@
 {
   "schema_version": 1,
   "source_hashes": {
-    ".mvn/checksums/checksums.sha256": "ce6073d0ed325382588aef3f8a3c8163057b1b578ef68ffd953e4b38f0f68239"
+    ".mvn/checksums/checksums.sha256": "ce6073d0ed325382588aef3f8a3c8163057b1b578ef68ffd953e4b38f0f68239",
+    ".tool-versions": "2ee518f4842f7186787f974345516bbb52018ea4e524d5a8489f1ff9305e3c78",
+    "managed-extra-inputs.json": "6258325b8171bb0e6fe4350127d0d2a72fc41aed0ef374f030674e89a689c942"
   },
   "inputs": [
+    {
+      "url": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip",
+      "hash": "sha256-3OdvVfjiUaOh8TDrEg8ws9Jx3it2ybBynTFrWhttwB8=",
+      "destination": "gradle/gradle-9.8.1-bin.zip"
+    },
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint",
+      "hash": "sha256-hj+0Sd/z1oKiju+dAO/shufagCKKQToR0jXtp0ckeOU=",
+      "destination": "ktlint/ktlint.jar"
+    },
+    {
+      "url": "https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint.asc",
+      "hash": "sha256-Fn0v1se1xMDXscSp2wEtPE9UdnWeFIET/G/tBdrBPJs=",
+      "destination": "ktlint/ktlint.jar.asc"
+    },
     {
       "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/code/gson/gson-parent/2.14.0/gson-parent-2.14.0.pom",
       "hash": "sha256-grD2aUxXWKuLsH4FYwII1Q9YnUteBP0KBG1Zzfe6PR0=",

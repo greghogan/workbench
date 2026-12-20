@@ -52,9 +52,21 @@ try {
   run(["codesign", "--force", "--sign", "-", framework]);
   run(["codesign", "--force", "--sign", "-", app]);
   simulator = run(["simctl", "create", "Workbench Kotlin", device.deviceTypeIdentifier, runtime.identifier]);
+  console.log(`Booting iOS Simulator (${runtime.identifier}).`);
   run(["simctl", "boot", simulator]);
   run(["simctl", "bootstatus", simulator, "-b"], 240_000);
-  run(["simctl", "install", simulator, app], 60_000);
+  console.log("Installing the Kotlin application in iOS Simulator.");
+  try {
+    run(["simctl", "install", simulator, app], 120_000);
+  } catch (error) {
+    if (error.code !== "ETIMEDOUT") throw error;
+    try {
+      run(["simctl", "get_app_container", simulator, "org.example.workbench.kotlincount"], 15_000);
+    } catch {
+      console.log("Retrying app installation after Simulator did not respond.");
+      run(["simctl", "install", simulator, app], 90_000);
+    }
+  }
   const output = run(
     ["simctl", "launch", "--console", "--terminate-running-process", simulator, "org.example.workbench.kotlincount"],
     60_000,

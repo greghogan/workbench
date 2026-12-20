@@ -22,15 +22,17 @@
      (list #:modules '((guix build utils) (ice-9 ftw))
            #:builder #~(begin
                         (use-modules (guix build utils) (ice-9 ftw))
-                        (invoke #$(file-append (specification->package "unzip") "/bin/unzip") "-q" #$source)
-                        (rename-file (car (scandir "." (lambda (item) (string-prefix? "gradle-" item)))) #$output))))
+                        (mkdir-p #$output)
+                        (invoke #$(file-append (specification->package "unzip") "/bin/unzip") "-q" #$source "-d" #$output)
+                        (let ((directory (car (scandir #$output (lambda (item) (string-prefix? "gradle-" item))))))
+                          (symlink (string-append directory "/bin") (string-append #$output "/bin"))))))
     (home-page "https://gradle.org/")
     (synopsis "Pinned Gradle distribution for Workbench checks")
     (description "Verified Gradle binaries for the Kotlin Multiplatform reference.")
     (license license:asl2.0)))
 
 (manifest-add
- (specifications->manifest '("bash" "coreutils" "git" "openjdk:jdk" "node" "nss-certs"))
+ (specifications->manifest '("bash" "coreutils" "findutils" "git" "openjdk:jdk" "node" "nss-certs"))
  (map package->manifest-entry
       (append (list gradle (load (string-append root "/../../../../browser.scm")))
               (if (equal? (getenv "WORKBENCH_ARTIFACT_KIND") "toolchain") '()

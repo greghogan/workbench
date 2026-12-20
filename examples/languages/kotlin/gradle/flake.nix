@@ -15,7 +15,7 @@
           exec ${pkgs.chromium}/bin/chromium --headless "$@"
         '';
         shell = dependencies: pkgs.mkShell {
-          packages = with pkgs; [ jdk25 nodejs_24 git gradle browser ]
+          packages = with pkgs; [ jdk25 nodejs_24 findutils git gradle browser ]
             ++ pkgs.lib.optionals dependencies [ (import ./check-inputs.nix { inherit pkgs; }) ];
           JAVA_HOME = pkgs.jdk25;
         };
