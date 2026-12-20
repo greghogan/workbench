@@ -111,3 +111,5 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-ruby](../examples/languages/ruby/workbench/decision-map.md)
 - [workbench-rust](../examples/languages/rust/workbench/decision-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/decision-map.md)
+- [workbench-lua](../examples/languages/lua/workbench/decision-map.md)
+- [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)

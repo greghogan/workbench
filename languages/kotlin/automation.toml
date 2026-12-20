@@ -1,0 +1,63 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = [ "node", "scripts/check.mjs", "setup", "{workbench}" ]
+
+[[command]]
+role = "type"
+command = [ "node", "scripts/check.mjs", "type", "{workbench}" ]
+
+[[command]]
+role = "test"
+command = [ "node", "scripts/check.mjs", "test", "{workbench}" ]
+warn_seconds = 120
+
+[command.coverage]
+command = [ "node", "scripts/check.mjs", "coverage", "{workbench}" ]
+stages = [ "commit", "ci" ]
+environments = [ "native" ]
+
+[command.coverage.ci]
+operating_systems = [ "linux" ]
+architectures = [ "x64" ]
+toolchain = false
+
+[[command]]
+role = "build"
+command = [ "node", "scripts/check.mjs", "build", "{workbench}" ]
+
+[[command]]
+role = "release"
+command = [ "node", "scripts/check.mjs", "release", "{workbench}" ]
+stages = []
+
+[[command]]
+role = "clean"
+command = [ "node", "{workbench}/scripts/clean.mjs", "build", "target", "dist", "coverage" ]
+stages = []
+
+[[command]]
+role = "distclean"
+command = [ "node", "{workbench}/scripts/clean.mjs", "build", "target", "dist", "coverage" ]
+stages = []
+
+[[command]]
+role = "advisory"
+requires_setup = false
+online = true
+command = [ "node", "{workbench}/bin/workbench.mjs", "advisories", "kotlin" ]
+stages = [ "ci" ]
+
+[[command]]
+role = "dependency-lock"
+requires_setup = false
+online = true
+command = [ "node", "{workbench}/bin/workbench.mjs", "tools", "maven", "prepare", "--output", "build/maven-proposal" ]
+stages = []
+
+[[command]]
+role = "acquire"
+environment = "native"
+command = [ "node", "{workbench}/bin/workbench.mjs", "native-image-inputs" ]
+stages = []

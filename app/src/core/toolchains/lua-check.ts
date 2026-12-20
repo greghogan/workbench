@@ -1,0 +1,198 @@
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { ownedPath } from "../runtime/paths.js";
+import { processCancellation } from "../runtime/owned-child.mjs";
+import { createCacheScratch } from "../runtime/owned-scratch.mjs";
+import { required } from "../runtime/invariants.js";
+import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
+import { readLanguageRoots } from "../projects/project-configuration.js";
+import { prepareLuaTree, type LuaPreparationTools } from "./lua-manager.js";
+import { executeOwnedTool, findTool } from "./tool-execution.js";
+
+const luaCovReporter = `
+local reporters = require("luacov.reporter")
+local reporter = setmetatable({}, reporters.ReporterBase)
+reporter.__index = reporter
+local summary = {}
+function reporter:on_file_error(filename, operation, message)
+  error(operation .. " " .. filename .. ": " .. message)
+end
+function reporter:on_end_file(filename, covered, missed)
+  local path = filename:gsub(string.char(92), "/")
+  assert(not summary[path], "Duplicate Lua coverage path: " .. path)
+  summary[path] = { lines = { covered = covered, total = covered + missed } }
+end
+function reporter:on_end()
+  self:write(require("dkjson").encode(summary), "\\n")
+end
+reporters.report(reporter)
+`;
+
+async function runLuaCoverage(
+  directory: string,
+  interpreter: string,
+  test: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+) {
+  const work = createCacheScratch(required(env.WORKBENCH_BUILD_DIR, "Run coverage through Workbench"), "lua-coverage");
+  let failure: unknown;
+  try {
+    const configuration = join(work.directory, "config.lua");
+    const report = join(work.directory, "report.lua");
+    const output = join(directory, "coverage");
+    mkdirSync(output, { recursive: true });
+    writeFileSync(
+      configuration,
+      `
+return {
+  include = { "^src/" },
+  includeuntestedfiles = { "src" },
+  statsfile = os.getenv("WORKBENCH_LUA_COVERAGE_STATS"),
+  reportfile = "coverage/coverage-summary.json",
+}
+`,
+    );
+    writeFileSync(report, luaCovReporter);
+    const context = {
+      cwd: directory,
+      env: { ...env, LUACOV_CONFIG: configuration, WORKBENCH_LUA_COVERAGE_STATS: join(work.directory, "stats") },
+      signal,
+      owner: work.owner,
+    };
+    await executeOwnedTool(interpreter, ["-lluacov", test, "test"], context);
+    await executeOwnedTool(interpreter, [report], context);
+  } catch (error) {
+    failure = error;
+  }
+  await settleCleanup([work.release], failure);
+}
+
+function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTools {
+  const requiredTool = (name: string) => {
+    const tool = findTool(name, env, directory);
+    if (!tool) throw new Error(`The selected Lua environment needs ${name}`);
+    return tool;
+  };
+  const interpreter = requiredTool("lua");
+  const root = env.WORKBENCH_LUA_NATIVE_ROOT ?? resolve(dirname(interpreter), "..");
+  const rocks = env.WORKBENCH_LUAROCKS_NATIVE_ROOT;
+  const compiler = env.WORKBENCH_CC ?? requiredTool(env.WORKBENCH_COMPILER === "clang" ? "clang" : "cc");
+  const library =
+    env.WORKBENCH_LUA_LIBRARY ?? join(root, "lib", process.platform === "win32" ? "lua54.lib" : "liblua.a");
+  return {
+    interpreter,
+    compiler,
+    include: env.WORKBENCH_LUA_INCLUDE ?? join(root, "include"),
+    library,
+    luaRocks: rocks ? join(rocks, "src/bin/luarocks") : requiredTool("luarocks"),
+    luaRocksAdmin: rocks ? join(rocks, "src/bin/luarocks-admin") : requiredTool("luarocks-admin"),
+    ...(rocks ? { luaRocksModules: join(rocks, "src") } : {}),
+  };
+}
+
+function luaFiles(directory: string, ...roots: string[]): string[] {
+  return roots.flatMap((root) =>
+    readdirSync(join(directory, root), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".lua"))
+      .map((entry) => join(entry.parentPath, entry.name)),
+  );
+}
+
+export async function executeLuaCheck(root: string, directory: string, distribution: string, role: string) {
+  const cancellation = processCancellation();
+  const { signal } = cancellation;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^LUA(?:_INIT|_PATH|_CPATH)/i.test(name)),
+  );
+  const tools = luaTools(directory, env);
+  const rockspec = readLanguageRoots(root).find(
+    (entry) => entry.language === "lua" && resolve(root, entry.path) === directory,
+  )?.rockspec;
+  const prepare = (selected: "runtime" | "test") =>
+    prepareLuaTree({
+      directory,
+      distribution,
+      tools,
+      role: selected,
+      signal,
+      env,
+      ...(rockspec ? { rockspec } : {}),
+    });
+  const run = (command: string, args: string[]) => executeOwnedTool(command, args, { cwd: directory, env, signal });
+  let failure: unknown;
+  try {
+    switch (role) {
+      case "setup":
+        await prepare("test");
+        return;
+      case "format":
+      case "format-write":
+        await run("stylua", [...(role === "format" ? ["--check"] : []), "src", "test"]);
+        return;
+      case "type":
+        await run("luac", ["-p", ...luaFiles(directory, "src", "test")]);
+        return;
+      case "release": {
+        const tree = await prepare("runtime");
+        const output = ownedPath(
+          resolve(env.WORKBENCH_RELEASE_OUTPUT ?? env.WORKBENCH_DIST_DIR ?? join(directory, "dist")),
+          "lua",
+        );
+        mkdirSync(join(output, "bin"), { recursive: true });
+        cpSync(join(directory, "src"), join(output, "app"), { recursive: true });
+        for (const name of ["share", "lib"])
+          if (existsSync(join(tree.directory, name)))
+            cpSync(join(tree.directory, name), join(output, name), { recursive: true });
+        const runtime = basename(tools.interpreter);
+        cpSync(tools.interpreter, join(output, "bin", runtime));
+        if (process.platform === "win32") {
+          const dll = join(dirname(tools.interpreter), "lua54.dll");
+          if (existsSync(dll)) cpSync(dll, join(output, "bin/lua54.dll"));
+          writeFileSync(
+            join(output, "bin/workbench-count.cmd"),
+            '@echo off\r\n"%~dp0' + runtime + '" -E "%~dp0..\\app\\main.lua" %*\r\n',
+          );
+        } else {
+          chmodSync(join(output, "bin", runtime), 0o755);
+          writeFileSync(
+            join(output, "bin/workbench-count"),
+            '#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$here/' +
+              runtime +
+              '" -E "$here/../app/main.lua" "$@"\n',
+            { mode: 0o755 },
+          );
+        }
+        return;
+      }
+      case "lint":
+      case "test":
+      case "coverage": {
+        const tree = await prepare("test");
+        const modules = join(tree.directory, "share/lua", tree.series);
+        const cmodules = join(tree.directory, "lib/lua", tree.series);
+        const extension = process.platform === "win32" ? "dll" : "so";
+        env.LUA_PATH = ["src/?.lua", join(modules, "?.lua"), join(modules, "?/init.lua")].join(";");
+        env.LUA_CPATH = join(cmodules, "?." + extension);
+        const test = join(tree.directory, "bin/busted");
+        if (role === "coverage") {
+          await runLuaCoverage(directory, tools.interpreter, test, env, signal);
+          return;
+        }
+        await run(
+          tools.interpreter,
+          role === "lint"
+            ? [join(tree.directory, "bin/luacheck"), "--std", "lua54+busted", "src", "test"]
+            : [test, "test"],
+        );
+        return;
+      }
+      default:
+        throw new Error("Unknown Lua check role " + role);
+    }
+  } catch (error) {
+    failure = error;
+  } finally {
+    await settleCleanup([cancellation.close], failure);
+  }
+}

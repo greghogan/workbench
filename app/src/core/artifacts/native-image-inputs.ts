@@ -15,6 +15,8 @@ import { readBoundedFileAsync } from "../runtime/file-reads.js";
 import { retainPnpmMetadata } from "./pnpm-metadata.js";
 import { cpanLockFile } from "../toolchains/cpan-lock.mjs";
 import { rakuLockFile } from "../toolchains/raku-lock.mjs";
+import { luaArchiveInputs, luaLockFile, readLuaArchives } from "../toolchains/lua-lock.mjs";
+import { lockedArchives } from "../toolchains/locked-archives.js";
 import { acquireRakuInputs } from "../toolchains/raku-manager.js";
 import { acquirePerlInputs } from "../toolchains/perl-manager.js";
 
@@ -40,6 +42,13 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
       await acquireRakuInputs(directory, distribution, cancellation.signal);
     if (existsSync(join(directory, cpanLockFile)))
       await acquirePerlInputs(directory, distribution, cancellation.signal);
+    if (existsSync(join(directory, luaLockFile)))
+      await lockedArchives(
+        directory,
+        distribution,
+        readLuaArchives(directory).flatMap(luaArchiveInputs),
+        cancellation.signal,
+      );
     if (existsSync(join(directory, "go.mod"))) {
       const sums = join(directory, "go.sum");
       // The pruned build graph can omit test dependencies needed by offline go mod tidy.

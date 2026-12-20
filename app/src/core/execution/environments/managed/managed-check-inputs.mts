@@ -1,3 +1,4 @@
+import { mavenChecksums } from "../../../toolchains/maven/maven-lock.mjs";
 import { required, record, records, string, strings, stringRecord } from "../../../runtime/values.mjs";
 import { dependencyInputHash } from "../../../toolchains/dependency-identity.mjs";
 import { type ManagedSource, managedSource, managedDeclaration } from "./managed-source-contract.mjs";
@@ -38,6 +39,7 @@ import {
   readRakuLock,
 } from "../../../toolchains/raku-lock.mjs";
 import { cpanInputFiles, cpanLockFile, readCpanLock } from "../../../toolchains/cpan-lock.mjs";
+import { luaArchiveDestination, luaInputFiles, luaLockFile, readLuaArchives } from "../../../toolchains/lua-lock.mjs";
 
 function packagePlatform(value: Record<string, unknown>): PackagePlatform {
   return Object.fromEntries(
@@ -112,18 +114,10 @@ export function npmCheckInputs(root: string) {
 }
 
 export function mavenCheckInputs(root: string) {
-  return text(root, ".mvn/checksums/checksums.sha256")
-    .trim()
-    .split("\n")
-    .map((line) => {
-      const match = /^([a-f0-9]{64}) {2}([A-Za-z0-9._+/-]+)$/.exec(line);
-      if (!match) throw new Error("Invalid locked Maven checksum");
-      return artifact(
-        `https://maven-central.storage-download.googleapis.com/maven2/${String(match[2])}`,
-        sri(required(match[1], "Missing Maven checksum")),
-        `maven/${String(match[2])}`,
-      );
-    });
+  const checksums = mavenChecksums(text(root, ".mvn/checksums/checksums.sha256"));
+  return Array.from(checksums, ([path, digest]) =>
+    artifact(`https://maven-central.storage-download.googleapis.com/maven2/${path}`, sri(digest), `maven/${path}`),
+  );
 }
 
 export function rubyLockChecksums(root: string) {
@@ -333,6 +327,26 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
           artifact(entry.url, rakuArchiveIntegrity(entry), rakuArchiveDestination(entry)),
         ),
       rakuInputFiles,
+    ],
+    [
+      luaLockFile,
+      (root: string) =>
+        readLuaArchives(root).flatMap((archive) => [
+          artifact(archive.url, sri(archive.sha256), luaArchiveDestination(archive)),
+          ...(archive.rockspec
+            ? [
+                artifact(
+                  archive.rockspec.url,
+                  sri(archive.rockspec.sha256),
+                  `luarocks/${archive.name}-${archive.version}/${archive.name.split("/").at(-1)}-${archive.version}.rockspec`,
+                ),
+              ]
+            : []),
+          ...(archive.signature
+            ? [artifact(archive.signature.url, sri(archive.signature.sha256), luaArchiveDestination(archive) + ".sig")]
+            : []),
+        ]),
+      luaInputFiles,
     ],
     [".mvn/checksums/checksums.sha256", mavenCheckInputs, ["pom.xml", ".mvn/checksums/checksums.sha256"]],
     [

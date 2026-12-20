@@ -825,3 +825,11 @@ stages = []
 project = "workbench-app"
 source_map = "workbench/source-map.md"
 source_paths = ["src", "test", "resources"]
+
+[[check_suite]]
+language = "lua"
+path = "examples/languages/lua"
+
+[[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin"

@@ -289,6 +289,8 @@ export async function prepareMavenDependencies(
         if (!failure) await Promise.allSettled(pending.values());
         if (authenticationFailure) throw authenticationFailure;
         if (failure) throw failure;
+        // Some plugins resolve their own compiler inputs after go-offline has finished.
+        for (const path of config.additionalArtifacts ?? []) await acquire(path);
       });
       signal.throwIfAborted();
       assertMavenFiles(inputs.files);

@@ -73,6 +73,16 @@ id = "workbench-typescript"
 name = "typescript"
 path = "examples/languages/typescript"
 
+[[project]]
+id = "workbench-lua"
+name = "lua"
+path = "examples/languages/lua"
+
+[[project]]
+id = "workbench-kotlin"
+name = "kotlin"
+path = "examples/languages/kotlin"
+
 [[language_root]]
 ci_compatibility = false
 language = "typescript"
@@ -156,3 +166,19 @@ path = "examples/languages/perl"
 ci_compatibility = false
 language = "raku"
 path = "examples/languages/raku"
+
+[[language_root]]
+ci_compatibility = false
+ci_environments = []
+language = "lua"
+path = "examples/languages/lua"
+compiler = "clang"
+standard = "17"
+compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
+
+[[language_root]]
+ci_compatibility = false
+ci_environments = []
+language = "kotlin"
+path = "examples/languages/kotlin"
+build_system = "maven"

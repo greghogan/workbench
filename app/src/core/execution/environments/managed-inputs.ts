@@ -1,3 +1,4 @@
+import { hashFile, readBoundedFile } from "../../runtime/file-reads.js";
 import { createHash } from "node:crypto";
 import { dependencyInputHash } from "../../toolchains/dependency-identity.mjs";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -35,10 +36,18 @@ export function managedInputRepository(directory: string): ManagedInputRepositor
 
 /** Managers receive declared local artifacts; a missing source never authorizes a network fallback. */
 export function managedInputSource(repository: ManagedInputRepository, url: string, integrity?: string): string {
-  return readManagedInput(repository, url, integrity).file;
+  const { file, algorithm, digest, destination } = managedSource(repository, url, integrity);
+  if (
+    Buffer.from(hashFile(file, managedArtifactLimit, "managed input", { algorithm }), "hex").toString("base64") !==
+    digest
+  )
+    throw new Error(`Managed input integrity verification failed: ${destination}`);
+  return file;
 }
 
-export function readManagedInput(repository: ManagedInputRepository, url: string, integrity?: string) {
+const managedArtifactLimit = 4 * 1024 ** 3;
+
+function managedSource(repository: ManagedInputRepository, url: string, integrity?: string) {
   const platform = `linux-${process.arch}`;
   const entries = repository.declaration.inputs.filter(
     (entry) =>
@@ -57,14 +66,24 @@ export function readManagedInput(repository: ManagedInputRepository, url: string
     throw new Error("Invalid managed artifact destination");
   const file = resolve(repository.directory, entry.destination);
   const match = /^(sha256|sha512)-([A-Za-z0-9+/]+={0,2})$/.exec(entry.hash);
-  if (!match || !existsSync(file)) throw new Error(`Managed input integrity verification failed: ${entry.destination}`);
-  const bytes = readFileSync(file);
-  if (
-    createHash(match[1] ?? "")
-      .update(bytes)
-      .digest("base64") !== match[2]
-  )
+  const algorithm = match?.[1];
+  const digest = match?.[2];
+  if ((algorithm !== "sha256" && algorithm !== "sha512") || !digest || !existsSync(file))
     throw new Error(`Managed input integrity verification failed: ${entry.destination}`);
+  // Managed fixed-output paths may link to the immutable store object.
+  return { file: realpathSync(file), algorithm, digest, destination: entry.destination } as const;
+}
+
+export function readManagedInput(
+  repository: ManagedInputRepository,
+  url: string,
+  integrity?: string,
+  maximum = managedArtifactLimit,
+) {
+  const { file, algorithm, digest, destination } = managedSource(repository, url, integrity);
+  const bytes = readBoundedFile(file, maximum, "managed input");
+  if (createHash(algorithm).update(bytes).digest("base64") !== digest)
+    throw new Error(`Managed input integrity verification failed: ${destination}`);
   return { file, bytes };
 }
 

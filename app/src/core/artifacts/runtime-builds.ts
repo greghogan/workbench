@@ -5,9 +5,9 @@ import {
 } from "../execution/environments/host-environment.js";
 import { nativeHostRequirements } from "../toolchains/native/native-host-requirements.mjs";
 import { delimiter, isAbsolute, join } from "node:path";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
-import { execute, executeOwnedTool } from "../toolchains/tool-execution.js";
+import { execute, executeOwnedTool, findTool } from "../toolchains/tool-execution.js";
 import { reportImageTool } from "./image-tool-progress.mjs";
 
 function hostPackagePrefix(pkg: string, run: typeof execute, env: NodeJS.ProcessEnv): string {
@@ -198,4 +198,75 @@ export async function buildPhp(
   await run("make", ["install", `INSTALL_ROOT=${image}`], { cwd: build, env });
   reportImageTool("php", "complete");
   return join(image, destination);
+}
+
+/** Build one relocatable Lua runtime and its C development files using the root's selected tools. */
+export async function buildLua(
+  source: string,
+  staging: string,
+  { run }: RuntimeBuildCommands,
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<string> {
+  const compiler = env?.WORKBENCH_CC ?? (env?.WORKBENCH_COMPILER === "clang" ? findTool("clang", env) : undefined);
+  if (!env || !compiler) throw new Error("Lua installation requires a selected C compiler");
+  const cmake = findTool("cmake", env);
+  const ninja = findTool("ninja", env);
+  if (!cmake || !ninja) throw new Error("Lua installation requires the declared CMake and Ninja tools");
+  const output = join(staging, "image");
+  const build = join(staging, "compiled");
+  writeFileSync(
+    join(source, "CMakeLists.txt"),
+    `
+cmake_minimum_required(VERSION 3.20)
+project(WorkbenchLua LANGUAGES C)
+file(GLOB runtime CONFIGURE_DEPENDS src/*.c)
+list(REMOVE_ITEM runtime "\${CMAKE_CURRENT_SOURCE_DIR}/src/lua.c" "\${CMAKE_CURRENT_SOURCE_DIR}/src/luac.c" "\${CMAKE_CURRENT_SOURCE_DIR}/src/onelua.c")
+add_library(lua_objects OBJECT \${runtime})
+set_target_properties(lua_objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_STANDARD 99)
+add_library(lua_static STATIC $<TARGET_OBJECTS:lua_objects>)
+set_target_properties(lua_static PROPERTIES OUTPUT_NAME lua)
+add_executable(lua src/lua.c)
+add_executable(luac src/luac.c)
+if(WIN32)
+  add_library(lua_shared SHARED \${runtime})
+  set_target_properties(lua_shared PROPERTIES OUTPUT_NAME lua54)
+  target_compile_definitions(lua_shared PUBLIC LUA_BUILD_AS_DLL)
+  target_link_libraries(lua PRIVATE lua_shared)
+  install(TARGETS lua_shared RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)
+else()
+  if(APPLE)
+    target_compile_definitions(lua_objects PRIVATE LUA_USE_MACOSX)
+    target_compile_definitions(lua PRIVATE LUA_USE_MACOSX)
+  else()
+    target_compile_definitions(lua_objects PRIVATE LUA_USE_LINUX)
+    target_compile_definitions(lua PRIVATE LUA_USE_LINUX)
+  endif()
+  target_link_libraries(lua_static PUBLIC m \${CMAKE_DL_LIBS})
+  set_target_properties(lua PROPERTIES ENABLE_EXPORTS ON)
+  target_link_libraries(lua PRIVATE lua_static)
+endif()
+target_link_libraries(luac PRIVATE lua_static)
+install(TARGETS lua luac lua_static RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)
+install(FILES src/lua.h src/luaconf.h src/lauxlib.h src/lualib.h DESTINATION include)
+install(FILES doc/readme.html DESTINATION share/doc/lua)
+`,
+  );
+  await run(
+    cmake,
+    [
+      "-S",
+      source,
+      "-B",
+      build,
+      "-G",
+      "Ninja",
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_C_COMPILER=" + compiler,
+      "-DCMAKE_MAKE_PROGRAM=" + ninja,
+    ],
+    { cwd: source, env },
+  );
+  await run(cmake, ["--build", build, "--parallel", String(cpuBudget())], { cwd: source, env });
+  await run(cmake, ["--install", build, "--prefix", output], { cwd: source, env });
+  return output;
 }

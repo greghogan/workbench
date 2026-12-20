@@ -1,0 +1,49 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "setup"]
+
+[[command]]
+role = "type"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "type"]
+
+[[command]]
+role = "format"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "format"]
+
+[[command]]
+role = "lint"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "lint"]
+
+[[command]]
+role = "test"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "test"]
+
+[command.coverage]
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "coverage"]
+stages = ["commit", "ci"]
+environments = ["native"]
+operating_systems = ["linux"]
+architectures = ["x64"]
+
+[command.coverage.ci]
+toolchain = false
+
+[[command]]
+role = "release"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
+stages = []
+
+[[command]]
+role = "format-write"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "format-write"]
+stages = []
+
+[[command]]
+role = "acquire"
+environment = "native"
+command = ["node", "{workbench}/bin/workbench.mjs", "native-image-inputs"]
+stages = []

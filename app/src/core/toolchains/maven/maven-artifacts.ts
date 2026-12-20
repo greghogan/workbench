@@ -1,3 +1,4 @@
+import { mavenArtifactPath } from "./maven-lock.mjs";
 import { createHash } from "node:crypto";
 import {
   realpathSync,
@@ -21,26 +22,7 @@ import { readBoundedFile } from "../../runtime/file-reads.js";
 
 export const mavenDigest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-export function mavenArtifactPath(value: string): string {
-  if (
-    !/^[A-Za-z0-9_+.-]+(?:\/[A-Za-z0-9_+.-]+){3,}\.(?:pom|jar)$/.test(value) ||
-    value.split("/").some((part) => part === "." || part === "..")
-  )
-    throw new Error(`Invalid Maven artifact path: ${value}`);
-  return value;
-}
-
-export function mavenChecksums(text: string): Map<string, string> {
-  const entries = new Map<string, string>();
-  for (const line of text.trim().split(/\r?\n/).filter(Boolean)) {
-    const match = /^([a-f0-9]{64}) {2}(.+)$/.exec(line);
-    if (!match?.[1] || !match[2]) throw new Error("Invalid Maven checksum entry");
-    const path = mavenArtifactPath(match[2]);
-    if (entries.has(path)) throw new Error(`Duplicate Maven checksum: ${path}`);
-    entries.set(path, match[1]);
-  }
-  return entries;
-}
+export { mavenArtifactPath, mavenChecksums } from "./maven-lock.mjs";
 
 /** Hash the same byte stream that is copied; failed verification never leaves a candidate output. */
 export async function verifyMavenArtifact(

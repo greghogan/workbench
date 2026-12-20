@@ -415,6 +415,8 @@ export const validateRegistry = table({
     table({
       language: text,
       path: text,
+      build_system: choice("maven", "gradle"),
+      rockspec: text,
       ci_environments: array(text),
       ci_versions: array(text),
       ci_platforms: selection(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"], true),

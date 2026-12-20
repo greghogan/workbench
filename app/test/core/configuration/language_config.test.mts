@@ -6,6 +6,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { stringify } from "smol-toml";
 import { catalog } from "../../../src/core/configuration/language-config.ts";
 import { readChecks } from "../../../src/core/execution/checks/check-configuration.ts";
+import { detected, initLanguage } from "../../../src/core/toolchains/languages.ts";
+import { readLanguageRoots } from "../../../src/core/projects/project-configuration.ts";
+import { usesMaven } from "../../../src/core/toolchains/jvm-build-system.ts";
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -87,6 +90,69 @@ test("shared definitions are referenced; local replacements remain complete thro
   expect(required(readChecks(root)[0], "Expected fixture value: readChecks(root)[0]").command).toEqual(
     command("updated shared").command,
   );
+});
+
+test("Maven discovery selects Kotlin only for a declared Kotlin build plugin", () => {
+  const { root, distribution } = fixture();
+  const languages = join(distribution, "languages");
+  writeFileSync(join(languages, "index.toml"), stringify({ schema_version: 1, languages: ["java", "kotlin"] }));
+  for (const id of ["java", "kotlin"]) {
+    const path = definition(languages, id, [command(id)]);
+    const config = join(path, "config.toml");
+    writeFileSync(config, readFileSync(config, "utf8").replace(`${id}.manifest`, "pom.xml"));
+  }
+  const plugin = [
+    "<plugin><groupId>org.jetbrains.kotlin</groupId>",
+    "<artifactId>kotlin-maven-plugin</artifactId></plugin>",
+  ].join("");
+  const pom = join(root, "pom.xml");
+  writeFileSync(
+    pom,
+    `<project><build><pluginManagement><plugins>${plugin}</plugins></pluginManagement></build></project>`,
+  );
+  expect(detected(root, ".")).toEqual([["java", "pom.xml is present"]]);
+  writeFileSync(pom, `<project><build><plugins>${plugin}</plugins></build></project>`);
+  expect(detected(root, ".")).toEqual([["kotlin", "pom.xml declares the Kotlin Maven plugin"]]);
+  writeFileSync(pom, "<project><build>");
+  expect(detected(root, ".")).toEqual([]);
+  writeFileSync(join(root, "settings.gradle.kts"), "// discovery must not execute this file");
+  expect(detected(root, ".")).toEqual([["kotlin", "Gradle build files are present"]]);
+});
+
+test("Lua discovery identifies rockspecs by filename without evaluating them", () => {
+  const { root, local } = fixture();
+  definition(local, "lua", [command("lua")]);
+  mkdirSync(join(root, "directory.rockspec"));
+  expect(detected(root, ".")).toEqual([]);
+  writeFileSync(join(root, "rock-1.0-1.rockspec"), 'error("Do not run during discovery")');
+  expect(detected(root, ".")).toEqual([["lua", "rock-1.0-1.rockspec is present"]]);
+  writeFileSync(join(root, "another-1.0-1.rockspec"), "");
+  expect(detected(root, ".")).toEqual([
+    ["lua", "Multiple rockspecs are present. Choose a file with --adopt --rockspec."],
+  ]);
+});
+
+test("adoption records explicit rockspec and build-system selections for ambiguous roots", () => {
+  const { root, local } = fixture();
+  definition(local, "lua", [command("lua")]);
+  definition(local, "kotlin", [command("kotlin")]);
+  for (const file of ["first.rockspec", "second.rockspec", "pom.xml", "settings.gradle"]) {
+    writeFileSync(join(root, file), "");
+  }
+
+  expect(() => {
+    initLanguage(root, "lua", ".", { adopt: true });
+  }).toThrow(/--rockspec/);
+  expect(() => {
+    initLanguage(root, "kotlin", ".", { adopt: true });
+  }).toThrow(/--build-system/);
+  initLanguage(root, "lua", ".", { adopt: true, rockspec: "second.rockspec" });
+  initLanguage(root, "kotlin", ".", { adopt: true, buildSystem: "gradle" });
+  const languages = readLanguageRoots(root);
+  expect(languages.find(({ language }) => language === "lua")).toMatchObject({ rockspec: "second.rockspec" });
+  expect(languages.some(usesMaven)).toBe(false);
+  initLanguage(root, "kotlin", ".", { adopt: true, buildSystem: "maven" });
+  expect(readLanguageRoots(root).filter(usesMaven)).toMatchObject([{ language: "kotlin", build_system: "maven" }]);
 });
 
 test("ignored shared definitions are not parsed, and incomplete local definitions do not fall back", () => {

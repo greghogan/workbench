@@ -1,0 +1,266 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { artifactLimits } from "./acquisition/artifact-streams.js";
+import { packZipPaths } from "../artifacts/release-directory.js";
+import { extractZipArchive } from "./acquisition/archive-extraction.js";
+import { copyFileDigest, hashFile, readBoundedFile } from "../runtime/file-reads.js";
+import { required } from "../runtime/invariants.js";
+import { userDirectory } from "../storage/storage.js";
+import { lockedArchives } from "./locked-archives.js";
+import {
+  assertLuaInterpreter,
+  luaArchiveInputs,
+  luaArchiveName,
+  luaDependencyGroups,
+  luaInputFiles,
+  readLuaInputs,
+  selectLuaRockspec,
+  type LuaArchive,
+  type LuaDependencyLock,
+} from "./lua-lock.mjs";
+import { prepareDependencies, preparedTreeReady, stagePreparedTree } from "./prepared-tree.js";
+import { executeOwnedTool } from "./tool-execution.js";
+
+export interface LuaPreparationTools {
+  interpreter: string;
+  compiler: string;
+  include: string;
+  library: string;
+  luaRocks: string;
+  luaRocksAdmin: string;
+  /** Source installations use the selected LuaRocks module tree with both commands. */
+  luaRocksModules?: string;
+}
+
+type LuaPreparationRole = "runtime" | "build" | "test";
+const roleGroups = { runtime: 1, build: 2, test: 3 } as const;
+const metadataLimit = 1024 * 1024;
+const receipt = ".workbench-lua";
+
+function selectedRocks(lock: LuaDependencyLock, role: LuaPreparationRole) {
+  return new Set(luaDependencyGroups.slice(0, roleGroups[role]).flatMap((name) => [...(lock.groups.get(name) ?? [])]));
+}
+
+function bareRockName(archive: LuaArchive) {
+  return archive.name.slice(archive.name.lastIndexOf("/") + 1);
+}
+
+async function verifyRockArchive(file: string, directory: string, archive: LuaArchive, signal: AbortSignal) {
+  await extractZipArchive(file, directory, 0, artifactLimits, {}, undefined, signal);
+  const expected = luaArchiveName(archive).replace(/\.src\.rock$/, ".rockspec");
+  // Rockspecs may compute their package names and versions. The locked archive
+  // authenticates the input and the installed inventory checks the resolved identity.
+  readBoundedFile(join(directory, expected), metadataLimit, "embedded rockspec");
+}
+
+/** Hash the runtime, LuaRocks entry points, compiler, and development ABI used to produce this tree. */
+export function luaInstallationIdentity(
+  directory: string,
+  rockspec: string,
+  role: LuaPreparationRole,
+  tools: LuaPreparationTools,
+  abi: string,
+): string {
+  const toolFiles = [
+    tools.interpreter,
+    tools.compiler,
+    tools.library,
+    tools.luaRocks,
+    tools.luaRocksAdmin,
+    ...["lua.h", "lauxlib.h", "luaconf.h", "lualib.h"].map((name) => join(tools.include, name)),
+  ];
+  const toolDigests = toolFiles.map((file) => hashFile(realpathSync(file), artifactLimits.file, "Lua toolchain"));
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        1,
+        process.platform,
+        process.arch,
+        abi,
+        role,
+        rockspec,
+        toolDigests,
+        ...[rockspec, ...luaInputFiles].map((file) =>
+          hashFile(join(directory, file), metadataLimit, "Lua dependency input"),
+        ),
+      ]),
+    )
+    .digest("hex");
+}
+
+function readInstalledTree(tree: string, series: string, expected: ReadonlyMap<string, LuaArchive>) {
+  const metadata = join(tree, "lib", "luarocks", "rocks-" + series);
+  for (const [name, rock] of expected) {
+    const installed = join(metadata, name, rock.version);
+    readBoundedFile(join(installed, `${name}-${rock.version}.rockspec`), metadataLimit, "installed rockspec");
+    if (rock.name !== name) {
+      const namespace = readBoundedFile(join(installed, "rock_namespace"), 4096, "installed rock namespace");
+      if (namespace.toString("utf8").trim() !== rock.name.slice(0, rock.name.lastIndexOf("/")))
+        throw new Error(`LuaRocks installed the wrong namespace for ${rock.name}`);
+    }
+  }
+  for (const entry of readdirSync(metadata, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (!expected.has(entry.name)) throw new Error(`LuaRocks installed an undeclared rock: ${entry.name}`);
+    const versions = readdirSync(join(metadata, entry.name));
+    if (versions.length !== 1 || versions[0] !== expected.get(entry.name)?.version)
+      throw new Error(`LuaRocks installed an undeclared version: ${entry.name}`);
+  }
+}
+
+export async function prepareLuaTree(options: {
+  directory: string;
+  distribution: string;
+  tools: LuaPreparationTools;
+  signal: AbortSignal;
+  rockspec?: string;
+  role: LuaPreparationRole;
+  env?: NodeJS.ProcessEnv;
+}) {
+  const { directory, distribution, tools, signal, role } = options;
+  const rockspec = selectLuaRockspec(directory, options.rockspec);
+  const lock = readLuaInputs(directory);
+  const safeEnv = Object.fromEntries(
+    Object.entries(options.env ?? process.env).filter(
+      ([name]) => !/^(?:LUA|LUAROCKS|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|TMP(?:DIR)?$|TEMP$)/i.test(name),
+    ),
+  );
+  const abi = (
+    await executeOwnedTool(
+      tools.interpreter,
+      ["-E", "-e", 'print(_VERSION, string.packsize("j"), string.packsize("n"), string.pack("I2", 1):byte())'],
+      {
+        env: safeEnv,
+        cwd: directory,
+        captureLimit: 4096,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      },
+    )
+  ).trim();
+  const series = /^Lua (\d+\.\d+)\s+\d+\s+\d+\s+\d+$/.exec(abi)?.[1];
+  if (!series) throw new Error("The selected Lua interpreter did not report its ABI");
+  assertLuaInterpreter(lock.versions, series);
+  const identity = luaInstallationIdentity(directory, rockspec, role, tools, abi);
+  const destination = join(userDirectory("cache"), "package-managers", "lua", identity);
+  const tree = "tree";
+  await prepareDependencies({
+    destination,
+    cache: "lua",
+    signal,
+    refresh: !!safeEnv.WORKBENCH_PREPARE_HOST_CACHE,
+    ready: (level) => preparedTreeReady(join(destination, receipt), join(destination, tree), identity, level, signal),
+    acquire: async () => {
+      const keys = selectedRocks(lock, role);
+      const rocks = [...lock.archives].flatMap(([key, rock]) => (keys.has(key) ? [rock] : []));
+      const inputs = rocks.flatMap(luaArchiveInputs);
+      const files = await lockedArchives(directory, distribution, inputs, signal);
+      return { rocks, files: new Map(inputs.map((input, index) => [input.url, files[index]])) };
+    },
+    build: async ({ rocks, files }, work, publish) => {
+      const home = join(work.directory, "home");
+      const repository = join(work.directory, "server");
+      const selected = join(work.directory, tree);
+      const project = join(work.directory, "project");
+      const configuration = join(home, "config.lua");
+      for (const path of [home, repository, selected, project]) mkdirSync(path);
+      writeFileSync(configuration, "rocks_servers = {}\nrocks_trees = {}\nwrap_bin_scripts = false\n");
+      const env = {
+        ...safeEnv,
+        HOME: home,
+        USERPROFILE: home,
+        TMPDIR: home,
+        TMP: home,
+        TEMP: home,
+        XDG_CONFIG_HOME: home,
+        LUAROCKS_CONFIG: configuration,
+        LUAROCKS_SYSCONFDIR: home,
+        ...(tools.luaRocksModules
+          ? {
+              LUA_PATH:
+                join(tools.luaRocksModules, "?.lua") + ";" + join(tools.luaRocksModules, "?", "init.lua") + ";;",
+            }
+          : {}),
+      };
+      const invoke = (script: string, args: string[]) =>
+        executeOwnedTool(
+          tools.luaRocksModules ? tools.interpreter : script,
+          tools.luaRocksModules ? [script, ...args] : args,
+          { cwd: project, env, signal, owner: work.owner },
+        );
+      const servers = new Set<string>();
+      const expected = new Map<string, LuaArchive>();
+      const dependencies: string[] = [];
+      for (const [index, rock] of rocks.entries()) {
+        const file = required(files.get(rock.url), "Missing verified LuaRocks source");
+        const extracted = join(work.directory, "inspect-" + String(index));
+        mkdirSync(extracted);
+        const basename = bareRockName(rock);
+        if (expected.has(basename)) throw new Error(`One LuaRocks tree cannot contain both sources named ${basename}`);
+        expected.set(basename, rock);
+        const slash = rock.name.lastIndexOf("/");
+        const server = slash < 0 ? repository : join(repository, "manifests", rock.name.slice(0, slash));
+        mkdirSync(server, { recursive: true });
+        const target = join(server, luaArchiveName(rock));
+        // Copy exactly the checked bytes and detect replacement during the transfer.
+        const source = rock.rockspec ? join(extracted, rock.rockspec.sourceFile) : target;
+        if ((await copyFileDigest(file, source, artifactLimits.compressed, signal)).digest !== rock.sha256)
+          throw new Error(`LuaRocks source changed while staging: ${rock.name}`);
+        if (rock.rockspec) {
+          const recipe = luaArchiveName(rock).replace(/\.src\.rock$/, ".rockspec");
+          const checked = required(files.get(rock.rockspec.url), "Missing verified LuaRocks rockspec");
+          const staged = await copyFileDigest(checked, join(extracted, recipe), metadataLimit, signal);
+          if (staged.digest !== rock.rockspec.sha256) throw new Error(`LuaRocks rockspec changed: ${rock.name}`);
+          const members = [recipe, rock.rockspec.sourceFile];
+          if (process.platform === "linux")
+            await executeOwnedTool("zip", ["-q", "-X", "-0", target, ...members], {
+              cwd: extracted,
+              env,
+              signal,
+              owner: work.owner,
+            });
+          else await packZipPaths(extracted, target, members, "zip", signal, work.owner);
+        }
+        const inspection = rock.rockspec ? join(work.directory, "packed-" + String(index)) : extracted;
+        if (rock.rockspec) mkdirSync(inspection);
+        await verifyRockArchive(target, inspection, rock, signal);
+        servers.add(server);
+        dependencies.push(JSON.stringify(rock.name + " == " + rock.version));
+      }
+      for (const server of servers) await invoke(tools.luaRocksAdmin, ["--tree=" + selected, "make_manifest", server]);
+      if (rocks.length) {
+        const spec = "workbench-locked-deps-1.0-1.rockspec";
+        writeFileSync(
+          join(project, spec),
+          'rockspec_format = "3.0"\npackage = "workbench-locked-deps"\nversion = "1.0-1"\nsource = { url = "file://." }\nbuild = { type = "builtin" }\ndependencies = { ' +
+            dependencies.join(", ") +
+            " }\n",
+        );
+        await invoke(tools.luaRocks, [
+          "--lua-version=" + series,
+          "--tree=" + selected,
+          "--only-server=" + pathToFileURL(repository).href,
+          "make",
+          spec,
+          "--only-deps",
+          "--deps-mode=one",
+          "LUA=" + tools.interpreter,
+          "LUA_BINDIR=" + dirname(tools.interpreter),
+          "LUA_INCDIR=" + tools.include,
+          "LUA_LIBDIR=" + dirname(tools.library),
+          "LUALIB=" + tools.library,
+          "CC=" + tools.compiler,
+          "LD=" + tools.compiler,
+        ]);
+        readInstalledTree(selected, series, expected);
+      }
+      if (luaInstallationIdentity(directory, rockspec, role, tools, abi) !== identity)
+        throw new Error("Lua inputs changed during preparation");
+      await publish(async (candidate) => {
+        await stagePreparedTree(selected, candidate, tree, receipt, identity, "lua", signal);
+      });
+    },
+  });
+  return { directory: join(destination, tree), identity, series };
+}

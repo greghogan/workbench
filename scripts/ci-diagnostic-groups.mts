@@ -212,8 +212,9 @@ export function diagnosticDispatch(
   const selection = { path: project, ...(toolchain ? { toolchain } : {}) };
   const consumerRoot = language && roots.find((entry) => entry.path !== "." && entry.language === language)?.path;
   const msvc =
-    [language, selectedRoot?.language].some((value) => value === "c" || value === "cpp" || value === "rust") ||
-    declared?.compiler === "msvc";
+    [language, selectedRoot?.language].some(
+      (value) => value === "c" || value === "cpp" || value === "rust" || value === "lua",
+    ) || declared?.compiler === "msvc";
   const relatedRoots = typeof consumerRoot === "string" ? [consumerRoot] : [];
   return {
     target,

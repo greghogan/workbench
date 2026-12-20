@@ -1,6 +1,8 @@
 import { projectPaths } from "../projects/project-paths.js";
-import { readBoundedFile } from "../runtime/file-reads.js";
 import { ProjectHierarchy } from "../projects/project-hierarchy.js";
+import { readBoundedFile } from "../runtime/file-reads.js";
+import { kotlinBuildSystems, type JvmBuildSystem } from "./jvm-build-system.js";
+import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
@@ -18,13 +20,40 @@ import { ownedPath, registeredRootPath } from "../runtime/paths.js";
 import { defaultId } from "../projects/project-identity.js";
 import { quote } from "./toolchains.js";
 import { catalog } from "../configuration/language-config.js";
+import { mavenDeclaresKotlin, readMavenPom } from "./maven/maven-pom.js";
 export { catalog } from "../configuration/language-config.js";
 export type { Language } from "../configuration/language-config.js";
 
 export function detected(root: string, path: string): [string, string][] {
   const directory = path === "." ? root : join(root, path);
-  return catalog(root).flatMap((language) => {
+  const languages = catalog(root);
+  const pom = join(directory, "pom.xml");
+  let kotlinMaven = false;
+  let invalidPom = false;
+  if (languages.some(({ id }) => id === "kotlin") && existsSync(pom)) {
+    try {
+      kotlinMaven = mavenDeclaresKotlin(readMavenPom(pom));
+    } catch {
+      // Discovery is advisory. A malformed or unfamiliar descriptor cannot select a language.
+      invalidPom = true;
+    }
+  }
+  return languages.flatMap((language) => {
     const manifest = language.manifests.find((name) => existsSync(join(directory, name)));
+    if (language.id === "lua" && lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+      const rockspecs = luaRockspecs(directory);
+      if (rockspecs.length > 1)
+        return [["lua", "Multiple rockspecs are present. Choose a file with --adopt --rockspec."]];
+      if (rockspecs[0]) return [["lua", `${rockspecs[0]} is present`]];
+    }
+    if (language.id === "kotlin") {
+      const evidence = [
+        ...(kotlinMaven ? ["pom.xml declares the Kotlin Maven plugin"] : []),
+        ...(kotlinBuildSystems(directory).includes("gradle") ? ["Gradle build files are present"] : []),
+      ];
+      return evidence.length ? [["kotlin", evidence.join(". ")]] : [];
+    }
+    if (manifest === "pom.xml" && (invalidPom || kotlinMaven)) return [];
     if (manifest && ["c", "cpp"].includes(language.id)) {
       const cmake = readText(join(directory, manifest));
       const cleaned = cmake.replace(/#\[(=*)\[[\s\S]*?\]\1\]/g, "").replace(/#[^\n]*/g, "");
@@ -72,11 +101,19 @@ export function starterCommands(path: string, launcher = "workbench") {
   return ["tools install", "prepare", "check"].map((command) => `${launcher} ${command} --path ${quote(path)}`);
 }
 
+export interface LanguageSelection {
+  adopt?: boolean;
+  id?: string;
+  check?: string[];
+  rockspec?: string;
+  buildSystem?: string;
+}
+
 export function planLanguage(
   edits: ProjectEdits,
   languageId: string,
   path = ".",
-  options: { adopt?: boolean; id?: string; check?: string[] } = {},
+  options: LanguageSelection = {},
 ): void {
   const root = edits.root;
   const language = catalog(root).find((entry) => entry.id === languageId);
@@ -99,12 +136,38 @@ export function planLanguage(
     throw new Error(
       `language root already registered: ${languageId}@${normalized}; use --adopt to configure existing checks`,
     );
+  if (options.rockspec && (languageId !== "lua" || !options.adopt))
+    throw new Error("--rockspec requires an adopted Lua root");
+  if (options.buildSystem && languageId !== "kotlin") throw new Error("--build-system applies to Kotlin roots");
+  let system: JvmBuildSystem | undefined;
+  if (languageId === "kotlin") {
+    const available = options.adopt ? kotlinBuildSystems(directory) : ["maven"];
+    const selected =
+      options.buildSystem ?? registered?.build_system ?? (available.length === 1 ? available[0] : undefined);
+    if (selected !== "maven" && selected !== "gradle")
+      throw new Error("Select a Kotlin build with --build-system maven or --build-system gradle");
+    if (!available.includes(selected)) throw new Error(`Kotlin ${selected} is unavailable for this selection`);
+    system = selected;
+  }
+  const rockspec =
+    languageId === "lua" && options.adopt
+      ? selectLuaRockspec(
+          directory,
+          options.rockspec ?? (typeof registered?.rockspec === "string" ? registered.rockspec : undefined),
+        )
+      : undefined;
   if (!registered)
     roots.push({
       language: languageId,
       path: normalized,
       ...(!options.adopt ? language.starter_root : {}),
+      ...(system ? { build_system: system } : {}),
+      ...(rockspec ? { rockspec } : {}),
     });
+  else {
+    if (system) registered.build_system = system;
+    if (rockspec) registered.rockspec = rockspec;
+  }
   registry.language_root = roots;
   edits.write(registryPath, editToml(registryText, registry));
   const configText = required(edits.read(projectPaths.config), "project configuration");
@@ -210,8 +273,8 @@ export function planLanguage(
   }
 }
 
-export function initLanguage(root: string, languageId: string, path = "."): void {
+export function initLanguage(root: string, languageId: string, path = ".", options: LanguageSelection = {}): void {
   const edits = new ProjectEdits(root);
-  planLanguage(edits, languageId, path);
+  planLanguage(edits, languageId, path, options);
   edits.apply();
 }

@@ -1,0 +1,10 @@
+local count = require("count")
+
+describe("count", function()
+   it("counts words across argument boundaries", function()
+      assert.are.equal(0, count.words({}))
+      assert.are.equal(3, count.words({ " one two ", "three" }))
+      assert.are.equal(0, count.words({ " ", "" }))
+      assert.are.equal(2, count.run({ "97", "banana" }))
+   end)
+end)

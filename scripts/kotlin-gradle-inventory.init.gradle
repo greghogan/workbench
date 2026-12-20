@@ -1,0 +1,35 @@
+import groovy.json.JsonOutput
+
+// Evaluate the model inside the same prepared Gradle process as the project's normal tasks.
+gradle.beforeProject { project ->
+    project.tasks.register('workbenchKotlinTargets') {
+        doLast {
+            def kotlin = project.extensions.findByName('kotlin')
+            if (kotlin == null || !kotlin.hasProperty('targets')) {
+                throw new GradleException("The selected Gradle project has no Kotlin Multiplatform targets")
+            }
+            def targets = kotlin.targets.collect { target ->
+                def tasks = target.compilations.collect { it.compileTaskProvider.get() }.findAll { it.enabled }.collect { it.path }
+                def tests = target.hasProperty('testRuns') ? target.testRuns.collectMany { run ->
+                    def task = run.hasProperty('executionTask') ? run.executionTask.get() : null
+                    task != null && task.enabled ? [task.path] : []
+                } : []
+                def artifact = target.hasProperty('artifactsTaskName') ?
+                    project.tasks.findByName(target.artifactsTaskName) : null
+                [
+                    name: target.name,
+                    platform: target.platformType.toString(),
+                    nativeTarget: target.hasProperty('konanTarget') ? target.konanTarget.name : null,
+                    compile: tasks.unique().sort(),
+                    test: tests.unique().sort(),
+                    package: artifact == null || !artifact.enabled ? [] : [artifact.path],
+                ]
+            }.sort { it.name }
+            def output = System.getenv('WORKBENCH_KOTLIN_TARGETS_OUTPUT')
+            if (!output) {
+                throw new GradleException("Select an owned output for the Workbench Kotlin target inventory")
+            }
+            new File(output).text = JsonOutput.toJson([schemaVersion: 1, gradle: project.gradle.gradleVersion, targets: targets])
+        }
+    }
+}

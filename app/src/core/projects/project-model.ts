@@ -14,6 +14,8 @@ export interface Project {
 }
 export interface LanguageRoot {
   language: string;
+  build_system?: "maven" | "gradle";
+  rockspec?: string;
   path: string;
   ci_environments?: string[];
   ci_versions?: string[];

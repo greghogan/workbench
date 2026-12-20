@@ -1,3 +1,4 @@
+import { usesMaven } from "../../toolchains/jvm-build-system.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import {
   environmentValue as value,
@@ -342,7 +343,8 @@ export function checkConfigurationFiles(root: string, directory: string, env: No
       if (dirname(parent) === parent) break;
     }
   }
-  if (languages.includes("java")) add(join(home, ".m2/settings.xml"), join(home, ".m2/toolchains.xml"));
+  if (readLanguageRoots(root).some((entry) => resolve(root, entry.path) === directory && usesMaven(entry)))
+    add(join(home, ".m2/settings.xml"), join(home, ".m2/toolchains.xml"));
   if (languages.includes("ruby")) add(join(home, ".gemrc"), join(home, ".bundle/config"), env.GEMRC);
   if (languages.includes("php")) {
     add(env.COMPOSER_CAFILE);

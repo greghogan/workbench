@@ -57,6 +57,7 @@ import {
   buildPerl,
   buildRakudo,
   rakudoStarSource,
+  buildLua,
   runtimeBuildCommands,
 } from "../artifacts/runtime-builds.js";
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
@@ -74,7 +75,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl" | "rakudo";
+  build?: "ruby" | "php" | "perl" | "rakudo" | "lua";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -292,13 +293,22 @@ export async function extractArchive(
   return join(destination, required(entries[0], "expected entries[0]"));
 }
 
-export async function installAsset(directory: string, asset: ToolAsset, signal?: AbortSignal): Promise<void> {
+export async function installAsset(
+  directory: string,
+  asset: ToolAsset,
+  signal?: AbortSignal,
+  buildEnvironment?: NodeJS.ProcessEnv,
+): Promise<void> {
   assertAssetHost(asset);
   // Installations publish atomically and are then immutable; receipt verification does not change their size.
-  await withCacheWriter(directory, (publish) => installLockedAsset(directory, asset, publish, signal), {
-    mutable: false,
-    ...(signal && { signal }),
-  });
+  await withCacheWriter(
+    directory,
+    (publish) => installLockedAsset(directory, asset, publish, signal, buildEnvironment),
+    {
+      mutable: false,
+      ...(signal && { signal }),
+    },
+  );
 }
 
 async function installLockedAsset(
@@ -306,6 +316,7 @@ async function installLockedAsset(
   asset: ToolAsset,
   publish: CachePublisher,
   signal?: AbortSignal,
+  buildEnvironment?: NodeJS.ProcessEnv,
 ): Promise<void> {
   if (!/^[a-f0-9]{64}$/.test(asset.sha256)) throw new Error("tool artifact requires a recorded SHA-256 digest");
   if (
@@ -334,7 +345,7 @@ async function installLockedAsset(
     return;
   }
   if (existsSync(directory)) throw new Error(`${directory}: incomplete or foreign installation; refusing to overwrite`);
-  if (asset.build) reportImageTool(asset.build, "acquire");
+  if (asset.build && asset.build !== "lua") reportImageTool(asset.build, "acquire");
   const archive =
     asset.filter && canStreamFilteredArtifact(asset) ? undefined : await download(asset, signal ? { signal } : {});
   mkdirSync(dirname(directory), { recursive: true, mode: 0o700 });
@@ -404,7 +415,14 @@ async function installLockedAsset(
           asset.build === "rakudo" ? rakudoStarSource : undefined,
           signal,
         );
-      if (asset.build) {
+      if (asset.build === "lua") {
+        content = await buildLua(
+          content,
+          staging,
+          runtimeBuildCommands(signal ?? new AbortController().signal),
+          buildEnvironment,
+        );
+      } else if (asset.build) {
         const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl, rakudo: buildRakudo }[asset.build];
         content = await build(
           content,
