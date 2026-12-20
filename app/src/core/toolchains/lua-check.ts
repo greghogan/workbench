@@ -9,9 +9,8 @@ import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { languageRootsFromData } from "../projects/project-configuration.js";
 import { projectPaths } from "../projects/project-paths.js";
 import { readToml } from "../runtime/files.js";
-import { readBoundedFile } from "../runtime/file-reads.js";
+import { copyFileToDescriptor } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
-import { artifactLimits } from "./acquisition/artifact-streams.js";
 import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
 import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
 import { sevenZipCommand } from "./seven-zip.js";
@@ -195,8 +194,8 @@ export async function executeLuaCheck(root: string, directory: string, distribut
             cpSync(join(tree.directory, name), join(output, name), { recursive: true });
         const runtime = basename(tools.interpreter);
         // Managed profiles can expose Lua through a link to an immutable store.
-        const executable = readBoundedFile(realpathSync(tools.interpreter), artifactLimits.file, "Lua interpreter");
-        writeAtomic(join(output, "bin", runtime), executable, 0o755);
+        const executable = realpathSync(tools.interpreter);
+        writeAtomic(join(output, "bin", runtime), (descriptor) => copyFileToDescriptor(executable, descriptor), 0o755);
         if (process.platform === "win32") {
           const dll = join(dirname(tools.interpreter), "lua54.dll");
           if (existsSync(dll)) cpSync(dll, join(output, "bin/lua54.dll"));
