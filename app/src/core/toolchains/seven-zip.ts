@@ -48,6 +48,11 @@ export function sevenZipMembers(listing: string, limits = artifactLimits): Map<s
   return members;
 }
 
+export function sevenZipCommand(): string {
+  const windows = "C:/Program Files/7-Zip/7z.exe";
+  return process.platform === "win32" && existsSync(windows) ? windows : "7z";
+}
+
 export async function extractSevenZip(
   archive: string,
   destination: string,
@@ -55,8 +60,7 @@ export async function extractSevenZip(
   limits: typeof artifactLimits,
   signal: AbortSignal,
 ): Promise<string> {
-  const windows = "C:/Program Files/7-Zip/7z.exe";
-  const command = process.platform === "win32" && existsSync(windows) ? windows : "7z";
+  const command = sevenZipCommand();
   const run = async (args: string[], limit?: number) => {
     const result = await captureOwnedChild(
       command,
