@@ -229,7 +229,7 @@ export function microsoftEnvironment(
   const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
   for (const name of Object.keys(env))
     if (
-      /^(?:PATH|CL|_CL_|LINK|_LINK_|INCLUDE|LIB|LIBPATH|CC|CXX|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|LIBRARY_PATH|CMAKE_PREFIX_PATH|VCToolsInstallDir|VCToolsVersion|WindowsSdkDir|WindowsSDKVersion|UniversalCRTSdkDir|UCRTVersion)$/i.test(
+      /^(?:PATH|CL|_CL_|LINK|_LINK_|INCLUDE|LIB|LIBPATH|CC|CXX|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|LIBRARY_PATH|CMAKE_PREFIX_PATH|VCINSTALLDIR|VCToolsInstallDir|VCToolsVersion|WindowsSdkDir|WindowsSDKVersion|UniversalCRTSdkDir|UCRTVersion)$/i.test(
         name,
       )
     )
@@ -240,6 +240,7 @@ export function microsoftEnvironment(
     INCLUDE: layout.include.join(";"),
     LIB: layout.lib.join(";"),
     LIBPATH: layout.lib.join(";"),
+    VCINSTALLDIR: win32.join(layout.installation, "VC") + "\\",
     VCToolsInstallDir: `${layout.tools}\\`,
     VCToolsVersion: layout.toolset,
     WindowsSdkDir: `${layout.sdkRoot}\\`,

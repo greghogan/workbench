@@ -249,6 +249,18 @@ Decision map: [workbench-lua](examples/languages/lua/workbench/decision-map.md).
 
 Example Lua application.
 
+## workbench-kotlin
+
+Applies to: `examples/languages/kotlin/` and descendants.
+
+Decision map: [workbench-kotlin](examples/languages/kotlin/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Kotlin application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

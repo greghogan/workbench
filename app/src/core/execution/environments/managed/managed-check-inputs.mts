@@ -1,3 +1,4 @@
+import { assertGradleChecksums, mavenChecksums } from "../../../toolchains/maven/maven-lock.mjs";
 import { required, record, records, string, strings, stringRecord } from "../../../runtime/values.mjs";
 import { dependencyInputHash } from "../../../toolchains/dependency-identity.mjs";
 import { type ManagedSource, managedSource, managedDeclaration } from "./managed-source-contract.mjs";
@@ -118,19 +119,26 @@ export function npmCheckInputs(root: string) {
   });
 }
 
+const gradleVerification = "gradle/verification-metadata.xml";
+
 export function mavenCheckInputs(root: string) {
-  return text(root, ".mvn/checksums/checksums.sha256")
-    .trim()
-    .split("\n")
-    .map((line) => {
-      const match = /^([a-f0-9]{64}) {2}([A-Za-z0-9._+/-]+)$/.exec(line);
-      if (!match) throw new Error("Invalid locked Maven checksum");
-      return artifact(
-        `https://maven-central.storage-download.googleapis.com/maven2/${String(match[2])}`,
-        sri(required(match[1], "Missing Maven checksum")),
-        `maven/${String(match[2])}`,
-      );
-    });
+  const checksums = mavenChecksums(text(root, ".mvn/checksums/checksums.sha256"));
+  if (existsSync(join(root, gradleVerification))) assertGradleChecksums(text(root, gradleVerification), checksums);
+  const originsFile = ".mvn/checksums/origins.json";
+  const origins = existsSync(join(root, originsFile))
+    ? stringRecord(JSON.parse(text(root, originsFile)), "Invalid Maven artifact origins")
+    : {};
+  for (const [path, origin] of Object.entries(origins)) {
+    if (!checksums.has(path) || !new URL(origin).pathname.endsWith("/" + path))
+      throw new Error(`Maven origin does not match a locked artifact: ${path}`);
+  }
+  return Array.from(checksums, ([path, digest]) =>
+    artifact(
+      origins[path] ?? `https://maven-central.storage-download.googleapis.com/maven2/${path}`,
+      sri(digest),
+      `maven/${path}`,
+    ),
+  );
 }
 
 export function rubyLockChecksums(root: string) {
@@ -355,7 +363,11 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         ]),
       luaInputFiles,
     ],
-    [".mvn/checksums/checksums.sha256", mavenCheckInputs, ["pom.xml", ".mvn/checksums/checksums.sha256"]],
+    [
+      ".mvn/checksums/checksums.sha256",
+      mavenCheckInputs,
+      ["pom.xml", ".mvn/checksums/checksums.sha256", ".mvn/checksums/origins.json", gradleVerification],
+    ],
     [
       "composer.lock",
       composerCheckInputs,

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { rootOf } from "../../projects/project-context.js";
 import { readConfig, readLanguageRoots, readProjects } from "../../projects/project-configuration.js";
 import { type Project, type CheckDefinition } from "../../projects/project-model.js";
-import { catalog } from "../../configuration/language-config.js";
+import { catalog, languageBuildDefinition } from "../../configuration/language-config.js";
 import { readCheckOrder } from "./check-order.js";
 import { checkEnvironment, type CheckEnvironment } from "../environments/environments.js";
 import { checkPolicy, commandArguments } from "./check-plan.js";
@@ -74,10 +74,11 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   const languages = config.check_suite?.length ? catalog(root) : [];
   const roots = config.check_suite?.length ? readLanguageRoots(root) : [];
   for (const suite of config.check_suite ?? []) {
-    if (!roots.some((entry) => entry.language === suite.language && entry.path === suite.path))
-      throw new Error(`check_suite: register ${suite.language}@${suite.path} as a language root first`);
-    const language = languages.find((entry) => entry.id === suite.language);
-    if (!language) throw new Error(`check_suite: unknown language '${suite.language}'`);
+    const registered = roots.find((entry) => entry.language === suite.language && entry.path === suite.path);
+    if (!registered) throw new Error(`check_suite: register ${suite.language}@${suite.path} as a language root first`);
+    const definition = languages.find((entry) => entry.id === suite.language);
+    if (!definition) throw new Error(`check_suite: unknown language '${suite.language}'`);
+    const language = languageBuildDefinition(definition, registered.build_system);
     const context = `check_suite '${suite.language}@${suite.path}'`;
     inputGroups(suite.input_groups, context);
     for (const name of Object.keys(suite.check_inputs ?? {}))

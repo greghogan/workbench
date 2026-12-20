@@ -1,3 +1,4 @@
+import { usesMaven } from "../../toolchains/jvm-build-system.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import {
   environmentValue as value,
@@ -221,7 +222,6 @@ export function checkBaseEnvironment(
   source: NodeJS.ProcessEnv = currentExecutionEnvironment(),
 ): NodeJS.ProcessEnv {
   // Integration checks can install SDKs for other roots declared by this project.
-  const languages = checkLanguages(root, directory);
   const roots = readLanguageRoots(root);
   const hostLanguages = roots.map((entry) => entry.language);
   const requested = readConfig(root).checks?.pass_environment ?? [];
@@ -230,7 +230,10 @@ export function checkBaseEnvironment(
     ...(process.platform === "win32" ? ["ALLUSERSPROFILE", "SystemDrive"] : []),
     ...contextNames,
     ...hostLanguages.flatMap((language) => managerLocations[language] ?? []),
-    ...declaredCheckEnvironment(root, languages),
+    ...declaredCheckEnvironment(
+      root,
+      roots.filter((entry) => resolve(root, entry.path) === directory),
+    ),
   ]);
   const count = value(source, "GIT_CONFIG_COUNT");
   if (count !== undefined) {
@@ -343,7 +346,7 @@ export function checkConfigurationFiles(root: string, directory: string, env: No
       if (dirname(parent) === parent) break;
     }
   }
-  if (readLanguageRoots(root).some((entry) => resolve(root, entry.path) === directory && entry.language === "java"))
+  if (readLanguageRoots(root).some((entry) => resolve(root, entry.path) === directory && usesMaven(entry)))
     add(join(home, ".m2/settings.xml"), join(home, ".m2/toolchains.xml"));
   if (languages.includes("ruby")) add(join(home, ".gemrc"), join(home, ".bundle/config"), env.GEMRC);
   if (languages.includes("php")) {

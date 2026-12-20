@@ -19,3 +19,4 @@ No records.
 - [workbench-rust](../examples/languages/rust/workbench/environment-map.md)
 - [workbench-typescript](../examples/languages/typescript/workbench/environment-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/environment-map.md)
+- [workbench-kotlin](../examples/languages/kotlin/workbench/environment-map.md)

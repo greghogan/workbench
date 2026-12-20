@@ -153,6 +153,7 @@ paths = [
   "examples/languages/go/workbench",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/kotlin",
   "examples/languages/lua",
   "examples/languages/perl",
   "examples/languages/php",
@@ -239,6 +240,17 @@ depends_on = ["example-shared"]
 
 [input_groups.example-lua]
 paths = ["examples/languages/lua"]
+depends_on = ["example-shared"]
+
+[input_groups.example-kotlin]
+paths = [
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.mvn",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/pom.xml",
+  "examples/languages/kotlin/scripts",
+  "examples/languages/kotlin/src",
+]
 depends_on = ["example-shared"]
 
 [input_groups.example-perl]
@@ -694,6 +706,11 @@ path = "examples/languages/lua"
 input_groups = ["example-lua"]
 
 [[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin"
+input_groups = ["example-kotlin"]
+
+[[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
@@ -805,6 +822,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/lua"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/kotlin"
 after = "."
 phase = "setup"
 

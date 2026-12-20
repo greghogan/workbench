@@ -103,7 +103,7 @@ test("managed environments select public local-source interfaces and a writable 
   writeFileSync(join(maven, "org/a/1/a-1.jar"), "writable local copy");
   expect(readFileSync(join(store, "maven/org/a/1/a-1.jar"), "utf8")).toBe("jar");
   expect(readFileSync(join(maven, "org/a/1/_remote.repositories"), "utf8")).toBe("a-1.jar>central-mirror=\n");
-  await managedInputEnvironment(root);
+  await expect(managedInputEnvironment(root)).rejects.toThrow(/Maven cache checksum mismatch/);
   expect(readFileSync(join(maven, "org/a/1/a-1.jar"), "utf8")).toBe("writable local copy");
   expect(readFileSync(join(maven, "org/a/1/_remote.repositories"), "utf8")).toBe("a-1.jar>central-mirror=\n");
   expect(existsSync(join(root, "maven"))).toBe(false);

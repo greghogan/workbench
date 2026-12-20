@@ -124,6 +124,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/execution/environments/managed/managed-check-inputs.mts",
   "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/toolchains/lua-lock.mts",
+  "app/src/core/toolchains/maven/maven-lock.mts",
   "app/src/core/toolchains/raku-lock.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
@@ -242,6 +243,7 @@ const bundledSources = new Set<string>([
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/toolchains/lua-lock.mts",
+  "app/src/core/toolchains/maven/maven-lock.mts",
   "app/src/core/toolchains/raku-lock.mts",
   ".githooks/push-destination.mts",
   "scripts/ci-diagnostics.mts",
@@ -254,6 +256,7 @@ const bundledSources = new Set<string>([
   "scripts/verify-managed-preparation.mts",
   "scripts/builder-store-gc.mts",
   "scripts/java-sources.mts",
+  "scripts/java-coverage.mts",
   "app/src/core/execution/ci/support/ci-browser-timings.mts",
   "app/src/core/execution/ci/support/ci-worker-results.mts",
   // Sent as a standalone program into managed shells; no checkout-relative imports may remain.

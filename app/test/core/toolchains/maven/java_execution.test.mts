@@ -30,7 +30,7 @@ async function fixture() {
   copyFileSync(join(repository, "bin/bundle-runtime.cjs"), join(root, "distribution/bin/bundle-runtime.cjs"));
   for (const file of ["java-check.mjs"])
     await copyScriptClosure(repository, join(root, "distribution"), `scripts/${file}`);
-  writeFileSync(join(root, "pom.xml"), "fixture POM");
+  writeFileSync(join(root, "pom.xml"), "<project/>");
   writeFileSync(
     join(root, ".mvn/checksums/checksums.sha256"),
     `${"0".repeat(64)}  org/example/fixture/1/fixture-1.jar\n`,
