@@ -147,6 +147,7 @@ __pycache__/
 !/scripts/workbench-release-archive.mjs
 !/app/src/core/runtime/values.mjs
 !/scripts/verify-managed.mjs
+!/scripts/verify-word-count-release.mjs
 !/app/src/core/runtime/windows-arguments.mjs
 !/app/src/core/runtime/windows-utf8-console.mjs
 /app/src/core/distribution/bundle-artifacts.mjs
@@ -197,3 +198,6 @@ __pycache__/
 /examples/languages/ruby/library/citations/
 /examples/languages/rust/library/citations/
 /examples/languages/typescript/library/citations/
+
+# Local citation documents; bibliographic records remain tracked.
+/examples/languages/lua/library/citations/

@@ -236,6 +236,18 @@ Decision map: [workbench-typescript](examples/languages/typescript/workbench/dec
 
 Example TypeScript application.
 
+## workbench-lua
+
+Applies to: `examples/languages/lua/` and descendants.
+
+Decision map: [workbench-lua](examples/languages/lua/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Lua application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

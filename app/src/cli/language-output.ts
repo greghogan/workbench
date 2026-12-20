@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { catalog, initLanguage as initializeLanguage, languageReport } from "../core/toolchains/languages.js";
+import {
+  catalog,
+  initLanguage as initializeLanguage,
+  languageReport,
+  type LanguageSelection,
+} from "../core/toolchains/languages.js";
 import { quote } from "../core/toolchains/toolchains.js";
 export function reportLanguages(root: string, selected?: string): void {
   for (const { project, name, configured, evidence, cmake, languages } of languageReport(root, selected)) {
@@ -30,8 +35,12 @@ export function reportLanguages(root: string, selected?: string): void {
   }
 }
 
-export function initLanguage(root: string, languageId: string, path = "."): void {
-  initializeLanguage(root, languageId, path);
+export function initLanguage(root: string, languageId: string, path = ".", options: LanguageSelection = {}): void {
+  initializeLanguage(root, languageId, path, options);
+  if (options.adopt) {
+    console.log(`Registered existing ${languageId} at ${path}.`);
+    return;
+  }
   console.log(`Initialized ${languageId} at ${path}. Copied files and checks are project-owned.`);
   console.log(`Next: workbench tools install --path ${quote(path)}\nThen: workbench check --path ${quote(path)}`);
 }
