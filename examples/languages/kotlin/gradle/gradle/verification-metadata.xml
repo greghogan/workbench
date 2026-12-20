@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://schema.gradle.org/dependency-verification https://schema.gradle.org/dependency-verification/dependency-verification-1.4.xsd">
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+   </configuration>
+   <components>
+      <component group="com.google.code.gson" name="gson" version="2.14.0">
+         <artifact name="gson-2.14.0.jar">
+            <sha256 value="2cbd119bf1961c28788310963dc80ba65f58cdeec1dd139c8bdb1240faa2c36f"/>
+         </artifact>
+         <artifact name="gson-2.14.0.pom">
+            <sha256 value="1fa0122c0e3733192642861c36be4c6f799a795327a23bdd2922691b6e9ba480"/>
+         </artifact>
+      </component>
+      <component group="com.google.code.gson" name="gson-parent" version="2.14.0">
+         <artifact name="gson-parent-2.14.0.pom">
+            <sha256 value="82b0f6694c5758ab8bb07e05630208d50f589d4b5e04fd0a046d59cdf7ba3d1d"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_annotations" version="2.48.0">
+         <artifact name="error_prone_annotations-2.48.0.jar">
+            <sha256 value="b49c5c958316ed67a09c699dda9aa749caf434d51d863dea599ef36a49b9c855"/>
+         </artifact>
+         <artifact name="error_prone_annotations-2.48.0.pom">
+            <sha256 value="189e09ad0489c325e90daaa9d5c8f406330602fa366609bca07cbcdad03ab9da"/>
+         </artifact>
+      </component>
+      <component group="com.google.errorprone" name="error_prone_parent" version="2.48.0">
+         <artifact name="error_prone_parent-2.48.0.pom">
+            <sha256 value="b33fa8a45c9f1794a5008c0b2d83a84eb28b5d0117a6d156f003f9f09be7410f"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains" name="annotations" version="13.0">
+         <artifact name="annotations-13.0.jar">
+            <sha256 value="ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"/>
+         </artifact>
+         <artifact name="annotations-13.0.pom">
+            <sha256 value="965aeb2bedff369819bdde1bf7a0b3b89b8247dd69c88b86375d76163bb8c397"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="fus-statistics-gradle-plugin" version="2.5.0">
+         <artifact name="fus-statistics-gradle-plugin-2.5.0.jar">
+            <sha256 value="cdfc8554de58abe0f6cb1b9502e3defde6ec9b4ef2db0d853dbe1b4893a80813"/>
+         </artifact>
+         <artifact name="fus-statistics-gradle-plugin-2.5.0.pom">
+            <sha256 value="ff3cf6203ce34fa33c7ff591b0ec9012ad548b48cadb65edb88e4e6c464cc5a8"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-statistics" version="2.5.0">
+         <artifact name="kotlin-build-statistics-2.5.0.jar">
+            <sha256 value="13bc5015cb3f12a94f7a0340246d82368d6d430aabe4b970b37ec12ca5c3c1d9"/>
+         </artifact>
+         <artifact name="kotlin-build-statistics-2.5.0.pom">
+            <sha256 value="395bfc533a0ef87db1034cf6982558daca63e90ec37865e5411938599bdd8998"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-api" version="2.5.0">
+         <artifact name="kotlin-build-tools-api-2.5.0.jar">
+            <sha256 value="68077e48da6fe8ebcaf03371eb7e0b0103e75256e8a37f57b60fd8e48d3e6b7a"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-api-2.5.0.pom">
+            <sha256 value="9384dd603657b60626e1a1db34854b115e4a06d898aec1f25ead40abbb6c03d7"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-compat" version="2.5.0">
+         <artifact name="kotlin-build-tools-compat-2.5.0.jar">
+            <sha256 value="f3e8c33ac2f9233e73ea6ced12ef883c20b43bf24a498f654ec82d2d6b7cf38f"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-compat-2.5.0.pom">
+            <sha256 value="2862179ec0e55d076a9628c8dc046a185b4c691416ccf514817ff30f3df3cb79"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-cri-impl" version="2.5.0">
+         <artifact name="kotlin-build-tools-cri-impl-2.5.0.jar">
+            <sha256 value="50ad893a619caccd92f06694a07b71ad0b792bfbcf8ef5e0639bc5d96e3391b7"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-cri-impl-2.5.0.pom">
+            <sha256 value="0a694bfe0814c20cd1cde6810ec9e2e21227a568b9ab91ffc1a3de05516800fe"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-build-tools-impl" version="2.5.0">
+         <artifact name="kotlin-build-tools-impl-2.5.0.jar">
+            <sha256 value="8cc03d8c0021b0794f5b8f4d383081bb9f9a8b0b9b7cdd5de9430a822de4317e"/>
+         </artifact>
+         <artifact name="kotlin-build-tools-impl-2.5.0.pom">
+            <sha256 value="1752b2bf979c73493dbe6fc86b39552182c69fe7e75444781c3f5a7d1deefb36"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-compiler-embeddable" version="2.5.0">
+         <artifact name="kotlin-compiler-embeddable-2.5.0.jar">
+            <sha256 value="16f389272d6bfd2a02dde9b2f5b99048de8a55ffa03877accb45ec46fba15b81"/>
+         </artifact>
+         <artifact name="kotlin-compiler-embeddable-2.5.0.pom">
+            <sha256 value="bf22dbb565ee8f02fa5c84cf4d8e126a1b9ed4aae209454815f24393ff631e0d"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-compiler-runner" version="2.5.0">
+         <artifact name="kotlin-compiler-runner-2.5.0.jar">
+            <sha256 value="03d19c51a40df983c363a19184c176c46159f85b38d80f6158bbaf6eb280e6fa"/>
+         </artifact>
+         <artifact name="kotlin-compiler-runner-2.5.0.pom">
+            <sha256 value="0085817857298bdf0f0d3dad8987a153a37d66a8148e2fab57a3e10f199a8738"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-daemon-client" version="2.5.0">
+         <artifact name="kotlin-daemon-client-2.5.0.jar">
+            <sha256 value="08e9ecbf0a46fd02a8e6936d63ec07dead9603c516fbf3658a207e8626666e47"/>
+         </artifact>
+         <artifact name="kotlin-daemon-client-2.5.0.pom">
+            <sha256 value="8bf0df2c4b2ec23de1d28b41d6456f5a88aa86ed952a9dca34019b82cc465a0f"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-daemon-embeddable" version="2.5.0">
+         <artifact name="kotlin-daemon-embeddable-2.5.0.jar">
+            <sha256 value="68e7b6065b9270e64143b73156898182f9c167c4922ad921d5c1791872a52f8d"/>
+         </artifact>
+         <artifact name="kotlin-daemon-embeddable-2.5.0.pom">
+            <sha256 value="186d6bf18ff64a4351bc9326613e4d4f37ad0a25aee7306837ed9a3844022617"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-dom-api-compat" version="2.5.0">
+         <artifact name="kotlin-dom-api-compat-2.5.0.klib">
+            <sha256 value="b8f7e8f9a74abbab294188c4af40569449f640d8b15f58217b08f1dfac812f97"/>
+         </artifact>
+         <artifact name="kotlin-dom-api-compat-2.5.0.pom">
+            <sha256 value="6478fe49a0533791232841af22d50748627141e2559538f1f79c0d44d9145dcc"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin" version="2.5.0">
+         <artifact name="kotlin-gradle-plugin-2.5.0.jar">
+            <sha256 value="2817131f1ce7490a06c3e015b1b0e71eb7bcc3b7d7f31f3f59e6ceef27422630"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-2.5.0.pom">
+            <sha256 value="2d6829617f9a1de3c3779a2d522fd735e81b497acd4cb165d1414295abd78de2"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-annotations" version="2.5.0">
+         <artifact name="kotlin-gradle-plugin-annotations-2.5.0.jar">
+            <sha256 value="333f641dac8eb1361523aa7cc76682a47c80bb96874489b9ef81bd45bf286af3"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-annotations-2.5.0.pom">
+            <sha256 value="28147840a99268c7f266e7dca95eaea9ca5cddb9838ceb69f0faff8891d59606"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-api" version="2.5.0">
+         <artifact name="kotlin-gradle-plugin-api-2.5.0.jar">
+            <sha256 value="1d23add1748ec4941096304e31a013678aa98a352b9fba9b8d19129c4db776b0"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-api-2.5.0.pom">
+            <sha256 value="fc2636b6a05e32a201c1dfee625b9828e8747ae29a7ab4e65a94f50850c29e21"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea" version="2.5.0">
+         <artifact name="kotlin-gradle-plugin-idea-2.5.0.jar">
+            <sha256 value="16bac147672d6694cf8073f1f90a1dd24efe93ced3265fe547150bf63d774e62"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-idea-2.5.0.pom">
+            <sha256 value="1db312bf3a837d47f8ffd8db730d4cbd3a63d49f882cec2a93d5990f1d495ee5"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugin-idea-proto" version="2.5.0">
+         <artifact name="kotlin-gradle-plugin-idea-proto-2.5.0.jar">
+            <sha256 value="5420daf8f1c77be0b77369ae25bb237ebe27cd0f53a195f2bf000840b575583e"/>
+         </artifact>
+         <artifact name="kotlin-gradle-plugin-idea-proto-2.5.0.pom">
+            <sha256 value="8224b82e561da3f4ba221dbd9df51844c10971398243d383684a21409bc18226"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-gradle-plugins-bom" version="2.5.0">
+         <artifact name="kotlin-gradle-plugins-bom-2.5.0.pom">
+            <sha256 value="8257ca71e7ddfe8df7d194e7034e7e18f4c8d92d3ba41ebb23c0326ccc528af6"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-klib-commonizer-api" version="2.5.0">
+         <artifact name="kotlin-klib-commonizer-api-2.5.0.jar">
+            <sha256 value="c834d3eea9622404e6d25294ae89c98edcd6be2ed1f796dade9fd91b56bca9f3"/>
+         </artifact>
+         <artifact name="kotlin-klib-commonizer-api-2.5.0.pom">
+            <sha256 value="3adac15bd03d25b745920790551d42a13e0f19b8c0fc0a663bb888b1d6e38a8f"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-native-utils" version="2.5.0">
+         <artifact name="kotlin-native-utils-2.5.0.jar">
+            <sha256 value="e9aabca21bb7c9422cd90867fab42e6ddf40bc4d8325350aad815580759f3a8a"/>
+         </artifact>
+         <artifact name="kotlin-native-utils-2.5.0.pom">
+            <sha256 value="724929aa0142fe1b0d467a56eb8bbc135dcbf1a1ff2130fe4772963ce48033f4"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-reflect" version="1.6.10">
+         <artifact name="kotlin-reflect-1.6.10.jar">
+            <sha256 value="3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203"/>
+         </artifact>
+         <artifact name="kotlin-reflect-1.6.10.pom">
+            <sha256 value="57905524274a00ae028aaccc27283f6bc5925a934a046c1cc5d06c8ee4d6d5a9"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-script-runtime" version="2.5.0">
+         <artifact name="kotlin-script-runtime-2.5.0.jar">
+            <sha256 value="a990932c6a7e24c06da8138f1641366f3ccf6b767c79a703c893e4d198789e21"/>
+         </artifact>
+         <artifact name="kotlin-script-runtime-2.5.0.pom">
+            <sha256 value="f998c989f0559088b1c34dfc31c6a815cd448aef90cc2bef156a3258245e8db0"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-common" version="2.5.0">
+         <artifact name="kotlin-scripting-common-2.5.0.jar">
+            <sha256 value="8fe246598b89b3bd03da351072a3782720a774e4781f48feae08b5a6a2f44176"/>
+         </artifact>
+         <artifact name="kotlin-scripting-common-2.5.0.pom">
+            <sha256 value="ad27062fa068d1b2998cedacc900a8a0531fae157bc34a42182eff36fd9ea130"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-embeddable" version="2.5.0">
+         <artifact name="kotlin-scripting-compiler-embeddable-2.5.0.jar">
+            <sha256 value="734700c24b94559aaba0ce6674f8467a6db02a53dc13a9a22a467c7828044818"/>
+         </artifact>
+         <artifact name="kotlin-scripting-compiler-embeddable-2.5.0.pom">
+            <sha256 value="21b6b1b9d9fccfdbd8b26f476490d93a038ac8075d75c96ebb49a08b45d205d9"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-compiler-impl-embeddable" version="2.5.0">
+         <artifact name="kotlin-scripting-compiler-impl-embeddable-2.5.0.jar">
+            <sha256 value="a27e1581a94cb219bc4c3086d1c60bff543d365fe065b9f4de033641908b88da"/>
+         </artifact>
+         <artifact name="kotlin-scripting-compiler-impl-embeddable-2.5.0.pom">
+            <sha256 value="52728abc829a49dea243afbf27c68072c838816c9bdcab71f127e0ab49b017fe"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-scripting-jvm" version="2.5.0">
+         <artifact name="kotlin-scripting-jvm-2.5.0.jar">
+            <sha256 value="a435224393bac41e2877e5e28d96fd39c6f068802603ad3106697bd33badfeca"/>
+         </artifact>
+         <artifact name="kotlin-scripting-jvm-2.5.0.pom">
+            <sha256 value="cc034ca1201c16b061fcfe738e254434ce9c8f514cf4fb6032cb64a7f1619764"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib" version="2.5.0">
+         <artifact name="kotlin-stdlib-2.5.0.jar">
+            <sha256 value="6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-2.5.0.pom">
+            <sha256 value="973b92508b62cc1571f5aad582a8e1c0702b7fc327ff06c40ba488e0272cb292"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-js" version="2.5.0">
+         <artifact name="kotlin-stdlib-js-2.5.0.klib">
+            <sha256 value="8eef6b8db25b52b8d0f75f668d47c51aabcab9d2f931eb63e8b9b6e25e4e1e67"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-js-2.5.0.pom">
+            <sha256 value="f433eec3498d5de5358841f427a8ac6a3fd4281342341b4cf1059fb036d7ee57"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-tooling-core" version="2.5.0">
+         <artifact name="kotlin-tooling-core-2.5.0.jar">
+            <sha256 value="4dc5ec54a924c0d66d6f918e67aa28a569275a64cdfdaab11061c9eb9bb16b67"/>
+         </artifact>
+         <artifact name="kotlin-tooling-core-2.5.0.pom">
+            <sha256 value="290d8571943ddba03b620a05c0b58d3880a21979b1aff9d1744461022b1b1086"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-io" version="2.5.0">
+         <artifact name="kotlin-util-io-2.5.0.jar">
+            <sha256 value="a5c999dc869fd21ceac982d3333eb323bd0009a4951b2d5c4de60353f0f94c70"/>
+         </artifact>
+         <artifact name="kotlin-util-io-2.5.0.pom">
+            <sha256 value="0fa3ed5c274b73e63a64c46305816d223787a052da054d31672f230a7fd57c32"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-klib" version="2.5.0">
+         <artifact name="kotlin-util-klib-2.5.0.jar">
+            <sha256 value="91e9cd7734f2a4f842872caf271ddcef9a0fea1e118bdd26a4724277c2040613"/>
+         </artifact>
+         <artifact name="kotlin-util-klib-2.5.0.pom">
+            <sha256 value="4d875fd4b478e1e4532678f67a0e72293a5beb6b6dc0e7cab644d52d62843d65"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-util-klib-metadata" version="2.5.0">
+         <artifact name="kotlin-util-klib-metadata-2.5.0.jar">
+            <sha256 value="b683658ae31064a6ac27fbed3595e8347f01225b070da4337c9f781c5e84a4eb"/>
+         </artifact>
+         <artifact name="kotlin-util-klib-metadata-2.5.0.pom">
+            <sha256 value="6e26d0b4173693c83e7caa2680fd987141c77124faf98f61e42306e5f3df1c38"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="typescript-export-standalone-embeddable" version="2.5.0">
+         <artifact name="typescript-export-standalone-embeddable-2.5.0.jar">
+            <sha256 value="89bd2639ee7dd85727fad2bdab007ef201ee39ea5444580d66e9fc8c941c8633"/>
+         </artifact>
+         <artifact name="typescript-export-standalone-embeddable-2.5.0.pom">
+            <sha256 value="1f3d1d4eaf3c5b8532a9d15e6434cb5e0b4681e35cdfa761c735f311a86f9db8"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlinx" name="kotlinx-coroutines-bom" version="1.8.0">
+         <artifact name="kotlinx-coroutines-bom-1.8.0.pom">
+            <sha256 value="1239e9dbe1397cd5971342956b2511bc3ace7b641842e4372a088dcfa8b9ad55"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core-jvm" version="1.8.0">
+         <artifact name="kotlinx-coroutines-core-jvm-1.8.0.jar">
+            <sha256 value="9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5"/>
+         </artifact>
+         <artifact name="kotlinx-coroutines-core-jvm-1.8.0.pom">
+            <sha256 value="a5633abd53467ceb91622d81f2e982080877145e0b76e1b75788715434885d0b"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>

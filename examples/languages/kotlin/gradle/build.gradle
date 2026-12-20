@@ -1,0 +1,51 @@
+buildscript {
+  repositories {
+    maven {
+      url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY"))
+      metadataSources {
+        mavenPom()
+        artifact()
+        ignoreGradleMetadataRedirection()
+      }
+    }
+  }
+  configurations.classpath.resolutionStrategy.force "com.google.code.gson:gson:2.14.0"
+  dependencies { classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0" }
+}
+apply plugin: "org.jetbrains.kotlin.multiplatform"
+repositories {
+  maven {
+    url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY"))
+    metadataSources {
+      mavenPom()
+      artifact()
+      ignoreGradleMetadataRedirection()
+    }
+  }
+}
+kotlin {
+  jvm("backend")
+  js("nodeRuntime") { nodejs(); binaries.executable(); useEsModules() }
+  sourceSets { nodeRuntimeMain.dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-js:2.5.0") } }
+}
+
+kotlin.targets.withType(org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget).configureEach {
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+if (System.getenv("WORKBENCH_BUILD_DIR")) {
+  layout.buildDirectory.set(file(System.getenv("WORKBENCH_BUILD_DIR") + "/gradle-build"))
+}
+
+def jvmJar = tasks.named("backendJar")
+def javascript = layout.buildDirectory.dir("compileSync/nodeRuntime/main/productionExecutable/kotlin")
+tasks.register("checkBackend", JavaExec) {
+  dependsOn(jvmJar)
+  classpath = files(jvmJar.flatMap { it.archiveFile }) + configurations.backendRuntimeClasspath
+  mainClass.set("MainKt")
+}
+tasks.register("checkNodeRuntime", Exec) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  executable("node")
+  args(javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
+}

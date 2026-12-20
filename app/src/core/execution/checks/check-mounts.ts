@@ -10,6 +10,7 @@ import { packageManagerInstallationPlan } from "../../artifacts/package-manager.
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
+import { scopedLuaTree } from "../../toolchains/lua-check.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
 import { verifyCpanInstallation, perlCheckInstallation } from "../../toolchains/perl-manager.js";
@@ -434,9 +435,17 @@ interface PreparedMount {
 
 // Validate each tree once at the mount boundary. The producer verified its bytes
 // during publication. Commands in the read-only view only need the bound receipt.
-export async function preparedMounts(directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+export async function preparedMounts(project: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const mounts: PreparedMount[] = [];
+  for (const { role, series, path } of (await scopedLuaTree(project, directory, env, signal)) ?? []) {
+    mounts.push({
+      name: "lua-" + role,
+      path,
+      variable: role === "test" ? "WORKBENCH_CHECK_LUA_TEST" : "WORKBENCH_CHECK_LUA_RUNTIME",
+      environment: { WORKBENCH_CHECK_LUA_SERIES: series },
+    });
+  }
   if (
     env.WORKBENCH_PERL_ABI &&
     env.WORKBENCH_PERL_COVERAGE !== undefined &&

@@ -21,7 +21,7 @@ import {
   type LuaDependencyLock,
 } from "./lua-lock.mjs";
 import { prepareDependencies, preparedTreeReady, stagePreparedTree } from "./prepared-tree.js";
-import { executeOwnedTool } from "./tool-execution.js";
+import { execute, executeOwnedTool } from "./tool-execution.js";
 
 export interface LuaPreparationTools {
   interpreter: string;
@@ -110,6 +110,46 @@ function readInstalledTree(tree: string, series: string, expected: ReadonlyMap<s
   }
 }
 
+export function luaInstallation(
+  directory: string,
+  rockspec: string,
+  role: LuaPreparationRole,
+  tools: LuaPreparationTools,
+  environment: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+) {
+  const safeEnv = Object.fromEntries(
+    Object.entries(environment).filter(
+      ([name]) => !/^(?:LUA|LUAROCKS|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|TMP(?:DIR)?$|TEMP$)/i.test(name),
+    ),
+  );
+  signal?.throwIfAborted();
+  const abi = execute(
+    tools.interpreter,
+    ["-E", "-e", 'print(_VERSION, string.packsize("j"), string.packsize("n"), string.pack("I2", 1):byte())'],
+    {
+      env: safeEnv,
+      cwd: directory,
+      capture: true,
+      maxBuffer: 4096,
+      timeout: 10_000,
+    },
+  ).trim();
+  const series = /^Lua (\d+\.\d+)\s+\d+\s+\d+\s+\d+$/.exec(abi)?.[1];
+  if (!series) throw new Error("The selected Lua interpreter did not report its ABI");
+  const identity = luaInstallationIdentity(directory, rockspec, role, tools, abi);
+  const destination = join(userDirectory("cache"), "package-managers", "lua", identity);
+  return { identity, destination, series, abi, safeEnv };
+}
+
+export async function verifyLuaInstallation(
+  installation: Pick<ReturnType<typeof luaInstallation>, "destination" | "identity">,
+  signal?: AbortSignal,
+) {
+  const { destination, identity } = installation;
+  return preparedTreeReady(join(destination, receipt), join(destination, "tree"), identity, "content", signal);
+}
+
 export async function prepareLuaTree(options: {
   directory: string;
   distribution: string;
@@ -122,28 +162,15 @@ export async function prepareLuaTree(options: {
   const { directory, distribution, tools, signal, role } = options;
   const rockspec = selectLuaRockspec(directory, options.rockspec);
   const lock = readLuaInputs(directory);
-  const safeEnv = Object.fromEntries(
-    Object.entries(options.env ?? process.env).filter(
-      ([name]) => !/^(?:LUA|LUAROCKS|HOME$|USERPROFILE$|XDG_CONFIG_HOME$|TMP(?:DIR)?$|TEMP$)/i.test(name),
-    ),
+  const { identity, destination, series, abi, safeEnv } = luaInstallation(
+    directory,
+    rockspec,
+    role,
+    tools,
+    options.env ?? process.env,
+    signal,
   );
-  const abi = (
-    await executeOwnedTool(
-      tools.interpreter,
-      ["-E", "-e", 'print(_VERSION, string.packsize("j"), string.packsize("n"), string.pack("I2", 1):byte())'],
-      {
-        env: safeEnv,
-        cwd: directory,
-        captureLimit: 4096,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      },
-    )
-  ).trim();
-  const series = /^Lua (\d+\.\d+)\s+\d+\s+\d+\s+\d+$/.exec(abi)?.[1];
-  if (!series) throw new Error("The selected Lua interpreter did not report its ABI");
   assertLuaInterpreter(lock.versions, series);
-  const identity = luaInstallationIdentity(directory, rockspec, role, tools, abi);
-  const destination = join(userDirectory("cache"), "package-managers", "lua", identity);
   const tree = "tree";
   await prepareDependencies({
     destination,

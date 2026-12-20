@@ -137,7 +137,9 @@ export const luaArchiveName = ({ name, version }: LuaArchive) =>
   `${name.slice(name.lastIndexOf("/") + 1)}-${version}.src.rock`;
 
 export const luaArchiveDestination = (archive: LuaArchive) =>
-  `luarocks/${archive.name}-${archive.version}/${archive.rockspec?.sourceFile ?? luaArchiveName(archive)}`;
+  archive.rockspec
+    ? `luarocks/${archive.name}-${archive.version}/${archive.rockspec.sourceFile}`
+    : `luarocks/${archive.name}-${archive.version}.src.rock`;
 
 export function luaArchiveInputs(archive: LuaArchive) {
   return [archive, ...(archive.rockspec ? [archive.rockspec] : [])];

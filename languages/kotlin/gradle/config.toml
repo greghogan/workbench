@@ -1,0 +1,13 @@
+schema_version = 1
+id = "kotlin"
+name = "Kotlin"
+summary = "Kotlin Multiplatform with verified Gradle inputs"
+reference = "examples/languages/kotlin/gradle"
+manifests = ["settings.gradle"]
+native_tools = ["java", "gradle", "ktlint"]
+starter = [
+  "LICENSE", "README.md", ".gitignore", ".java-version", ".tool-versions",
+  "build.gradle", "settings.gradle", ".mvn/checksums/checksums.sha256", "gradle/verification-metadata.xml",
+  "src/backendMain/kotlin/Main.kt", "src/nodeRuntimeMain/kotlin/JsMain.kt", "src/commonMain/kotlin/Words.kt",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

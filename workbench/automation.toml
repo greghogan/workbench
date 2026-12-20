@@ -833,3 +833,7 @@ path = "examples/languages/lua"
 [[check_suite]]
 language = "kotlin"
 path = "examples/languages/kotlin"
+
+[[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin/gradle"

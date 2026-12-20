@@ -67,56 +67,67 @@ function loadCatalog(root: string): Language[] {
       local.add(entry.name);
     }
   }
-  return languageSources(readToml(indexPath), [...local], indexPath).map<Language>((selected) => {
-    const { id, relative, source } = selected;
+  return languageSources(readToml(indexPath), [...local], indexPath).map(({ id, relative, source }) => {
     const selectedRoot = source === "shared" ? distribution : root;
-    const directory = ownedPath(selectedRoot, relative);
-    const metadataPath = ownedPath(selectedRoot, `${relative}/config.toml`);
-    const automationPath = ownedPath(selectedRoot, `${relative}/automation.toml`);
-    const metadata = readToml(metadataPath) as Omit<Language, "command" | "directory" | "source" | "referenceRoot"> & {
-      schema_version: number;
-    };
-    validateLanguageMetadata(metadata, metadataPath);
-    if (
-      metadata.schema_version !== 1 ||
-      metadata.id !== id ||
-      !metadata.name ||
-      !metadata.summary ||
-      !metadata.reference ||
-      !Array.isArray(metadata.manifests) ||
-      !metadata.manifests.length ||
-      new Set(metadata.manifests).size !== metadata.manifests.length
-    )
-      throw new InvalidInput(`${metadataPath}: incomplete or inconsistent language metadata`);
-    relativePath(metadata.reference, `${metadataPath}: reference`, true);
-    ownedPath(selectedRoot, metadata.reference);
-    for (const manifest of metadata.manifests) relativePath(manifest, `${metadataPath}: manifests`);
-    if (metadata.starter) {
-      if (!metadata.starter.length || new Set(metadata.starter).size !== metadata.starter.length)
-        throw new InvalidInput(`${metadataPath}: starter must contain unique file paths`);
-      for (const file of metadata.starter) {
-        relativePath(file, `${metadataPath}: starter`);
-        ownedPath(selectedRoot, metadata.reference === "." ? file : `${metadata.reference}/${file}`);
-      }
-    }
-    const assets = new Set<string>();
-    for (const asset of metadata.starter_assets ?? []) {
-      relativePath(asset.path, `${metadataPath}: starter asset destination`);
-      relativePath(asset.source, `${metadataPath}: starter asset source`);
-      ownedPath(directory, asset.source);
-      if (!metadata.starter?.includes(asset.path) || assets.has(asset.path))
-        throw new InvalidInput(`${metadataPath}: starter asset must name a distinct declared starter path`);
-      assets.add(asset.path);
-    }
-    const commands = languageAutomationFromData(readToml(automationPath), automationPath);
-    return {
-      ...metadata,
-      command: commands,
-      directory,
-      referenceRoot: selectedRoot,
-      source,
-    };
+    return loadDefinition(id, source, selectedRoot, ownedPath(selectedRoot, relative));
   });
+}
+
+export function languageBuildDefinition(language: Language, buildSystem?: LanguageRoot["build_system"]): Language {
+  if (language.id !== "kotlin" || buildSystem !== "gradle") return language;
+  const directory = ownedPath(language.directory, "gradle");
+  if (language.source !== "shared" && !existsSync(join(directory, "config.toml"))) return language;
+  return configurationValue(`language-variant:${directory}`, () =>
+    loadDefinition(language.id, language.source, language.referenceRoot, directory),
+  );
+}
+
+function loadDefinition(id: string, source: Language["source"], selectedRoot: string, directory: string): Language {
+  const metadataPath = ownedPath(directory, "config.toml");
+  const automationPath = ownedPath(directory, "automation.toml");
+  const metadata = readToml(metadataPath) as Omit<Language, "command" | "directory" | "source" | "referenceRoot"> & {
+    schema_version: number;
+  };
+  validateLanguageMetadata(metadata, metadataPath);
+  if (
+    metadata.schema_version !== 1 ||
+    metadata.id !== id ||
+    !metadata.name ||
+    !metadata.summary ||
+    !metadata.reference ||
+    !Array.isArray(metadata.manifests) ||
+    !metadata.manifests.length ||
+    new Set(metadata.manifests).size !== metadata.manifests.length
+  )
+    throw new InvalidInput(`${metadataPath}: incomplete or inconsistent language metadata`);
+  relativePath(metadata.reference, `${metadataPath}: reference`, true);
+  ownedPath(selectedRoot, metadata.reference);
+  for (const manifest of metadata.manifests) relativePath(manifest, `${metadataPath}: manifests`);
+  if (metadata.starter) {
+    if (!metadata.starter.length || new Set(metadata.starter).size !== metadata.starter.length)
+      throw new InvalidInput(`${metadataPath}: starter must contain unique file paths`);
+    for (const file of metadata.starter) {
+      relativePath(file, `${metadataPath}: starter`);
+      ownedPath(selectedRoot, metadata.reference === "." ? file : `${metadata.reference}/${file}`);
+    }
+  }
+  const assets = new Set<string>();
+  for (const asset of metadata.starter_assets ?? []) {
+    relativePath(asset.path, `${metadataPath}: starter asset destination`);
+    relativePath(asset.source, `${metadataPath}: starter asset source`);
+    ownedPath(directory, asset.source);
+    if (!metadata.starter?.includes(asset.path) || assets.has(asset.path))
+      throw new InvalidInput(`${metadataPath}: starter asset must name a distinct declared starter path`);
+    assets.add(asset.path);
+  }
+  const commands = languageAutomationFromData(readToml(automationPath), automationPath);
+  return {
+    ...metadata,
+    command: commands,
+    directory,
+    referenceRoot: selectedRoot,
+    source,
+  };
 }
 
 /** Resolve complete replacements before reading any ignored shared definition. */

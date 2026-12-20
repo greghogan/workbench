@@ -7,8 +7,8 @@ import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { readLanguageRoots } from "../projects/project-configuration.js";
-import { prepareLuaTree, type LuaPreparationTools } from "./lua-manager.js";
-import { readLuaInputs } from "./lua-lock.mjs";
+import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
+import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
 import { executeOwnedTool, findTool } from "./tool-execution.js";
 
 const luaCovReporter = `
@@ -101,6 +101,24 @@ function luaFiles(directory: string, ...roots: string[]): string[] {
   );
 }
 
+function configuredRockspec(root: string, directory: string) {
+  return readLanguageRoots(root).find((entry) => entry.language === "lua" && resolve(root, entry.path) === directory)
+    ?.rockspec;
+}
+
+export async function scopedLuaTree(root: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  if (!env.WORKBENCH_LUA_NATIVE_ROOT || !existsSync(join(directory, luaLockFile))) return undefined;
+  const recipe = selectLuaRockspec(directory, configuredRockspec(root, directory));
+  const trees = await Promise.all(
+    (["test", "runtime"] as const).map(async (role) => {
+      const installation = luaInstallation(directory, recipe, role, luaTools(directory, env), env, signal);
+      if (!(await verifyLuaInstallation(installation, signal))) return undefined;
+      return { role, series: installation.series, path: join(installation.destination, "tree") };
+    }),
+  );
+  return trees.filter((tree) => tree !== undefined);
+}
+
 export async function executeLuaCheck(root: string, directory: string, distribution: string, role: string) {
   const cancellation = processCancellation();
   const { signal } = cancellation;
@@ -110,11 +128,16 @@ export async function executeLuaCheck(root: string, directory: string, distribut
   if (process.platform === "darwin" && !env.SDKROOT)
     env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
   const tools = luaTools(directory, env);
-  const rockspec = readLanguageRoots(root).find(
-    (entry) => entry.language === "lua" && resolve(root, entry.path) === directory,
-  )?.rockspec;
-  const prepare = (selected: "runtime" | "test") =>
-    prepareLuaTree({
+  const rockspec = configuredRockspec(root, directory);
+  const prepare = async (selected: "runtime" | "test") => {
+    if (env.WORKBENCH_CHECK_SCOPED === "1") {
+      const directory = required(
+        env[selected === "runtime" ? "WORKBENCH_CHECK_LUA_RUNTIME" : "WORKBENCH_CHECK_LUA_TEST"],
+        "Scoped Lua dependencies are missing; run workbench prepare for this root",
+      );
+      return { directory, series: required(env.WORKBENCH_CHECK_LUA_SERIES, "Missing Lua series") };
+    }
+    return prepareLuaTree({
       directory,
       distribution,
       tools,
@@ -123,12 +146,14 @@ export async function executeLuaCheck(root: string, directory: string, distribut
       env,
       ...(rockspec ? { rockspec } : {}),
     });
+  };
   const run = (command: string, args: string[]) => executeOwnedTool(command, args, { cwd: directory, env, signal });
   let failure: unknown;
   try {
     switch (role) {
       case "setup":
         await prepare("test");
+        if (env.WORKBENCH_PREPARE_HOST_CACHE) await prepare("runtime");
         return;
       case "format":
       case "format-write":

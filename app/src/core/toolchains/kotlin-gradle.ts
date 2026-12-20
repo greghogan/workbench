@@ -1,6 +1,6 @@
 import { kotlinGradleInputs } from "./jvm-build-system.js";
 import { join, isAbsolute } from "node:path";
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -9,6 +9,11 @@ import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
 import { executeOwnedTool } from "./tool-execution.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { record, records, string, strings } from "../runtime/values.mjs";
+import { required } from "../runtime/invariants.js";
+import { processCancellation } from "../runtime/owned-child.mjs";
+import { prepareNativeImageInputs } from "../artifacts/native-image-inputs.js";
+import { findTool } from "./tool-execution.js";
+import { standaloneTools } from "./toolchains.js";
 
 const platforms = new Set(["jvm", "js", "wasm", "native", "androidJvm", "common"]);
 const operations = ["compile", "test", "package"] as const;
@@ -164,13 +169,47 @@ export function preparedKotlinGradleTargets(prepared: PreparedGradle): ReadonlyM
   return decodeGradleTargets(summary.model, prepared.version);
 }
 
-export async function runPreparedKotlinGradleTarget(prepared: PreparedGradle, target: string, operation: Operation) {
-  const tasks = preparedKotlinGradleTargets(prepared).get(target)?.tasks.get(operation);
-  if (!tasks?.length) throw new Error("Kotlin Gradle has no enabled " + operation + " tasks for target " + target);
+async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
   const invocation = preparedInvocation(prepared);
   await executeOwnedTool(prepared.command, [...invocation.args, ...tasks], {
     cwd: prepared.root,
     env: invocation.env,
     signal: prepared.signal,
   });
+}
+
+export async function runPreparedKotlinGradleTarget(prepared: PreparedGradle, target: string, operation: Operation) {
+  const tasks = preparedKotlinGradleTargets(prepared).get(target)?.tasks.get(operation);
+  if (!tasks?.length) throw new Error("Kotlin Gradle has no enabled " + operation + " tasks for target " + target);
+  await runGradleTasks(prepared, tasks);
+}
+
+export async function executeKotlinGradleCheck(root: string, distribution: string, role: string, selection?: string) {
+  const cancellation = processCancellation();
+  let failure: unknown;
+  try {
+    const build = required(process.env.WORKBENCH_BUILD_DIR, "Run Kotlin Gradle through a configured Workbench check");
+    const prepared = {
+      root,
+      distribution,
+      build,
+      signal: cancellation.signal,
+      command: required(findTool("gradle"), "Install the selected Gradle with workbench tools install"),
+      javaHome: required(process.env.JAVA_HOME, "Select a JDK for Kotlin Gradle"),
+      version: required(standaloneTools(root).get("gradle"), "Declare the exact Gradle version in .tool-versions"),
+      home: join(build, "gradle-home"),
+    };
+    mkdirSync(prepared.home, { recursive: true });
+    if (role === "setup") {
+      if (process.env.WORKBENCH_OFFLINE !== "1") await prepareNativeImageInputs(root, distribution);
+      await prepareKotlinGradleInventory(prepared);
+    } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
+      await runGradleTasks(prepared, [selection]);
+    } else if (role === "compile" || role === "test" || role === "package") {
+      await runPreparedKotlinGradleTarget(prepared, required(selection, "Select a Kotlin Gradle target"), role);
+    } else throw new Error("Select a configured Kotlin Gradle operation");
+  } catch (error) {
+    failure = error;
+  }
+  await settleCleanup([cancellation.close], failure);
 }

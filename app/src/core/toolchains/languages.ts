@@ -19,7 +19,7 @@ import { readText } from "../runtime/files.js";
 import { ownedPath, registeredRootPath } from "../runtime/paths.js";
 import { defaultId } from "../projects/project-identity.js";
 import { quote } from "./toolchains.js";
-import { catalog } from "../configuration/language-config.js";
+import { catalog, languageBuildDefinition } from "../configuration/language-config.js";
 import { mavenDeclaresKotlin, readMavenPom } from "./maven/maven-pom.js";
 export { catalog } from "../configuration/language-config.js";
 export type { Language } from "../configuration/language-config.js";
@@ -116,7 +116,7 @@ export function planLanguage(
   options: LanguageSelection = {},
 ): void {
   const root = edits.root;
-  const language = catalog(root).find((entry) => entry.id === languageId);
+  let language = catalog(root).find((entry) => entry.id === languageId);
   if (!language)
     throw new Error(`unsupported language: ${languageId}; run 'workbench language' to inspect supported definitions`);
   if (!language.starter && !options.adopt)
@@ -141,13 +141,16 @@ export function planLanguage(
   if (options.buildSystem && languageId !== "kotlin") throw new Error("--build-system applies to Kotlin roots");
   let system: JvmBuildSystem | undefined;
   if (languageId === "kotlin") {
-    const available = options.adopt ? kotlinBuildSystems(directory) : ["maven"];
+    const available = options.adopt ? kotlinBuildSystems(directory) : ["maven", "gradle"];
     const selected =
-      options.buildSystem ?? registered?.build_system ?? (available.length === 1 ? available[0] : undefined);
+      options.buildSystem ??
+      registered?.build_system ??
+      (options.adopt && available.length !== 1 ? undefined : available[0]);
     if (selected !== "maven" && selected !== "gradle")
       throw new Error("Select a Kotlin build with --build-system maven or --build-system gradle");
     if (!available.includes(selected)) throw new Error(`Kotlin ${selected} is unavailable for this selection`);
     system = selected;
+    if (!options.adopt) language = languageBuildDefinition(language, system);
   }
   const rockspec =
     languageId === "lua" && options.adopt

@@ -1,0 +1,26 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "setup"]
+
+[[command]]
+role = "test"
+name = "backend"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkBackend"]
+
+[[command]]
+role = "test"
+name = "nodeRuntime"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkNodeRuntime"]
+
+[[command]]
+role = "lint"
+requires_setup = false
+command = ["sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" 'src/**/*.kt'"]
+
+[[command]]
+role = "format-write"
+requires_setup = false
+command = ["sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" --format 'src/**/*.kt'"]
+stages = []
