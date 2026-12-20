@@ -181,3 +181,9 @@ ci_compatibility = false
 language = "kotlin"
 path = "examples/languages/kotlin"
 build_system = "maven"
+
+[[language_root]]
+ci_compatibility = false
+language = "kotlin"
+path = "examples/languages/kotlin/gradle"
+build_system = "gradle"

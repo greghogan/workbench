@@ -115,6 +115,10 @@ test("Maven discovery selects Kotlin only for a declared Kotlin build plugin", (
   expect(detected(root, ".")).toEqual([["kotlin", "pom.xml declares the Kotlin Maven plugin"]]);
   writeFileSync(pom, "<project><build>");
   expect(detected(root, ".")).toEqual([]);
+  writeFileSync(join(root, "settings.gradle.kts"), "// discovery must not execute this file");
+  expect(detected(root, ".")).toEqual([]);
+  writeFileSync(join(root, "build.gradle.kts"), 'plugins { kotlin("jvm") }\nerror("Do not execute during discovery")');
+  expect(detected(root, ".")).toEqual([["kotlin", "build.gradle.kts declares a Kotlin Gradle plugin"]]);
 });
 
 test("Lua discovery identifies rockspecs by filename without evaluating them", () => {
