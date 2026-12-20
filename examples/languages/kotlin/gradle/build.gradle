@@ -1,0 +1,78 @@
+buildscript {
+  repositories {
+    maven {
+      url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY"))
+      metadataSources {
+        mavenPom()
+        artifact()
+        ignoreGradleMetadataRedirection()
+      }
+    }
+  }
+  configurations.classpath.resolutionStrategy.force "com.google.code.gson:gson:2.14.0"
+  dependencies { classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0" }
+}
+apply plugin: "org.jetbrains.kotlin.multiplatform"
+repositories {
+  maven {
+    url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY"))
+    metadataSources {
+      mavenPom()
+      artifact()
+      ignoreGradleMetadataRedirection()
+    }
+  }
+}
+kotlin {
+  jvm("backend")
+  js("nodeRuntime") { nodejs(); binaries.executable(); useEsModules() }
+  sourceSets {
+    commonMain.kotlin.srcDir("src/verification/kotlin")
+    nodeRuntimeMain {
+      kotlin.srcDir("src/portableMain/kotlin")
+      dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-js:2.5.0") }
+    }
+  }
+}
+
+kotlin.targets.withType(org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget).configureEach {
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+if (System.getenv("WORKBENCH_BUILD_DIR")) {
+  layout.buildDirectory.set(file(System.getenv("WORKBENCH_BUILD_DIR") + "/gradle-build"))
+}
+
+def jvmJar = tasks.named("backendJar")
+def javascript = layout.buildDirectory.dir("compileSync/nodeRuntime/main/productionExecutable/kotlin")
+def releaseDirectory = file(System.getenv("WORKBENCH_RELEASE_OUTPUT") ?: System.getenv("WORKBENCH_DIST_DIR") ?: "dist")
+tasks.register("checkBackend", JavaExec) {
+  dependsOn(jvmJar)
+  classpath = files(jvmJar.flatMap { it.archiveFile }) + configurations.backendRuntimeClasspath
+  mainClass.set("MainKt")
+}
+tasks.register("packageBackend", Sync) {
+  from(jvmJar.flatMap { it.archiveFile }) { rename { "workbench-count.jar" } }
+  from(configurations.backendRuntimeClasspath) { into("lib") }
+  into(new File(releaseDirectory, "backend"))
+}
+tasks.register("checkNodeRuntime", Exec) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  executable("node")
+  args(javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
+}
+tasks.register("packageNodeRuntime", Sync) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  from(javascript)
+  into(new File(releaseDirectory, "nodeRuntime"))
+}
+tasks.register("checkBrowser", Exec) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  executable("node")
+  args("scripts/check-browser.mjs", "nodeRuntime", javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
+}
+
+ext.workbenchKotlinTasks = [
+  backend: [test: ["checkBackend"], package: ["packageBackend"]],
+  nodeRuntime: [test: ["checkNodeRuntime"], browser: ["checkBrowser"], package: ["packageNodeRuntime"]],
+]

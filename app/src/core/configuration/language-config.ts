@@ -1,3 +1,4 @@
+import { languageVariantDirectory } from "./bundled-language-layout.mts";
 import { InvalidInput } from "../runtime/input-errors.js";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -77,8 +78,9 @@ function loadCatalog(root: string): Language[] {
 }
 
 export function languageBuildDefinition(language: Language, buildSystem?: LanguageRoot["build_system"]): Language {
-  if (language.id !== "kotlin" || buildSystem !== "gradle") return language;
-  const directory = ownedPath(language.directory, "gradle");
+  const variant = languageVariantDirectory(language.id, buildSystem);
+  if (!variant) return language;
+  const directory = ownedPath(language.directory, variant);
   if (language.source !== "shared" && !existsSync(join(directory, "config.toml"))) return language;
   return configurationValue(`language-variant:${directory}`, () =>
     loadDefinition(language.id, language.source, language.referenceRoot, directory),
