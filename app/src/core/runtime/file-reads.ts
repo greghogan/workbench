@@ -88,7 +88,7 @@ export function hashFile(
   path: string,
   maximum = Number.MAX_SAFE_INTEGER,
   kind = "file",
-  options: { algorithm: "sha1" | "sha256"; prefix?: (size: number) => string } = { algorithm: "sha256" },
+  options: { algorithm: "sha1" | "sha256" | "sha512"; prefix?: (size: number) => string } = { algorithm: "sha256" },
 ): string {
   validateLimit(maximum);
   return withReadDescriptor(path, (descriptor, leaf) => {

@@ -1,5 +1,5 @@
 import type { InheritedWindowsJob } from "../../runtime/windows-process.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { processFailure } from "../../runtime/process-outcome.mjs";
 import { settleCleanup } from "../../diagnostics/diagnostic-errors.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../../diagnostics/diagnostics.mjs";
@@ -18,6 +18,7 @@ import { readBoundedFile } from "../../runtime/file-reads.js";
 export interface ArtifactSignature extends ArtifactSource {
   keys: string;
   signers: string[];
+  sha256?: string;
 }
 
 export interface SignedChecksums extends ArtifactSource {
@@ -84,23 +85,8 @@ export async function authenticateCatalog(
     metadata.backupUrls,
   );
   const { bytes } = proof;
-  const verifier = await signatureVerifier(metadata.signature, signal);
-  try {
-    await pipeline(
-      Readable.from([bytes]),
-      verifier.relay,
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback();
-        },
-      }),
-      { signal },
-    );
-    await verifier.finish();
-    proof.accept();
-  } finally {
-    await verifier.cancel();
-  }
+  await verifySignatureStream(() => Readable.from([bytes]), metadata.signature, signal);
+  proof.accept();
   return bytes;
 }
 
@@ -205,14 +191,48 @@ export async function withClearSignedCatalogVerifier<T>(
   }
 }
 
+/** Verify an acquired stream against a detached proof using the same publisher policy as downloads. */
+export async function verifySignatureStream(
+  source: () => Readable,
+  signature: ArtifactSignature,
+  signal: AbortSignal,
+  retainedProof?: Buffer,
+): Promise<void> {
+  const verifier = await signatureVerifier(signature, signal, retainedProof);
+  let failure: unknown;
+  try {
+    await pipeline(
+      source(),
+      verifier.relay,
+      new Writable({
+        write(_chunk, _encoding, done) {
+          done();
+        },
+      }),
+      { signal },
+    );
+    await verifier.finish();
+  } catch (error) {
+    failure = error;
+  }
+  await settleCleanup([() => verifier.cancel()], failure);
+}
+
 /** OpenPGP consumes the original HTTP bytes concurrently with extraction; no archive spool is needed. */
-export async function signatureVerifier(signature: ArtifactSignature, signal: AbortSignal) {
+export async function signatureVerifier(signature: ArtifactSignature, signal: AbortSignal, retainedProof?: Buffer) {
   if (!signature.signers.length || signature.signers.some((signer) => !/^[A-F0-9]{40}(?:[A-F0-9]{24})?$/.test(signer)))
     throw new Error("artifact signature requires pinned full signer fingerprints");
-  const proof = await artifactProof(signature.url, 64 * 1024, "artifact signature", signal, signature.backupUrls);
+  const proof =
+    retainedProof === undefined
+      ? await artifactProof(signature.url, 64 * 1024, "artifact signature", signal, signature.backupUrls)
+      : undefined;
+  const bytes = retainedProof ?? required(proof, "Missing upstream artifact signature").bytes;
+  if (bytes.length > 64 * 1024) throw new AcquisitionRejected("upstream artifact signature exceeds its size limit");
+  if (signature.sha256 && createHash("sha256").update(bytes).digest("hex") !== signature.sha256)
+    throw new AcquisitionRejected("upstream artifact signature does not match the reviewed digest");
   const home = await openVerificationKeyring(signature.keys, signal, {
     name: "authentication",
-    detachedSignature: proof.bytes,
+    detachedSignature: bytes,
   });
   try {
     const input = new PassThrough();
@@ -264,7 +284,7 @@ export async function signatureVerifier(signature: ArtifactSignature, signal: Ab
             { cause: failure },
           );
         const evidence = verifiedSignatureStatus(status.toString("utf8"), signature.signers);
-        proof.accept({ verifiedAt: new Date().toISOString(), signatures: evidence });
+        proof?.accept({ verifiedAt: new Date().toISOString(), signatures: evidence });
         return evidence;
       },
       cancel() {
