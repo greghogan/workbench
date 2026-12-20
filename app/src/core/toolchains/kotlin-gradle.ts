@@ -6,13 +6,12 @@ import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
-import { executeOwnedTool } from "./tool-execution.js";
+import { executeOwnedTool, findTool } from "./tool-execution.js";
 import { hashFile, readBoundedFile } from "../runtime/file-reads.js";
 import { record, records, string, strings } from "../runtime/values.mjs";
 import { required } from "../runtime/invariants.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { prepareNativeImageInputs } from "../artifacts/native-image-inputs.js";
-import { findTool } from "./tool-execution.js";
 import { standaloneTools } from "./toolchains.js";
 
 const platforms = new Set(["jvm", "js", "wasm", "native", "androidJvm", "common"]);

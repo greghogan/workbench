@@ -49,3 +49,8 @@ tasks.register("checkNodeRuntime", Exec) {
   executable("node")
   args(javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
 }
+tasks.register("checkBrowser", Exec) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  executable("node")
+  args("scripts/check-browser.mjs", javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
+}

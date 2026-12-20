@@ -10,10 +10,10 @@ trap 'rm -r "$work"' EXIT
 mkdir -p "$output/bin" "$output/share/kotlin"
 export HOME="$work"
 
-# Maven keeps lock files beside its inputs. Link the immutable store artifacts
-# into a private writable repository without copying their contents.
+# Maven checks artifact paths against their coordinates and writes lock files
+# beside the inputs. Materialize the store artifacts in a private repository.
 mkdir "$work/maven"
-cp -rs "$archive_root/maven/." "$work/maven"
+cp -RL --reflink=auto "$archive_root/maven/." "$work/maven"
 find "$work/maven" -type d -exec chmod u+w '{}' +
 mvn --batch-mode --offline \
     "-Dmaven.repo.local=$work/maven" \

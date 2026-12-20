@@ -39,7 +39,13 @@ import {
   readRakuLock,
 } from "../../../toolchains/raku-lock.mjs";
 import { cpanInputFiles, cpanLockFile, readCpanLock } from "../../../toolchains/cpan-lock.mjs";
-import { luaArchiveDestination, luaInputFiles, luaLockFile, readLuaArchives } from "../../../toolchains/lua-lock.mjs";
+import {
+  luaArchiveDestination,
+  luaInputFiles,
+  luaLockFile,
+  luaRockspecDestination,
+  readLuaArchives,
+} from "../../../toolchains/lua-lock.mjs";
 
 function packagePlatform(value: Record<string, unknown>): PackagePlatform {
   return Object.fromEntries(
@@ -334,13 +340,7 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         readLuaArchives(root).flatMap((archive) => [
           artifact(archive.url, sri(archive.sha256), luaArchiveDestination(archive)),
           ...(archive.rockspec
-            ? [
-                artifact(
-                  archive.rockspec.url,
-                  sri(archive.rockspec.sha256),
-                  `luarocks/${archive.name}-${archive.version}/${archive.name.split("/").at(-1)}-${archive.version}.rockspec`,
-                ),
-              ]
+            ? [artifact(archive.rockspec.url, sri(archive.rockspec.sha256), luaRockspecDestination(archive))]
             : []),
           ...(archive.signature
             ? [artifact(archive.signature.url, sri(archive.signature.sha256), luaArchiveDestination(archive) + ".sig")]

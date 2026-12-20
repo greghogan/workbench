@@ -1,0 +1,44 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const module = process.argv[2];
+const scratch = mkdtempSync(join(dirname(dirname(module)), "browser-"));
+try {
+  const site = join(scratch, "site");
+  cpSync(dirname(module), site, { recursive: true });
+  const page = join(site, "index.html");
+  writeFileSync(
+    page,
+    `<!doctype html>
+<html lang="en">
+<title>Kotlin browser verification</title>
+<output id="result">Pending</output>
+<script>
+  console.log = (result) => { document.querySelector("#result").textContent = result; };
+</script>
+<script type="module" src="./${basename(module)}"></script>
+`,
+  );
+  const browser = spawnSync(
+    "chrome-headless-shell",
+    [
+      "--allow-file-access-from-files",
+      "--disable-background-networking",
+      "--dump-dom",
+      "--user-data-dir=" + join(scratch, "profile"),
+      pathToFileURL(page).href,
+    ],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  if (browser.error) throw browser.error;
+  if (browser.status !== 0 || !browser.stdout.includes('<output id="result">3</output>')) {
+    throw new Error(
+      `Kotlin browser verification failed (exit ${browser.status})\n${browser.stdout}\n${browser.stderr}`,
+    );
+  }
+  console.log("Kotlin JavaScript returned 3 in Chromium");
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}

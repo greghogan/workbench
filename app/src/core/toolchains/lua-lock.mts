@@ -136,6 +136,9 @@ export interface LuaArchive {
 export const luaArchiveName = ({ name, version }: LuaArchive) =>
   `${name.slice(name.lastIndexOf("/") + 1)}-${version}.src.rock`;
 
+export const luaRockspecDestination = (archive: LuaArchive) =>
+  `luarocks/${archive.name}-${archive.version}/${luaArchiveName(archive).replace(/\.src\.rock$/, ".rockspec")}`;
+
 export const luaArchiveDestination = (archive: LuaArchive) =>
   archive.rockspec
     ? `luarocks/${archive.name}-${archive.version}/${archive.rockspec.sourceFile}`

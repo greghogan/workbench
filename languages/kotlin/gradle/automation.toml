@@ -15,6 +15,11 @@ name = "nodeRuntime"
 command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkNodeRuntime"]
 
 [[command]]
+role = "browser"
+name = "JavaScript in Chromium"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkBrowser"]
+
+[[command]]
 role = "lint"
 requires_setup = false
 command = ["sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" 'src/**/*.kt'"]

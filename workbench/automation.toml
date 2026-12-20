@@ -152,6 +152,8 @@ paths = [
   "examples/languages/go/workbench",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/kotlin",
+  "examples/languages/lua",
   "examples/languages/perl",
   "examples/languages/php",
   "examples/languages/python",
