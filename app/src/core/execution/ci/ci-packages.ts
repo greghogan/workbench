@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import {
   artifactHost,
@@ -104,11 +105,20 @@ export function ciPackageMatrix(root: string, native: readonly NativePackagePlat
     const platform = required(platforms.get(row.platform), "Package platform");
     const owner = row.definition.owner;
     const ownerPath = required(owners.get(owner), "Package owner");
+    const executionPath = "path" in row.definition ? row.definition.path : undefined;
+    const packagePath = executionPath ?? ownerPath;
     const path = platform.paths
-      .filter((path) => path === "." || path === ownerPath || ownerPath.startsWith(path + "/"))
+      .filter(
+        (path) => path === packagePath || (!executionPath && (path === "." || packagePath.startsWith(path + "/"))),
+      )
       .sort((left, right) => right.length - left.length)[0];
-    if (path === undefined) throw new InvalidInput(`${id}: add native ${row.platform} CI coverage for '${ownerPath}'`);
-    const key = `${owner}.${row.target}.${row.builder}`;
+    if (path === undefined)
+      throw new InvalidInput(`${id}: add native ${row.platform} CI coverage for '${packagePath}'`);
+    const subproject =
+      executionPath && executionPath !== ownerPath
+        ? "." + createHash("sha256").update(executionPath).digest("hex").slice(0, 12)
+        : "";
+    const key = `${owner}.${row.target}.${row.builder}${subproject}`;
     const job = jobs.get(key) ?? {
       id: key,
       os: platform.os,
