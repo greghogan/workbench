@@ -39,6 +39,7 @@ type LuaPreparationRole = "runtime" | "build" | "test";
 const roleGroups = { runtime: 1, build: 2, test: 3 } as const;
 const metadataLimit = 1024 * 1024;
 const receipt = ".workbench-lua";
+const windowsRockFlags = "/nologo /MD /O2 /FIio.h /FIconio.h /Disatty=_isatty";
 
 function selectedRocks(lock: LuaDependencyLock, role: LuaPreparationRole) {
   return new Set(luaDependencyGroups.slice(0, roleGroups[role]).flatMap((name) => [...(lock.groups.get(name) ?? [])]));
@@ -83,7 +84,7 @@ export function luaInstallationIdentity(
   return createHash("sha256")
     .update(
       JSON.stringify([
-        1,
+        tools.linker ? windowsRockFlags : 1,
         process.platform,
         process.arch,
         abi,
@@ -291,6 +292,9 @@ export async function prepareLuaTree(options: {
           "LUALIB=" + basename(tools.library),
           "CC=" + compilerCommand(tools.compiler),
           "LD=" + compilerCommand(tools.linker ?? tools.compiler),
+          // Native Windows rocks use the CRT file and console APIs. Their
+          // declarations must be visible when the sources use POSIX aliases.
+          ...(tools.linker ? ["CFLAGS=" + windowsRockFlags] : []),
         ]);
         readInstalledTree(selected, series, expected);
       }

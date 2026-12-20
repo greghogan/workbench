@@ -198,11 +198,7 @@ export function diagnosticDispatch(
   const nativeImage = platform.os === "linux" ? record(ci.images ?? {}, "Invalid CI images").native : undefined;
   if (nativeImage !== undefined && (typeof nativeImage !== "string" || !/^[a-zA-Z0-9_.-]+$/.test(nativeImage)))
     throw new Error("Invalid native CI image profile");
-  const hostedLanguageQualification =
-    project === "examples/languages/kotlin/gradle" ||
-    (group === "project-setup" && target === "linux-arm64" &&
-      ["examples/languages/lua", "examples/languages/kotlin"].includes(project));
-  const image = !hostedLanguageQualification && !requiresHost(operation) && operation.kind !== "release" ? nativeImage : undefined;
+  const image = !requiresHost(operation) && operation.kind !== "release" ? nativeImage : undefined;
   const profilesFile = join(root, "workbench/profiles.toml");
   const profiles = existsSync(profilesFile) ? parseToml(readFileSync(profilesFile, "utf8")) : config;
   const development = record(profiles.development ?? {}, "Invalid development profiles");

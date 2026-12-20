@@ -97,7 +97,7 @@ jobs:
     concurrency:
       group: native-diagnostics-${{ github.ref }}-${{ needs.plan.outputs.scope }}
       cancel-in-progress: true
-    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || (inputs.group == 'consumer-language' || inputs.group == 'project-setup')) && 120 || 30 }}
+    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || inputs.group == 'consumer-language') && 120 || 30 }}
     steps:
       - name: Configure checkout text and symlinks
         run: |
@@ -178,15 +178,6 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
-      - name: Permit the pinned browser to create sandbox namespaces
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && inputs.project == 'examples/languages/kotlin/gradle'
-        run: |
-          sudo apparmor_parser -r <<'PROFILE'
-          abi <abi/4.0>,
-          profile workbench-ci-chromium /home/runner/work/_temp/workbench-ci/cache/toolchains/chromium-headless-shell/**/chrome-headless-shell flags=(unconfined) {
-            userns,
-          }
-          PROFILE
       - name: Run focused checks
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,20 +191,6 @@ jobs:
           fi
           date +%s >"$RUNNER_TEMP/native-diagnostics/setup-finish"
           node scripts/ci-diagnostics.mjs
-      - name: Verify managed ARM64 release archives
-        if: inputs.group == 'project-setup' && inputs.target == 'linux-arm64' && (inputs.project == 'examples/languages/lua' || inputs.project == 'examples/languages/kotlin')
-        env:
-          WORKBENCH_STATE_HOME: ${{ runner.temp }}/language-managed-state
-        run: |
-          language="${DIAGNOSTIC_PROJECT##*/}"
-          node bin/workbench.mjs project add .
-          node bin/workbench.mjs config set preparation.nix_store managed
-          node bin/workbench.mjs config set preparation.guix_store managed
-          reports="$RUNNER_TEMP/native-diagnostics"
-          status=0
-          node bin/workbench.mjs artifact build "$language-nix-closure" --kind release --target linux-arm64 --format archive --json 2>&1 | tee "$reports/nix-release.log" || status=1
-          node bin/workbench.mjs artifact build "$language-guix-portable" --kind release --target linux-arm64 --format archive --json 2>&1 | tee "$reports/guix-release.log" || status=1
-          exit "$status"
       - name: Report setup time
         if: always()
         run: |
