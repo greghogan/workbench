@@ -21,8 +21,8 @@ report their results separately for each configured package and format. See the 
 | [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
-| [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ❌            | ❌              | ❌             | ❌               |
-| [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ❌            | ❌              | ❌             | ❌               |
+| [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -34,8 +34,9 @@ report their results separately for each configured package and format. See the 
 Perl runs its Devel::Cover gate on native Linux x64. Its other targets run the behavioral and installed-command checks.
 
 The Kotlin row describes the Maven/JVM reference. The [Gradle Multiplatform reference](../examples/languages/kotlin/gradle/README.md)
-runs JVM, Node.js, Chromium, and WASI checks on the four native platforms. Desktop and mobile builds use the compiler
-hosts and SDKs described in the reference. Select the Gradle starter with `workbench init --language kotlin --build-system gradle`.
+runs JVM, Node.js, Chromium, and WASI checks on the four native platforms and in the Linux Nix and Guix environments.
+Desktop and mobile builds use the compiler hosts and SDKs described in the reference. Select the Gradle starter with
+`workbench init --language kotlin --build-system gradle`.
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
