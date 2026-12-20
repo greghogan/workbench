@@ -147,7 +147,7 @@ const adapters: Record<string, ToolAdapter> = {
                 "sh",
                 "-eu",
                 "-c",
-                'exec java --enable-native-access=ALL-UNNAMED -jar "$WORKBENCH_KTLINT_JAR" "$@"',
+                'if [ -n "${WORKBENCH_KTLINT_JAR:-}" ]; then exec java --enable-native-access=ALL-UNNAMED -jar "$WORKBENCH_KTLINT_JAR" "$@"; fi; exec ktlint "$@"',
                 "ktlint",
                 ...args,
               ]
