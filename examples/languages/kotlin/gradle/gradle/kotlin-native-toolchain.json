@@ -57,7 +57,8 @@
         "name": "compiler",
         "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-native-prebuilt/2.5.0/kotlin-native-prebuilt-2.5.0-macos-aarch64.tar.gz",
         "sha256": "70c5e9fd067b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19",
-        "signature_sha256": "7bf50a43c27499cebebad46b971ed7f360c855b9472bc5d5449867d40a1f2bad"
+        "signature_sha256": "7bf50a43c27499cebebad46b971ed7f360c855b9472bc5d5449867d40a1f2bad",
+        "archive_entries": 125000
       },
       {
         "name": "libffi-3.3-1-macos-arm64",

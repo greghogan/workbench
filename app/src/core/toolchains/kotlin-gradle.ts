@@ -279,7 +279,7 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       home: join(build, "gradle-home"),
     };
     mkdirSync(prepared.home, { recursive: true });
-    const acquire = role === "setup" && process.env.WORKBENCH_PREPARE_HOST_CACHE === "1";
+    const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
     prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
     if (role === "setup") {
       if (acquire) await prepareNativeImageInputs(root, distribution);

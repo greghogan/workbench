@@ -1,9 +1,9 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { LanguageRoot } from "../projects/project-model.js";
-import { kotlinNativeLock } from "./kotlin-native.js";
 
 export type JvmBuildSystem = "maven" | "gradle";
+export const kotlinNativeLock = "gradle/kotlin-native-toolchain.json";
 
 export function usesMaven(entry: Pick<LanguageRoot, "language" | "build_system">): boolean {
   return entry.language === "java" || (entry.language === "kotlin" && entry.build_system === "maven");

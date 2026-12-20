@@ -6,8 +6,8 @@ import { writeAtomic } from "../runtime/file-publication.mjs";
 import { record, records, string } from "../runtime/values.mjs";
 import { mapWork } from "../execution/checks/work-admission.mjs";
 import { installAsset, type ToolAsset } from "./tool-downloads.js";
+import { kotlinNativeLock } from "./jvm-build-system.js";
 
-export const kotlinNativeLock = "gradle/kotlin-native-toolchain.json";
 const kotlinSigner = "6F538074CCEBF35F28AF9B066A0975F8B1127B83";
 
 function digest(value: unknown): string {
@@ -62,6 +62,9 @@ export async function kotlinNativeToolchain(
     if (!format || url.protocol !== "https:" || url.username || url.password || url.hash || url.search)
       throw new Error("Kotlin/Native toolchain lock requires an HTTPS TAR or ZIP archive");
     const directory = name === "compiler" ? compiler : join(dependencies, name);
+    const entries = asset.archive_entries;
+    if (entries !== undefined && (typeof entries !== "number" || !Number.isSafeInteger(entries) || entries < 1))
+      throw new Error("Invalid Kotlin/Native archive entry limit");
     const source: ToolAsset = {
       url: url.href,
       sha256: digest(asset.sha256),
@@ -69,6 +72,7 @@ export async function kotlinNativeToolchain(
       format,
       strip: 1,
       bin: name === "compiler" ? "bin" : ".",
+      ...(entries === undefined ? {} : { archiveLimits: { entries } }),
     };
     return { directory, source };
   });
