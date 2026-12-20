@@ -253,6 +253,10 @@ paths = [
 ]
 depends_on = ["example-shared"]
 
+[input_groups.example-kotlin-gradle]
+paths = ["examples/languages/kotlin/gradle"]
+depends_on = ["example-shared"]
+
 [input_groups.example-perl]
 paths = ["examples/languages/perl"]
 depends_on = ["example-shared"]
@@ -711,6 +715,11 @@ path = "examples/languages/kotlin"
 input_groups = ["example-kotlin"]
 
 [[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin/gradle"
+input_groups = ["example-kotlin-gradle"]
+
+[[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
@@ -827,6 +836,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/kotlin"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/kotlin/gradle"
 after = "."
 phase = "setup"
 

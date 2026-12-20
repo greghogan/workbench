@@ -1833,5 +1833,57 @@
         }
       }
     }
+  },
+  "gradle": {
+    "9.8.1": {
+      "linux-x64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip",
+        "sha256": "dce76f55f8e251a3a1f130eb120f30b3d271de2b76c9b0729d316b5a1b6dc01f",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip.sha256",
+          "checked": "2026-12-20"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip",
+        "sha256": "dce76f55f8e251a3a1f130eb120f30b3d271de2b76c9b0729d316b5a1b6dc01f",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip.sha256",
+          "checked": "2026-12-20"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip",
+        "sha256": "dce76f55f8e251a3a1f130eb120f30b3d271de2b76c9b0729d316b5a1b6dc01f",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip.sha256",
+          "checked": "2026-12-20"
+        }
+      },
+      "win32-x64": {
+        "url": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip",
+        "sha256": "dce76f55f8e251a3a1f130eb120f30b3d271de2b76c9b0729d316b5a1b6dc01f",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "Gradle publishes SHA-256 for the distribution archive.",
+          "source": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip.sha256",
+          "checked": "2026-12-20"
+        }
+      }
+    }
   }
 }

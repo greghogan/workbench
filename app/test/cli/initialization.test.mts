@@ -124,6 +124,30 @@ test.each(["empty", "python"])(
   },
 );
 
+test.each([
+  ["Java", 'plugins { java } // kotlin("jvm")', false],
+  ["documentation", 'val example = """kotlin("jvm")"""', false],
+  ["Kotlin", 'plugins { kotlin("jvm") version "2.5.0" }', true],
+  ["catalog alias", "plugins { alias(libs.plugins.kotlin.jvm) }", true],
+])("automatic adoption distinguishes %s Gradle projects", async (_kind, plugins, kotlin) => {
+  const root = join(base, "gradle-project");
+  mkdirSync(root);
+  writeFileSync(join(root, "settings.gradle.kts"), 'rootProject.name = "adopted"\n');
+  mkdirSync(join(root, "gradle"));
+  writeFileSync(
+    join(root, "gradle/libs.versions.toml"),
+    '[plugins]\nkotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version = "2.5.0" }\n',
+  );
+  writeFileSync(join(root, "build.gradle.kts"), plugins);
+  await initializeProject(root, { adopt: true, plan: true });
+  expect(existsSync(join(root, "workbench"))).toBe(false);
+  await initializeProject(root, { adopt: true });
+  expect(readLanguageRoots(root)).toEqual(
+    kotlin ? [expect.objectContaining({ language: "kotlin", build_system: "gradle", path: "." })] : [],
+  );
+  expect(readFileSync(join(root, "build.gradle.kts"), "utf8")).toBe(plugins);
+});
+
 test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go", "ruby", "php"])(
   "%s can preview and initialize a new consuming project without prerequisites or authored policy",
   async (language) => {
@@ -151,6 +175,7 @@ test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go
     expect(guide).toContain("## Native build and run");
     expect(guide).toContain(language === "php" ? "smoke test" : "Run the tests");
     expect(guide).toContain("workbench prepare");
+    expect(guide).toContain("## Starter checks");
     if (language === "ruby") expect(existsSync(join(root, "test/coverage_helper.rb"))).toBe(true);
     if (language === "java") {
       const inputs = acquisitionInputs(root);
@@ -165,6 +190,23 @@ test.each(["typescript", "javascript", "java", "rust", "python", "c", "cpp", "go
     }).not.toThrow();
   },
 );
+test.each([
+  { language: "perl", guidance: ".perlcriticrc" },
+  { language: "raku", guidance: "TAP suite" },
+  { language: "lua", guidance: ".luacheckrc" },
+  { language: "kotlin", buildSystem: "maven", guidance: "JaCoCo" },
+  { language: "kotlin", buildSystem: "gradle", guidance: "Gradle" },
+])("$language $buildSystem installs portable check instructions", async ({ language, buildSystem, guidance }) => {
+  const root = join(base, "consumer");
+  const path = "worker application";
+  await initializeProject(root, { language, ...(buildSystem ? { buildSystem } : {}), root: path });
+  const guide = readFileSync(join(root, path, "README.md"), "utf8");
+  expect(guide).toContain(`workbench check --path '${path}'`);
+  expect(guide).toContain("## Starter checks");
+  expect(guide).toContain(guidance);
+  expect(guide).not.toContain("examples/languages/");
+  if (guidance.endsWith("rc")) expect(existsSync(join(root, path, guidance))).toBe(true);
+});
 test("a C starter includes portable usage from the reference guide", async () => {
   const root = join(base, "consumer");
   await initializeProject(root, { language: "c" });
