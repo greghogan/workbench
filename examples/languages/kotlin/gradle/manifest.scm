@@ -4,6 +4,7 @@
              (srfi srfi-13))
 
 (define root (dirname (current-filename)))
+(define ktlint ((load (string-append root "/../ktlint.scm")) root))
 (define asset
   (find (lambda (entry) (string-prefix? "gradle/" (assoc-ref entry "destination")))
         (vector->list (assoc-ref (call-with-input-file
@@ -34,6 +35,6 @@
 (manifest-add
  (specifications->manifest '("bash" "coreutils" "findutils" "git" "openjdk:jdk" "node" "nss-certs"))
  (map package->manifest-entry
-      (append (list gradle (load (string-append root "/../../../../browser.scm")))
+      (append (list gradle ktlint (load (string-append root "/../../../../browser.scm")))
               (if (equal? (getenv "WORKBENCH_ARTIFACT_KIND") "toolchain") '()
                   (list (load (string-append root "/check-inputs.scm")))))))
