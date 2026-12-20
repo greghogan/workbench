@@ -252,6 +252,7 @@ const bundledSources = new Set<string>([
   "scripts/release-rust.mts",
   "scripts/check-coverage-summary.mts",
   "scripts/workflow-coverage.mts",
+  "scripts/check-language-tooling.mts",
   "scripts/check-web-browser.mts",
   "scripts/workbench-release-archive.mts",
   "scripts/evaluate-skills.mts",

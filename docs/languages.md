@@ -64,6 +64,7 @@ with `workbench init --language kotlin --build-system gradle`.
 | Windows x64 desktop | Native Linux x64 | Native Windows x64 | Pinned cross compiler |
 | macOS ARM64 desktop | Native macOS ARM64 | macOS ARM64 | Xcode |
 | Android APK | Native Linux x64 | Android Emulator | Android SDK and KVM |
+| iOS framework | Native macOS ARM64 | iOS Simulator app linked against the simulator framework | Xcode and an installed iOS simulator runtime |
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
