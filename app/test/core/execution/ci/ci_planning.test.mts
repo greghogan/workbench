@@ -131,6 +131,11 @@ test("reference package jobs include each catalog variant once on its native tar
   expect(go.packages.filter((id) => id.split(".")[2] === "squashfs")).toEqual([
     "go-guix-squashfs.linux-x64.squashfs.go-guix-squashfs",
   ]);
+  const gradle = packages.include.find(
+    ({ packages, os, architecture }) =>
+      os === "linux" && architecture === "x64" && packages.some((id) => id.startsWith("kotlin-multiplatform.")),
+  );
+  expect(gradle?.paths).toEqual(["examples/languages/kotlin/gradle"]);
   expect(() => readHostedPlan({ ...plan, packages: { ...packages, include: [...packages.include, go] } })).toThrow(
     /duplicates/,
   );

@@ -10,6 +10,11 @@ if (!output || !distribution) throw new Error("Select the packaged Gradle output
 
 const { withManagedProcesses } = await import(pathToFileURL(join(distribution, "scripts/managed-process.mjs")).href);
 const packages = resolve(output);
+const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
+const target = `${platform}-${process.arch}`;
+const executable = platform === "windows" ? "workbench-count.exe" : `workbench-count-${target}`;
+const native = join(packages, "native", target, executable);
+
 await withManagedProcesses(async ({ run, defer }) => {
   const cwd = mkdtempSync(join(tmpdir(), "workbench-kotlin-packages-"));
   defer(() => rmSync(cwd, { recursive: true, force: true }));
@@ -30,4 +35,5 @@ await withManagedProcesses(async ({ run, defer }) => {
   ]) {
     await check(name, process.execPath, [join(packages, name, `workbench-kotlin-reference-${module}.mjs`)]);
   }
+  if (target === "linux-x64" || target === "macos-arm64") await check(target, native, []);
 });
