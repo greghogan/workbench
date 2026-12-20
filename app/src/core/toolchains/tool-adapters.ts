@@ -10,7 +10,7 @@ export interface ToolAdapter {
   installer: "artifact" | "rustup" | "uv" | "visual-studio";
   environment: "artifact" | "rustup" | "python" | "sdk";
   dependencies: readonly string[];
-  artifactEnvironment?: "php" | "perl" | "raku" | "go" | "java" | "llvm" | "compiler" | "libraries";
+  artifactEnvironment?: "lua" | "php" | "perl" | "raku" | "go" | "java" | "llvm" | "compiler" | "libraries";
   probes: (tool: ProbeTool, purpose: "development" | "compatibility") => ToolProbe[];
 }
 const probeFor =
@@ -56,6 +56,26 @@ const adapters: Record<string, ToolAdapter> = {
         },
       ];
     },
+  },
+  lua: {
+    artifactEnvironment: "lua",
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: ["llvm", "clang", "gcc", "msvc", "llvm-runtime", "llvm-xml-runtime", "cmake", "ninja"],
+    probes: ({ version }) => [{ ...probeFor(version)("lua", "Lua"), args: ["-v"] }],
+  },
+  luarocks: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    // LuaRocks ships Lua scripts. Its entry points run through the selected interpreter.
+    probes: () => [],
+  },
+  stylua: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [probeFor(version)("stylua", "StyLua")],
   },
   rakudo: {
     artifactEnvironment: "raku",
