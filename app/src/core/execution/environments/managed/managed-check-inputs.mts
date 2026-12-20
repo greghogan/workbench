@@ -121,8 +121,20 @@ export function npmCheckInputs(root: string) {
 
 export function mavenCheckInputs(root: string) {
   const checksums = mavenChecksums(text(root, ".mvn/checksums/checksums.sha256"));
+  const originsFile = ".mvn/checksums/origins.json";
+  const origins = existsSync(join(root, originsFile))
+    ? stringRecord(JSON.parse(text(root, originsFile)), "Invalid Maven artifact origins")
+    : {};
+  for (const [path, origin] of Object.entries(origins)) {
+    if (!checksums.has(path) || !new URL(origin).pathname.endsWith("/" + path))
+      throw new Error(`Maven origin does not match a locked artifact: ${path}`);
+  }
   return Array.from(checksums, ([path, digest]) =>
-    artifact(`https://maven-central.storage-download.googleapis.com/maven2/${path}`, sri(digest), `maven/${path}`),
+    artifact(
+      origins[path] ?? `https://maven-central.storage-download.googleapis.com/maven2/${path}`,
+      sri(digest),
+      `maven/${path}`,
+    ),
   );
 }
 
@@ -348,7 +360,11 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         ]),
       luaInputFiles,
     ],
-    [".mvn/checksums/checksums.sha256", mavenCheckInputs, ["pom.xml", ".mvn/checksums/checksums.sha256"]],
+    [
+      ".mvn/checksums/checksums.sha256",
+      mavenCheckInputs,
+      ["pom.xml", ".mvn/checksums/checksums.sha256", ".mvn/checksums/origins.json"],
+    ],
     [
       "composer.lock",
       composerCheckInputs,

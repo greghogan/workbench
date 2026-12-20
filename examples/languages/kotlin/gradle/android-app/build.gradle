@@ -1,0 +1,31 @@
+buildscript {
+  repositories { maven { url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY")); metadataSources { mavenPom(); artifact(); ignoreGradleMetadataRedirection() } } }
+  dependencies {
+    classpath "com.android.tools.build:gradle:9.2.1"
+    classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0"
+  }
+}
+apply plugin: "com.android.application"
+repositories { maven { url = uri(System.getenv("WORKBENCH_MAVEN_REPOSITORY")); metadataSources { mavenPom(); artifact(); ignoreGradleMetadataRedirection() } } }
+android {
+  namespace = "org.example.workbench.kotlin"
+  compileSdk = 36
+  buildToolsVersion = "36.0.0"
+  sourceSets.main.kotlin.srcDir("../src/commonMain/kotlin")
+  defaultConfig {
+    applicationId = "org.example.workbench.kotlin"
+    minSdk = 26
+    targetSdk = 36
+    versionCode = 1
+    versionName = "1.0"
+  }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+dependencies { implementation "org.jetbrains.kotlin:kotlin-stdlib:2.5.0" }
+
+if (System.getenv("WORKBENCH_BUILD_DIR")) {
+  layout.buildDirectory.set(file(System.getenv("WORKBENCH_BUILD_DIR") + "/android-build"))
+}

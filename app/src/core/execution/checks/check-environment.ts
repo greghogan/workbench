@@ -81,6 +81,9 @@ const contextNames = [
   "WORKBENCH_RELEASE_BUILDER",
   "WORKBENCH_RELEASE_PLATFORM",
   "WORKBENCH_RELEASE_ARTIFACT",
+  "ANDROID_HOME",
+  "ANDROID_SDK_ROOT",
+  "ANDROID_SERIAL",
   // Instrumented distributions collect their subprocess evidence across language-independent CLI fixtures.
   "NODE_V8_COVERAGE",
   "WORKBENCH_SUBPROCESS_COVERAGE",

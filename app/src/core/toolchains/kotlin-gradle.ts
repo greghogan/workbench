@@ -1,6 +1,15 @@
 import { kotlinGradleInputs } from "./jvm-build-system.js";
 import { dirname, join, isAbsolute } from "node:path";
-import { accessSync, constants, copyFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -71,6 +80,7 @@ interface PreparedGradle {
   distribution: string;
   signal: AbortSignal;
   native?: Awaited<ReturnType<typeof kotlinNativeToolchain>>;
+  androidSDK?: string;
 }
 
 function inputIdentity(prepared: PreparedGradle): string {
@@ -154,6 +164,13 @@ function preparedInvocation(prepared: PreparedGradle) {
       JAVA_HOME: prepared.javaHome,
       ...(prepared.native
         ? { KONAN_DATA_DIR: prepared.native.data, WORKBENCH_KOTLIN_NATIVE: prepared.native.host }
+        : {}),
+      ...(prepared.androidSDK
+        ? {
+            ANDROID_HOME: prepared.androidSDK,
+            ANDROID_SDK_ROOT: prepared.androidSDK,
+            ANDROID_USER_HOME: join(prepared.build, "android-home"),
+          }
         : {}),
     },
   };
@@ -268,8 +285,9 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
   let failure: unknown;
   try {
     const build = required(process.env.WORKBENCH_BUILD_DIR, "Run Kotlin Gradle through a configured Workbench check");
+    const android = role === "android-prepare" || role === "android-package";
     const prepared: PreparedGradle = {
-      root,
+      root: android ? join(root, "android-app") : root,
       distribution,
       build,
       signal: cancellation.signal,
@@ -279,16 +297,32 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       home: join(build, "gradle-home"),
     };
     mkdirSync(prepared.home, { recursive: true });
-    const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
-    prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
-    if (role === "setup") {
-      if (acquire) await prepareNativeImageInputs(root, distribution);
-      await prepareKotlinGradleInventory(prepared);
-    } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
-      await runGradleTasks(prepared, [selection]);
-    } else if (role === "compile" || role === "test" || role === "package") {
-      await runPreparedKotlinGradleTarget(prepared, required(selection, "Select a Kotlin Gradle target"), role);
-    } else throw new Error("Select a configured Kotlin Gradle operation");
+    if (android) {
+      const sdk = required(
+        process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT,
+        "Select an Android SDK with ANDROID_HOME",
+      );
+      if (
+        !isAbsolute(sdk) ||
+        !existsSync(join(sdk, "platforms/android-36/android.jar")) ||
+        !existsSync(join(sdk, "build-tools/36.0.0"))
+      )
+        throw new Error("The selected Android SDK needs platform 36 and build-tools 36.0.0");
+      prepared.androidSDK = sdk;
+      if (role === "android-prepare") await prepareNativeImageInputs(prepared.root, distribution);
+      else await runGradleTasks(prepared, [":assembleDebug"]);
+    } else {
+      const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
+      prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
+      if (role === "setup") {
+        if (acquire) await prepareNativeImageInputs(root, distribution);
+        await prepareKotlinGradleInventory(prepared);
+      } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
+        await runGradleTasks(prepared, [selection]);
+      } else if (role === "compile" || role === "test" || role === "package") {
+        await runPreparedKotlinGradleTarget(prepared, required(selection, "Select a Kotlin Gradle target"), role);
+      } else throw new Error("Select a configured Kotlin Gradle operation");
+    }
   } catch (error) {
     failure = error;
   }

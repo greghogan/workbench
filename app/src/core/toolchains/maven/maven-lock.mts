@@ -1,6 +1,6 @@
 export function mavenArtifactPath(value: string): string {
   if (
-    !/^[A-Za-z0-9_+.-]+(?:\/[A-Za-z0-9_+.-]+){3,}\.(?:pom|jar|klib)$/.test(value) ||
+    !/^[A-Za-z0-9_+.-]+(?:\/[A-Za-z0-9_+.-]+){3,}\.(?:pom|jar|klib|aar|module)$/.test(value) ||
     value.split("/").some((part) => part === "." || part === "..")
   )
     throw new Error(`Invalid Maven artifact path: ${value}`);

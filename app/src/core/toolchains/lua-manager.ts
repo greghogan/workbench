@@ -299,7 +299,7 @@ export async function prepareLuaTree(options: {
         // Nix and Guix keep the C runtime outside LuaRocks' default search paths.
         const rtDirectory =
           process.platform === "linux"
-            ? (env.WORKBENCH_LUA_RT_LIBDIR ??
+            ? (safeEnv.WORKBENCH_LUA_RT_LIBDIR ??
               dirname(
                 execute(tools.compiler, ["-print-file-name=librt.a"], {
                   cwd: project,
