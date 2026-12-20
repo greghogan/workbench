@@ -372,7 +372,7 @@ export function buildPaths(
   const declared =
     environment === "native"
       ? existsSync(join(root, projectPaths.config))
-        ? declaredCheckEnvironment(root, languages)
+        ? declaredCheckEnvironment(root, languageRoots)
         : []
       : undefined;
   const fingerprint = digest(

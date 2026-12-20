@@ -33,15 +33,18 @@ export interface Language {
 const validId = /^[a-z][a-z0-9-]*$/;
 
 /** Project and selected language declarations are shared by tool execution and build identities. */
-export function declaredCheckEnvironment(root: string, languages: string[]): string[] {
+export function declaredCheckEnvironment(
+  root: string,
+  roots: readonly Pick<LanguageRoot, "language" | "build_system">[],
+): string[] {
+  const definitions = roots.length ? new Map(catalog(root).map((entry) => [entry.id, entry])) : undefined;
   return [
     ...new Set([
       ...(readConfig(root).checks?.pass_environment ?? []),
-      ...(languages.length
-        ? catalog(root)
-            .filter((definition) => languages.includes(definition.id))
-            .flatMap((definition) => definition.pass_environment ?? [])
-        : []),
+      ...roots.flatMap(({ language, build_system }) => {
+        const definition = definitions?.get(language);
+        return definition ? (languageBuildDefinition(definition, build_system).pass_environment ?? []) : [];
+      }),
     ]),
   ];
 }

@@ -81,9 +81,6 @@ const contextNames = [
   "WORKBENCH_RELEASE_BUILDER",
   "WORKBENCH_RELEASE_PLATFORM",
   "WORKBENCH_RELEASE_ARTIFACT",
-  "ANDROID_HOME",
-  "ANDROID_SDK_ROOT",
-  "ANDROID_SERIAL",
   // Instrumented distributions collect their subprocess evidence across language-independent CLI fixtures.
   "NODE_V8_COVERAGE",
   "WORKBENCH_SUBPROCESS_COVERAGE",
@@ -224,16 +221,19 @@ export function checkBaseEnvironment(
   directory: string,
   source: NodeJS.ProcessEnv = currentExecutionEnvironment(),
 ): NodeJS.ProcessEnv {
-  const languages = checkLanguages(root, directory);
   // Integration checks can install SDKs for other roots declared by this project.
-  const hostLanguages = readLanguageRoots(root).map((entry) => entry.language);
+  const roots = readLanguageRoots(root);
+  const hostLanguages = roots.map((entry) => entry.language);
   const requested = readConfig(root).checks?.pass_environment ?? [];
   const names = new Set([
     ...platformEnvironmentNames,
     ...(process.platform === "win32" ? ["ALLUSERSPROFILE", "SystemDrive"] : []),
     ...contextNames,
     ...hostLanguages.flatMap((language) => managerLocations[language] ?? []),
-    ...declaredCheckEnvironment(root, languages),
+    ...declaredCheckEnvironment(
+      root,
+      roots.filter((entry) => resolve(root, entry.path) === directory),
+    ),
   ]);
   const count = value(source, "GIT_CONFIG_COUNT");
   if (count !== undefined) {

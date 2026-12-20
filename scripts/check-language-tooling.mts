@@ -61,7 +61,7 @@ try {
   const source = await unpack("lua", luaAsset);
   const header = join(source, "src/luaconf.h");
   const declaration = readBoundedFile(header, 64 * 1024, "Lua ABI configuration").toString("utf8");
-  const alternate = declaration.replace(/^#define LUA_32BITS 0$/m, "#define LUA_32BITS 1");
+  const alternate = declaration.replace(/^#define[ \t]+LUA_32BITS[ \t]+0[ \t]*$/m, "#define LUA_32BITS 1");
   if (declaration === alternate)
     throw new Error("The pinned Lua source does not expose the expected 32-bit ABI setting");
   writeFileSync(header, alternate);

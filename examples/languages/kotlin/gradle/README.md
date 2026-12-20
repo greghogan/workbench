@@ -16,7 +16,7 @@ separate pins.
 Run `workbench tools install`, `workbench prepare`, and `workbench check` to check the reference.
 
 `workbench check --role release` packages the targets enabled by the Gradle build. Use
-`workbench check --name "Package wasmWeb"` to select one portable output. In the Workbench repository,
+`workbench check --role target-package --list` to find the exact check name for one portable output. In the Workbench repository,
 select the reference package with `workbench artifact build kotlin-multiplatform --kind release`. The archive
 verifier runs the JVM launcher, JavaScript, WebAssembly, and available native host executable from another directory.
 The reference prepares the signed Kotlin/Native compiler on Linux x64 and macOS ARM64.
@@ -32,8 +32,8 @@ several emulators are connected. From the Workbench repository root, run the acq
 ```sh
 reference=examples/languages/kotlin/gradle
 workbench tools install --path "$reference"
-workbench check --path "$reference" --role android-prepare
-workbench check --path "$reference" --role android-emulator
+workbench check --path "$reference" --check "Prepare Kotlin Android SDK inputs"
+workbench check --path "$reference" --check "Kotlin Android APK on an emulator"
 ```
 
 The emulator check assembles, installs, and launches the debug APK. The APK is under

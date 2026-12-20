@@ -308,7 +308,7 @@ export async function runPreparedKotlinGradleTarget(
     : inventory;
   const selected = target
     ? target.split(",").map((name) => required(targets.get(name), "Unknown Kotlin Gradle target " + name))
-    : [...targets.values()];
+    : [...targets.values()].filter(({ platform }) => platform !== "common");
   if (target)
     for (const entry of selected)
       if (!entry.tasks.get(operation)?.length)

@@ -5,6 +5,7 @@ summary = "Kotlin Multiplatform with verified Gradle inputs"
 reference = "examples/languages/kotlin/gradle"
 manifests = ["settings.gradle"]
 native_tools = ["java", "gradle", "ktlint", "chromium-headless-shell"]
+pass_environment = ["ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_SERIAL", "DEVELOPER_DIR"]
 starter = [
   "LICENSE", "README.md", ".gitignore", ".java-version", ".tool-versions",
   "build.gradle", "settings.gradle", ".mvn/checksums/checksums.sha256", "gradle/verification-metadata.xml",
