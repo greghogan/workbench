@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-O: Add Kotlin language support
@@ -59,7 +59,7 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
 - [x] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
 - [x] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
 - [x] Deliver the Android APK workflow and qualify it with an emulator.
-- [ ] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
+- [x] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
 
 ## Implementing-agent detail
 
@@ -117,9 +117,10 @@ Linux checks reuse one writable Gradle project view for the same read-only input
 Gradle plugin declarations and local version-catalog aliases without evaluating the build. Frozen check sessions reuse
 the verified target inventory.
 
-The desktop reference uses publisher-signed Kotlin/Native inputs. Linux x64 builds the Linux x64, Linux ARM64, and
-Windows x64 executables. Focused CI verifies the cross-built executables on their native runners.
-
-The Android application uses the shared word-count function and a verified distribution of the Android Gradle plugin.
-The dedicated emulator check builds, installs, and launches the APK. The preflight reads the same SDK settings as
-Gradle.
+The desktop reference uses publisher-signed Kotlin/Native inputs and mounts the prepared compiler and dependencies read-
+only during scoped checks. Linux x64 builds the Linux x64, Linux ARM64, and Windows x64 executables. macOS ARM64 uses
+the selected Xcode to build the desktop binary and the iOS device and simulator frameworks. The simulator app calls the
+shared word-count function through the Kotlin framework. The Android build shares that function and uses a verified
+dependency graph for the Android Gradle plugin. Focused CI can run the Android emulator check and verify the cross-built
+desktop applications on their native runners. The preflight and Gradle consume the same platform and build-tools
+versions from the SDK manifest.
