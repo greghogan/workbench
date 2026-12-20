@@ -13,7 +13,7 @@ function run(args, timeout = 30_000) {
 }
 
 const deviceBinary = join(deviceFramework, "WorkbenchWords.framework/WorkbenchWords");
-run(["lipo", "-verify_arch", "arm64", deviceBinary]);
+run(["lipo", deviceBinary, "-verify_arch", "arm64"]);
 assert.match(run(["vtool", "-show-build", deviceBinary]), /platform\s+IOS\b/);
 
 const { runtimes, devices } = JSON.parse(run(["simctl", "list", "-j"]));

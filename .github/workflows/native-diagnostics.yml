@@ -225,8 +225,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      WORKBENCH_STATE_HOME: ${{ runner.temp }}/kotlin-android-state
-      ANDROID_AVD_HOME: ${{ runner.temp }}/android-avd
       ANDROID_SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
@@ -241,6 +239,7 @@ jobs:
       - name: Prepare the Android emulator and run the APK
         run: |
           set -euo pipefail
+          export WORKBENCH_STATE_HOME="$RUNNER_TEMP/kotlin-android-state" ANDROID_AVD_HOME="$RUNNER_TEMP/android-avd"
           test -c /dev/kvm
           sudo chown "$(id -u)" /dev/kvm
           sdk=${ANDROID_HOME:?Android SDK is required}
@@ -274,7 +273,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
-      WORKBENCH_STATE_HOME: ${{ runner.temp }}/kotlin-cross-state
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
         with:
@@ -288,6 +286,7 @@ jobs:
       - name: Prepare and build with the selected toolchains
         run: |
           set -euo pipefail
+          export WORKBENCH_STATE_HOME="$RUNNER_TEMP/kotlin-cross-state"
           reference=examples/languages/kotlin/gradle
           launcher="$GITHUB_WORKSPACE/bin/workbench.mjs"
           node "$launcher" project add .

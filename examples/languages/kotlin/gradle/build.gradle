@@ -36,8 +36,12 @@ kotlin {
   }
   if (nativeHost == "macos-arm64") {
     macosArm64("macDesktop") { binaries { executable { entryPoint = "main" } } }
-    iosArm64("iosDevice") { binaries.framework { baseName = "WorkbenchWords" } }
-    iosSimulatorArm64("iosSimulator") { binaries.framework { baseName = "WorkbenchWords" } }
+    [iosArm64("iosDevice"), iosSimulatorArm64("iosSimulator")].each { target ->
+      target.binaries.framework {
+        baseName = "WorkbenchWords"
+        binaryOption("bundleId", "org.example.workbench.words")
+      }
+    }
   }
   sourceSets {
     nodeRuntimeMain {
