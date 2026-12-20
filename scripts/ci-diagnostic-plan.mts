@@ -58,7 +58,7 @@ appendFileSync(
     `node=${plan.node}`,
     `image=${plan.image ?? ""}`,
     `kind=${plan.operation.kind}`,
-    `signing=${String(["signed-archive", "release", "project", "setup", "consumer", "windows-preparation", "kotlin-native-cross"].includes(plan.operation.kind))}`,
+    `signing=${String(["archive", "signed-archive", "release", "project", "setup", "consumer", "windows-preparation", "kotlin-android", "kotlin-native-cross"].includes(plan.operation.kind))}`,
     `candidate=${String(plan.candidate)}`,
     `msvc=${String(plan.msvc)}`,
     `scope=${scope}`,
