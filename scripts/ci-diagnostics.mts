@@ -1,6 +1,8 @@
+import { readProjects } from "../app/src/core/projects/project-configuration.js";
+import { artifactPlan, readArtifactCatalog } from "../app/src/core/artifacts/artifact-catalog.js";
 import { writeAtomic } from "../app/src/core/runtime/file-publication.mjs";
 import { diagnosticError, settleCleanup } from "../app/src/core/diagnostics/diagnostic-errors.mjs";
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ciTargets, groupedCIMatrix } from "../app/src/core/execution/ci/ci-targets.ts";
@@ -52,6 +54,25 @@ function prepareDiagnostic(root: string, plan: ReturnType<typeof readDiagnosticD
   if (!selected || (roles.length && !selected.checks.some(({ role }) => roles.includes(role))))
     throw new Error(`Diagnostic target ${target} and profile ${profile} are not configured for ${group}`);
   let releasePackage: string | undefined;
+  let store: string | undefined;
+  if (kind === "archive") {
+    releasePackage = required(plan.releasePackage, "Missing archive profile");
+    const owner = readProjects(root).find((project) => project.path === selected.path)?.id;
+    const rows = artifactPlan(readArtifactCatalog(root), {
+      profiles: [releasePackage],
+      target,
+      kinds: ["release"],
+      format: "archive",
+    });
+    if (
+      !owner ||
+      !rows.length ||
+      rows.some((row) => row.definition.owner !== owner || row.platform !== target || row.workspace !== "host")
+    )
+      throw new Error("Select an archive profile owned by " + selected.path + " for " + target);
+    const row = required(rows[0], "Archive profile");
+    if (row.builder === "nix" || row.builder === "guix") store = row.builder;
+  }
   if (kind === "release") {
     const packages = ciPackageMatrix(root, groupedCIMatrix(ciMatrix(root)).native.include)
       .include.filter(
@@ -95,7 +116,7 @@ function prepareDiagnostic(root: string, plan: ReturnType<typeof readDiagnosticD
     );
   const check = focused ? checks[0] : undefined;
   const configuredChecks = kind === "project" || kind === "browser" || kind === "setup";
-  return { ...plan, selected, focusedCheck: check?.name, configuredChecks, service, releasePackage };
+  return { ...plan, selected, focusedCheck: check?.name, configuredChecks, service, releasePackage, store };
 }
 
 export { verifyDiagnosticCheck } from "../app/src/core/execution/ci/support/ci-reports.mjs";
@@ -193,6 +214,12 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
       const milliseconds = performance.now() - start;
       outcome.phases.push({ label, milliseconds, success });
       await settleCleanup([save], failure);
+      const summary = process.env.GITHUB_STEP_SUMMARY;
+      if (summary)
+        appendFileSync(
+          summary,
+          `| ${label.replaceAll("|", "&vert;").replaceAll(/[\r\n]/g, " ")} | ${success ? "Passed" : "Failed"} | ${(milliseconds / 1000).toFixed(1)} s |\n`,
+        );
       console.log(`${label}: ${(milliseconds / 1000).toFixed(1)}s (${success ? "passed" : "failed"})`);
     }
   };
@@ -215,6 +242,11 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
         `Expected ${plan.target} with Node ${plan.node}, got ${hostTarget()} with Node ${process.versions.node}`,
       );
     console.log(`Diagnostic ${revision} · ${plan.target} · Node ${plan.node} · ${plan.group}`);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        `### Native ${plan.target} · ${plan.group} · Node ${plan.node}\n\nRevision \`${revision}\` · ${plan.image ? "prepared image" : "host"}\n\n| Phase | Outcome | Duration |\n|---|---|---:|\n`,
+      );
     const directory = plan.candidate
       ? required(process.env.WORKBENCH_CI_CANDIDATE, "Missing native candidate directory")
       : undefined;
@@ -273,6 +305,41 @@ async function runDiagnostic(plan: ReturnType<typeof prepareDiagnostic>, revisio
           },
         });
       });
+    } else if (plan.operation.kind === "archive") {
+      const profile = required(plan.releasePackage, "Missing archive profile");
+      await phase("Register archive checkout", () => executeCI(process.execPath, [cli, "project", "add", "."]));
+      if (plan.store) {
+        const field = "preparation." + plan.store + "_store";
+        await phase("Select managed " + plan.store + " store", () =>
+          executeCI(process.execPath, [cli, "config", "set", field, "managed"]),
+        );
+      } else
+        await phase("Prepare archive toolchain", () =>
+          executeCI(process.execPath, [
+            cli,
+            "tools",
+            "install",
+            "--path",
+            plan.selection.path,
+            "--exclude-tool",
+            "miri",
+          ]),
+        );
+      await phase("Build and verify relocated archive", () =>
+        executeCI(process.execPath, [
+          cli,
+          "artifact",
+          "build",
+          profile,
+          "--kind",
+          "release",
+          "--target",
+          plan.target,
+          "--format",
+          "archive",
+          "--json",
+        ]),
+      );
     } else if (plan.releasePackage) {
       const releasePackage = plan.releasePackage;
       await phase("Prepare release inputs", async () => {

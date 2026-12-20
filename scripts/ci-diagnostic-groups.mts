@@ -16,11 +16,12 @@ type DiagnosticGroup =
   | { kind: "consumer"; focus?: "project-pin" | "language"; targets?: readonly string[] }
   | { kind: "project"; targets?: readonly string[] }
   | { kind: "isolation"; targets: readonly string[] }
+  | { kind: "archive"; targets?: readonly string[] }
   | { kind: "setup"; targets?: readonly string[] }
   | { kind: "services"; targets?: readonly string[] }
   | { kind: "release"; targets?: readonly string[] }
   | { kind: "signed-archive"; targets?: readonly string[] }
-  | { kind: "kotlin-native-cross"; targets: readonly string[] };
+  | { kind: "kotlin-android" | "kotlin-native-cross"; targets: readonly string[] };
 
 export const diagnosticGroups = {
   "check-scheduling": { kind: "tests", files: ["app/test/core/execution/checks/check_scheduling.test.mts"] },
@@ -53,10 +54,12 @@ export const diagnosticGroups = {
   "signed-archive-import": { kind: "signed-archive" },
   "project-checks": { kind: "project" },
   "project-setup": { kind: "setup" },
+  "project-archive": { kind: "archive" },
   "macos-check-isolation": { kind: "isolation", targets: ["macos-arm64"] },
   "consumer-language": { kind: "consumer", focus: "language" },
   "installed-services": { kind: "services" },
   "release-package": { kind: "release" },
+  "kotlin-android": { kind: "kotlin-android", targets: ["linux-x64"] },
   "kotlin-native-cross": { kind: "kotlin-native-cross", targets: ["linux-x64"] },
 } satisfies Record<string, DiagnosticGroup>;
 
@@ -71,7 +74,7 @@ interface DiagnosticInputs {
 
 function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) {
   const project = inputs.project === "" ? "." : (inputs.project ?? ".");
-  const kotlin = operation.kind === "kotlin-native-cross";
+  const kotlin = operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross";
   if (kotlin && project !== "." && project !== kotlinGradleRoot)
     throw new Error(`This diagnostic uses the configured Kotlin Gradle reference at ${kotlinGradleRoot}`);
   if (
@@ -79,6 +82,7 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
     project !== "." &&
     ((operation.kind !== "project" &&
       operation.kind !== "setup" &&
+      operation.kind !== "archive" &&
       operation.kind !== "release" &&
       operation.kind !== "windows-preparation") ||
       project.startsWith("-") ||
@@ -88,7 +92,9 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
   const check = inputs.check === "" ? undefined : inputs.check;
   if (check && operation.kind !== "project") throw new Error("A check name requires the project-checks group");
   const releasePackage = inputs.releasePackage === "" ? undefined : inputs.releasePackage;
-  if (releasePackage && operation.kind !== "release")
+  if (operation.kind === "archive" && (!releasePackage || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(releasePackage)))
+    throw new Error("Select one configured archive profile for project-archive");
+  if (releasePackage && operation.kind !== "archive" && operation.kind !== "release")
     throw new Error("A package ID requires the release-package group");
   const language = inputs.language === "" ? undefined : inputs.language;
   if (operation.kind === "consumer" && operation.focus === "language") {
@@ -98,7 +104,15 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
 }
 
 function requiresHost(operation: DiagnosticGroup): boolean {
-  return ["consumer", "services", "windows-preparation", "kotlin-native-cross"].includes(operation.kind);
+  return [
+    "archive",
+    "consumer",
+    "services",
+    "release",
+    "windows-preparation",
+    "kotlin-android",
+    "kotlin-native-cross",
+  ].includes(operation.kind);
 }
 
 function needsCandidate(operation: DiagnosticGroup, project: string): boolean {
@@ -135,7 +149,7 @@ export function diagnosticDispatch(
   const operation = diagnosticGroup(group, target);
   const { project: requestedProject, check, language, releasePackage } = diagnosticInputs(operation, inputs);
   if (profile !== "development") {
-    if (operation.kind === "release")
+    if (operation.kind === "release" || operation.kind === "archive")
       throw new Error("CI release packages use their configured recipe and require the development selection");
   }
   if (language) {
@@ -166,7 +180,7 @@ export function diagnosticDispatch(
     ? records(parseToml(readFileSync(rootFile, "utf8")).language_root ?? [], "Invalid CI roots")
     : [];
   let project = requestedProject;
-  if (operation.kind === "kotlin-native-cross") {
+  if (operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross") {
     if (profile !== "development") throw new Error(`${group} uses the configured development toolchain`);
     project = kotlinGradleRoot;
   }
@@ -210,7 +224,7 @@ export function diagnosticDispatch(
   const nativeImage = platform.os === "linux" ? record(ci.images ?? {}, "Invalid CI images").native : undefined;
   if (nativeImage !== undefined && (typeof nativeImage !== "string" || !/^[a-zA-Z0-9_.-]+$/.test(nativeImage)))
     throw new Error("Invalid native CI image profile");
-  const image = !requiresHost(operation) && operation.kind !== "release" ? nativeImage : undefined;
+  const image = !requiresHost(operation) ? nativeImage : undefined;
   const profilesFile = join(root, "workbench/profiles.toml");
   const profiles = existsSync(profilesFile) ? parseToml(readFileSync(profilesFile, "utf8")) : config;
   const development = record(profiles.development ?? {}, "Invalid development profiles");
@@ -272,7 +286,7 @@ export function readDiagnosticDispatch(value: unknown, revision: string) {
   const image = plan.image === undefined ? undefined : string(plan.image, "Invalid diagnostic image profile");
   if (!/^\d+\.\d+\.\d+$/.test(node) || (image && !/^[a-zA-Z0-9_.-]+$/.test(image)))
     throw new Error("Invalid diagnostic Node version or image profile");
-  if (image && (platform.os !== "linux" || requiresHost(operation) || operation.kind === "release"))
+  if (image && (platform.os !== "linux" || requiresHost(operation)))
     throw new Error("This diagnostic requires the native runner");
   return {
     target,

@@ -58,7 +58,7 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
 - [x] Deliver the Gradle Multiplatform starter and qualify its JVM and JavaScript outputs in Node.js and browsers.
 - [x] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
 - [x] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
-- [ ] Deliver the Android APK workflow and qualify it with an emulator.
+- [x] Deliver the Android APK workflow and qualify it with an emulator.
 - [ ] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
 
 ## Implementing-agent detail
@@ -119,3 +119,7 @@ the verified target inventory.
 
 The desktop reference uses publisher-signed Kotlin/Native inputs. Linux x64 builds the Linux x64, Linux ARM64, and
 Windows x64 executables. Focused CI verifies the cross-built executables on their native runners.
+
+The Android application uses the shared word-count function and a verified distribution of the Android Gradle plugin.
+The dedicated emulator check builds, installs, and launches the APK. The preflight reads the same SDK settings as
+Gradle.

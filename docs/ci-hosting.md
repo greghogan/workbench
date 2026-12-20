@@ -124,9 +124,10 @@ Checks use separate offline and online network partitions where applicable. Each
 directories, so earlier success cannot satisfy a later run. Failed checks retain their reports as provider artifacts.
 Native platforms execute natively; missing prepared images never trigger an implicit rebuild.
 
-`workbench ci pipeline --destination REMOTE --output PATH` generates the provider's platform plan. Add `--group ID` to
-inspect that group's operation matrix. `workbench ci prepare GROUP --destination REMOTE --output DIRECTORY` creates the
-handoff; `workbench ci run GROUP JOB --destination REMOTE --prepared DIRECTORY/prepared.json` consumes it. The explicit
+`workbench ci pipeline --destination REMOTE --output PATH` generates the provider's platform plan. Use `--output -` to
+write the rendered document to standard output with diagnostics on standard error. Add `--group ID` to inspect that
+group's operation matrix. `workbench ci prepare GROUP --destination REMOTE --output DIRECTORY` creates the handoff;
+`workbench ci run GROUP JOB --destination REMOTE --prepared DIRECTORY/prepared.json` consumes it. The explicit
 `workbench ci target ID --destination REMOTE` command remains available for a complete individual target. These commands
 complement local `workbench ci` rehearsal and do not publish archives or images.
 

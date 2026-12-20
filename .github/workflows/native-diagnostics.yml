@@ -17,9 +17,9 @@ on:
         description: Test group
         type: choice
         required: true
-        options: [check-scheduling, windows-process-ownership, windows-cache-recovery, windows-java-replacement, windows-perl-preparation, windows-ruby-preparation, rust-tooling-tests, browser-startup, browser-integration, pinned-consumer-installation, consumer-installations, signed-archive-import, project-checks, project-setup, macos-check-isolation, consumer-language, installed-services, release-package, kotlin-native-cross]
+        options: [check-scheduling, windows-process-ownership, windows-cache-recovery, windows-java-replacement, windows-perl-preparation, windows-ruby-preparation, rust-tooling-tests, browser-startup, browser-integration, pinned-consumer-installation, consumer-installations, signed-archive-import, project-checks, project-setup, project-archive, macos-check-isolation, consumer-language, installed-services, release-package, kotlin-android, kotlin-native-cross]
       project:
-        description: Registered root for project-checks, project-setup or release-package (defaults to .)
+        description: Registered root for project-checks, project-setup, project-archive or release-package (defaults to .)
         type: string
       check:
         description: Exact check name for project-checks (empty runs the root's CI checks)
@@ -28,7 +28,7 @@ on:
         description: Starter language for consumer-language (for example, ruby)
         type: string
       package:
-        description: Exact CI package ID when a release root has multiple packages
+        description: CI package ID for release-package or required profile name for project-archive
         type: string
 
       candidate_run:
@@ -97,7 +97,7 @@ jobs:
     concurrency:
       group: native-diagnostics-${{ github.ref }}-${{ needs.plan.outputs.scope }}
       cancel-in-progress: true
-    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'release' || inputs.group == 'consumer-language') && 120 || 45 }}
+    timeout-minutes: ${{ (needs.plan.outputs.kind == 'project' || needs.plan.outputs.kind == 'archive' || needs.plan.outputs.kind == 'release' || inputs.group == 'consumer-language') && 120 || 45 }}
     steps:
       - name: Configure checkout text and symlinks
         run: |
@@ -172,16 +172,17 @@ jobs:
         if: needs.plan.outputs.image != ''
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
       - name: Authenticate for read-only image acquisition
-        if: (needs.plan.outputs.image != '' || (runner.os == 'Linux' && needs.plan.outputs.kind == 'release')) && needs.plan.outputs.registry_host == 'ghcr.io'
+        if: (needs.plan.outputs.image != '' || (runner.os == 'Linux' && (needs.plan.outputs.kind == 'release' || needs.plan.outputs.kind == 'archive'))) && needs.plan.outputs.registry_host == 'ghcr.io'
         id: registry
         env:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
       - name: Run focused checks
-        if: inputs.group != 'kotlin-native-cross'
+        if: inputs.group != 'kotlin-android' && inputs.group != 'kotlin-native-cross'
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKBENCH_STATE_HOME: ${{ runner.temp }}/native-diagnostics-state
           WORKBENCH_CI_CANDIDATE: ${{ runner.temp }}/platform-package
           WORKBENCH_CI_REPOSITORY: ${{ github.repository }}
           WORKBENCH_EXTENDED_DISPOSABLE_HOST: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
@@ -189,6 +190,11 @@ jobs:
           source scripts/ci-signing-path.sh optional
           date +%s >"$RUNNER_TEMP/native-diagnostics/setup-finish"
           node scripts/ci-diagnostics.mjs
+      - name: Build and exercise an Android APK
+        if: inputs.group == 'kotlin-android'
+        env:
+          DISPOSABLE_RUNNER: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
+        run: bash scripts/check-kotlin-android.sh "$RUNNER_TEMP/native-diagnostics"
       - name: Build Kotlin/Native packages for their target hosts
         if: inputs.group == 'kotlin-native-cross'
         run: |

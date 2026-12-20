@@ -382,12 +382,25 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
         process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT,
         "Select an Android SDK with ANDROID_HOME",
       );
+      const versions: unknown = JSON.parse(
+        readBoundedFile(join(prepared.root, "sdk.json"), 4096, "Android SDK settings").toString("utf8"),
+      );
+      if (
+        !Array.isArray(versions) ||
+        versions.length !== 2 ||
+        typeof versions[0] !== "string" ||
+        !/^[1-9][0-9]{0,3}$/.test(versions[0]) ||
+        typeof versions[1] !== "string" ||
+        !/^\d+[.]\d+[.]\d+$/.test(versions[1])
+      )
+        throw new Error('Declare the Android platform and build-tools versions in sdk.json as ["36", "36.0.0"]');
+      const [platform, buildTools] = versions as [string, string];
       if (
         !isAbsolute(sdk) ||
-        !existsSync(join(sdk, "platforms/android-36/android.jar")) ||
-        !existsSync(join(sdk, "build-tools/36.0.0"))
+        !existsSync(join(sdk, "platforms", "android-" + platform, "android.jar")) ||
+        !existsSync(join(sdk, "build-tools", buildTools))
       )
-        throw new Error("The selected Android SDK needs platform 36 and build-tools 36.0.0");
+        throw new Error(`The selected Android SDK needs platform ${platform} and build-tools ${buildTools}`);
       prepared.androidSDK = sdk;
       if (role === "android-prepare") await prepareNativeImageInputs(prepared.root, distribution);
       else {
