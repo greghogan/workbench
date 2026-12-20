@@ -33,7 +33,9 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
     root = parent;
   }
   const entries = readLanguageRoots(root).filter((entry) => resolve(root, entry.path) === directory);
-  const native = entries.filter((entry) => entry.language === "c" || entry.language === "cpp");
+  const native = entries.filter(
+    (entry) => entry.language === "c" || entry.language === "cpp" || entry.language === "lua",
+  );
   for (const entry of entries)
     if (
       !native.includes(entry) &&
@@ -74,7 +76,7 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
   for (const policy of native) {
     if (!policy.compiler || !policy.compilers?.[policy.compiler])
       throw new Error(`${policy.path}: compiler must select a declared compiler family`);
-    const standards: readonly string[] = compilerCatalog.clang.standards[policy.language === "c" ? "c" : "cpp"];
+    const standards: readonly string[] = compilerCatalog.clang.standards[policy.language === "cpp" ? "cpp" : "c"];
     if (!policy.standard || !standards.includes(policy.standard))
       throw new Error(`${policy.path}: standard must select ${standards.join(", ")}`);
     for (const [family, support] of Object.entries(policy.compilers)) {
@@ -97,7 +99,10 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
   return {
     ...policy,
     standards: Object.fromEntries(
-      native.map((entry) => [entry.language, required(entry.standard, "expected validated language standard")]),
+      native.map((entry) => [
+        entry.language === "lua" ? "c" : entry.language,
+        required(entry.standard, "expected validated language standard"),
+      ]),
     ),
   };
 }

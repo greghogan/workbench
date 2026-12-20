@@ -109,6 +109,7 @@ __pycache__/
 !/scripts/java-sources.mjs
 !/app/src/core/execution/environments/managed/managed-check-inputs.mjs
 !/app/src/core/toolchains/cpan-lock.mjs
+!/app/src/core/toolchains/lua-lock.mjs
 !/app/src/core/toolchains/raku-lock.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
 !/app/src/core/execution/environments/managed/guix-manager-cache.mjs
