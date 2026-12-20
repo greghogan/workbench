@@ -1,3 +1,5 @@
+import { mavenDeclaresKotlin, pomDocument } from "../app/src/core/toolchains/maven/maven-pom.js";
+import { assertMavenAdditionalArtifacts } from "../app/src/core/toolchains/maven/maven-lock.mjs";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
@@ -53,6 +55,7 @@ export interface JavaCheckOptions {
   artifact?: string;
   properties?: Readonly<Record<string, string>>;
   profiles?: readonly string[];
+  language?: "java" | "kotlin";
   /** An explicit diagnostic selection in this root; it does not establish full-gate evidence. */
   tests?: string;
 }
@@ -69,6 +72,13 @@ const goals: Readonly<Record<string, readonly string[]>> = {
   docs: ["compile"],
   release: ["package", "-DskipTests"],
   diagnostic: ["test"],
+};
+// Kotlin projects use the pinned CLI, independent of Maven plugin prefix resolution.
+const kotlinGoals: Readonly<Record<string, readonly string[]>> = {
+  "dependency-verify": ["package", "jacoco:report", "jacoco:check"],
+  format: ["validate"],
+  "format-write": ["validate"],
+  lint: ["compile"],
 };
 const emptySettings = '<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"/>\n';
 
@@ -93,8 +103,8 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
   const source = resolve(options.root ?? process.cwd()),
     distribution = resolve(options.distribution),
     role = options.role;
-  const selectedGoals = goals[role];
-  if (!selectedGoals) throw new Error(`Unknown Java check: ${role}`);
+  const sharedGoals = goals[role];
+  if (!sharedGoals) throw new Error(`Unknown Java check: ${role}`);
   if (
     role === "diagnostic"
       ? !options.tests?.trim() || Buffer.byteLength(options.tests) > 1024 || /[\0\r\n]/.test(options.tests)
@@ -124,6 +134,9 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
     config = decodeMavenAcquisition(JSON.parse(configurationBytes.toString("utf8"))),
     pom = readMavenMetadata(join(source, "pom.xml")),
     index = readMavenMetadata(join(source, ".mvn/checksums/checksums.sha256"));
+  const language = options.language ?? (mavenDeclaresKotlin(pomDocument(pom.toString("utf8"))) ? "kotlin" : "java");
+  const selectedGoals = (language === "kotlin" ? kotlinGoals[role] : undefined) ?? sharedGoals;
+  const extensions = language === "kotlin" ? [".kt", ".java"] : [".java"];
   const workspace = readMavenWorkspace(source, config.sources ?? [], options.projectRoot, { pom, checksums: index });
   const shared = process.env.WORKBENCH_MAVEN_REPOSITORY;
   if (!shared) throw new Error("Java checks require WORKBENCH_MAVEN_REPOSITORY; use a configured Workbench command");
@@ -138,6 +151,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
     ]),
   ];
   const external = workspace ? mavenWorkspaceExternalChecksums(workspace) : mavenChecksums(index.toString("utf8"));
+  assertMavenAdditionalArtifacts(config.additionalArtifacts ?? [], external);
   if (workspace) assertMavenWorkspaceExternalCoordinates(workspace, external);
   const buildRoot = resolve(process.env.WORKBENCH_BUILD_DIR ?? join(source, "build"));
   mkdirSync(buildRoot, { recursive: true });
@@ -155,7 +169,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       return { id, root: module.root, directory: join(scratch.directory, id), module };
     });
     const staged = [{ id: "java", root: source, directory: consumer, module: workspace?.consumer }, ...providers];
-    const originals = role === "format-write" ? snapshotJavaSources(join(source, "src")) : undefined;
+    const originals = role === "format-write" ? snapshotJavaSources(join(source, "src"), extensions) : undefined;
     for (const { root, directory, module } of staged) {
       mkdirSync(directory);
       // Copy each input once. Only formatter writeback needs a snapshot of original source bytes.
@@ -189,8 +203,8 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       cpSync(join(consumer, ".mvn"), join(scratch.directory, ".mvn"), { recursive: true });
       writeFileSync(join(scratch.directory, "pom.xml"), mavenReactorPom([...providers.map(({ id }) => id), "java"]));
     }
-    if (selectedGoals.some((goal) => goal === "fmt:check" || goal === "fmt:format"))
-      canonicalJavaSources(join(consumer, "src"), role === "format-write");
+    if (role === "format" || role === "format-write" || role === "dependency-verify")
+      canonicalJavaSources(join(consumer, "src"), role === "format-write", extensions);
     const diagnosticContext =
       role === "diagnostic"
         ? {
@@ -223,8 +237,10 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
           }
         : undefined;
     const cwd = workspace ? scratch.directory : consumer;
-    const privateRepository = workspace !== undefined || process.env.WORKBENCH_CHECK_SCOPED === "1";
-    const repository = privateRepository ? join(scratch.directory, "repository") : shared;
+    // Maven can request descriptors for superseded plugin dependencies even in a single module.
+    // Every check resolves only the verified artifacts selected during preparation.
+    const repository = join(scratch.directory, "repository");
+    await prepareMavenCheckRepository(shared, external, repository, cancellation.signal);
     const common = [
       "--batch-mode",
       "--strict-checksums",
@@ -235,37 +251,28 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       `-Dmaven.repo.local=${repository}`,
       `-Dworkbench.cpus=${String(cpus)}`,
     ];
-    if (privateRepository) {
-      await prepareMavenCheckRepository(shared, external, repository, cancellation.signal);
-      const global = join(scratch.directory, "global-settings.xml");
-      writeFileSync(global, emptySettings);
-      const settings = join(cwd, ".mvn/settings.xml");
-      try {
-        writeFileSync(settings, emptySettings, { flag: "wx" });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-      common.push(
-        "--offline",
-        "--settings",
-        settings,
-        "--global-settings",
-        global,
-        "-Dmaven.repo.local.head=",
-        "-Dmaven.repo.local.tail=",
-        "-Daether.offline.protocols=",
-        "-Daether.offline.hosts=",
-        "-Daether.offline.repositories=",
-        "-Daether.enhancedLocalRepository.split=false",
-        "-Daether.artifactResolver.postProcessor.trustedChecksums=false",
-      );
-    } else
-      common.push(
-        "-Daether.artifactResolver.postProcessor.trustedChecksums=true",
-        "-Daether.artifactResolver.postProcessor.trustedChecksums.record=false",
-        "-Daether.artifactResolver.postProcessor.trustedChecksums.failIfMissing=true",
-        `-Daether.trustedChecksumsSource.summaryFile.basedir=${join(consumer, ".mvn/checksums")}`,
-      );
+    const global = join(scratch.directory, "global-settings.xml");
+    writeFileSync(global, emptySettings);
+    const settings = join(cwd, ".mvn/settings.xml");
+    try {
+      writeFileSync(settings, emptySettings, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    common.push(
+      "--offline",
+      "--settings",
+      settings,
+      "--global-settings",
+      global,
+      "-Dmaven.repo.local.head=",
+      "-Dmaven.repo.local.tail=",
+      "-Daether.offline.protocols=",
+      "-Daether.offline.hosts=",
+      "-Daether.offline.repositories=",
+      "-Daether.enhancedLocalRepository.split=false",
+      "-Daether.artifactResolver.postProcessor.trustedChecksums=false",
+    );
     if (!workspace)
       common.push(
         `-Dworkbench.build=${join(consumer, "target")}`,
@@ -276,9 +283,27 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
       ...Object.entries(properties).map(([name, value]) => `-D${name}=${value}`),
       ...(profiles.length ? [`-P${profiles.join(",")}`] : []),
     );
-    const env = privateRepository
-      ? isolatedMavenEnvironment(process.env, cwd, `-XX:ActiveProcessorCount=${String(cpus)}`)
-      : { ...process.env, MAVEN_OPTS: `${process.env.MAVEN_OPTS ?? ""} -XX:ActiveProcessorCount=${String(cpus)}` };
+    const env = isolatedMavenEnvironment(process.env, cwd, `-XX:ActiveProcessorCount=${String(cpus)}`);
+    if (language === "kotlin" && Object.hasOwn(kotlinGoals, role)) {
+      const flags = role === "format-write" ? ["--format"] : [];
+      const jar = process.env.WORKBENCH_KTLINT_JAR;
+      const formatter = jar
+        ? ["java", "--enable-native-access=ALL-UNNAMED", "-jar", jar, ...flags, "src/**/*.kt"]
+        : ["ktlint", ...flags, "src/**/*.kt"];
+      const checked = await runOwnedChild(required(formatter[0], "Kotlin formatter"), formatter.slice(1), {
+        cwd: consumer,
+        env,
+        signal: cancellation.signal,
+        owner: scratch.owner,
+        stopDescendantsOnExit: true,
+      });
+      if (checked.descendantsActive) {
+        preserve = true;
+        throw new Error("Kotlin formatter process tree is still active");
+      }
+      const failure = processFailure("Kotlin formatting", checked);
+      if (failure) throw failure;
+    }
     const command = commandInvocation(
       "mvn",
       [
@@ -343,8 +368,8 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
     if (problem) throw problem;
     cancellation.signal.throwIfAborted();
     assertMavenFiles(inputs);
-    if (coverage) writeJavaCoverage(coverage.toString("utf8"), source);
-    if (originals) publishJavaFormatting(join(source, "src"), join(consumer, "src"), originals);
+    if (coverage) await writeJavaCoverage(coverage.toString("utf8"), source, consumer);
+    if (originals) publishJavaFormatting(join(source, "src"), join(consumer, "src"), originals, extensions);
     if (role === "release") {
       const name = options.artifact ?? workspace?.consumer.jar;
       if (!name || !/^[A-Za-z0-9_+.-]+\.jar$/.test(name))
@@ -408,7 +433,7 @@ export async function runJavaCheck(options: JavaCheckOptions): Promise<void> {
 if (isMainScript(import.meta.url)) {
   try {
     if (process.argv[2] !== "diagnostic" || !process.argv[3] || process.argv.length !== 4)
-      throw new Error("Use java-check.mjs diagnostic TEST_SELECTOR in a prepared Java root");
+      throw new Error("Use java-check.mjs diagnostic TEST_SELECTOR in a prepared Maven root");
     await runJavaCheck({
       distribution: resolve(import.meta.dirname, ".."),
       role: "diagnostic",

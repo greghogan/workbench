@@ -33,7 +33,7 @@ import { observeCommand } from "../core/execution/checks/test-timing.js";
 import { finalizationCommand, resumeFinalization, wakeFinalization } from "../core/git/finalization-requests.js";
 import type { CacheInspectionRequest } from "../core/execution/ci/ci-cache-inspection.js";
 import { planCICache } from "../core/execution/ci/ci-cache-plan.js";
-import { readConfig } from "../core/projects/project-configuration.js";
+import { readConfig, readLanguageRoots } from "../core/projects/project-configuration.js";
 import { distributionRoot, projectRoot } from "../core/projects/project-context.js";
 import { registrationRoot } from "../core/projects/project-registration.js";
 import { inspectProjectRegistration, projectRegistration, Registration } from "../core/projects/project-registry.js";
@@ -79,6 +79,7 @@ import { registerReleaseCommands } from "./releases.js";
 import { explainReview, reviewInteractively } from "./review.js";
 import { registerServerCommands } from "./server.js";
 import { registerSetupCommands } from "./setup.js";
+import { refreshSkillLinks } from "../core/skills/skills.js";
 import { registerSkillCommands } from "./skills.js";
 import { registerTaskCommands } from "./tasks.js";
 import { registerToolInternals } from "./tool-internals.js";
@@ -287,7 +288,14 @@ export function createCLI(root: string = projectRoot()) {
   registerCommand(program, "advisories <language>")
     .description("Check this language root's locked dependencies against OSV (network required)")
     .action(async (language: string) => {
-      await checkAdvisories(process.cwd(), language);
+      const directory = process.cwd();
+      const system =
+        language === "kotlin"
+          ? readLanguageRoots(root).find(
+              (entry) => entry.language === language && resolve(root, entry.path) === directory,
+            )?.build_system
+          : undefined;
+      await checkAdvisories(directory, language, system);
     });
   registerCacheCommands(program, root);
   registerLogCommands(program);
@@ -424,6 +432,8 @@ export function createCLI(root: string = projectRoot()) {
         presentationOptions(command);
         command.outputHelp();
       }
+    if (admission.project && !admission.inspection && !admission.internal && !["update", "sync"].includes(path))
+      refreshSkillLinks(explicitTree ? resolve(explicitTree) : root, distributionRoot(root));
     });
   let showFullHelp = false;
   configureCommandHelp(program, (command, visible) => {

@@ -113,6 +113,19 @@ test("unmapped new artifacts never reach Maven, even when its resolver ignores t
   expect(existsSync(proposal)).toBe(false);
 });
 
+test("explicit late compiler inputs use the same verified acquisition and receipt", async () => {
+  const { root, config, proposal, bytes, path } = fixture();
+  const lateInput = "org/example/compiler/2/compiler-2.pom";
+  writeFileSync(join(root, ".mvn/acquisition.json"), JSON.stringify({ ...config, additionalArtifacts: [lateInput] }));
+  await prepareMavenDependencies(root, proposal);
+  expect(authentication(proposal).artifacts.map((artifact) => artifact.path)).toEqual([lateInput, path]);
+  expect(readFileSync(join(proposal, "repository", lateInput))).toEqual(bytes);
+  expect(() => decodeMavenAcquisition({ ...config, additionalArtifacts: [lateInput, lateInput] })).toThrow(/distinct/);
+  expect(() => decodeMavenAcquisition({ ...config, additionalArtifacts: ["../compiler.pom"] })).toThrow(
+    /Invalid Maven artifact path/,
+  );
+});
+
 test("source preparation stages only metadata, serves owned POMs, and never acquires source JARs", async () => {
   const { root, config, proposal, path, requests, result } = fixture();
   mkdirSync(join(root, "library/.mvn/checksums"), { recursive: true });
