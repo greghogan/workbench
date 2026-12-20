@@ -11,7 +11,10 @@ workbench prepare
 workbench check
 ```
 
-The checks compile the shared sources and execute the JVM and JavaScript targets. The browser check runs the same
-JavaScript modules as Node.js in a pinned Chromium process. Gradle uses a dedicated home and an offline repository
-prepared from checksummed inputs. The official Gradle distribution and the project's compiler dependencies have
+The checks compile shared sources for the JVM, JavaScript, and WebAssembly. The JavaScript and Wasm Web targets both
+run in Node.js and Chromium. The WASI command uses Node.js's WASI runtime. Gradle uses a dedicated home and an
+offline repository prepared from checksummed inputs. The Gradle distribution and compiler dependencies have
 separate pins.
+
+`workbench check --role release` packages the Wasm modules and their launchers. Run each packaged `.mjs` launcher
+with Node.js from any directory.

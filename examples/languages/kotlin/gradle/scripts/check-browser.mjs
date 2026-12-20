@@ -16,7 +16,9 @@ try {
 <title>Kotlin browser verification</title>
 <output id="result">Pending</output>
 <script>
-  console.log = (result) => { document.querySelector("#result").textContent = result; };
+  const report = document.querySelector("#result");
+  console.log = (result) => { report.textContent = result; };
+  addEventListener("unhandledrejection", (event) => { report.textContent = String(event.reason); });
 </script>
 <script type="module" src="./${basename(module)}"></script>
 `,
@@ -26,6 +28,7 @@ try {
     [
       "--allow-file-access-from-files",
       "--disable-background-networking",
+      "--virtual-time-budget=5000",
       "--dump-dom",
       "--user-data-dir=" + join(scratch, "profile"),
       pathToFileURL(page).href,

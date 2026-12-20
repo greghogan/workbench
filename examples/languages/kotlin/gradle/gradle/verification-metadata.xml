@@ -304,5 +304,21 @@
             <sha256 value="a5633abd53467ceb91622d81f2e982080877145e0b76e1b75788715434885d0b"/>
          </artifact>
       </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-wasm-js" version="2.5.0">
+         <artifact name="kotlin-stdlib-wasm-js-2.5.0.klib">
+            <sha256 value="ed392cf500089b9b8ea4cd81fb61bb01b0ef191250b56c79d6945d6e05bb922a"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-wasm-js-2.5.0.pom">
+            <sha256 value="e2beed471db604758954997371e6d7b13243fb457184e406a9d8b8474b1be4c2"/>
+         </artifact>
+      </component>
+      <component group="org.jetbrains.kotlin" name="kotlin-stdlib-wasm-wasi" version="2.5.0">
+         <artifact name="kotlin-stdlib-wasm-wasi-2.5.0.klib">
+            <sha256 value="f33fe2f825d61f403e4c7a004d84169ab8df7199249cb9ee660d3c5eab6cc63f"/>
+         </artifact>
+         <artifact name="kotlin-stdlib-wasm-wasi-2.5.0.pom">
+            <sha256 value="b96b97880c1e55481db0ef802329ff956511e2f1642adddf0216fe4127623b28"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>

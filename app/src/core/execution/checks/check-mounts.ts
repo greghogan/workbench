@@ -182,7 +182,11 @@ export function prepareCheckMounts(options: {
     return source;
   };
   const mavenRepository = env.WORKBENCH_MAVEN_REPOSITORY;
-  if (existsSync(join(directory, "pom.xml")) && mavenRepository && existsSync(mavenRepository)) {
+  if (
+    mavenRepository &&
+    existsSync(mavenRepository) &&
+    (existsSync(join(directory, "pom.xml")) || existsSync(join(directory, ".mvn/checksums/checksums.sha256")))
+  ) {
     tools.push({ source: cacheSource(mavenRepository), destination: mavenRepository });
   }
   if (existsSync(join(directory, "go.mod"))) {

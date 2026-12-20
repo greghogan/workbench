@@ -48,6 +48,11 @@ function bareRockName(archive: LuaArchive) {
   return archive.name.slice(archive.name.lastIndexOf("/") + 1);
 }
 
+function compilerCommand(path: string): string {
+  // LuaRocks combines CC and LD with its flags as shell command fragments.
+  return process.platform === "win32" ? '"' + path + '"' : "'" + path.replaceAll("'", "'\"'\"'") + "'";
+}
+
 async function verifyRockArchive(file: string, directory: string, archive: LuaArchive, signal: AbortSignal) {
   await extractZipArchive(file, directory, 0, artifactLimits, {}, undefined, signal);
   const expected = luaArchiveName(archive).replace(/\.src\.rock$/, ".rockspec");
@@ -284,8 +289,8 @@ export async function prepareLuaTree(options: {
           "LUA_INCDIR=" + tools.include,
           "LUA_LIBDIR=" + dirname(tools.library),
           "LUALIB=" + basename(tools.library),
-          "CC=" + tools.compiler,
-          "LD=" + (tools.linker ?? tools.compiler),
+          "CC=" + compilerCommand(tools.compiler),
+          "LD=" + compilerCommand(tools.linker ?? tools.compiler),
         ]);
         readInstalledTree(selected, series, expected);
       }

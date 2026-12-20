@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_hashes": {
-    ".mvn/checksums/checksums.sha256": "bae64d6497e2919152b0a68a5e90866601f7ce8bd732252fa3bb78ee9edb77f7"
+    ".mvn/checksums/checksums.sha256": "ce6073d0ed325382588aef3f8a3c8163057b1b578ef68ffd953e4b38f0f68239"
   },
   "inputs": [
     {
@@ -298,6 +298,26 @@
       "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.pom",
       "hash": "sha256-9DPuw0mNXeU1iEH0J6isaj/UKBNCNBtM8QWfsDbX7lc=",
       "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.klib",
+      "hash": "sha256-7Tks9QAIm5uOpM2B+2G7AbDvGRJQtWx51pRdbgW7kio=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.klib"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.pom",
+      "hash": "sha256-4r7tRx22BHWJVJlzcebXsTJD+0VxhOQGqdi4R0sb5MI=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.klib",
+      "hash": "sha256-8z/i+CXWH0A+THoATYQWmrjfcZkknLnuZg08Xqtsxj8=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.klib"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.pom",
+      "hash": "sha256-uWuXiAweVUgdsO+AIyn/lWUR4vFkKt3fAhb+QSdiOyg=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.pom"
     },
     {
       "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",

@@ -1,6 +1,6 @@
 import { kotlinGradleInputs } from "./jvm-build-system.js";
 import { join, isAbsolute } from "node:path";
-import { mkdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, copyFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -168,13 +168,55 @@ export function preparedKotlinGradleTargets(prepared: PreparedGradle): ReadonlyM
   return decodeGradleTargets(summary.model, prepared.version);
 }
 
+function writableProject(path: string): boolean {
+  if (
+    process.env.WORKBENCH_CHECK_SCOPED === "1" ||
+    (process.platform === "linux" && process.env.WORKBENCH_OFFLINE === "1")
+  )
+    return false;
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch (error) {
+    if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
+  }
+}
+
 async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
   const invocation = preparedInvocation(prepared);
-  await executeOwnedTool(prepared.command, [...invocation.args, ...tasks], {
-    cwd: prepared.root,
-    env: invocation.env,
-    signal: prepared.signal,
-  });
+  const run = (cwd: string) =>
+    executeOwnedTool(prepared.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
+      cwd,
+      env: { ...invocation.env, PWD: cwd },
+      signal: prepared.signal,
+    });
+  if (process.env.WORKBENCH_GRADLE_TRACE === "1")
+    console.error("Gradle source " + prepared.root + " writable " + String(writableProject(prepared.root)));
+  if (writableProject(prepared.root)) {
+    await run(prepared.root);
+    return;
+  }
+  // Gradle requires a writable project directory even with its build and
+  // project caches redirected. Keep the scoped source files read-only.
+  const workspace = createCacheScratch(prepared.build, "gradle-project-source");
+  let failure: unknown;
+  try {
+    const outputs = new Set([".git", ".gradle", ".kotlin", "build", "dist", "coverage"]);
+    for (const entry of readdirSync(prepared.root)) {
+      if (outputs.has(entry)) continue;
+      const source = join(prepared.root, entry);
+      const destination = join(workspace.directory, entry);
+      // Gradle uses the canonical paths of its project entry scripts.
+      if (/^(settings|build)\.gradle(?:\.kts)?$/.test(entry)) copyFileSync(source, destination);
+      else symlinkSync(source, destination);
+    }
+    if (process.env.WORKBENCH_GRADLE_TRACE === "1") console.error("Gradle workspace " + workspace.directory);
+    await run(workspace.directory);
+  } catch (error) {
+    failure = error;
+  }
+  await settleCleanup([workspace.release], failure);
 }
 
 export async function runPreparedKotlinGradleTarget(prepared: PreparedGradle, target: string, operation: Operation) {

@@ -57,6 +57,10 @@ a435224393bac41e2877e5e28d96fd39c6f068802603ad3106697bd33badfeca  org/jetbrains/
 cc034ca1201c16b061fcfe738e254434ce9c8f514cf4fb6032cb64a7f1619764  org/jetbrains/kotlin/kotlin-scripting-jvm/2.5.0/kotlin-scripting-jvm-2.5.0.pom
 8eef6b8db25b52b8d0f75f668d47c51aabcab9d2f931eb63e8b9b6e25e4e1e67  org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.klib
 f433eec3498d5de5358841f427a8ac6a3fd4281342341b4cf1059fb036d7ee57  org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.pom
+ed392cf500089b9b8ea4cd81fb61bb01b0ef191250b56c79d6945d6e05bb922a  org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.klib
+e2beed471db604758954997371e6d7b13243fb457184e406a9d8b8474b1be4c2  org/jetbrains/kotlin/kotlin-stdlib-wasm-js/2.5.0/kotlin-stdlib-wasm-js-2.5.0.pom
+f33fe2f825d61f403e4c7a004d84169ab8df7199249cb9ee660d3c5eab6cc63f  org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.klib
+b96b97880c1e55481db0ef802329ff956511e2f1642adddf0216fe4127623b28  org/jetbrains/kotlin/kotlin-stdlib-wasm-wasi/2.5.0/kotlin-stdlib-wasm-wasi-2.5.0.pom
 6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7  org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar
 973b92508b62cc1571f5aad582a8e1c0702b7fc327ff06c40ba488e0272cb292  org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.pom
 4dc5ec54a924c0d66d6f918e67aa28a569275a64cdfdaab11061c9eb9bb16b67  org/jetbrains/kotlin/kotlin-tooling-core/2.5.0/kotlin-tooling-core-2.5.0.jar
