@@ -215,7 +215,7 @@ export async function prepareLuaTree(options: {
             "if errorlevel 8 exit /b 1",
             "exit /b 0",
             ":copy_file",
-            'copy /y /b "%~1" "%~2" >nul',
+            'copy /y /b "%~f1" "%~f2" >nul',
             "exit /b %errorlevel%",
             "",
           ].join("\r\n"),

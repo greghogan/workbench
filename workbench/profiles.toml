@@ -1064,6 +1064,23 @@ inputs = [
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]
 
+[recipes.lua-native]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "lua", "{artifact}"]
+
+[profiles.lua-native]
+builder = "native"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+]
+
 [recipes.lua-nix-closure]
 owner = "workbench-lua"
 inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
@@ -1092,6 +1109,32 @@ projects = ["workbench-lua"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+]
+
+[recipes.kotlin-jvm]
+owner = "workbench-kotlin"
+inputs = [
+  "LICENSE",
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.mvn",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/LICENSE",
+  "examples/languages/kotlin/pom.xml",
+  "examples/languages/kotlin/scripts",
+  "examples/languages/kotlin/src",
+]
+package = {}
+build = ["{node}", "scripts/check.mjs", "release", "{workbench}"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "kotlin", "{artifact}"]
+
+[profiles.kotlin-jvm]
+builder = "native"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
 ]
 
 [recipes.kotlin-nix-closure]
