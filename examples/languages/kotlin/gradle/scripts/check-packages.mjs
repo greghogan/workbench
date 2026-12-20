@@ -23,7 +23,11 @@ await withManagedProcesses(async ({ run, defer }) => {
     [join(backend, "workbench-count.jar"), join(backend, "lib", "*")].join(delimiter),
     "MainKt",
   ]);
-  for (const [name, module] of [["nodeRuntime", "node-runtime"]]) {
+  for (const [name, module] of [
+    ["nodeRuntime", "node-runtime"],
+    ["wasmWeb", "wasm-web"],
+    ["wasmCommand", "wasm-command"],
+  ]) {
     await check(name, process.execPath, [join(packages, name, `workbench-kotlin-reference-${module}.mjs`)]);
   }
 });
