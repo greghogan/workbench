@@ -187,7 +187,6 @@ build_system = "maven"
 [[language_root]]
 ci_compatibility = false
 ci_environments = []
-ci_platforms = ["linux-x64"]
 language = "kotlin"
 path = "examples/languages/kotlin/gradle"
 build_system = "gradle"

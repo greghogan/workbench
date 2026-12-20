@@ -47,8 +47,8 @@ stages = []
 
 [[command]]
 role = "release"
-name = "WebAssembly modules"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":packageWasm"]
+name = "Gradle reference packages"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":packageReference"]
 stages = []
 
 [[command]]

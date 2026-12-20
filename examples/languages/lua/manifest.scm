@@ -32,7 +32,7 @@
 
 (manifest-add
  (specifications->manifest
-  '("bash" "coreutils" "gcc-toolchain" "cmake" "ninja"
+ '("bash" "coreutils" "findutils" "gcc-toolchain" "cmake" "ninja"
     "git" "gzip" "node" "zip" "unzip" "tar" "which"))
  (map package->manifest-entry
       (append (list lua tools)

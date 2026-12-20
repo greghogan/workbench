@@ -20,7 +20,7 @@ import {
   type LuaDependencyLock,
 } from "./lua-lock.mjs";
 import { prepareDependencies, preparedTreeReady, stagePreparedTree } from "./prepared-tree.js";
-import { execute, executeOwnedTool } from "./tool-execution.js";
+import { execute, executeOwnedTool, findTool } from "./tool-execution.js";
 
 export interface LuaPreparationTools {
   interpreter: string;
@@ -84,7 +84,7 @@ export function luaInstallationIdentity(
   return createHash("sha256")
     .update(
       JSON.stringify([
-        tools.linker ? [windowsRockFlags, 2] : 2,
+        tools.linker ? [windowsRockFlags, 3] : 3,
         process.platform,
         process.arch,
         abi,
@@ -294,6 +294,8 @@ export async function prepareLuaTree(options: {
       }
       for (const server of servers) await invoke(tools.luaRocksAdmin, ["--tree=" + selected, "make_manifest", server]);
       if (rocks.length) {
+        if (process.platform !== "win32" && !findTool("find", env, project))
+          throw new Error("LuaRocks needs find to inventory and deploy the locked modules");
         // Nix and Guix keep the C runtime outside LuaRocks' default search paths.
         const rtLibrary =
           process.platform === "linux"

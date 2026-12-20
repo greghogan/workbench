@@ -17,7 +17,7 @@
               ${inputs}/share/workbench/check-inputs
           '';
           shell = dependencies: pkgs.mkShell {
-            packages = with pkgs; [ lua5_4 git nodejs_24 zip unzip gnutar gzip cmake ninja tools ]
+            packages = with pkgs; [ lua5_4 git nodejs_24 findutils zip unzip gnutar gzip cmake ninja tools ]
               ++ pkgs.lib.optionals dependencies [ inputs ];
           };
         in { default = shell true; toolchain = shell false; });

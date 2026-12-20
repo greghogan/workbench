@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { LanguageRoot } from "../projects/project-model.js";
+import { kotlinNativeLock } from "./kotlin-native.js";
 
 export type JvmBuildSystem = "maven" | "gradle";
 
@@ -26,6 +27,7 @@ export const kotlinGradleInputs = [
   "build.gradle.kts",
   "gradle.properties",
   "gradle/verification-metadata.xml",
+  kotlinNativeLock,
   "gradle/libs.versions.toml",
   "gradle/wrapper/gradle-wrapper.properties",
   "gradle.lockfile",

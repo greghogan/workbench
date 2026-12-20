@@ -23,11 +23,22 @@ repositories {
     }
   }
 }
+def nativeHost = System.getenv("WORKBENCH_KOTLIN_NATIVE")
 kotlin {
   jvm("backend")
   js("nodeRuntime") { nodejs(); binaries.executable(); useEsModules() }
   wasmJs("wasmWeb") { nodejs(); binaries.executable() }
   wasmWasi("wasmCommand") { nodejs(); binaries.executable() }
+  if (nativeHost == "linux-x64") {
+    linuxX64("linuxDesktop") { binaries { executable { entryPoint = "main" } } }
+    linuxArm64("linuxArmDesktop") { binaries { executable { entryPoint = "main" } } }
+    mingwX64("windowsDesktop") { binaries { executable { entryPoint = "main" } } }
+  }
+  if (nativeHost == "macos-arm64") {
+    macosArm64("macDesktop") { binaries { executable { entryPoint = "main" } } }
+    iosArm64("iosDevice") { binaries.framework { baseName = "WorkbenchWords" } }
+    iosSimulatorArm64("iosSimulator") { binaries.framework { baseName = "WorkbenchWords" } }
+  }
   sourceSets {
     nodeRuntimeMain {
       kotlin.srcDir("src/portableMain/kotlin")
@@ -40,6 +51,9 @@ kotlin {
     wasmCommandMain {
       kotlin.srcDir("src/portableMain/kotlin")
       dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-wasm-wasi:2.5.0") }
+    }
+    ["linuxDesktopMain", "linuxArmDesktopMain", "windowsDesktopMain", "macDesktopMain"].each { target ->
+      findByName(target)?.kotlin?.srcDir("src/portableMain/kotlin")
     }
   }
 }
@@ -100,7 +114,63 @@ wasmTargets.each { target ->
 }
 tasks.register("checkWasmRuntimes") { dependsOn("checkWasmWeb", "checkWasi") }
 tasks.register("packageWasm") { dependsOn("packageWasmWeb", "packageWasi") }
+tasks.register("packageReference") {
+  dependsOn("packageWasm")
+  if (nativeHost == "linux-x64") dependsOn("packageLinuxDesktop", "packageWindowsDesktop")
+  if (nativeHost == "macos-arm64") dependsOn("packageMacDesktop", "packageIosDevice")
+}
 tasks.register("assembleReference") {
   dependsOn(jvmJar, "nodeRuntimeProductionExecutableCompileSync", "wasmWebDevelopmentExecutableCompileSync",
     "compileDevelopmentExecutableKotlinWasmCommand")
+}
+
+if (nativeHost) {
+  kotlin.targets.withType(org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget).configureEach {
+    binaries.configureEach {
+      freeCompilerArgs += "-Xoverride-konan-properties=airplaneMode=true"
+    }
+  }
+}
+
+if (nativeHost == "linux-x64") {
+  tasks.register("checkLinuxDesktop", Exec) {
+    dependsOn("linkReleaseExecutableLinuxDesktop")
+    executable(layout.buildDirectory.file("bin/linuxDesktop/releaseExecutable/workbench-kotlin-reference.kexe").get().asFile)
+  }
+  tasks.register("packageLinuxDesktop", Sync) {
+    dependsOn("linkReleaseExecutableLinuxDesktop", "linkReleaseExecutableLinuxArmDesktop")
+    from(layout.buildDirectory.file("bin/linuxDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
+      rename { "workbench-count-linux-x64" }
+    }
+    from(layout.buildDirectory.file("bin/linuxArmDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
+      rename { "workbench-count-linux-arm64" }
+    }
+    into(new File(releaseDirectory, "native"))
+  }
+  tasks.register("packageWindowsDesktop", Sync) {
+    dependsOn("linkReleaseExecutableWindowsDesktop")
+    from(layout.buildDirectory.file("bin/windowsDesktop/releaseExecutable/workbench-kotlin-reference.exe")) {
+      rename { "workbench-count.exe" }
+    }
+    into(new File(releaseDirectory, "native/windows-x64"))
+  }
+}
+
+if (nativeHost == "macos-arm64") {
+  tasks.register("checkMacDesktop", Exec) {
+    dependsOn("linkReleaseExecutableMacDesktop")
+    executable(layout.buildDirectory.file("bin/macDesktop/releaseExecutable/workbench-kotlin-reference.kexe").get().asFile)
+  }
+  tasks.register("packageMacDesktop", Sync) {
+    dependsOn("linkReleaseExecutableMacDesktop")
+    from(layout.buildDirectory.file("bin/macDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
+      rename { "workbench-count-macos-arm64" }
+    }
+    into(new File(releaseDirectory, "native"))
+  }
+  tasks.register("packageIosDevice", Copy) {
+    dependsOn("linkReleaseFrameworkIosDevice")
+    from(layout.buildDirectory.dir("bin/iosDevice/releaseFramework"))
+    into(new File(releaseDirectory, "ios-arm64"))
+  }
 }

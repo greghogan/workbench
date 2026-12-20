@@ -13,6 +13,7 @@ import { required } from "../runtime/invariants.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { prepareNativeImageInputs } from "../artifacts/native-image-inputs.js";
 import { standaloneTools } from "./toolchains.js";
+import { kotlinNativeToolchain } from "./kotlin-native.js";
 
 const platforms = new Set(["jvm", "js", "wasm", "native", "androidJvm", "common"]);
 const operations = ["compile", "test", "package"] as const;
@@ -69,6 +70,7 @@ interface PreparedGradle {
   build: string;
   distribution: string;
   signal: AbortSignal;
+  native?: Awaited<ReturnType<typeof kotlinNativeToolchain>>;
 }
 
 function inputIdentity(prepared: PreparedGradle): string {
@@ -95,7 +97,18 @@ function inputIdentity(prepared: PreparedGradle): string {
     "Gradle Java launcher",
   );
   return createHash("sha256")
-    .update(JSON.stringify([process.platform, process.arch, prepared.version, prepared.home, launcher, java, files]))
+    .update(
+      JSON.stringify([
+        process.platform,
+        process.arch,
+        prepared.version,
+        prepared.home,
+        launcher,
+        java,
+        files,
+        prepared.native?.data,
+      ]),
+    )
     .digest("hex");
 }
 
@@ -134,8 +147,15 @@ function preparedInvocation(prepared: PreparedGradle) {
       "-Porg.gradle.java.installations.auto-download=false",
       "-Porg.gradle.java.installations.auto-detect=false",
       "-Porg.gradle.java.installations.fromEnv=JAVA_HOME",
+      ...(prepared.native ? ["-Pkotlin.native.home=" + prepared.native.compiler] : []),
     ],
-    env: { ...process.env, JAVA_HOME: prepared.javaHome },
+    env: {
+      ...process.env,
+      JAVA_HOME: prepared.javaHome,
+      ...(prepared.native
+        ? { KONAN_DATA_DIR: prepared.native.data, WORKBENCH_KOTLIN_NATIVE: prepared.native.host }
+        : {}),
+    },
   };
 }
 
@@ -252,7 +272,7 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
   let failure: unknown;
   try {
     const build = required(process.env.WORKBENCH_BUILD_DIR, "Run Kotlin Gradle through a configured Workbench check");
-    const prepared = {
+    const prepared: PreparedGradle = {
       root,
       distribution,
       build,
@@ -263,6 +283,13 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
       home: join(build, "gradle-home"),
     };
     mkdirSync(prepared.home, { recursive: true });
+    prepared.native = await kotlinNativeToolchain(
+      root,
+      build,
+      distribution,
+      role === "setup" && process.env.WORKBENCH_OFFLINE !== "1",
+      cancellation.signal,
+    );
     if (role === "setup") {
       if (process.env.WORKBENCH_OFFLINE !== "1") await prepareNativeImageInputs(root, distribution);
       await prepareKotlinGradleInventory(prepared);
