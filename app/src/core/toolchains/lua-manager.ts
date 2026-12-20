@@ -84,7 +84,7 @@ export function luaInstallationIdentity(
   return createHash("sha256")
     .update(
       JSON.stringify([
-        tools.linker ? windowsRockFlags : 1,
+        tools.linker ? [windowsRockFlags, 1] : 1,
         process.platform,
         process.arch,
         abi,
@@ -202,7 +202,27 @@ export async function prepareLuaTree(options: {
       const configuration = join(home, "config.lua");
       for (const path of [home, repository, selected, project]) mkdirSync(path);
       const settings = ["rocks_servers = {}", "rocks_trees = {}", "wrap_bin_scripts = false"];
-      if (tools.archiver) settings.push("variables = { SEVENZ = " + JSON.stringify('"' + tools.archiver + '"') + " }");
+      if (tools.archiver) {
+        const copy = join(work.directory, "copy-rock.cmd");
+        // LuaRocks passes a quoted wildcard to its Windows copy utility.
+        // The native copy commands handle it independently of MSYS globbing.
+        writeFileSync(
+          copy,
+          [
+            "@echo off",
+            'if not "%~1"=="-dR" goto copy_file',
+            '"%SystemRoot%\\System32\\robocopy.exe" "%~dp2." "%~3" /E /SL /R:0 /W:0 /NJH /NJS /NFL /NDL /NP',
+            "if errorlevel 8 exit /b 1",
+            "exit /b 0",
+            ":copy_file",
+            'copy /y /b "%~1" "%~2" >nul',
+            "exit /b %errorlevel%",
+            "",
+          ].join("\r\n"),
+        );
+        const shellString = (tool: string) => JSON.stringify('"' + tool + '"');
+        settings.push(`variables = { SEVENZ = ${shellString(tools.archiver)}, CP = ${shellString(copy)} }`);
+      }
       writeFileSync(configuration, settings.join("\n") + "\n");
       const env = {
         ...safeEnv,

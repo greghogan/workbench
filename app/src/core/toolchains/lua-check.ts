@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { ownedPath } from "../runtime/paths.js";
 import { macosSDK } from "../execution/checks/check-macos-isolation.js";
@@ -6,7 +6,9 @@ import { processCancellation } from "../runtime/owned-child.mjs";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { readLanguageRoots } from "../projects/project-configuration.js";
+import { languageRootsFromData } from "../projects/project-configuration.js";
+import { projectPaths } from "../projects/project-paths.js";
+import { readToml } from "../runtime/files.js";
 import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
 import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
 import { sevenZipCommand } from "./seven-zip.js";
@@ -78,13 +80,13 @@ function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTool
     return tool;
   };
   const interpreter = requiredTool("lua");
-  const root = env.WORKBENCH_LUA_NATIVE_ROOT ?? resolve(dirname(interpreter), "..");
+  const root = env.WORKBENCH_LUA_NATIVE_ROOT ?? resolve(dirname(realpathSync(interpreter)), "..");
   const rocks = env.WORKBENCH_LUAROCKS_NATIVE_ROOT;
   const windows = process.platform === "win32";
   const compiler =
     windows && env.WORKBENCH_COMPILER === "clang"
       ? requiredTool("clang-cl")
-      : (env.WORKBENCH_CC ?? requiredTool(env.WORKBENCH_COMPILER === "clang" ? "clang" : "cc"));
+      : (env.WORKBENCH_CC ?? requiredTool(env.WORKBENCH_COMPILER ?? "cc"));
   const library =
     env.WORKBENCH_LUA_LIBRARY ?? join(root, "lib", process.platform === "win32" ? "lua54.lib" : "liblua.a");
   return {
@@ -115,8 +117,10 @@ function luaFiles(directory: string, ...roots: string[]): string[] {
 }
 
 function configuredRockspec(root: string, directory: string) {
-  return readLanguageRoots(root).find((entry) => entry.language === "lua" && resolve(root, entry.path) === directory)
-    ?.rockspec;
+  const registry = ownedPath(root, projectPaths.projects);
+  return languageRootsFromData(readToml(registry), registry).find(
+    (entry) => entry.language === "lua" && resolve(root, entry.path) === directory,
+  )?.rockspec;
 }
 
 export async function scopedLuaTree(root: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {

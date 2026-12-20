@@ -173,6 +173,7 @@ ci_environments = []
 language = "lua"
 path = "examples/languages/lua"
 compiler = "clang"
+managed_compilers = { nix = "gcc", guix = "gcc" }
 standard = "17"
 compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
 
@@ -186,6 +187,7 @@ build_system = "maven"
 [[language_root]]
 ci_compatibility = false
 ci_environments = []
+ci_platforms = ["linux-x64"]
 language = "kotlin"
 path = "examples/languages/kotlin/gradle"
 build_system = "gradle"
