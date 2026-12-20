@@ -370,6 +370,28 @@ export async function exerciseConsumerProfile(
           await check(`${language}-adopt-recovered`, adopted, ["--role", "test"]);
           assert.equal(readFileSync(join(adopted, "existing-check-ran"), "utf8"), "passed");
         });
+        if (language === "kotlin") {
+          await scenario("kotlin-gradle-starter", async () => {
+            const project = join(installed.temporary, "journey-kotlin-gradle space 雪");
+            if (options.phase !== "check") {
+              await cli("kotlin-gradle-init", installed.temporary, [
+                "init",
+                project,
+                "--language",
+                "kotlin",
+                "--build-system",
+                "gradle",
+                "--root",
+                application,
+              ]);
+              await finishRecords("kotlin-gradle", project);
+              await prepare("kotlin-gradle", project, { path: application, language });
+            }
+            if (options.phase === "prepare") return;
+            await check("kotlin-gradle-gate", project, ["--path", application]);
+            await cli("kotlin-gradle-release", project, ["check", "--path", application, "--role", "release"]);
+          });
+        }
       }
       if (options.scenarios === "language") return;
       for (const pair of mixedConsumerLanguages) {
