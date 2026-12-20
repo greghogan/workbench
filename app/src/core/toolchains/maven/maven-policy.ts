@@ -17,6 +17,7 @@ export interface MavenAcquisition {
   resolver: string;
   trust: TrustRule[];
   sources?: string[];
+  additionalArtifacts?: string[];
 }
 interface EvidenceIdentity {
   path: string;
@@ -36,7 +37,7 @@ export function decodeMavenAcquisition(value: unknown): MavenAcquisition {
     typeof value.resolver !== "string" ||
     !/^org\.apache\.maven\.plugins:maven-dependency-plugin:\d+\.\d+\.\d+:go-offline$/.test(value.resolver) ||
     !Array.isArray(value.trust) ||
-    Object.keys(value).some((key) => !["resolver", "trust", "sources"].includes(key)) ||
+    Object.keys(value).some((key) => !["resolver", "trust", "sources", "additionalArtifacts"].includes(key)) ||
     (value.sources !== undefined &&
       (!Array.isArray(value.sources) ||
         value.sources.some(
@@ -47,6 +48,12 @@ export function decodeMavenAcquisition(value: unknown): MavenAcquisition {
     throw new Error(
       ".mvn/acquisition.json requires a pinned Maven dependency-plugin go-offline resolver and trust rules",
     );
+  const additional = value.additionalArtifacts;
+  if (additional !== undefined && (!Array.isArray(additional) || !additional.every(nonempty)))
+    throw new Error("Maven additionalArtifacts must be a list of exact repository paths");
+  const additionalArtifacts = additional?.map(mavenArtifactPath);
+  if (additionalArtifacts && new Set(additionalArtifacts).size !== additionalArtifacts.length)
+    throw new Error("Maven additionalArtifacts must contain distinct repository paths");
   const prefixes = new Set<string>();
   const trust = (value.trust as unknown[]).map((rule): TrustRule => {
     if (
@@ -83,6 +90,7 @@ export function decodeMavenAcquisition(value: unknown): MavenAcquisition {
     resolver: value.resolver,
     trust,
     ...(value.sources === undefined ? {} : { sources: value.sources as string[] }),
+    ...(additionalArtifacts === undefined ? {} : { additionalArtifacts }),
   };
 }
 export function acquisitionInputs(root: string) {

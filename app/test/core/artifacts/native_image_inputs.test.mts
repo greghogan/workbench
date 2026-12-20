@@ -126,3 +126,25 @@ test.each([true, false])("existing Maven inputs are checked before reuse (valid:
   expect(download).not.toHaveBeenCalled();
   expect(readFileSync(target)).toEqual(original);
 });
+
+test("Gradle verification metadata agrees with the acquisition lock before downloading", async () => {
+  const artifact = "tool-1.0.jar";
+  mkdirSync(join(directory, ".mvn/checksums"), { recursive: true });
+  mkdirSync(join(directory, "gradle"));
+  writeFileSync(
+    join(directory, ".mvn/checksums/checksums.sha256"),
+    "1".repeat(64) + "  org/example/tool/1.0/" + artifact,
+  );
+  writeFileSync(
+    join(directory, "gradle/verification-metadata.xml"),
+    `
+    <verification-metadata><components><component group="org.example" name="tool" version="1.0">
+      <artifact name="${artifact}"><sha256 value="${"2".repeat(64)}"/></artifact>
+    </component></components></verification-metadata>
+  `,
+  );
+  await expect(prepareNativeImageInputs(directory, directory)).rejects.toThrow(
+    /Gradle verification metadata disagrees/,
+  );
+  expect(download).not.toHaveBeenCalled();
+});

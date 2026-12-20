@@ -1,0 +1,18 @@
+schema_version = 1
+id = "kotlin"
+name = "Kotlin"
+summary = "Kotlin/JVM with verified Maven inputs and a Java runtime target"
+reference = "examples/languages/kotlin"
+manifests = ["pom.xml"]
+native_tools = ["java", "maven", "ktlint"]
+starter = [
+  "LICENSE", "README.md", ".gitignore", ".java-version", ".tool-versions", "pom.xml",
+  "scripts/check.mjs",
+  ".mvn/acquisition.json", ".mvn/checksums/checksums.sha256", ".mvn/checksums/authentication.json",
+  ".mvn/settings.xml", ".mvn/maven.config", ".mvn/jvm.config",
+  ".mvn/keys/README.md", ".mvn/keys/resolver-publishers.asc", ".mvn/keys/kotlin.asc",
+  ".mvn/keys/guava.asc", ".mvn/keys/jetbrains-annotations.asc", ".mvn/keys/error-prone.asc",
+  "src/main/java/org/example/workbench/WordRules.java",
+  "src/main/kotlin/org/example/workbench/Count.kt", "src/test/kotlin/org/example/workbench/CountTest.kt",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

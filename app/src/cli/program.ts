@@ -33,7 +33,7 @@ import { observeCommand } from "../core/execution/checks/test-timing.js";
 import { finalizationCommand, resumeFinalization, wakeFinalization } from "../core/git/finalization-requests.js";
 import type { CacheInspectionRequest } from "../core/execution/ci/ci-cache-inspection.js";
 import { planCICache } from "../core/execution/ci/ci-cache-plan.js";
-import { readConfig } from "../core/projects/project-configuration.js";
+import { readConfig, readLanguageRoots } from "../core/projects/project-configuration.js";
 import { distributionRoot, projectRoot } from "../core/projects/project-context.js";
 import { registrationRoot } from "../core/projects/project-registration.js";
 import { inspectProjectRegistration, projectRegistration, Registration } from "../core/projects/project-registry.js";
@@ -287,7 +287,14 @@ export function createCLI(root: string = projectRoot()) {
   registerCommand(program, "advisories <language>")
     .description("Check this language root's locked dependencies against OSV (network required)")
     .action(async (language: string) => {
-      await checkAdvisories(process.cwd(), language);
+      const directory = process.cwd();
+      const system =
+        language === "kotlin"
+          ? readLanguageRoots(root).find(
+              (entry) => entry.language === language && resolve(root, entry.path) === directory,
+            )?.build_system
+          : undefined;
+      await checkAdvisories(directory, language, system);
     });
   registerCacheCommands(program, root);
   registerLogCommands(program);
