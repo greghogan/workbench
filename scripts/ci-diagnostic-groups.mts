@@ -20,7 +20,7 @@ type DiagnosticGroup =
   | { kind: "services"; targets?: readonly string[] }
   | { kind: "release"; targets?: readonly string[] }
   | { kind: "signed-archive"; targets?: readonly string[] }
-  | { kind: "kotlin-native-cross"; targets: readonly string[] };
+  | { kind: "kotlin-android" | "kotlin-native-cross"; targets: readonly string[] };
 
 export const diagnosticGroups = {
   "check-scheduling": { kind: "tests", files: ["app/test/core/execution/checks/check_scheduling.test.mts"] },
@@ -57,6 +57,7 @@ export const diagnosticGroups = {
   "consumer-language": { kind: "consumer", focus: "language" },
   "installed-services": { kind: "services" },
   "release-package": { kind: "release" },
+  "kotlin-android": { kind: "kotlin-android", targets: ["linux-x64"] },
   "kotlin-native-cross": { kind: "kotlin-native-cross", targets: ["linux-x64"] },
 } satisfies Record<string, DiagnosticGroup>;
 
@@ -71,7 +72,7 @@ interface DiagnosticInputs {
 
 function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) {
   const project = inputs.project === "" ? "." : (inputs.project ?? ".");
-  const kotlin = operation.kind === "kotlin-native-cross";
+  const kotlin = operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross";
   if (kotlin && project !== "." && project !== kotlinGradleRoot)
     throw new Error(`This diagnostic uses the configured Kotlin Gradle reference at ${kotlinGradleRoot}`);
   if (
@@ -98,7 +99,9 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
 }
 
 function requiresHost(operation: DiagnosticGroup): boolean {
-  return ["consumer", "services", "windows-preparation", "kotlin-native-cross"].includes(operation.kind);
+  return ["consumer", "services", "windows-preparation", "kotlin-android", "kotlin-native-cross"].includes(
+    operation.kind,
+  );
 }
 
 function needsCandidate(operation: DiagnosticGroup, project: string): boolean {
@@ -166,7 +169,7 @@ export function diagnosticDispatch(
     ? records(parseToml(readFileSync(rootFile, "utf8")).language_root ?? [], "Invalid CI roots")
     : [];
   let project = requestedProject;
-  if (operation.kind === "kotlin-native-cross") {
+  if (operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross") {
     if (profile !== "development") throw new Error(`${group} uses the configured development toolchain`);
     project = kotlinGradleRoot;
   }

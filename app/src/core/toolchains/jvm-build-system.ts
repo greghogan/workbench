@@ -126,7 +126,7 @@ export function kotlinGradleInputs(directory: string, outputs: readonly string[]
       } else if (
         buildLogic ||
         /(?:\.gradle(?:\.kts)?|\.properties|\.toml|\.lockfile)$/.test(name) ||
-        /(?:^|\/)(?:yarn\.lock|package\.json|checksums\.sha256|origins\.json)$/.test(name)
+        /(?:^|\/)(?:yarn\.lock|package\.json|checksums\.sha256|origins\.json|sdk\.json)$/.test(name)
       ) {
         inputs.push(name);
       }
