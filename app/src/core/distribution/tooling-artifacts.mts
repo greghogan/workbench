@@ -134,6 +134,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/execution/environments/managed/npm-registry.mts",
   "app/src/core/execution/environments/managed/managed-check-inputs.mts",
   "app/src/core/toolchains/cpan-lock.mts",
+  "app/src/core/toolchains/lua-lock.mts",
   "app/src/core/toolchains/raku-lock.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
@@ -252,6 +253,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 const bundledSources = new Set<string>([
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "app/src/core/toolchains/cpan-lock.mts",
+  "app/src/core/toolchains/lua-lock.mts",
   "app/src/core/toolchains/raku-lock.mts",
   ".githooks/push-destination.mts",
   "scripts/ci-diagnostics.mts",

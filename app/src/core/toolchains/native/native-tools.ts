@@ -117,6 +117,8 @@ export function nativeEnvironment(
             paths.push(join(directory, "share", "perl6", "site", "bin"));
             env.WORKBENCH_RAKU_NATIVE_ROOT = directory;
           }
+          if (adapter.artifactEnvironment === "lua") env.WORKBENCH_LUA_NATIVE_ROOT = directory;
+          if (tool.name === "luarocks") env.WORKBENCH_LUAROCKS_NATIVE_ROOT = directory;
           if (adapter.artifactEnvironment === "go") env.GOROOT = directory;
           if (adapter.artifactEnvironment === "java") env.JAVA_HOME = resolve(directory, asset.bin, "..");
           if (adapter.artifactEnvironment === "llvm") {
@@ -404,7 +406,7 @@ async function installDeclaredTools(
     console.log(`Installing declared native tools for ${directory}`);
     for (const installation of tools) {
       signal.throwIfAborted();
-      if (installation.provider === "artifact")
+      if (installation.provider === "artifact" && installation.asset.build !== "lua")
         await installAsset(installation.destination, installation.asset, signal);
     }
     let env = nativeEnvironment(
@@ -415,6 +417,18 @@ async function installDeclaredTools(
       sdks.get(directory),
       true,
     );
+    for (const installation of tools)
+      if (installation.provider === "artifact" && installation.asset.build === "lua")
+        await installAsset(installation.destination, installation.asset, signal, env);
+    if (tools.some((entry) => entry.asset?.build === "lua"))
+      env = nativeEnvironment(
+        directory,
+        distribution,
+        selection,
+        currentExecutionEnvironment(),
+        sdks.get(directory),
+        true,
+      );
     const previous = new Map<"rustup" | "uv", Set<string>>();
     for (const { provider } of tools)
       if (provider === "rustup" || provider === "uv")
