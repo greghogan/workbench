@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { mavenCheckInputs } from "../execution/environments/managed/managed-check-inputs.mjs";
 import { processCancellation, runOwnedChild } from "../runtime/owned-child.mjs";
@@ -8,7 +7,6 @@ import { ciProcessOwner } from "../execution/ci/support/ci-lifecycle.mjs";
 import { download } from "../toolchains/tool-downloads.js";
 import { prepareMavenRepository } from "../execution/environments/managed-input-environment.js";
 import { managedInputRepository } from "../execution/environments/managed-inputs.js";
-import { required } from "../runtime/invariants.js";
 import { artifactLimits } from "../toolchains/acquisition/artifact-streams.js";
 import { readBoundedFileAsync } from "../runtime/file-reads.js";
 
@@ -75,20 +73,16 @@ export async function prepareNativeImageInputs(directory: string, distribution: 
         cancellation.signal.throwIfAborted();
         const sha256 = Buffer.from(source.hash.slice("sha256-".length), "base64").toString("hex");
         const target = join(repository, source.destination.slice("maven/".length));
-        let cached: Buffer | undefined;
-        try {
-          cached = await readBoundedFileAsync(target, artifactLimits.file, "Maven cache input");
-        } catch (error) {
-          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-        }
-        if (cached) {
-          if (createHash("sha256").update(cached).digest("hex") !== sha256)
-            throw new Error(`Maven cache checksum mismatch: ${target}`);
-          files.set(source.url, target);
-        } else files.set(source.url, await download({ url: source.url, sha256 }, { signal: cancellation.signal }));
+        const entry = lstatSync(target, { throwIfNoEntry: false });
+        if (!entry || entry.isSymbolicLink())
+          files.set(source.url, await download({ url: source.url, sha256 }, { signal: cancellation.signal }));
       }
-      cancellation.signal.throwIfAborted();
-      prepareMavenRepository(sources, (source) => required(files.get(source.url), "Missing acquired Maven input"));
+      await prepareMavenRepository(
+        sources,
+        (source, sha256) =>
+          files.get(source.url) ?? download({ url: source.url, sha256 }, { signal: cancellation.signal }),
+        cancellation.signal,
+      );
     }
     // PHP coverage uses the pinned extension in the native Linux lane.
     if (

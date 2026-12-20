@@ -11,7 +11,7 @@ import { projectPaths } from "../projects/project-paths.js";
 import { readToml } from "../runtime/files.js";
 import { copyFileToDescriptor } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
-import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
+import { luaInstallations, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
 import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
 import { sevenZipCommand } from "./seven-zip.js";
 import { executeOwnedTool, findTool } from "./tool-execution.js";
@@ -75,7 +75,7 @@ return {
   await settleCleanup([work.release], failure);
 }
 
-function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTools {
+export function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTools {
   const requiredTool = (name: string) => {
     const tool = findTool(name, env, directory);
     if (!tool) throw new Error(`The selected Lua environment needs ${name}`);
@@ -125,12 +125,21 @@ function configuredRockspec(root: string, directory: string) {
   )?.rockspec;
 }
 
-export async function scopedLuaTree(root: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-  if (!env.WORKBENCH_LUA_NATIVE_ROOT || !existsSync(join(directory, luaLockFile))) return undefined;
+export type LuaTreeRole = "test" | "runtime";
+
+export async function scopedLuaTree(
+  root: string,
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  roles: readonly LuaTreeRole[],
+  signal?: AbortSignal,
+) {
+  if (!roles.length || !env.WORKBENCH_LUA_NATIVE_ROOT || !existsSync(join(directory, luaLockFile))) return [];
   const recipe = selectLuaRockspec(directory, configuredRockspec(root, directory));
+  const installations = luaInstallations(directory, recipe, luaTools(directory, env), env, signal);
   const trees = await Promise.all(
-    (["test", "runtime"] as const).map(async (role) => {
-      const installation = luaInstallation(directory, recipe, role, luaTools(directory, env), env, signal);
+    roles.map(async (role) => {
+      const installation = installations(role);
       if (!(await verifyLuaInstallation(installation, signal))) return undefined;
       return { role, series: installation.series, path: join(installation.destination, "tree") };
     }),
@@ -144,10 +153,8 @@ export async function executeLuaCheck(root: string, directory: string, distribut
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !/^LUA(?:_INIT|_PATH|_CPATH)/i.test(name)),
   );
-  if (process.platform === "darwin" && !env.SDKROOT)
-    env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
-  const tools = luaTools(directory, env);
-  const rockspec = configuredRockspec(root, directory);
+  let selectedTools: LuaPreparationTools | undefined;
+  const tools = () => (selectedTools ??= luaTools(directory, env));
   const prepare = async (selected: "runtime" | "test") => {
     if (env.WORKBENCH_CHECK_SCOPED === "1") {
       const directory = required(
@@ -156,10 +163,13 @@ export async function executeLuaCheck(root: string, directory: string, distribut
       );
       return { directory, series: required(env.WORKBENCH_CHECK_LUA_SERIES, "Missing Lua series") };
     }
+    if (process.platform === "darwin" && !env.SDKROOT)
+      env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
+    const rockspec = configuredRockspec(root, directory);
     return prepareLuaTree({
       directory,
       distribution,
-      tools,
+      tools: tools(),
       role: selected,
       signal,
       env,
@@ -192,12 +202,13 @@ export async function executeLuaCheck(root: string, directory: string, distribut
         for (const name of ["share", "lib"])
           if (existsSync(join(tree.directory, name)))
             cpSync(join(tree.directory, name), join(output, name), { recursive: true });
-        const runtime = basename(tools.interpreter);
+        const { interpreter } = tools();
+        const runtime = basename(interpreter);
         // Managed profiles can expose Lua through a link to an immutable store.
-        const executable = realpathSync(tools.interpreter);
+        const executable = realpathSync(interpreter);
         writeAtomic(join(output, "bin", runtime), (descriptor) => copyFileToDescriptor(executable, descriptor), 0o755);
         if (process.platform === "win32") {
-          const dll = join(dirname(tools.interpreter), "lua54.dll");
+          const dll = join(dirname(interpreter), "lua54.dll");
           if (existsSync(dll)) cpSync(dll, join(output, "bin/lua54.dll"));
           writeFileSync(
             join(output, "bin/workbench-count.cmd"),
@@ -236,14 +247,12 @@ export async function executeLuaCheck(root: string, directory: string, distribut
           "bin",
           executable,
         );
+        const interpreter = required(findTool("lua", env, directory), "The selected Lua environment needs lua");
         if (role === "coverage") {
-          await runLuaCoverage(directory, tools.interpreter, script, env, signal);
+          await runLuaCoverage(directory, interpreter, script, env, signal);
           return;
         }
-        await run(
-          tools.interpreter,
-          role === "lint" ? [script, "--std", "lua54+busted", "src", "test"] : [script, "test"],
-        );
+        await run(interpreter, role === "lint" ? [script, "--std", "lua54+busted", "src", "test"] : [script, "test"]);
         return;
       }
       default:

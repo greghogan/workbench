@@ -396,6 +396,19 @@ operating_systems = [ "linux" ]
 environments = [ "native" ]
 
 [[check]]
+name = "Kotlin and Lua prepared toolchain fixtures"
+path = "."
+role = "language-tooling"
+command = ["node", "scripts/check-language-tooling.mjs"]
+extended = true
+online = true
+
+[check.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+environments = ["native"]
+
+[[check]]
 name = "Native installed services"
 path = "."
 role = "installed-services"
@@ -722,7 +735,7 @@ name = "Kotlin/Native Linux desktop"
 path = "examples/languages/kotlin/gradle"
 role = "integration"
 input_groups = ["example-kotlin-gradle"]
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkLinuxDesktop"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "linuxDesktop"]
 stages = ["ci"]
 [check.ci]
 operating_systems = ["linux"]
@@ -734,7 +747,7 @@ name = "Kotlin/Native macOS desktop"
 path = "examples/languages/kotlin/gradle"
 role = "integration"
 input_groups = ["example-kotlin-gradle"]
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkMacDesktop"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "macDesktop"]
 stages = ["ci"]
 [check.ci]
 operating_systems = ["macos"]
@@ -745,12 +758,32 @@ environments = ["native"]
 name = "Kotlin iOS device framework and simulator"
 path = "examples/languages/kotlin/gradle"
 role = "integration"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkIosSimulator"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "iosSimulator"]
 stages = ["ci"]
 [check.ci]
 operating_systems = ["macos"]
 architectures = ["arm64"]
 environments = ["native"]
+
+[[check]]
+name = "Prepare Kotlin Android SDK inputs"
+path = "examples/languages/kotlin/gradle"
+role = "android-prepare"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "android-prepare"]
+requires_setup = false
+online = true
+stages = []
+environment = "native"
+
+[[check]]
+name = "Kotlin Android APK on an emulator"
+path = "examples/languages/kotlin/gradle"
+role = "android-emulator"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "android-check"]
+requires_setup = false
+online = true
+stages = []
+environment = "native"
 
 [[check_suite]]
 language = "perl"

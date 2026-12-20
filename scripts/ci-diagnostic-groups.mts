@@ -19,7 +19,8 @@ type DiagnosticGroup =
   | { kind: "setup"; targets?: readonly string[] }
   | { kind: "services"; targets?: readonly string[] }
   | { kind: "release"; targets?: readonly string[] }
-  | { kind: "signed-archive"; targets?: readonly string[] };
+  | { kind: "signed-archive"; targets?: readonly string[] }
+  | { kind: "kotlin-android" | "kotlin-native-cross"; targets: readonly string[] };
 
 export const diagnosticGroups = {
   "check-scheduling": { kind: "tests", files: ["app/test/core/execution/checks/check_scheduling.test.mts"] },
@@ -56,7 +57,11 @@ export const diagnosticGroups = {
   "consumer-language": { kind: "consumer", focus: "language" },
   "installed-services": { kind: "services" },
   "release-package": { kind: "release" },
+  "kotlin-android": { kind: "kotlin-android", targets: ["linux-x64"] },
+  "kotlin-native-cross": { kind: "kotlin-native-cross", targets: ["linux-x64"] },
 } satisfies Record<string, DiagnosticGroup>;
+
+const kotlinGradleRoot = "examples/languages/kotlin/gradle";
 
 interface DiagnosticInputs {
   project?: string;
@@ -67,7 +72,11 @@ interface DiagnosticInputs {
 
 function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) {
   const project = inputs.project === "" ? "." : (inputs.project ?? ".");
+  const kotlin = operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross";
+  if (kotlin && project !== "." && project !== kotlinGradleRoot)
+    throw new Error(`This diagnostic uses the configured Kotlin Gradle reference at ${kotlinGradleRoot}`);
   if (
+    !kotlin &&
     project !== "." &&
     ((operation.kind !== "project" &&
       operation.kind !== "setup" &&
@@ -86,11 +95,13 @@ function diagnosticInputs(operation: DiagnosticGroup, inputs: DiagnosticInputs) 
   if (operation.kind === "consumer" && operation.focus === "language") {
     if (!language || !/^[a-z]+$/.test(language)) throw new Error("Select one consumer language");
   } else if (language) throw new Error("A language requires the consumer-language group");
-  return { project, check, language, releasePackage };
+  return { project: kotlin ? kotlinGradleRoot : project, check, language, releasePackage };
 }
 
 function requiresHost(operation: DiagnosticGroup): boolean {
-  return operation.kind === "consumer" || operation.kind === "services" || operation.kind === "windows-preparation";
+  return ["consumer", "services", "windows-preparation", "kotlin-android", "kotlin-native-cross"].includes(
+    operation.kind,
+  );
 }
 
 function needsCandidate(operation: DiagnosticGroup, project: string): boolean {
@@ -158,6 +169,10 @@ export function diagnosticDispatch(
     ? records(parseToml(readFileSync(rootFile, "utf8")).language_root ?? [], "Invalid CI roots")
     : [];
   let project = requestedProject;
+  if (operation.kind === "kotlin-android" || operation.kind === "kotlin-native-cross") {
+    if (profile !== "development") throw new Error(`${group} uses the configured development toolchain`);
+    project = kotlinGradleRoot;
+  }
   if (operation.kind === "windows-preparation") {
     const examples = roots.filter(({ path, language }) => path !== "." && language === operation.language);
     const selected =

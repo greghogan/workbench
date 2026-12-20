@@ -44,6 +44,7 @@ kotlin {
     }
   }
   sourceSets {
+    commonMain.kotlin.srcDir("src/verification/kotlin")
     nodeRuntimeMain {
       kotlin.srcDir("src/portableMain/kotlin")
       dependencies { implementation("org.jetbrains.kotlin:kotlin-stdlib-js:2.5.0") }
@@ -72,20 +73,31 @@ if (System.getenv("WORKBENCH_BUILD_DIR")) {
 
 def jvmJar = tasks.named("backendJar")
 def javascript = layout.buildDirectory.dir("compileSync/nodeRuntime/main/productionExecutable/kotlin")
+def releaseDirectory = file(System.getenv("WORKBENCH_RELEASE_OUTPUT") ?: System.getenv("WORKBENCH_DIST_DIR") ?: "dist")
 tasks.register("checkBackend", JavaExec) {
   dependsOn(jvmJar)
   classpath = files(jvmJar.flatMap { it.archiveFile }) + configurations.backendRuntimeClasspath
   mainClass.set("MainKt")
+}
+tasks.register("packageBackend", Sync) {
+  from(jvmJar.flatMap { it.archiveFile }) { rename { "workbench-count.jar" } }
+  from(configurations.backendRuntimeClasspath) { into("lib") }
+  into(new File(releaseDirectory, "backend"))
 }
 tasks.register("checkNodeRuntime", Exec) {
   dependsOn("nodeRuntimeProductionExecutableCompileSync")
   executable("node")
   args(javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
 }
+tasks.register("packageNodeRuntime", Sync) {
+  dependsOn("nodeRuntimeProductionExecutableCompileSync")
+  from(javascript)
+  into(new File(releaseDirectory, "nodeRuntime"))
+}
 tasks.register("checkBrowser", Exec) {
   dependsOn("nodeRuntimeProductionExecutableCompileSync")
   executable("node")
-  args("scripts/check-browser.mjs", javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
+  args("scripts/check-browser.mjs", "nodeRuntime", javascript.map { it.file("workbench-kotlin-reference-node-runtime.mjs").asFile }.get())
 }
 
 // The reference links executable modules directly. Running them through the
@@ -94,7 +106,6 @@ def wasmTargets = [
   [name: "WasmWeb", output: "wasmWeb", module: "wasm-web", link: "wasmWebDevelopmentExecutableCompileSync"],
   [name: "Wasi", output: "wasmCommand", module: "wasm-command", link: "compileDevelopmentExecutableKotlinWasmCommand"],
 ]
-def releaseDirectory = file(System.getenv("WORKBENCH_RELEASE_OUTPUT") ?: System.getenv("WORKBENCH_DIST_DIR") ?: "dist")
 wasmTargets.each { target ->
   def modules = layout.buildDirectory.dir("compileSync/${target.output}/main/developmentExecutable/kotlin")
   def entry = modules.map { it.file("workbench-kotlin-reference-${target.module}.mjs").asFile }
@@ -107,7 +118,7 @@ wasmTargets.each { target ->
     tasks.register("checkWasmBrowser", Exec) {
       dependsOn(target.link)
       executable("node")
-      args("scripts/check-browser.mjs", entry.get())
+      args("scripts/check-browser.mjs", "wasmWeb", entry.get())
     }
   }
   tasks.register("package${target.name}", Sync) {
@@ -116,17 +127,12 @@ wasmTargets.each { target ->
     into(new File(releaseDirectory, target.output))
   }
 }
-tasks.register("checkWasmRuntimes") { dependsOn("checkWasmWeb", "checkWasi") }
-tasks.register("packageWasm") { dependsOn("packageWasmWeb", "packageWasi") }
-tasks.register("packageReference") {
-  dependsOn("packageWasm")
-  if (nativeHost == "linux-x64") dependsOn("packageLinuxDesktop", "packageWindowsDesktop")
-  if (nativeHost == "macos-arm64") dependsOn("packageMacDesktop", "packageIosDevice")
-}
-tasks.register("assembleReference") {
-  dependsOn(jvmJar, "nodeRuntimeProductionExecutableCompileSync", "wasmWebDevelopmentExecutableCompileSync",
-    "compileDevelopmentExecutableKotlinWasmCommand")
-}
+ext.workbenchKotlinTasks = [
+  backend: [test: ["checkBackend"], package: ["packageBackend"]],
+  nodeRuntime: [test: ["checkNodeRuntime"], browser: ["checkBrowser"], package: ["packageNodeRuntime"]],
+  wasmWeb: [test: ["checkWasmWeb"], browser: ["checkWasmBrowser"], package: ["packageWasmWeb"]],
+  wasmCommand: [test: ["checkWasi"], package: ["packageWasi"]],
+]
 
 if (nativeHost) {
   def konanProperties = "airplaneMode=true"
@@ -146,15 +152,24 @@ if (nativeHost == "linux-x64") {
     executable(layout.buildDirectory.file("bin/linuxDesktop/releaseExecutable/workbench-kotlin-reference.kexe").get().asFile)
   }
   tasks.register("packageLinuxDesktop", Sync) {
-    dependsOn("linkReleaseExecutableLinuxDesktop", "linkReleaseExecutableLinuxArmDesktop")
+    dependsOn("linkReleaseExecutableLinuxDesktop")
     from(layout.buildDirectory.file("bin/linuxDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
       rename { "workbench-count-linux-x64" }
     }
+    into(new File(releaseDirectory, "native/linux-x64"))
+  }
+  tasks.register("packageLinuxArmDesktop", Sync) {
+    dependsOn("linkReleaseExecutableLinuxArmDesktop")
     from(layout.buildDirectory.file("bin/linuxArmDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
       rename { "workbench-count-linux-arm64" }
     }
-    into(new File(releaseDirectory, "native"))
+    into(new File(releaseDirectory, "native/linux-arm64"))
   }
+  workbenchKotlinTasks.putAll([
+    linuxDesktop: [test: ["checkLinuxDesktop"], package: ["packageLinuxDesktop"]],
+    linuxArmDesktop: [package: ["packageLinuxArmDesktop"]],
+    windowsDesktop: [package: ["packageWindowsDesktop"]],
+  ])
   tasks.register("packageWindowsDesktop", Sync) {
     dependsOn("linkReleaseExecutableWindowsDesktop")
     from(layout.buildDirectory.file("bin/windowsDesktop/releaseExecutable/workbench-kotlin-reference.exe")) {
@@ -174,7 +189,7 @@ if (nativeHost == "macos-arm64") {
     from(layout.buildDirectory.file("bin/macDesktop/releaseExecutable/workbench-kotlin-reference.kexe")) {
       rename { "workbench-count-macos-arm64" }
     }
-    into(new File(releaseDirectory, "native"))
+    into(new File(releaseDirectory, "native/macos-arm64"))
   }
   tasks.register("packageIosDevice", Copy) {
     dependsOn("linkReleaseFrameworkIosDevice")
@@ -187,4 +202,9 @@ if (nativeHost == "macos-arm64") {
     args("scripts/check-ios.mjs", layout.buildDirectory.dir("bin/iosDevice/releaseFramework").get().asFile,
       layout.buildDirectory.dir("bin/iosSimulator/releaseFramework").get().asFile)
   }
+  workbenchKotlinTasks.putAll([
+    macDesktop: [test: ["checkMacDesktop"], package: ["packageMacDesktop"]],
+    iosDevice: [package: ["packageIosDevice"]],
+    iosSimulator: [test: ["checkIosSimulator"], package: []],
+  ])
 }

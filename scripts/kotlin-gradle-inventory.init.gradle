@@ -1,14 +1,16 @@
 import groovy.json.JsonOutput
 
-// Evaluate the model inside the same prepared Gradle process as the project's normal tasks.
-gradle.beforeProject { project ->
-    project.tasks.register('workbenchKotlinTargets') {
+// A single root task owns the report, including targets declared only in subprojects.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register('workbenchKotlinTargets') {
         doLast {
-            def kotlin = project.extensions.findByName('kotlin')
-            if (kotlin == null || !kotlin.hasProperty('targets')) {
-                throw new GradleException("The selected Gradle project has no Kotlin Multiplatform targets")
-            }
-            def targets = kotlin.targets.collect { target ->
+            def targets = root.allprojects.collectMany { project ->
+                def kotlin = project.extensions.findByName('kotlin')
+                if (kotlin == null || !kotlin.hasProperty('targets')) return []
+                def configured = project.extensions.extraProperties.has('workbenchKotlinTasks') ?
+                    project.extensions.extraProperties.get('workbenchKotlinTasks') : [:]
+                kotlin.targets.collect { target ->
                 def tasks = target.compilations.collect { it.compileTaskProvider.get() }.findAll { it.enabled }.collect { it.path }
                 def tests = target.hasProperty('testRuns') ? target.testRuns.collectMany { run ->
                     def task = run.hasProperty('executionTask') ? run.executionTask.get() : null
@@ -16,20 +18,42 @@ gradle.beforeProject { project ->
                 } : []
                 def artifact = target.hasProperty('artifactsTaskName') ?
                     project.tasks.findByName(target.artifactsTaskName) : null
+                def selected = { role, defaults ->
+                    def overrides = configured[target.name]?.get(role)
+                    if (overrides == null) return defaults
+                    overrides.collect { name ->
+                        def task = project.tasks.findByName(name)
+                        if (task == null || !task.enabled) {
+                            throw new GradleException("Unavailable Kotlin " + role + " task " + name + " for " + project.path + " / " + target.name)
+                        }
+                        task.path
+                    }
+                }
                 [
+                    project: project.path,
                     name: target.name,
                     platform: target.platformType.toString(),
                     nativeTarget: target.hasProperty('konanTarget') ? target.konanTarget.name : null,
-                    compile: tasks.unique().sort(),
-                    test: tests.unique().sort(),
-                    package: artifact == null || !artifact.enabled ? [] : [artifact.path],
+                    compile: selected('compile', tasks).unique().sort(),
+                    test: selected('test', tests).unique().sort(),
+                    browser: selected('browser', []).unique().sort(),
+                    package: selected('package', artifact == null || !artifact.enabled ? [] : [artifact.path]).unique().sort(),
                 ]
-            }.sort { it.name }
+                }
+            }.sort { left, right -> (left.project <=> right.project) ?: (left.name <=> right.name) }
             def output = System.getenv('WORKBENCH_KOTLIN_TARGETS_OUTPUT')
             if (!output) {
                 throw new GradleException("Select an owned output for the Workbench Kotlin target inventory")
             }
-            new File(output).text = JsonOutput.toJson([schemaVersion: 1, gradle: project.gradle.gradleVersion, targets: targets])
+            def outsideRoot = root.allprojects.any {
+                !it.projectDir.toPath().normalize().startsWith(root.projectDir.toPath().normalize())
+            }
+            new File(output).text = JsonOutput.toJson([
+                schemaVersion: 2,
+                gradle: gradle.gradleVersion,
+                requiresRefresh: outsideRoot || !gradle.includedBuilds.empty,
+                targets: targets,
+            ])
         }
     }
 }

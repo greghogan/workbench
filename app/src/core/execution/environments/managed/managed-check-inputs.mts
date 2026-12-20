@@ -1,4 +1,4 @@
-import { mavenChecksums } from "../../../toolchains/maven/maven-lock.mjs";
+import { assertGradleChecksums, mavenChecksums } from "../../../toolchains/maven/maven-lock.mjs";
 import { required, record, records, string, strings, stringRecord } from "../../../runtime/values.mjs";
 import { dependencyInputHash } from "../../../toolchains/dependency-identity.mjs";
 import { type ManagedSource, managedSource, managedDeclaration } from "./managed-source-contract.mjs";
@@ -119,8 +119,11 @@ export function npmCheckInputs(root: string) {
   });
 }
 
+const gradleVerification = "gradle/verification-metadata.xml";
+
 export function mavenCheckInputs(root: string) {
   const checksums = mavenChecksums(text(root, ".mvn/checksums/checksums.sha256"));
+  if (existsSync(join(root, gradleVerification))) assertGradleChecksums(text(root, gradleVerification), checksums);
   const originsFile = ".mvn/checksums/origins.json";
   const origins = existsSync(join(root, originsFile))
     ? stringRecord(JSON.parse(text(root, originsFile)), "Invalid Maven artifact origins")
@@ -363,7 +366,7 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
     [
       ".mvn/checksums/checksums.sha256",
       mavenCheckInputs,
-      ["pom.xml", ".mvn/checksums/checksums.sha256", ".mvn/checksums/origins.json"],
+      ["pom.xml", ".mvn/checksums/checksums.sha256", ".mvn/checksums/origins.json", gradleVerification],
     ],
     [
       "composer.lock",

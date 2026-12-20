@@ -347,7 +347,7 @@ export function buildPaths(
       ...languages.flatMap((language) => languageInputs[language] ?? []),
       ...languageRoots.flatMap((entry) => [
         ...(usesMaven(entry) ? mavenInputs : []),
-        ...(entry.build_system === "gradle" ? [...kotlinGradleInputs, ...mavenInputs] : []),
+        ...(entry.build_system === "gradle" ? [...kotlinGradleInputs(directory), ...mavenInputs] : []),
         ...(entry.rockspec ? [entry.rockspec] : []),
       ]),
       ...(environment === "guix" || profile?.builder === "guix" ? ["manifest.scm"] : []),

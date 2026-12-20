@@ -33,10 +33,18 @@ report their results separately for each configured package and format. See the 
 
 Perl runs its Devel::Cover gate on native Linux x64. Its other targets run the behavioral and installed-command checks.
 
-The Kotlin row describes the Maven/JVM reference. The [Gradle Multiplatform reference](../examples/languages/kotlin/gradle/README.md)
-runs JVM, Node.js, Chromium, and WASI checks on the four native platforms and in the Linux Nix and Guix environments.
-Desktop and mobile builds use the compiler hosts and SDKs described in the reference. Select the Gradle starter with
-`workbench init --language kotlin --build-system gradle`.
+The Kotlin row describes the Maven/JVM reference. Select the [Gradle Multiplatform starter](../examples/languages/kotlin/gradle/README.md)
+with `workbench init --language kotlin --build-system gradle`.
+
+| Gradle output | Build host | Runtime verification | Additional prerequisite |
+| --- | --- | --- | --- |
+| JVM, JavaScript, WebAssembly | All eight targets above | JVM, Node.js, Chromium, and WASI on the build host | Pinned development tools |
+| Linux x64 desktop | Native Linux x64 | Linux x64 | Pinned Kotlin/Native compiler |
+| Linux ARM64 desktop | Native Linux x64 | Native Linux ARM64 | Pinned cross compiler |
+| Windows x64 desktop | Native Linux x64 | Native Windows x64 | Pinned cross compiler |
+| macOS ARM64 desktop | Native macOS ARM64 | macOS ARM64 | Xcode |
+| Android APK | Native Linux x64 | Android Emulator | Android SDK and KVM |
+| iOS framework | Native macOS ARM64 | iOS Simulator app linked against the simulator framework | Xcode and an installed iOS simulator runtime |
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a

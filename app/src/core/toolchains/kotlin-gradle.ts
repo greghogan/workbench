@@ -1,5 +1,5 @@
-import { kotlinGradleInputs } from "./jvm-build-system.js";
-import { dirname, join, isAbsolute } from "node:path";
+import { isGradleProjectInput, kotlinGradleInputs } from "./jvm-build-system.js";
+import { basename, dirname, join, isAbsolute } from "node:path";
 import {
   accessSync,
   constants,
@@ -24,11 +24,13 @@ import { processCancellation } from "../runtime/owned-child.mjs";
 import { prepareNativeImageInputs } from "../artifacts/native-image-inputs.js";
 import { standaloneTools } from "./toolchains.js";
 import { kotlinNativeToolchain } from "./kotlin-native.js";
+import { nativeEnvironment } from "./native/native-tools.js";
 import { managedInputRepository } from "../execution/environments/managed-inputs.js";
 
 const platforms = new Set(["jvm", "js", "wasm", "native", "androidJvm", "common"]);
-const operations = ["compile", "test", "package"] as const;
+const operations = ["compile", "test", "browser", "package"] as const;
 type Operation = (typeof operations)[number];
+const gradlePath = /^(?::[A-Za-z0-9_.-]+)+$/;
 
 interface GradleTarget {
   name: string;
@@ -38,19 +40,22 @@ interface GradleTarget {
 }
 
 /** Discovery never opens this report. Only a prepared Gradle invocation can supply authoritative target names. */
-function decodeGradleTargets(value: unknown, gradleVersion: string): ReadonlyMap<string, GradleTarget> {
+function decodeGradleTargets(value: unknown, gradleVersion: string) {
   const model = record(value, "Invalid Kotlin Gradle target inventory");
-  if (model.schemaVersion !== 1 || model.gradle !== gradleVersion)
+  if (model.schemaVersion !== 2 || model.gradle !== gradleVersion || typeof model.requiresRefresh !== "boolean")
     throw new Error("Kotlin Gradle target inventory differs from the prepared Gradle version");
   const targets = new Map<string, GradleTarget>();
   for (const entry of records(model.targets, "Kotlin Gradle inventory requires targets")) {
     const name = string(entry.name, "Kotlin Gradle target requires a name");
+    const project = string(entry.project, "Kotlin Gradle target requires a project path");
+    const qualified = project === ":" ? name : project + ":" + name;
     const platform = string(entry.platform, "Kotlin Gradle target requires a platform");
     const nativeTarget =
       entry.nativeTarget === null ? null : string(entry.nativeTarget, "Invalid Kotlin/Native target");
     if (
       !/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name) ||
-      targets.has(name) ||
+      (project !== ":" && !gradlePath.test(project)) ||
+      targets.has(qualified) ||
       !platforms.has(platform) ||
       (platform === "native" ? !nativeTarget || !/^[a-z0-9_]+$/.test(nativeTarget) : nativeTarget !== null)
     )
@@ -60,16 +65,19 @@ function decodeGradleTargets(value: unknown, gradleVersion: string): ReadonlyMap
         const selected = strings(entry[operation], "Kotlin Gradle target requires a " + operation + " task list");
         if (
           new Set(selected).size !== selected.length ||
-          selected.some((task) => !/^(?::[A-Za-z0-9_.-]+)+$/.test(task))
+          selected.some(
+            (task) =>
+              !gradlePath.test(task) || task.slice(0, task.lastIndexOf(":")) !== (project === ":" ? "" : project),
+          )
         )
           throw new Error("Invalid Kotlin Gradle task selection for " + name + " " + operation);
         return [operation, selected];
       }),
     );
-    targets.set(name, { name, platform, nativeTarget, tasks });
+    targets.set(qualified, { name: qualified, platform, nativeTarget, tasks });
   }
   if (!targets.size) throw new Error("The Gradle project declares no Kotlin targets");
-  return targets;
+  return { targets, requiresRefresh: model.requiresRefresh };
 }
 
 interface PreparedGradle {
@@ -85,29 +93,11 @@ interface PreparedGradle {
   androidSDK?: string;
 }
 
-function inputIdentity(prepared: PreparedGradle): string {
-  const files = kotlinGradleInputs.flatMap((name) => {
-    const file = join(prepared.root, name);
-    try {
-      return [
-        [
-          name,
-          createHash("sha256")
-            .update(readBoundedFile(file, 16 * 1024 * 1024, "Gradle build input"))
-            .digest("hex"),
-        ],
-      ];
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  });
-  const launcher = hashFile(gradleLauncher(prepared), 2 * 1024 * 1024, "Gradle launcher");
-  const java = hashFile(
-    realpathSync(join(prepared.javaHome, "bin", process.platform === "win32" ? "java.exe" : "java")),
-    16 * 1024 * 1024,
-    "Gradle Java launcher",
-  );
+function inputIdentity(prepared: PreparedGradle, installation: ReturnType<typeof gradleInstallation>): string {
+  const files = kotlinGradleInputs(prepared.root, [prepared.build, prepared.home]).map((name) => [
+    name,
+    hashFile(join(prepared.root, name), 16 * 1024 * 1024, "Gradle build input"),
+  ]);
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -115,8 +105,10 @@ function inputIdentity(prepared: PreparedGradle): string {
         process.arch,
         prepared.version,
         prepared.home,
-        launcher,
-        java,
+        hashFile(installation.launcher, 2 * 1024 * 1024, "Gradle launcher"),
+        hashFile(installation.agent, 16 * 1024 * 1024, "Gradle instrumentation agent"),
+        hashFile(installation.java, 16 * 1024 * 1024, "Gradle Java launcher"),
+        hashFile(installation.inventoryScript, 64 * 1024, "Gradle inventory script"),
         files,
         prepared.native?.data,
       ]),
@@ -124,28 +116,29 @@ function inputIdentity(prepared: PreparedGradle): string {
     .digest("hex");
 }
 
-function gradleLauncher(prepared: PreparedGradle): string {
-  return join(
-    dirname(dirname(realpathSync(prepared.command))),
-    "lib",
-    `gradle-gradle-cli-main-${prepared.version}.jar`,
-  );
-}
-
-function preparedInvocation(prepared: PreparedGradle) {
+function gradleInstallation(prepared: PreparedGradle) {
   for (const path of [prepared.command, prepared.javaHome, prepared.home, prepared.root, prepared.build])
     if (!isAbsolute(path)) throw new Error("Kotlin Gradle requires absolute prepared paths");
+  const library = join(dirname(dirname(realpathSync(prepared.command))), "lib");
   return {
-    command: join(prepared.javaHome, "bin", process.platform === "win32" ? "java.exe" : "java"),
+    java: realpathSync(join(prepared.javaHome, "bin", process.platform === "win32" ? "java.exe" : "java")),
+    agent: join(library, "agents", `gradle-instrumentation-agent-${prepared.version}.jar`),
+    launcher: join(library, `gradle-gradle-cli-main-${prepared.version}.jar`),
+    inventoryScript: join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"),
+  };
+}
+
+function preparedInvocation(prepared: PreparedGradle, installation: ReturnType<typeof gradleInstallation>) {
+  return {
+    command: installation.java,
     // Java receives Unicode arguments directly on Windows without a batch-file round trip.
     args: [
       "-Xmx64m",
       "-Xms64m",
-      "-javaagent:" +
-        join(dirname(gradleLauncher(prepared)), `agents/gradle-instrumentation-agent-${prepared.version}.jar`),
+      "-javaagent:" + installation.agent,
       "-Dorg.gradle.appname=gradle",
       "-jar",
-      gradleLauncher(prepared),
+      installation.launcher,
       "--offline",
       "--dependency-verification=strict",
       "--no-daemon",
@@ -164,6 +157,7 @@ function preparedInvocation(prepared: PreparedGradle) {
     env: {
       ...process.env,
       JAVA_HOME: prepared.javaHome,
+      WORKBENCH_DISTRIBUTION_ROOT: prepared.distribution,
       ...(prepared.native
         ? { KONAN_DATA_DIR: prepared.native.data, WORKBENCH_KOTLIN_NATIVE: prepared.native.host }
         : {}),
@@ -179,20 +173,24 @@ function preparedInvocation(prepared: PreparedGradle) {
 }
 
 /** Run once after dependency acquisition. Check and package roles then project the same verified model. */
-export async function prepareKotlinGradleInventory(prepared: PreparedGradle): Promise<void> {
-  const invocation = preparedInvocation(prepared);
-  const identity = inputIdentity(prepared);
+export async function prepareKotlinGradleInventory(
+  prepared: PreparedGradle,
+  installation = gradleInstallation(prepared),
+) {
+  const invocation = preparedInvocation(prepared, installation);
+  const identity = inputIdentity(prepared, installation);
   const scratch = createCacheScratch(prepared.build, "kotlin-gradle-targets");
   let failure: unknown;
+  let inventory: ReturnType<typeof decodeGradleTargets> | undefined;
   try {
     const file = join(scratch.directory, "targets.json");
     // The Gradle launcher can lose Unicode in the installed npm prefix on Windows.
     const init = join(scratch.directory, "kotlin-targets.gradle");
-    copyFileSync(join(prepared.distribution, "scripts", "kotlin-gradle-inventory.init.gradle"), init);
+    copyFileSync(installation.inventoryScript, init);
     await withGradleProject(prepared, (cwd) =>
       executeOwnedTool(
         invocation.command,
-        [...invocation.args, "--project-dir", cwd, "--init-script", init, "workbenchKotlinTargets"],
+        [...invocation.args, "--project-dir", cwd, "--init-script", init, ":workbenchKotlinTargets"],
         {
           cwd,
           signal: prepared.signal,
@@ -204,24 +202,33 @@ export async function prepareKotlinGradleInventory(prepared: PreparedGradle): Pr
     const model: unknown = JSON.parse(
       readBoundedFile(file, 1024 * 1024, "Kotlin Gradle target inventory").toString("utf8"),
     );
-    decodeGradleTargets(model, prepared.version);
-    if (inputIdentity(prepared) !== identity) throw new Error("Kotlin Gradle inputs changed while preparing targets");
+    inventory = decodeGradleTargets(model, prepared.version);
+    if (inputIdentity(prepared, installation) !== identity)
+      throw new Error("Kotlin Gradle inputs changed while preparing targets");
     writeAtomic(join(prepared.build, "kotlin-gradle-targets.json"), JSON.stringify({ identity, model }) + "\n");
   } catch (error) {
     failure = error;
   }
   await settleCleanup([scratch.release], failure);
+  return required(inventory, "Missing prepared Kotlin Gradle inventory");
 }
 
-export function preparedKotlinGradleTargets(prepared: PreparedGradle): ReadonlyMap<string, GradleTarget> {
+function readPreparedKotlinGradleInventory(
+  prepared: PreparedGradle,
+  installation: ReturnType<typeof gradleInstallation>,
+) {
   const file = join(prepared.build, "kotlin-gradle-targets.json");
   const summary = record(
     JSON.parse(readBoundedFile(file, 1024 * 1024 + 256, "prepared Kotlin Gradle targets").toString("utf8")),
     "Invalid prepared Kotlin Gradle inventory",
   );
-  if (summary.identity !== inputIdentity(prepared))
+  if (summary.identity !== inputIdentity(prepared, installation))
     throw new Error("The Kotlin Gradle target inventory is stale; prepare this root again");
   return decodeGradleTargets(summary.model, prepared.version);
+}
+
+export function preparedKotlinGradleTargets(prepared: PreparedGradle): ReadonlyMap<string, GradleTarget> {
+  return readPreparedKotlinGradleInventory(prepared, gradleInstallation(prepared)).targets;
 }
 
 function writableProject(path: string): boolean {
@@ -250,14 +257,18 @@ async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) =>
   const workspace = createCacheScratch(prepared.build, "gradle-project-source");
   let failure: unknown;
   try {
-    const outputs = new Set([".git", ".gradle", ".kotlin", "build", "dist", "coverage"]);
     for (const entry of readdirSync(prepared.root)) {
-      if (outputs.has(entry)) continue;
+      if (!isGradleProjectInput(entry)) continue;
       const source = join(prepared.root, entry);
       const destination = join(workspace.directory, entry);
       // On Windows Gradle canonicalizes the project directory and follows junctions.
       // An owned copy keeps Unicode paths out of the failing canonicalization step.
-      if (windowsSnapshot) cpSync(source, destination, { recursive: true, verbatimSymlinks: true });
+      if (windowsSnapshot)
+        cpSync(source, destination, {
+          recursive: true,
+          verbatimSymlinks: true,
+          filter: (path) => isGradleProjectInput(basename(path)),
+        });
       // Gradle uses the canonical paths of its project entry scripts.
       else if (/^(settings|build)\.gradle(?:\.kts)?$/.test(entry)) copyFileSync(source, destination);
       else symlinkSync(source, destination);
@@ -269,8 +280,12 @@ async function withGradleProject(prepared: PreparedGradle, run: (cwd: string) =>
   await settleCleanup([workspace.release], failure);
 }
 
-async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]) {
-  const invocation = preparedInvocation(prepared);
+async function runGradleTasks(
+  prepared: PreparedGradle,
+  tasks: readonly string[],
+  installation = gradleInstallation(prepared),
+) {
+  const invocation = preparedInvocation(prepared, installation);
   await withGradleProject(prepared, (cwd) =>
     executeOwnedTool(invocation.command, [...invocation.args, "--project-dir", cwd, ...tasks], {
       cwd,
@@ -280,10 +295,28 @@ async function runGradleTasks(prepared: PreparedGradle, tasks: readonly string[]
   );
 }
 
-export async function runPreparedKotlinGradleTarget(prepared: PreparedGradle, target: string, operation: Operation) {
-  const tasks = preparedKotlinGradleTargets(prepared).get(target)?.tasks.get(operation);
-  if (!tasks?.length) throw new Error("Kotlin Gradle has no enabled " + operation + " tasks for target " + target);
-  await runGradleTasks(prepared, tasks);
+export async function runPreparedKotlinGradleTarget(
+  prepared: PreparedGradle,
+  target: string | undefined,
+  operation: Operation,
+) {
+  const installation = gradleInstallation(prepared);
+  const inventory = readPreparedKotlinGradleInventory(prepared, installation);
+  // Composite builds and projects outside the root can read build logic beyond our local input list.
+  const { targets } = inventory.requiresRefresh
+    ? await prepareKotlinGradleInventory(prepared, installation)
+    : inventory;
+  const selected = target
+    ? target.split(",").map((name) => required(targets.get(name), "Unknown Kotlin Gradle target " + name))
+    : [...targets.values()];
+  if (target)
+    for (const entry of selected)
+      if (!entry.tasks.get(operation)?.length)
+        throw new Error("Kotlin Gradle has no enabled " + operation + " tasks for target " + entry.name);
+  const tasks = [...new Set(selected.flatMap((entry) => entry.tasks.get(operation) ?? []))];
+  if (!tasks.length)
+    throw new Error("Kotlin Gradle has no enabled " + operation + " tasks" + (target ? " for target " + target : ""));
+  await runGradleTasks(prepared, tasks, installation);
 }
 
 export async function executeKotlinGradleCheck(root: string, distribution: string, role: string, selection?: string) {
@@ -291,7 +324,7 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
   let failure: unknown;
   try {
     const build = required(process.env.WORKBENCH_BUILD_DIR, "Run Kotlin Gradle through a configured Workbench check");
-    const android = role === "android-prepare" || role === "android-package";
+    const android = role === "android-prepare" || role === "android-check";
     const prepared: PreparedGradle = {
       root: android ? join(root, "android-app") : root,
       distribution,
@@ -318,23 +351,45 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
         throw new Error("The selected Android SDK needs platform 36 and build-tools 36.0.0");
       prepared.androidSDK = sdk;
       if (role === "android-prepare") await prepareNativeImageInputs(prepared.root, distribution);
-      else await runGradleTasks(prepared, [":assembleDebug"]);
+      else {
+        await runGradleTasks(prepared, [":assembleDebug"]);
+        await executeOwnedTool(process.execPath, [join(prepared.root, "check-emulator.mjs")], {
+          cwd: prepared.root,
+          env: preparedInvocation(prepared, gradleInstallation(prepared)).env,
+          signal: cancellation.signal,
+        });
+      }
     } else {
       const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
       const managed = managedInputRepository(root);
       if (!managed)
         prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);
-      if (role === "setup") {
+      if (role === "setup" || role === "archive") {
         if (acquire && !managed) await prepareNativeImageInputs(root, distribution);
         await prepareKotlinGradleInventory(prepared);
-      } else if (role === "task" && selection && /^(?::[A-Za-z0-9_.-]+)+$/.test(selection)) {
+        if (role === "archive") await runPreparedKotlinGradleTarget(prepared, selection, "package");
+      } else if (role === "task" && selection && gradlePath.test(selection)) {
         await runGradleTasks(prepared, [selection]);
-      } else if (role === "compile" || role === "test" || role === "package") {
-        await runPreparedKotlinGradleTarget(prepared, required(selection, "Select a Kotlin Gradle target"), role);
+      } else if (role === "compile" || role === "test" || role === "browser" || role === "package") {
+        if (!selection && role !== "compile" && role !== "package") throw new Error("Select a Kotlin Gradle target");
+        await runPreparedKotlinGradleTarget(prepared, selection, role);
       } else throw new Error("Select a configured Kotlin Gradle operation");
     }
   } catch (error) {
     failure = error;
   }
   await settleCleanup([cancellation.close], failure);
+}
+
+export async function verifyKotlinGradleArchive(source: string, distribution: string, directory: string) {
+  const cancellation = processCancellation();
+  try {
+    await executeOwnedTool(process.execPath, [join(source, "scripts/check-packages.mjs"), directory, distribution], {
+      cwd: source,
+      env: nativeEnvironment(source, distribution, { onlyTool: "java" }),
+      signal: cancellation.signal,
+    });
+  } finally {
+    cancellation.close();
+  }
 }

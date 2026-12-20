@@ -714,6 +714,7 @@ inputs = [
   "examples/languages/kotlin/gradle/check-inputs.nix",
   "examples/languages/kotlin/gradle/flake.lock",
   "examples/languages/kotlin/gradle/flake.nix",
+  "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
   "examples/languages/kotlin/gradle/managed-check-inputs.json",
   "examples/languages/kotlin/gradle/managed-extra-inputs.json",
   "examples/languages/kotlin/managed-check-inputs.json",
@@ -895,6 +896,7 @@ inputs = [
   "examples/languages/kotlin/gradle/.mvn/checksums/checksums.sha256",
   "examples/languages/kotlin/gradle/.tool-versions",
   "examples/languages/kotlin/gradle/check-inputs.scm",
+  "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
   "examples/languages/kotlin/gradle/managed-check-inputs.json",
   "examples/languages/kotlin/gradle/managed-extra-inputs.json",
   "examples/languages/kotlin/gradle/manifest.scm",
@@ -1208,6 +1210,24 @@ variants = [
   { target = "linux-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
   { target = "macos-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
   { target = "windows-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+]
+
+[recipes.kotlin-multiplatform]
+owner = "workbench-kotlin"
+inputs = ["LICENSE", "examples/languages/kotlin/gradle"]
+verify_inputs = ["examples/languages/kotlin/gradle/scripts/check-packages.mjs", "scripts/managed-process.mjs"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "shell", "--path", "examples/languages/kotlin/gradle", "--", "{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "archive"]
+verify = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-verify-archive", "{source}/gradle", "{artifact}"]
+
+[profiles.kotlin-multiplatform]
+builder = "native"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
 ]
 
 [recipes.kotlin-nix-closure]

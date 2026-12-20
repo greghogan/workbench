@@ -30,8 +30,10 @@ test.runIf(!!configured)(
   <components/>
 </verification-metadata>`,
       );
-      writeFileSync(join(root, "settings.gradle"), "rootProject.name = 'workbench-target-test'\n");
-      const script = join(root, "build.gradle");
+      writeFileSync(join(root, "settings.gradle"), "rootProject.name = 'workbench-target-test'\ninclude 'shared'\n");
+      const shared = join(root, "shared");
+      mkdirSync(shared);
+      const script = join(shared, "build.gradle");
       writeFileSync(
         script,
         `
@@ -58,13 +60,15 @@ extensions.add('kotlin', new KotlinExtension(targets: [backend, web]))
       );
       await prepareKotlinGradleInventory(prepared);
       const targets = preparedKotlinGradleTargets(prepared);
-      expect([...targets.keys()]).toEqual(["backend", "web"]);
-      expect(targets.get("backend")?.tasks.get("compile")).toEqual([":compileBackend"]);
-      await runPreparedKotlinGradleTarget(prepared, "backend", "test");
-      await runPreparedKotlinGradleTarget(prepared, "backend", "package");
-      expect(existsSync(join(root, "checked"))).toBe(true);
-      expect(existsSync(join(root, "packaged"))).toBe(true);
-      await expect(runPreparedKotlinGradleTarget(prepared, "web", "package")).rejects.toThrow(/no enabled package/);
+      expect([...targets.keys()]).toEqual([":shared:backend", ":shared:web"]);
+      expect(targets.get(":shared:backend")?.tasks.get("compile")).toEqual([":shared:compileBackend"]);
+      await runPreparedKotlinGradleTarget(prepared, ":shared:backend", "test");
+      await runPreparedKotlinGradleTarget(prepared, ":shared:backend", "package");
+      expect(existsSync(join(shared, "checked"))).toBe(true);
+      expect(existsSync(join(shared, "packaged"))).toBe(true);
+      await expect(runPreparedKotlinGradleTarget(prepared, ":shared:web", "package")).rejects.toThrow(
+        /no enabled package/,
+      );
       writeFileSync(script, "// Gradle target configuration changed\n");
       expect(() => preparedKotlinGradleTargets(prepared)).toThrow(/inventory is stale/);
     } finally {

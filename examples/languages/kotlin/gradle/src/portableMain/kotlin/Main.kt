@@ -1,4 +1,4 @@
 fun main() {
-    check(words("one two  three") == 3)
+    verifyWordCount()
     println(words("one two  three"))
 }

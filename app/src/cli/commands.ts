@@ -148,6 +148,7 @@ const commands: Record<string, Admission> = {
   "perl-check-exec": { internal: true, policy: true },
   "lua-check-exec": { internal: true, policy: true },
   "kotlin-gradle-exec": { internal: true, policy: true },
+  "kotlin-gradle-verify-archive": { internal: true, policy: false },
   "perl-compare-abi": { internal: true, policy: true },
   "language-lock-verify": { internal: true, policy: true },
 

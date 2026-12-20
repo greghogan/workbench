@@ -7,27 +7,32 @@ command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "setup
 [[command]]
 role = "test"
 name = "backend"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkBackend"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "backend"]
 
 [[command]]
 role = "test"
 name = "nodeRuntime"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkNodeRuntime"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "nodeRuntime"]
 
 [[command]]
 role = "browser"
-name = "JavaScript in Chromium"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkBrowser"]
+name = "nodeRuntime in Chromium"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "browser", "nodeRuntime"]
 
 [[command]]
 role = "test"
-name = "WebAssembly in Node.js and WASI"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkWasmRuntimes"]
+name = "wasmWeb in Node.js"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "wasmWeb"]
+
+[[command]]
+role = "test"
+name = "wasmCommand in WASI"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "test", "wasmCommand"]
 
 [[command]]
 role = "browser"
-name = "WebAssembly in Chromium"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":checkWasmBrowser"]
+name = "wasmWeb in Chromium"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "browser", "wasmWeb"]
 
 [[command]]
 role = "lint"
@@ -42,13 +47,37 @@ stages = []
 
 [[command]]
 role = "build"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":assembleReference"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "compile"]
 stages = []
 
 [[command]]
 role = "release"
 name = "Gradle reference packages"
-command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":packageReference"]
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package backend"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "backend"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package nodeRuntime"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "nodeRuntime"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package wasmWeb"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "wasmWeb"]
+stages = []
+
+[[command]]
+role = "target-package"
+name = "Package wasmCommand"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "package", "wasmCommand"]
 stages = []
 
 [[command]]

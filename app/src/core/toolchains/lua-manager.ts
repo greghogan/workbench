@@ -35,7 +35,7 @@ export interface LuaPreparationTools {
   luaRocksModules?: string;
 }
 
-type LuaPreparationRole = "runtime" | "build" | "test";
+export type LuaPreparationRole = "runtime" | "build" | "test";
 const roleGroups = { runtime: 1, build: 2, test: 3 } as const;
 const metadataLimit = 1024 * 1024;
 const receipt = ".workbench-lua";
@@ -63,13 +63,7 @@ async function verifyRockArchive(file: string, directory: string, archive: LuaAr
 }
 
 /** Hash the runtime, LuaRocks entry points, compiler, and development ABI used to produce this tree. */
-export function luaInstallationIdentity(
-  directory: string,
-  rockspec: string,
-  role: LuaPreparationRole,
-  tools: LuaPreparationTools,
-  abi: string,
-): string {
+function luaInstallationInputs(directory: string, rockspec: string, tools: LuaPreparationTools, abi: string) {
   const toolFiles = [
     tools.interpreter,
     tools.compiler,
@@ -81,22 +75,24 @@ export function luaInstallationIdentity(
     ...["lua.h", "lauxlib.h", "luaconf.h", "lualib.h"].map((name) => join(tools.include, name)),
   ];
   const toolDigests = toolFiles.map((file) => hashFile(realpathSync(file), artifactLimits.file, "Lua toolchain"));
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        tools.linker ? [windowsRockFlags, 3] : 3,
-        process.platform,
-        process.arch,
-        abi,
-        role,
-        rockspec,
-        toolDigests,
-        ...[rockspec, ...luaInputFiles].map((file) =>
-          hashFile(join(directory, file), metadataLimit, "Lua dependency input"),
-        ),
-      ]),
-    )
-    .digest("hex");
+  const files = [rockspec, ...luaInputFiles].map((file) =>
+    hashFile(join(directory, file), metadataLimit, "Lua dependency input"),
+  );
+  return (role: LuaPreparationRole) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          tools.linker ? [windowsRockFlags, 3] : 3,
+          process.platform,
+          process.arch,
+          abi,
+          role,
+          rockspec,
+          toolDigests,
+          ...files,
+        ]),
+      )
+      .digest("hex");
 }
 
 function readInstalledTree(tree: string, series: string, expected: ReadonlyMap<string, LuaArchive>) {
@@ -119,10 +115,9 @@ function readInstalledTree(tree: string, series: string, expected: ReadonlyMap<s
   }
 }
 
-export function luaInstallation(
+export function luaInstallations(
   directory: string,
   rockspec: string,
-  role: LuaPreparationRole,
   tools: LuaPreparationTools,
   environment: NodeJS.ProcessEnv,
   signal?: AbortSignal,
@@ -146,13 +141,16 @@ export function luaInstallation(
   ).trim();
   const series = /^Lua (\d+\.\d+)\s+\d+\s+\d+\s+\d+$/.exec(abi)?.[1];
   if (!series) throw new Error("The selected Lua interpreter did not report its ABI");
-  const identity = luaInstallationIdentity(directory, rockspec, role, tools, abi);
-  const destination = join(userDirectory("cache"), "package-managers", "lua", identity);
-  return { identity, destination, series, abi, safeEnv };
+  const identify = luaInstallationInputs(directory, rockspec, tools, abi);
+  const cache = join(userDirectory("cache"), "package-managers", "lua");
+  return (role: LuaPreparationRole) => {
+    const identity = identify(role);
+    return { identity, destination: join(cache, identity), series, abi, safeEnv };
+  };
 }
 
 export async function verifyLuaInstallation(
-  installation: Pick<ReturnType<typeof luaInstallation>, "destination" | "identity">,
+  installation: { destination: string; identity: string },
   signal?: AbortSignal,
 ) {
   const { destination, identity } = installation;
@@ -171,14 +169,13 @@ export async function prepareLuaTree(options: {
   const { directory, distribution, tools, signal, role } = options;
   const rockspec = selectLuaRockspec(directory, options.rockspec);
   const lock = readLuaInputs(directory);
-  const { identity, destination, series, abi, safeEnv } = luaInstallation(
+  const { identity, destination, series, abi, safeEnv } = luaInstallations(
     directory,
     rockspec,
-    role,
     tools,
     options.env ?? process.env,
     signal,
-  );
+  )(role);
   assertLuaInterpreter(lock.versions, series);
   const tree = "tree";
   await prepareDependencies({
@@ -341,7 +338,7 @@ export async function prepareLuaTree(options: {
         ]);
         readInstalledTree(selected, series, expected);
       }
-      if (luaInstallationIdentity(directory, rockspec, role, tools, abi) !== identity)
+      if (luaInstallationInputs(directory, rockspec, tools, abi)(role) !== identity)
         throw new Error("Lua inputs changed during preparation");
       await publish(async (candidate) => {
         await stagePreparedTree(selected, candidate, tree, receipt, identity, "lua", signal);

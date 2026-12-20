@@ -1,11 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const module = process.argv[2];
-const scratch = mkdtempSync(join(dirname(dirname(module)), "browser-"));
-try {
+const [target, module] = process.argv.slice(2);
+const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
+if (!target || !module || !distribution) throw new Error("Select a prepared Workbench Kotlin browser target");
+const { withManagedProcesses } = await import(pathToFileURL(join(distribution, "scripts/managed-process.mjs")).href);
+await withManagedProcesses(async ({ run, defer }) => {
+  const scratch = mkdtempSync(join(dirname(dirname(module)), "browser-"));
+  defer(() => rmSync(scratch, { recursive: true, force: true }));
   const site = join(scratch, "site");
   cpSync(dirname(module), site, { recursive: true });
   const page = join(site, "index.html");
@@ -29,8 +32,7 @@ try {
   const offlineContainer =
     linux && process.env.WORKBENCH_DEVCONTAINER === "1" && process.env.WORKBENCH_OFFLINE === "1";
   const isolated = offlineContainer || (linux && process.env.WORKBENCH_CHECK_SCOPED === "1");
-  const timeout = 30_000;
-  const browser = spawnSync(
+  const rendered = await run(
     "chrome-headless-shell",
     [
       ...(isolated ? ["--no-sandbox"] : []),
@@ -43,19 +45,9 @@ try {
       "--user-data-dir=" + join(scratch, "profile"),
       pathToFileURL(page).href,
     ],
-    { encoding: "utf8", timeout },
+    { capture: true, timeout: 30_000, limit: 1024 * 1024 },
   );
-  if (browser.error?.code === "ETIMEDOUT")
-    throw new Error(`Kotlin browser did not finish within ${timeout} ms.\n${browser.stdout}\n${browser.stderr}`, {
-      cause: browser.error,
-    });
-  if (browser.error) throw browser.error;
-  if (browser.status !== 0 || !browser.stdout.includes('<output id="result">3</output>')) {
-    throw new Error(
-      `Kotlin browser verification failed (${browser.signal ?? `exit ${browser.status}`})\n${browser.stdout}\n${browser.stderr}`,
-    );
-  }
-  console.log("Kotlin JavaScript returned 3 in Chromium");
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
-}
+  if (!rendered.includes('<output id="result">3</output>'))
+    throw new Error(`Kotlin ${target} returned an unexpected result in Chromium.\n${rendered}`);
+  console.log(`Kotlin ${target} returned 3 in Chromium`);
+});

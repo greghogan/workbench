@@ -50,9 +50,19 @@ function kotlinNativeSelection(project: string) {
 export function scopedKotlinNative(project: string): string | undefined {
   const selected = kotlinNativeSelection(project);
   if (!selected) return undefined;
-  if (!existsSync(join(selected.installation, ".prepared")))
-    throw new Error("Kotlin/Native inputs are missing. Run workbench prepare for this Gradle root.");
+  assertKotlinNativeReceipt(selected.installation, selected.identity);
   return selected.installation;
+}
+
+function assertKotlinNativeReceipt(installation: string, identity: string): void {
+  const receipt = join(installation, ".prepared");
+  if (
+    !existsSync(receipt) ||
+    readBoundedFile(receipt, 65, "Kotlin/Native preparation receipt").toString("utf8") !== identity + "\n"
+  )
+    throw new Error(
+      "Kotlin/Native preparation does not match the selected toolchain. Run workbench prepare for this Gradle root.",
+    );
 }
 
 export async function kotlinNativeToolchain(
@@ -95,9 +105,7 @@ export async function kotlinNativeToolchain(
       await installAsset(join(installation, name), source, signal);
     });
     writeAtomic(join(installation, ".prepared"), identity + "\n");
-  } else if (!existsSync(join(selected, ".prepared"))) {
-    throw new Error("Kotlin/Native inputs are missing. Run workbench prepare for this Gradle root.");
-  }
+  } else assertKotlinNativeReceipt(selected, identity);
   const installed = names.filter((name) => name !== "compiler");
   mkdirSync(dependencies, { recursive: true });
   for (const name of installed) {

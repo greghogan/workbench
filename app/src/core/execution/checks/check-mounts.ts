@@ -10,7 +10,7 @@ import { packageManagerInstallationPlan } from "../../artifacts/package-manager.
 import { vcpkgInstallation } from "../../toolchains/vcpkg.js";
 import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from "../../toolchains/ruby-manager.js";
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
-import { scopedLuaTree } from "../../toolchains/lua-check.js";
+import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
@@ -59,6 +59,7 @@ export interface CheckIsolationGroup {
   backend: CheckIsolationBackend;
   coverage?: { contents: string | null };
   instrumented?: boolean;
+  luaTrees?: LuaTreeRole[];
   setup: { directory: string; command: string[] }[];
   preparedSetup?: "ruby-gems";
   build?: { name: string; outputs: string[]; key: string; reuse: boolean };
@@ -436,21 +437,29 @@ interface PreparedMount {
   variable: string;
   path: string;
   environment: Record<string, string>;
+  luaTree?: LuaTreeRole;
 }
 
 // Validate each tree once at the mount boundary. The producer verified its bytes
 // during publication. Commands in the read-only view only need the bound receipt.
-export async function preparedMounts(project: string, directory: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+export async function preparedMounts(
+  project: string,
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  luaTrees: readonly LuaTreeRole[],
+  signal?: AbortSignal,
+) {
   signal?.throwIfAborted();
   const mounts: PreparedMount[] = [];
   const konan = env.WORKBENCH_PREPARE_HOST_CACHE ? undefined : scopedKotlinNative(directory);
   if (konan) mounts.push({ name: "konan", path: konan, variable: "WORKBENCH_CHECK_KONAN", environment: {} });
-  for (const { role, series, path } of (await scopedLuaTree(project, directory, env, signal)) ?? []) {
+  for (const { role, series, path } of await scopedLuaTree(project, directory, env, luaTrees, signal)) {
     mounts.push({
       name: "lua-" + role,
       path,
       variable: role === "test" ? "WORKBENCH_CHECK_LUA_TEST" : "WORKBENCH_CHECK_LUA_RUNTIME",
       environment: { WORKBENCH_CHECK_LUA_SERIES: series },
+      luaTree: role,
     });
   }
   if (

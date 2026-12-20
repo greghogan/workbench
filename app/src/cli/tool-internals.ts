@@ -1,5 +1,5 @@
 import { executeLuaCheck } from "../core/toolchains/lua-check.js";
-import { executeKotlinGradleCheck } from "../core/toolchains/kotlin-gradle.js";
+import { executeKotlinGradleCheck, verifyKotlinGradleArchive } from "../core/toolchains/kotlin-gradle.js";
 import { Argument, Command, Option } from "commander";
 import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -178,6 +178,10 @@ export function registerToolInternals(program: Command, root: string): void {
     .action((role: string, selection?: string) =>
       executeKotlinGradleCheck(process.cwd(), distributionRoot(root), role, selection),
     );
+  registerCommand(program, "kotlin-gradle-verify-archive", { hidden: true })
+    .argument("<source>")
+    .argument("<artifact>")
+    .action((source: string, artifact: string) => verifyKotlinGradleArchive(source, distributionRoot(root), artifact));
   registerCommand(program, "raku-check-exec", { hidden: true })
     .argument("<command...>")
     .action((command: string[]) => executeRakuCheck(process.cwd(), distributionRoot(root), command));

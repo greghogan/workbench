@@ -10,5 +10,7 @@ starter = [
   "build.gradle", "settings.gradle", ".mvn/checksums/checksums.sha256", "gradle/verification-metadata.xml",
   "scripts/check-browser.mjs",
   "src/backendMain/kotlin/Main.kt", "src/portableMain/kotlin/Main.kt", "src/commonMain/kotlin/Words.kt",
+  "src/verification/kotlin/ReferenceChecks.kt",
+  "scripts/check-packages.mjs",
 ]
 starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

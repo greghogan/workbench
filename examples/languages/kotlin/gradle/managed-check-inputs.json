@@ -3,6 +3,7 @@
   "source_hashes": {
     ".mvn/checksums/checksums.sha256": "ce6073d0ed325382588aef3f8a3c8163057b1b578ef68ffd953e4b38f0f68239",
     ".tool-versions": "2ee518f4842f7186787f974345516bbb52018ea4e524d5a8489f1ff9305e3c78",
+    "gradle/verification-metadata.xml": "81cc515cfbc17daa8e9d11f1c91fe7f8ad04ffddcaae24df24e667a9affc2aa6",
     "managed-extra-inputs.json": "6258325b8171bb0e6fe4350127d0d2a72fc41aed0ef374f030674e89a689c942"
   },
   "inputs": [

@@ -8,6 +8,7 @@ export interface ManagedRunOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   limit?: number;
+  timeout?: number;
 }
 export interface ManagedProcessScope {
   defer(cleanup: () => unknown, kind?: "release" | "shutdown"): void;
@@ -34,10 +35,20 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
     async run(
       command: string,
       args: readonly string[],
-      { capture = false, cleanup = false, missing = false, cwd, env, limit = 16 * 1024 * 1024 }: ManagedRunOptions = {},
+      {
+        capture = false,
+        cleanup = false,
+        missing = false,
+        cwd,
+        env,
+        limit = 16 * 1024 * 1024,
+        timeout,
+      }: ManagedRunOptions = {},
     ) {
       if (!cleanup) controller.signal.throwIfAborted();
-      const signal = cleanup ? new AbortController().signal : controller.signal;
+      const lifetime = cleanup ? new AbortController().signal : controller.signal;
+      const deadline = timeout === undefined ? undefined : AbortSignal.timeout(timeout);
+      const signal = deadline ? AbortSignal.any([lifetime, deadline]) : lifetime;
       const options = {
         cwd: cwd ?? process.cwd(),
         env: env ?? process.env,
@@ -56,6 +67,10 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
       if (outcome === undefined) return undefined;
       ownership.uncertain ||= outcome.descendantsActive === true;
       if (missing && isRecord(outcome.error) && outcome.error.code === "ENOENT") return undefined;
+      if (deadline?.aborted && signal.reason === deadline.reason)
+        throw Object.assign(new Error(`${command} exceeded its ${timeout} ms deadline`, { cause: outcome.error }), {
+          code: "ETIMEDOUT",
+        });
       const failure =
         outcome.error ??
         (!cleanup && controller.signal.aborted ? new Error("Managed preparation cancelled") : undefined);

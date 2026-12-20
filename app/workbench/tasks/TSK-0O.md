@@ -111,10 +111,12 @@ and Plexus versions, and the frozen dependency graph is checked by the normal Ma
 
 The Gradle starter shares application code across JVM, JavaScript, and WebAssembly. Node.js and Chromium run the same
 JavaScript and WebAssembly outputs. Node.js also runs the WASI command. Workbench prepares the verified compiler and
-library inputs before offline checks and takes the target inventory from the configured Gradle build.
+library inputs before offline checks. Workbench reads the targets and their operations from the configured Gradle build,
+including targets defined in subprojects. Native release profiles package and verify the generated launchers.
 
 The desktop reference uses publisher-signed Kotlin/Native inputs and mounts the prepared compiler and dependencies
 read-only during scoped checks. Linux x64 builds the Linux x64, Linux ARM64, and Windows x64 executables. macOS ARM64
 uses the selected Xcode to build the desktop binary and the iOS device and simulator frameworks. The simulator app calls
 the shared word-count function through the Kotlin framework. The Android build shares that function and uses a verified
-dependency graph for the Android Gradle plugin. Its emulator check launches the APK and verifies the result.
+dependency graph for the Android Gradle plugin. Focused CI can run the Android emulator check and verify the cross-built
+desktop applications on their native runners.

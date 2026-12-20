@@ -6,6 +6,7 @@ command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "setup"]
 
 [[command]]
 role = "type"
+requires_setup = false
 command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "type"]
 
 [[command]]
