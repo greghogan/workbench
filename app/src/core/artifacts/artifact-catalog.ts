@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { projectPaths } from "../projects/project-paths.js";
-import { readConfig, readProjects } from "../projects/project-configuration.js";
+import { readConfig, readLanguageRoots, readProjects } from "../projects/project-configuration.js";
 import { readConfigurationToml } from "../configuration/configuration-snapshot.js";
 import { record, string, strings } from "../runtime/values.mjs";
 import { ownedPath, relativePath } from "../runtime/paths.js";
@@ -25,6 +25,7 @@ type Builder = "native" | "nix" | "guix";
 
 export interface FileArtifactRecipe {
   owner: string;
+  path?: string;
   inputs: string[];
   build: string[];
   verify: string[];
@@ -197,6 +198,7 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
       raw,
       [
         "owner",
+        "path",
         "inputs",
         "build",
         "verify",
@@ -211,6 +213,14 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
     );
     const owner = string(recipe.owner, `${name}.owner: expected a registered project`);
     if (!registered.has(owner)) throw new InvalidInput(`${name}: unknown project '${owner}'`);
+    const executionPath =
+      recipe.path === undefined ? undefined : string(recipe.path, `${name}.path: expected a language root`);
+    if (executionPath !== undefined && executionPath !== ".") relativePath(executionPath, `${name}.path`);
+    if (
+      executionPath !== undefined &&
+      [recipe.native_profile, recipe.store_profile, recipe.offline_profile].some((profile) => profile !== undefined)
+    )
+      throw new InvalidInput(`${name}: the preparation profile selects its own roots`);
     if (recipe.native_profile !== undefined) {
       if (
         ["inputs", "build", "verify", "verify_inputs", "package", "offline_profile", "store_profile"].some(
@@ -274,6 +284,7 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
     }
     return {
       owner,
+      ...(executionPath === undefined ? {} : { path: executionPath }),
       inputs,
       build: items(recipe.build, `${name}.build`, false),
       verify: items(recipe.verify, `${name}.verify`, false),
@@ -453,8 +464,16 @@ export function decodeArtifactCatalog(input: unknown, registered: ReadonlySet<st
 export function readArtifactCatalog(root: string, alternate?: string): ArtifactCatalog {
   const path = alternate ? resolve(root, alternate) : ownedPath(root, projectPaths.profiles);
   if (!alternate && !existsSync(path)) return decodeArtifactCatalog({ schema_version: 1 }, new Set());
-  const registered = new Set(readProjects(root).map(({ id }) => id));
-  const catalog = decodeArtifactCatalog(readConfigurationToml(path), registered);
+  const projects = new Map(readProjects(root).map(({ id, path }) => [id, path]));
+  const catalog = decodeArtifactCatalog(readConfigurationToml(path), new Set(projects.keys()));
+  let roots: Set<string> | undefined;
+  for (const [name, recipe] of Object.entries(catalog.recipes)) {
+    if (!("path" in recipe)) continue;
+    roots ??= new Set(readLanguageRoots(root).map(({ path }) => path));
+    const owner = required(projects.get(recipe.owner), "Missing artifact recipe owner");
+    if (!roots.has(recipe.path) || (owner !== "." && recipe.path !== owner && !recipe.path.startsWith(owner + "/")))
+      throw new InvalidInput(`${name}.path: select a registered language root within '${recipe.owner}'`);
+  }
   const versioning = readConfig(root).release?.versioning;
   return checkArtifactProfiles(root, versioning ? { ...catalog, versioning } : catalog);
 }

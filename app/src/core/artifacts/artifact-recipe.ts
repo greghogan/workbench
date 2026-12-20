@@ -199,7 +199,12 @@ export function recipeKey(row: ArtifactPlanEntry, toolchain?: string) {
         ? [nativeArchiveVersion, recipe.nativeProfile, recipe.bootstrapImage]
         : "storeProfile" in recipe
           ? [recipe.storeProfile]
-          : [recipe.inputs, recipe.build, ...(recipe.package ? [recipe.package] : [])]),
+          : [
+              recipe.inputs,
+              recipe.build,
+              ...(recipe.path ? [recipe.path] : []),
+              ...(recipe.package ? [recipe.package] : []),
+            ]),
       toolchain ?? null,
       ...(row.releaseTag ? [row.releaseTag] : []),
     ]),
@@ -401,7 +406,12 @@ export async function runRecipe(
     const candidate = roots
       .filter(({ path }) => path === "." || owner.path === path || owner.path.startsWith(path + "/"))
       .sort((a, b) => b.path.length - a.path.length)[0];
-    const directory = candidate ? ownedPath(commandRoot, candidate.path) : source;
+    const executionPath = "path" in recipe ? recipe.path : undefined;
+    const directory = executionPath
+      ? ownedPath(commandRoot, executionPath)
+      : candidate
+        ? ownedPath(commandRoot, candidate.path)
+        : source;
     const packaging = "package" in recipe ? recipe.package : undefined;
     const packageReady = sharedPackage !== undefined && existsSync(sharedPackage);
     let packageDirectory = options.verificationPackage;
