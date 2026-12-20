@@ -28,7 +28,7 @@ export function acquisitionProvenance(asset: ToolAsset) {
     phpExtensions: asset.phpExtensions,
     glibcMinimum: asset.glibcMinimum,
     // Source-build recipe changes invalidate the affected compiled installations.
-    buildRevision: asset.build ? { php: 3, ruby: 2, perl: 1, rakudo: 1 }[asset.build] : undefined,
+    buildRevision: asset.build ? { php: 3, ruby: 2, perl: 1, rakudo: 1, lua: 1 }[asset.build] : undefined,
     filter: asset.filter,
     limits: {
       ...artifactLimits,

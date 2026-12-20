@@ -1,11 +1,13 @@
 import { cpanInputFiles } from "../../toolchains/cpan-lock.mjs";
 import { rakuInputFiles } from "../../toolchains/raku-lock.mjs";
+import { luaInputFiles } from "../../toolchains/lua-lock.mjs";
 
 /** Fixed names are shared by source inventories and hosted cache keys.
  * Project-specific manifest names are recognized in the Git inventory. */
 export const acquisitionFiles = [
   ...cpanInputFiles,
   ...rakuInputFiles,
+  ...luaInputFiles,
   "Gemfile",
   "Gemfile.lock",
   "composer.json",
