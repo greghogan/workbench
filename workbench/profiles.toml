@@ -567,6 +567,7 @@ inputs = [
   "examples/languages/kotlin/gradle/.java-version",
   "examples/languages/kotlin/gradle/.mvn",
   "examples/languages/kotlin/gradle/.tool-versions",
+  "examples/languages/kotlin/gradle/gradle/kotlin-native-toolchain.json",
   "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
   "examples/languages/kotlin/pom.xml",
   "examples/languages/lua/.llvm-version",
@@ -1213,6 +1214,25 @@ variants = [
   { target = "linux-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
   { target = "macos-arm64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
   { target = "windows-x64", kind = "release", recipe = "kotlin-jvm", formats = ["archive"] },
+]
+
+[recipes.kotlin-multiplatform]
+owner = "workbench-kotlin"
+path = "examples/languages/kotlin/gradle"
+inputs = ["LICENSE", "examples/languages/kotlin/gradle"]
+verify_inputs = ["examples/languages/kotlin/gradle/scripts/check-packages.mjs", "scripts/managed-process.mjs"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "archive"]
+verify = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-verify-archive", "{source}/gradle", "{artifact}"]
+
+[profiles.kotlin-multiplatform]
+builder = "native"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "kotlin-multiplatform", formats = ["archive"] },
 ]
 
 [recipes.kotlin-nix-closure]

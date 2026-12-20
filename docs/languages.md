@@ -39,6 +39,10 @@ with `workbench init --language kotlin --build-system gradle`.
 | Gradle output | Build host | Runtime verification | Additional prerequisite |
 | --- | --- | --- | --- |
 | JVM, JavaScript, WebAssembly | All eight targets above | JVM, Node.js, Chromium, and WASI on the build host | Pinned development tools |
+| Linux x64 desktop | Native Linux x64 | Linux x64 | Pinned Kotlin/Native compiler |
+| Linux ARM64 desktop | Native Linux x64 | Native Linux ARM64 | Pinned cross compiler |
+| Windows x64 desktop | Native Linux x64 | Native Windows x64 | Pinned cross compiler |
+| macOS ARM64 desktop | Native macOS ARM64 | macOS ARM64 | Xcode |
 
 A local language replacement supplies the entire definition and the corresponding Workbench definition is ignored. There
 is no field-by-field or command-by-command merge with the inherited language. A complete local definition may add a
