@@ -53,13 +53,13 @@ supports in the Kotlin ADR and the verified platforms in the support matrix. [kt
 
 ## Delivery checklist
 
-- [ ] Deliver JVM support through Maven, including the starter, verified dependencies, runnable JAR, and native, Nix,
+- [x] Deliver JVM support through Maven, including the starter, verified dependencies, runnable JAR, and native, Nix,
       and Guix qualification.
-- [ ] Deliver the Gradle Multiplatform starter and qualify its JVM and JavaScript outputs in Node.js and browsers.
+- [x] Deliver the Gradle Multiplatform starter and qualify its JVM and JavaScript outputs in Node.js and browsers.
 - [ ] Deliver and qualify WebAssembly for Node.js, browsers, and WASI.
-- [ ] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
-- [ ] Deliver the Android APK workflow and qualify it with an emulator.
-- [ ] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
+- [x] Deliver and qualify Kotlin/Native desktop executables and Linux ARM64 cross-builds.
+- [x] Deliver the Android APK workflow and qualify it with an emulator.
+- [x] Deliver the iOS device framework workflow and qualify the app and tests in the iOS Simulator.
 
 ## Implementing-agent detail
 

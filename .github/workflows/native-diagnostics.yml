@@ -247,4 +247,5 @@ jobs:
           node bin/workbench.mjs project add .
           node bin/workbench.mjs config set "preparation.${WORKBENCH_PROBE_MANAGER}_store" managed
           python3 scripts/ci-kotlin-managed-browser.py
-          node bin/workbench.mjs development prepare "$WORKBENCH_PROBE_MANAGER" --architecture arm64 --build
+          node bin/workbench.mjs development prepare "$WORKBENCH_PROBE_MANAGER" --architecture arm64 --build --assemble-only
+          node bin/workbench.mjs development verify "$WORKBENCH_PROBE_MANAGER" --architecture arm64
