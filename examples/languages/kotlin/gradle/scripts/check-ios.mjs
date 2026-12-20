@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 
 const [deviceFramework, simulatorFramework] = process.argv.slice(2);
 if (process.platform !== "darwin" || process.arch !== "arm64" || !deviceFramework || !simulatorFramework)
@@ -58,22 +59,26 @@ await withManagedProcesses(async ({ run: execute, defer }) => {
   console.log(`Booting iOS Simulator (${runtime.identifier}).`);
   await run(["simctl", "boot", simulator]);
   await run(["simctl", "bootstatus", simulator, "-b"], 240_000);
+  const bundle = "org.example.workbench.kotlincount";
+  const dataContainer = () => run(["simctl", "get_app_container", simulator, bundle, "data"], 15_000);
   console.log("Installing the Kotlin application in iOS Simulator.");
   try {
     await run(["simctl", "install", simulator, app], 120_000);
   } catch (error) {
     if (error.code !== "ETIMEDOUT") throw error;
     try {
-      await run(["simctl", "get_app_container", simulator, "org.example.workbench.kotlincount"], 15_000);
+      await dataContainer();
     } catch {
       console.log("Retrying app installation after Simulator did not respond.");
       await run(["simctl", "install", simulator, app], 90_000);
     }
   }
-  const output = await run(
-    ["simctl", "launch", "--console", "--terminate-running-process", simulator, "org.example.workbench.kotlincount"],
-    60_000,
-  );
-  assert.match(output, /^Kotlin iOS word count: 3$/m);
+  const result = join(await dataContainer(), "tmp", "workbench-result.txt");
+  await run(["simctl", "launch", simulator, bundle], 60_000);
+  // The simulator owns the application process. Wait for its atomic result instead of attaching its console.
+  const deadline = Date.now() + 30_000;
+  while (!existsSync(result) && Date.now() < deadline) await delay(250);
+  if (!existsSync(result)) throw new Error("The launched iOS application did not report its Kotlin result");
+  assert.equal(readFileSync(result, "utf8").trim(), "3");
   console.log("Verified the Kotlin device framework and ran the iOS application in Simulator.");
 });

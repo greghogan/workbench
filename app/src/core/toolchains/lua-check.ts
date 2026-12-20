@@ -154,7 +154,10 @@ export async function executeLuaCheck(root: string, directory: string, distribut
     Object.entries(process.env).filter(([name]) => !/^LUA(?:_INIT|_PATH|_CPATH)/i.test(name)),
   );
   let selectedTools: LuaPreparationTools | undefined;
-  const tools = () => (selectedTools ??= luaTools(directory, env));
+  const tools = () => {
+    selectedTools ??= luaTools(directory, env);
+    return selectedTools;
+  };
   const prepare = async (selected: "runtime" | "test") => {
     if (env.WORKBENCH_CHECK_SCOPED === "1") {
       const directory = required(

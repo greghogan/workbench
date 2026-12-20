@@ -1214,10 +1214,11 @@ variants = [
 
 [recipes.kotlin-multiplatform]
 owner = "workbench-kotlin"
+path = "examples/languages/kotlin/gradle"
 inputs = ["LICENSE", "examples/languages/kotlin/gradle"]
 verify_inputs = ["examples/languages/kotlin/gradle/scripts/check-packages.mjs", "scripts/managed-process.mjs"]
 package = {}
-build = ["{node}", "{workbench}/bin/workbench.mjs", "shell", "--path", "examples/languages/kotlin/gradle", "--", "{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "archive"]
+build = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "archive"]
 verify = ["{node}", "{workbench}/bin/workbench.mjs", "kotlin-gradle-verify-archive", "{source}/gradle", "{artifact}"]
 
 [profiles.kotlin-multiplatform]

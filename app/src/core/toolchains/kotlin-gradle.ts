@@ -360,7 +360,9 @@ export async function executeKotlinGradleCheck(root: string, distribution: strin
         });
       }
     } else {
-      const acquire = role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE);
+      const acquire =
+        (role === "setup" && Boolean(process.env.WORKBENCH_PREPARE_HOST_CACHE)) ||
+        (role === "archive" && process.env.WORKBENCH_OFFLINE !== "1");
       const managed = managedInputRepository(root);
       if (!managed)
         prepared.native = await kotlinNativeToolchain(root, build, distribution, acquire, cancellation.signal);

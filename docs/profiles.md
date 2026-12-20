@@ -373,6 +373,10 @@ workbench artifact build go-native --kind release --export /path/to/transfers
 workbench artifact build go-nix-portable go-guix-portable --kind release
 ```
 
+A command recipe can set `path` to a registered language root within its project owner. Workbench runs the build there
+and prepares that root's tools in CI. This lets a project package applications from separate roots under the same
+owner.
+
 The shared catalog associates each recipe with its owning project. A profile selects target variants and formats.
 `workbench tools profiles` lists compiler and runtime choices independently. `make release` runs the language's
 local release check roles.

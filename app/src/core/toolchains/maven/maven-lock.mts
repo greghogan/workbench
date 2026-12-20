@@ -25,7 +25,7 @@ export function mavenChecksums(text: string): Map<string, string> {
 export function assertGradleChecksums(text: string, checksums: ReadonlyMap<string, string>): void {
   const xml = new SaxesParser({ xmlns: true });
   const names: string[] = [];
-  let component: string | undefined;
+  let component = "";
   let artifact: { path: string; hashes: string[] } | undefined;
   xml.on("doctype", () => {
     throw new Error("Gradle verification metadata does not accept document types");
@@ -34,12 +34,20 @@ export function assertGradleChecksums(text: string, checksums: ReadonlyMap<strin
     const attribute = (name: string) => tag.attributes[name]?.value;
     names.push(tag.local);
     switch (names.join("/")) {
-      case "verification-metadata/components/component":
-        component = [attribute("group")?.replaceAll(".", "/"), attribute("name"), attribute("version")].join("/");
+      case "verification-metadata/components/component": {
+        const group = attribute("group");
+        const name = attribute("name");
+        const version = attribute("version");
+        if (!group || !name || !version) throw new Error("Gradle verification metadata requires a complete component");
+        component = [group.replaceAll(".", "/"), name, version].join("/");
         break;
-      case "verification-metadata/components/component/artifact":
-        artifact = { path: mavenArtifactPath(`${component}/${attribute("name")}`), hashes: [] };
+      }
+      case "verification-metadata/components/component/artifact": {
+        const name = attribute("name");
+        if (!name) throw new Error("Gradle verification metadata requires an artifact name");
+        artifact = { path: mavenArtifactPath(`${component}/${name}`), hashes: [] };
         break;
+      }
       case "verification-metadata/components/component/artifact/sha256": {
         const value = attribute("value");
         if (!value || !/^[a-f0-9]{64}$/i.test(value) || !artifact)

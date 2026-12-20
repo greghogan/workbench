@@ -68,9 +68,12 @@ export async function withManagedProcesses<T>(action: (scope: ManagedProcessScop
       ownership.uncertain ||= outcome.descendantsActive === true;
       if (missing && isRecord(outcome.error) && outcome.error.code === "ENOENT") return undefined;
       if (deadline?.aborted && signal.reason === deadline.reason)
-        throw Object.assign(new Error(`${command} exceeded its ${timeout} ms deadline`, { cause: outcome.error }), {
-          code: "ETIMEDOUT",
-        });
+        throw Object.assign(
+          new Error(`${command} exceeded its ${String(timeout)} ms deadline`, { cause: outcome.error }),
+          {
+            code: "ETIMEDOUT",
+          },
+        );
       const failure =
         outcome.error ??
         (!cleanup && controller.signal.aborted ? new Error("Managed preparation cancelled") : undefined);
