@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "luarocks-archives.json": "a9423dfdff650d60f5a358d9366949bcf205419d589c2091bd2214e20c00c8ae",
+    "luarocks.lock": "4da8cda0e9e1a434897c38a42b398ce5fae2d9f8568dc6ef28c35044e30fbe21"
+  },
+  "inputs": [
+    {
+      "url": "https://luarocks.org/manifests/argparse/argparse-0.7.2-1.src.rock",
+      "hash": "sha256-wSKiUiSHbpO9OAzrUa8ozYpyKW4Jiy7tTwbYX1TxoLQ=",
+      "destination": "luarocks/argparse-0.7.2-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/busted-2.3.0-1.src.rock",
+      "hash": "sha256-TavMIslhCg1yac/mgxjWjtmi2q7t3dwPaLhzr5iD5y4=",
+      "destination": "luarocks/busted-2.3.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/hisham/datafile-0.11-1.src.rock",
+      "hash": "sha256-BVbek0znNSYR+Q9tkKGnGr094uQqoDIwR8fMtEdR5cY=",
+      "destination": "luarocks/datafile-0.11-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/dhkolf/dkjson-2.11-1.src.rock",
+      "hash": "sha256-3fNEQHbTz5pj3Xl+VsvPdk4NEh3oRWvCOn16y03LFQY=",
+      "destination": "luarocks/dkjson-2.11-1.src.rock"
+    },
+    {
+      "url": "https://github.com/hoelzro/lua-term/archive/0.08.tar.gz",
+      "hash": "sha256-j/lPOQ6p2YxzRpk3PKOwzlANZRsqscuNfSM2/Ft5ze0=",
+      "destination": "luarocks/lua-term-0.8-1/0.08.tar.gz"
+    },
+    {
+      "url": "https://luarocks.org/manifests/hoelzro/lua-term-0.8-1.rockspec",
+      "hash": "sha256-QB/befI0oJBIBdaM+a+zuQT8dTk0f+ZDLQxq1IekSJw=",
+      "destination": "luarocks/lua-term-0.8-1/lua-term-0.8-1.rockspec"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/lua_cliargs-3.0.2-1.src.rock",
+      "hash": "sha256-ot+9PwI26vSwQh29BqYx2StVAzXrJjtyg+EWGm6Q2S4=",
+      "destination": "luarocks/lua_cliargs-3.0.2-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/luacheck-1.2.0-1.src.rock",
+      "hash": "sha256-sUKCg5UeKl9fQBGg9XzoGa85RCG+YxyRCqdsl+utYk8=",
+      "destination": "luarocks/luacheck-1.2.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/hisham/luacov-0.16.0-1.src.rock",
+      "hash": "sha256-zKNuEBukTGCZf8iX6lwYZ2C6CrvzcdI0inMgjduF/bM=",
+      "destination": "luarocks/luacov-0.16.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/hisham/luafilesystem-1.9.0-1.src.rock",
+      "hash": "sha256-PeaNYZ9q2Von9HKIFDdUR9khMFGUtwUN7mGZBXwxKC8=",
+      "destination": "luarocks/luafilesystem-1.9.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/luassert-1.9.0-1.src.rock",
+      "hash": "sha256-FGp7Lsjgyt99vKbcmT3rzSCQ4OT99cYy2fTsIGcDV90=",
+      "destination": "luarocks/luassert-1.9.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/luasystem-0.7.1-1.src.rock",
+      "hash": "sha256-jBF+xisiMzPYSUxd0hWL/7lyrHz1AayNDrDoViETg+0=",
+      "destination": "luarocks/luasystem-0.7.1-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/olivine-labs/mediator_lua-1.1.2-0.rockspec",
+      "hash": "sha256-dR3r7+CqAPqTwK5jcZIgVSiemUiwIx0UMMIUEY/bPzs=",
+      "destination": "luarocks/mediator_lua-1.1.2-0/mediator_lua-1.1.2-0.rockspec"
+    },
+    {
+      "url": "https://github.com/Olivine-Labs/mediator_lua/archive/v1.1.2-0.tar.gz",
+      "hash": "sha256-+vWFn9IIG+Tp5PuIc6LcZffv8/2T1t0U2mX44SP8/5s=",
+      "destination": "luarocks/mediator_lua-1.1.2-0/v1.1.2-0.tar.gz"
+    },
+    {
+      "url": "https://luarocks.org/manifests/tieske/penlight-1.15.0-1.src.rock",
+      "hash": "sha256-uhOLi7yRb0Kttbh2xI0lQRT0FuiGeQL4w0/qJ4gUCXM=",
+      "destination": "luarocks/penlight-1.15.0-1.src.rock"
+    },
+    {
+      "url": "https://luarocks.org/manifests/lunarmodules/say-1.4.1-3.src.rock",
+      "hash": "sha256-kKHAJT7DjWYoAH7vC0JNBwfQ8+BEL85HimJxEesCuwc=",
+      "destination": "luarocks/say-1.4.1-3.src.rock"
+    }
+  ]
+}

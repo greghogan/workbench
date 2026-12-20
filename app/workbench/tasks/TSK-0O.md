@@ -105,5 +105,9 @@ The shared Maven runner verifies late compiler artifacts and maps coverage to st
 offline fixture exercises a mixed project, runs its packaged JAR on the declared Java 17 runtime and the development
 JDK, and rejects a post-Java-17 API.
 
-A prepared Gradle target inventory supplies task names to check and package operations. A network-isolated Linux run
-loaded the inventory from a real Kotlin Multiplatform build and built its JVM JAR from verified dependencies.
+The Maven starter runs ktlint with a verified standalone distribution. Its Kotlin compiler plugin uses reviewed Guava
+and Plexus versions, and the frozen dependency graph is checked by the normal Maven advisory gate.
+
+The Gradle starter shares application code between JVM and Node.js builds. The build locks the compiler and library
+inputs, including Kotlin libraries distributed as `.klib` files. Workbench prepares those inputs before running the
+target checks offline and takes the target inventory from the configured Gradle build.

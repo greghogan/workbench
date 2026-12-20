@@ -79,12 +79,17 @@ function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTool
   const interpreter = requiredTool("lua");
   const root = env.WORKBENCH_LUA_NATIVE_ROOT ?? resolve(dirname(interpreter), "..");
   const rocks = env.WORKBENCH_LUAROCKS_NATIVE_ROOT;
-  const compiler = env.WORKBENCH_CC ?? requiredTool(env.WORKBENCH_COMPILER === "clang" ? "clang" : "cc");
+  const windows = process.platform === "win32";
+  const compiler =
+    windows && env.WORKBENCH_COMPILER === "clang"
+      ? requiredTool("clang-cl")
+      : (env.WORKBENCH_CC ?? requiredTool(env.WORKBENCH_COMPILER === "clang" ? "clang" : "cc"));
   const library =
     env.WORKBENCH_LUA_LIBRARY ?? join(root, "lib", process.platform === "win32" ? "lua54.lib" : "liblua.a");
   return {
     interpreter,
     compiler,
+    ...(windows ? { linker: requiredTool("link.exe") } : {}),
     include: env.WORKBENCH_LUA_INCLUDE ?? join(root, "include"),
     library,
     luaRocks: rocks ? join(rocks, "src/bin/luarocks") : requiredTool("luarocks"),

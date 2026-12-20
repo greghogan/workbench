@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename, dirname, join } from "node:path";
 import { artifactLimits } from "./acquisition/artifact-streams.js";
 import { packZipPaths } from "../artifacts/release-directory.js";
 import { extractZipArchive } from "./acquisition/archive-extraction.js";
@@ -26,6 +25,7 @@ import { execute, executeOwnedTool } from "./tool-execution.js";
 export interface LuaPreparationTools {
   interpreter: string;
   compiler: string;
+  linker?: string;
   include: string;
   library: string;
   luaRocks: string;
@@ -66,6 +66,7 @@ export function luaInstallationIdentity(
   const toolFiles = [
     tools.interpreter,
     tools.compiler,
+    ...(tools.linker ? [tools.linker] : []),
     tools.library,
     tools.luaRocks,
     tools.luaRocksAdmin,
@@ -267,7 +268,9 @@ export async function prepareLuaTree(options: {
         await invoke(tools.luaRocks, [
           "--lua-version=" + series,
           "--tree=" + selected,
-          "--only-server=" + pathToFileURL(repository).href,
+          // LuaRocks accepts local paths directly. A Windows file URL adds an
+          // extra slash before the drive letter, which its filesystem rejects.
+          "--only-server=" + repository.replaceAll("\\", "/"),
           "make",
           spec,
           "--only-deps",
@@ -276,9 +279,9 @@ export async function prepareLuaTree(options: {
           "LUA_BINDIR=" + dirname(tools.interpreter),
           "LUA_INCDIR=" + tools.include,
           "LUA_LIBDIR=" + dirname(tools.library),
-          "LUALIB=" + tools.library,
+          "LUALIB=" + basename(tools.library),
           "CC=" + tools.compiler,
-          "LD=" + tools.compiler,
+          "LD=" + (tools.linker ?? tools.compiler),
         ]);
         readInstalledTree(selected, series, expected);
       }

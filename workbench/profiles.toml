@@ -616,6 +616,23 @@ workspace = "host"
 container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-nix"
+paths = [
+  ".",
+  "app",
+  "examples/frameworks/react",
+  "examples/languages/c",
+  "examples/languages/cpp",
+  "examples/languages/go",
+  "examples/languages/java",
+  "examples/languages/javascript",
+  "examples/languages/perl",
+  "examples/languages/php",
+  "examples/languages/python",
+  "examples/languages/raku",
+  "examples/languages/ruby",
+  "examples/languages/rust",
+  "examples/languages/typescript",
+]
 inputs = [
   ".devcontainer/nix/image.nix",
   ".tool-versions",
@@ -755,6 +772,23 @@ workspace = "host"
 container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-guix"
+paths = [
+  ".",
+  "app",
+  "examples/frameworks/react",
+  "examples/languages/c",
+  "examples/languages/cpp",
+  "examples/languages/go",
+  "examples/languages/java",
+  "examples/languages/javascript",
+  "examples/languages/perl",
+  "examples/languages/php",
+  "examples/languages/python",
+  "examples/languages/raku",
+  "examples/languages/ruby",
+  "examples/languages/rust",
+  "examples/languages/typescript",
+]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
@@ -1010,3 +1044,63 @@ inputs = [
   "scripts/prepare-guix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]
+
+[recipes.lua-nix-closure]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.lua-nix-closure]
+builder = "nix"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
+]
+
+[recipes.lua-guix-portable]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.lua-guix-portable]
+builder = "guix"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+]
+
+[recipes.kotlin-nix-closure]
+owner = "workbench-kotlin"
+inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.kotlin-nix-closure]
+builder = "nix"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-nix-closure", formats = ["archive"] },
+]
+
+[recipes.kotlin-guix-portable]
+owner = "workbench-kotlin"
+inputs = ["LICENSE", "examples/languages/kotlin", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.kotlin-guix-portable]
+builder = "guix"
+projects = ["workbench-kotlin"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
+]

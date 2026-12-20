@@ -1,0 +1,378 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    ".mvn/checksums/checksums.sha256": "bae64d6497e2919152b0a68a5e90866601f7ce8bd732252fa3bb78ee9edb77f7"
+  },
+  "inputs": [
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/code/gson/gson-parent/2.14.0/gson-parent-2.14.0.pom",
+      "hash": "sha256-grD2aUxXWKuLsH4FYwII1Q9YnUteBP0KBG1Zzfe6PR0=",
+      "destination": "maven/com/google/code/gson/gson-parent/2.14.0/gson-parent-2.14.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/code/gson/gson/2.14.0/gson-2.14.0.jar",
+      "hash": "sha256-LL0Rm/GWHCh4gxCWPcgLpl9Yze7B3ROci9sSQPqiw28=",
+      "destination": "maven/com/google/code/gson/gson/2.14.0/gson-2.14.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/code/gson/gson/2.14.0/gson-2.14.0.pom",
+      "hash": "sha256-H6ASLA43MxkmQoYcNr5Mb3maeVMnojvdKSJpG26bpIA=",
+      "destination": "maven/com/google/code/gson/gson/2.14.0/gson-2.14.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_annotations/2.48.0/error_prone_annotations-2.48.0.jar",
+      "hash": "sha256-tJxclYMW7WegnGmd2pqnScr0NNUdhj3qWZ7zakm5yFU=",
+      "destination": "maven/com/google/errorprone/error_prone_annotations/2.48.0/error_prone_annotations-2.48.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_annotations/2.48.0/error_prone_annotations-2.48.0.pom",
+      "hash": "sha256-GJ4JrQSJwyXpDaqp1cj0BjMGAvo2Zgm8oHy82tA6udo=",
+      "destination": "maven/com/google/errorprone/error_prone_annotations/2.48.0/error_prone_annotations-2.48.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_parent/2.48.0/error_prone_parent-2.48.0.pom",
+      "hash": "sha256-sz+opFyfF5SlAIwLLYOoTrKLXQEXptFW8AP58JvnQQ8=",
+      "destination": "maven/com/google/errorprone/error_prone_parent/2.48.0/error_prone_parent-2.48.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+      "hash": "sha256-rOKhDcji1f00kl7KwD5JiLLA+FFlDJS4zvSbob0RFHg=",
+      "destination": "maven/org/jetbrains/annotations/13.0/annotations-13.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/annotations/13.0/annotations-13.0.pom",
+      "hash": "sha256-llrrK+3/NpgZvd4b96CzuJuCR91pyIuGN112Fju4w5c=",
+      "destination": "maven/org/jetbrains/annotations/13.0/annotations-13.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.5.0/fus-statistics-gradle-plugin-2.5.0.jar",
+      "hash": "sha256-zfyFVN5Yq+D2yxuVAuPe/ebsm07y2w2FPb4bSJOoCBM=",
+      "destination": "maven/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.5.0/fus-statistics-gradle-plugin-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.5.0/fus-statistics-gradle-plugin-2.5.0.pom",
+      "hash": "sha256-/zz2IDzjT6M8f/WRsOyQEq1Ui0jK22XtuI5ObEZMxag=",
+      "destination": "maven/org/jetbrains/kotlin/fus-statistics-gradle-plugin/2.5.0/fus-statistics-gradle-plugin-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-statistics/2.5.0/kotlin-build-statistics-2.5.0.jar",
+      "hash": "sha256-E7xQFcs/EqlPegNAJG2CNo1tQwqr5Llws37BLKXDwdk=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-statistics/2.5.0/kotlin-build-statistics-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-statistics/2.5.0/kotlin-build-statistics-2.5.0.pom",
+      "hash": "sha256-OVv8UzoO+H2xA0z2mCVY2spj6Q7DeGXlQRk4WZvdiZg=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-statistics/2.5.0/kotlin-build-statistics-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-api/2.5.0/kotlin-build-tools-api-2.5.0.jar",
+      "hash": "sha256-aAd+SNpv6OvK8DNx634LAQPnUlboo39Xtg/Y5I0+a3o=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-api/2.5.0/kotlin-build-tools-api-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-api/2.5.0/kotlin-build-tools-api-2.5.0.pom",
+      "hash": "sha256-k4TdYDZXtgYm4aHbNIVLEV5KBtiYrsHyXq1Aq7tsA9c=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-api/2.5.0/kotlin-build-tools-api-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-compat/2.5.0/kotlin-build-tools-compat-2.5.0.jar",
+      "hash": "sha256-8+jDOsL5Iz5z6mztEu+IPCC0O/JKSY9lTsgtLWt8848=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-compat/2.5.0/kotlin-build-tools-compat-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-compat/2.5.0/kotlin-build-tools-compat-2.5.0.pom",
+      "hash": "sha256-KGIXnsDlXQdqlijI3ARqGFtMaRQWzPUUgX/zDz3zy3k=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-compat/2.5.0/kotlin-build-tools-compat-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-cri-impl/2.5.0/kotlin-build-tools-cri-impl-2.5.0.jar",
+      "hash": "sha256-UK2JOmGcrM2S8GaUoHtxrQt5K/vPjvXgY5vF2W4zkbc=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-cri-impl/2.5.0/kotlin-build-tools-cri-impl-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-cri-impl/2.5.0/kotlin-build-tools-cri-impl-2.5.0.pom",
+      "hash": "sha256-CmlL/ggUwgzRzeaBDsni4hInpWi5q5H/waPeBVFoAP4=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-cri-impl/2.5.0/kotlin-build-tools-cri-impl-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.0/kotlin-build-tools-impl-2.5.0.jar",
+      "hash": "sha256-jMA9jAAhsHlPW49NODCBu5+aiwubfN1d6UMKgi3kMX4=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.0/kotlin-build-tools-impl-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.0/kotlin-build-tools-impl-2.5.0.pom",
+      "hash": "sha256-F1Kyv5ecc0k9vm/IazlVIYLGn+fnVER4HD9afR3u+zY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.0/kotlin-build-tools-impl-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.jar",
+      "hash": "sha256-FvOJJy1r/SoC3emy9bmQSN6KVf+gOHesy0XsRvuhW4E=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.pom",
+      "hash": "sha256-vyLbtWXujwL6XITPTY4Sahue1KriCUVIFfJDk/9jHg0=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.5.0/kotlin-compiler-embeddable-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-compiler-runner/2.5.0/kotlin-compiler-runner-2.5.0.jar",
+      "hash": "sha256-A9GcUaQN+YPDY6GRhMF2xGFZ+Fs42A9hWLuvbrKA5vo=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-compiler-runner/2.5.0/kotlin-compiler-runner-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-compiler-runner/2.5.0/kotlin-compiler-runner-2.5.0.pom",
+      "hash": "sha256-AIWBeFcpi98PDT2tiYehU6N9ZqgUji+rV6PhDxmahzg=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-compiler-runner/2.5.0/kotlin-compiler-runner-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-daemon-client/2.5.0/kotlin-daemon-client-2.5.0.jar",
+      "hash": "sha256-COnsvwpG/QKo5pNtY+wH3q2WA8UW+/NliiB+hiZmbkc=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-daemon-client/2.5.0/kotlin-daemon-client-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-daemon-client/2.5.0/kotlin-daemon-client-2.5.0.pom",
+      "hash": "sha256-i/DfLEsuwj3h0otB1kVvWoiqhu2VKp3KNAGbgsxGWg8=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-daemon-client/2.5.0/kotlin-daemon-client-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-daemon-embeddable/2.5.0/kotlin-daemon-embeddable-2.5.0.jar",
+      "hash": "sha256-aOe2BluScOZBQ7cxVomBgvnBZ8SSKtkh1cF5GHKlL40=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-daemon-embeddable/2.5.0/kotlin-daemon-embeddable-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-daemon-embeddable/2.5.0/kotlin-daemon-embeddable-2.5.0.pom",
+      "hash": "sha256-GG1r8Y/2SkNRvJMmYT5NTzetCiWu5zBoN+2aOEQCJhc=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-daemon-embeddable/2.5.0/kotlin-daemon-embeddable-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-dom-api-compat/2.5.0/kotlin-dom-api-compat-2.5.0.klib",
+      "hash": "sha256-uPfo+adKu6spQYjEr0BWlEn2QNixX1ghewjx36yBL5c=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-dom-api-compat/2.5.0/kotlin-dom-api-compat-2.5.0.klib"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-dom-api-compat/2.5.0/kotlin-dom-api-compat-2.5.0.pom",
+      "hash": "sha256-ZHj+SaBTN5EjKEGvItUHSGJxQeJVlTjx95wNRNkUXcw=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-dom-api-compat/2.5.0/kotlin-dom-api-compat-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.5.0/kotlin-gradle-plugin-annotations-2.5.0.jar",
+      "hash": "sha256-Mz9kHayOsTYVI6p8x2aCpHyAu5aHRIm574G9Rb8oavM=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.5.0/kotlin-gradle-plugin-annotations-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.5.0/kotlin-gradle-plugin-annotations-2.5.0.pom",
+      "hash": "sha256-KBR4QKmSaMfyZufcqV6uqcpc3bmDjOtp8Pr/iJHVlgY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-annotations/2.5.0/kotlin-gradle-plugin-annotations-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.5.0/kotlin-gradle-plugin-api-2.5.0.jar",
+      "hash": "sha256-HSOt0XSOxJQQljBOMaATZ4qpijUrn7qbjRkSnE23drA=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.5.0/kotlin-gradle-plugin-api-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.5.0/kotlin-gradle-plugin-api-2.5.0.pom",
+      "hash": "sha256-/CY2tqBeMqIBwd/uYluYKOh0euKaerTmWpT1CFDCniE=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.5.0/kotlin-gradle-plugin-api-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.5.0/kotlin-gradle-plugin-idea-proto-2.5.0.jar",
+      "hash": "sha256-VCDa+PHHe+C3c2muJbsjfr4nzQ9ToZXyvwAIQLV1WD4=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.5.0/kotlin-gradle-plugin-idea-proto-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.5.0/kotlin-gradle-plugin-idea-proto-2.5.0.pom",
+      "hash": "sha256-giS4LlYdo/S6Ih29nfUYRMEJcTmCQ9ODaEohQJvBgiY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-idea-proto/2.5.0/kotlin-gradle-plugin-idea-proto-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.5.0/kotlin-gradle-plugin-idea-2.5.0.jar",
+      "hash": "sha256-FrrBR2ctZpTPgHPx+Qod0k7+k87TJl/lRxUL9j13TmI=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.5.0/kotlin-gradle-plugin-idea-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.5.0/kotlin-gradle-plugin-idea-2.5.0.pom",
+      "hash": "sha256-HbMSvzqDfUf4/9jbcw1MvTpj1J+ILOwqk9WZDx1JXuU=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin-idea/2.5.0/kotlin-gradle-plugin-idea-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.5.0/kotlin-gradle-plugin-2.5.0.jar",
+      "hash": "sha256-KBcTHxznSQoGw+AVsbDnHre8w7fX8x8/WebO7ydCJjA=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin/2.5.0/kotlin-gradle-plugin-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.5.0/kotlin-gradle-plugin-2.5.0.pom",
+      "hash": "sha256-LWgpYX+aHePDd5otUi/XNegbSXrNTLFl0UFClavXjeI=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugin/2.5.0/kotlin-gradle-plugin-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.5.0/kotlin-gradle-plugins-bom-2.5.0.pom",
+      "hash": "sha256-glfKcefd/o330ZTnA05+GPTI2S07pB67I8AybMxSivY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.5.0/kotlin-gradle-plugins-bom-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.5.0/kotlin-klib-commonizer-api-2.5.0.jar",
+      "hash": "sha256-yDTT7qliJATm0lKUronJjtzWvi7R95ba3p/ZG1a8qfM=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.5.0/kotlin-klib-commonizer-api-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.5.0/kotlin-klib-commonizer-api-2.5.0.pom",
+      "hash": "sha256-OtrBW9A9JbdFkgeQVR1CoT4PGbjA/ApmO7iIsdbjio8=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-klib-commonizer-api/2.5.0/kotlin-klib-commonizer-api-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-native-utils/2.5.0/kotlin-native-utils-2.5.0.jar",
+      "hash": "sha256-6aq8ohu3yUIs2Qhn+rQubd9AvE2DJTUKrYFVgHWfOoo=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-native-utils/2.5.0/kotlin-native-utils-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-native-utils/2.5.0/kotlin-native-utils-2.5.0.pom",
+      "hash": "sha256-ckkpqgFC/hsNRnpW64u8E13L8aH/ITD+R3KWPOSAM/Q=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-native-utils/2.5.0/kotlin-native-utils-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-reflect/1.6.10/kotlin-reflect-1.6.10.jar",
+      "hash": "sha256-MnesECrheq0QpVq+x1/1aWyNEJeQOWQ0tJbnUIeFQgM=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-reflect/1.6.10/kotlin-reflect-1.6.10.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-reflect/1.6.10/kotlin-reflect-1.6.10.pom",
+      "hash": "sha256-V5BVJCdKAK4CiqzMJyg/a8WSWpNKBGwcxdBsjuTW1ak=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-reflect/1.6.10/kotlin-reflect-1.6.10.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-script-runtime/2.5.0/kotlin-script-runtime-2.5.0.jar",
+      "hash": "sha256-qZCTLGp+JMBtqBOPFkE2bzzPa3Z8eacDyJPk0Zh4niE=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-script-runtime/2.5.0/kotlin-script-runtime-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-script-runtime/2.5.0/kotlin-script-runtime-2.5.0.pom",
+      "hash": "sha256-+ZjJifBVkIixw038McaoFc1Eiu+QzCvvFWoyWCRejbA=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-script-runtime/2.5.0/kotlin-script-runtime-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-common/2.5.0/kotlin-scripting-common-2.5.0.jar",
+      "hash": "sha256-j+JGWYuJs70D2jUQcqN4JyCndOR4H0j+rgi1pqL0QXY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-common/2.5.0/kotlin-scripting-common-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-common/2.5.0/kotlin-scripting-common-2.5.0.pom",
+      "hash": "sha256-rScGL6Bo0bKZjO2syQCooFMfrhV7w0pCGC7/Nv2eoTA=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-common/2.5.0/kotlin-scripting-common-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-compiler-embeddable/2.5.0/kotlin-scripting-compiler-embeddable-2.5.0.jar",
+      "hash": "sha256-c0cAwkuUVZqroM5mdPhGem2wKlPcE6miKkZ8eCgESBg=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-compiler-embeddable/2.5.0/kotlin-scripting-compiler-embeddable-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-compiler-embeddable/2.5.0/kotlin-scripting-compiler-embeddable-2.5.0.pom",
+      "hash": "sha256-Ibaxudn8z9vYsm9HZJDZOgOKyAdddcluu0mgi0XSBdk=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-compiler-embeddable/2.5.0/kotlin-scripting-compiler-embeddable-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-compiler-impl-embeddable/2.5.0/kotlin-scripting-compiler-impl-embeddable-2.5.0.jar",
+      "hash": "sha256-on4VgalMshm8TDCG0cYL/1Q9Nl/gZbn03gM2QZCLiNo=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-compiler-impl-embeddable/2.5.0/kotlin-scripting-compiler-impl-embeddable-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-compiler-impl-embeddable/2.5.0/kotlin-scripting-compiler-impl-embeddable-2.5.0.pom",
+      "hash": "sha256-UnKKvIKaSd6iQ6+/J8aAcsg4gWyb3Ktx8Sfgq0mwF/4=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-compiler-impl-embeddable/2.5.0/kotlin-scripting-compiler-impl-embeddable-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-jvm/2.5.0/kotlin-scripting-jvm-2.5.0.jar",
+      "hash": "sha256-pDUiQ5O6xB4od+XijZb9OcbwaIAmA60xBml70zut/so=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-jvm/2.5.0/kotlin-scripting-jvm-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-scripting-jvm/2.5.0/kotlin-scripting-jvm-2.5.0.pom",
+      "hash": "sha256-zANMoSAcFrBh/P5zjiVENM6cj1FM9PtgMstkp/Fhl2Q=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-scripting-jvm/2.5.0/kotlin-scripting-jvm-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.klib",
+      "hash": "sha256-ju9rjbJbUrjQ919mjUfFGqvKudL5Metj6Lm24l5OHmc=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.klib"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.pom",
+      "hash": "sha256-9DPuw0mNXeU1iEH0J6isaj/UKBNCNBtM8QWfsDbX7lc=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib-js/2.5.0/kotlin-stdlib-js-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar",
+      "hash": "sha256-YWPN1+Y10Bv58DKfm05/Z7tGRUSXwjXoLRKf7kcBg6c=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.pom",
+      "hash": "sha256-lzuSUItizBVx9arVgqjhwHArf8Mn/wbEC6SI4CcsspI=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-tooling-core/2.5.0/kotlin-tooling-core-2.5.0.jar",
+      "hash": "sha256-TcXsVKkkwNZtb5GOZ6oopWknWmTN/aqxEGHJ65uxa2c=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-tooling-core/2.5.0/kotlin-tooling-core-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-tooling-core/2.5.0/kotlin-tooling-core-2.5.0.pom",
+      "hash": "sha256-KQ2FcZQ926A7YgoFwLWNOICiGXmxr/nRdERhAisbEIY=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-tooling-core/2.5.0/kotlin-tooling-core-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-io/2.5.0/kotlin-util-io-2.5.0.jar",
+      "hash": "sha256-pcmZ3Iaf0hzqyYLTMz6zI70ACaSVGy1cTeYDU/D5THA=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-io/2.5.0/kotlin-util-io-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-io/2.5.0/kotlin-util-io-2.5.0.pom",
+      "hash": "sha256-D6PtXCdLc+Y6ZMRjBYFtIjeHoFLaBU0xZy8jCn/VfDI=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-io/2.5.0/kotlin-util-io-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.5.0/kotlin-util-klib-metadata-2.5.0.jar",
+      "hash": "sha256-toNliuMQZKasJ/vtNZXoNH8BIlsHDaQzfJ94HF6EpOs=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.5.0/kotlin-util-klib-metadata-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.5.0/kotlin-util-klib-metadata-2.5.0.pom",
+      "hash": "sha256-bibQtBc2k8g+fKomgP2YcUHHcST6+Y9h5CMG5fPfHDg=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-klib-metadata/2.5.0/kotlin-util-klib-metadata-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-klib/2.5.0/kotlin-util-klib-2.5.0.jar",
+      "hash": "sha256-kenNdzTypPhChyyvJx3c75oP6h4Ri90mpHJCd8IEBhM=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-klib/2.5.0/kotlin-util-klib-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-util-klib/2.5.0/kotlin-util-klib-2.5.0.pom",
+      "hash": "sha256-TYdf1LR44eRTJnj2eg5yKTpb62ttwOfKtkTVLWKEPWU=",
+      "destination": "maven/org/jetbrains/kotlin/kotlin-util-klib/2.5.0/kotlin-util-klib-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/typescript-export-standalone-embeddable/2.5.0/typescript-export-standalone-embeddable-2.5.0.jar",
+      "hash": "sha256-ib0mOe592Fcn+tK9qwB+8gHuOepURFgNZun8jJQchjM=",
+      "destination": "maven/org/jetbrains/kotlin/typescript-export-standalone-embeddable/2.5.0/typescript-export-standalone-embeddable-2.5.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/typescript-export-standalone-embeddable/2.5.0/typescript-export-standalone-embeddable-2.5.0.pom",
+      "hash": "sha256-Hz0dTq88W4UyqdFeZDTLXgtGgeNc36dhxzXzEahvnbg=",
+      "destination": "maven/org/jetbrains/kotlin/typescript-export-standalone-embeddable/2.5.0/typescript-export-standalone-embeddable-2.5.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.8.0/kotlinx-coroutines-bom-1.8.0.pom",
+      "hash": "sha256-Ejnp2+E5fNWXE0KVayURvDrOe2QYQuQ3KgiNz6i5rVU=",
+      "destination": "maven/org/jetbrains/kotlinx/kotlinx-coroutines-bom/1.8.0/kotlinx-coroutines-bom-1.8.0.pom"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.jar",
+      "hash": "sha256-mGCQahk3SQv187BtLw4Q70UeZblbJp8i2vaKPR9QZcU=",
+      "destination": "maven/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.jar"
+    },
+    {
+      "url": "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.pom",
+      "hash": "sha256-pWM6vVNGfOuRYi2B8umCCAh3FF4LduG3V4hxVDSIXQs=",
+      "destination": "maven/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.pom"
+    }
+  ]
+}

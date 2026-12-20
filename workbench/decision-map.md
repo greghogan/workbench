@@ -94,6 +94,10 @@ Scope charter: [CHARTER.md](CHARTER.md).
   modules.
 - [workbench:ADR-1B: Raku](decisions/ADR-1B.md) — Pinned Rakudo, verified and frozen Raku distributions, and portable
   reference checks.
+- [workbench:ADR-1C: Lua](decisions/ADR-1C.md) — Lua 5.4, locked and verified LuaRocks inputs, and portable checks and
+  packages.
+- [workbench:ADR-1D: Kotlin](decisions/ADR-1D.md) — Kotlin build systems, verified inputs, runtime targets, and portable
+  verification.
 
 ## Subproject decisions maps
 

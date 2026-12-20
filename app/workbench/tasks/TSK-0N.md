@@ -70,3 +70,7 @@ LuaRocks preparation preserves dependency groups, stages only reviewed archives,
 selected interpreter ABI, compiler, and inputs. The Linux qualification uses a namespaced pure-Lua rock and a C
 extension. It exercises dependency-group separation, cache reuse, missing input rejection, and distinct trees for two
 Lua 5.4 ABIs. The interpreter rejects a C module built for the other ABI.
+
+The Lua starter uses the verified LuaRocks tree in the same check suite as the reference. LuaCov reports covered and
+missed executable lines in the application modules and counts shipped modules that Busted never loads. Scoped checks
+mount the verified prepared trees read-only. The native release includes its interpreter and runtime rocks.
