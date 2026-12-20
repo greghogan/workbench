@@ -146,6 +146,7 @@ const commands: Record<string, Admission> = {
 
   "raku-check-exec": { internal: true, policy: true },
   "perl-check-exec": { internal: true, policy: true },
+  "lua-check-exec": { internal: true, policy: true },
   "perl-compare-abi": { internal: true, policy: true },
   "language-lock-verify": { internal: true, policy: true },
 

@@ -1,0 +1,5 @@
+cmake 4.5.1
+ninja 1.13.2
+lua 5.4.9
+luarocks 3.13.0
+stylua 2.7.0

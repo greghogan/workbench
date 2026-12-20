@@ -14,6 +14,7 @@ export interface Project {
 }
 export interface LanguageRoot {
   language: string;
+  rockspec?: string;
   path: string;
   ci_environments?: string[];
   ci_versions?: string[];

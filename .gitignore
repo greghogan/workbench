@@ -202,3 +202,6 @@ __pycache__/
 /examples/languages/ruby/library/citations/
 /examples/languages/rust/library/citations/
 /examples/languages/typescript/library/citations/
+
+# Local citation documents; bibliographic records remain tracked.
+/examples/languages/lua/library/citations/

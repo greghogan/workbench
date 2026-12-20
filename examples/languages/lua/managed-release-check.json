@@ -1,0 +1,7 @@
+{
+  "image": "node:24-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496",
+  "commands": [
+    { "argv": ["{bin}/workbench-count", "one two", "three"], "stdout": "3\n" },
+    { "argv": ["{bin}/workbench-count", "", ""], "stdout": "0\n" }
+  ]
+}

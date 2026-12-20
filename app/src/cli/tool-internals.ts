@@ -1,3 +1,4 @@
+import { executeLuaCheck } from "../core/toolchains/lua-check.js";
 import { Argument, Command, Option } from "commander";
 import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
@@ -167,6 +168,9 @@ export function registerToolInternals(program: Command, root: string): void {
       const prepare = language === "perl" ? executePerlCheck : executeRakuCheck;
       return prepare(resolve(inputs), distributionRoot(root), ["prepare"]);
     });
+  registerCommand(program, "lua-check-exec", { hidden: true })
+    .argument("<role>")
+    .action((role: string) => executeLuaCheck(root, process.cwd(), distributionRoot(root), role));
   registerCommand(program, "raku-check-exec", { hidden: true })
     .argument("<command...>")
     .action((command: string[]) => executeRakuCheck(process.cwd(), distributionRoot(root), command));

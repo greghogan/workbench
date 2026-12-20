@@ -153,6 +153,7 @@ paths = [
   "examples/languages/go/workbench",
   "examples/languages/java",
   "examples/languages/javascript",
+  "examples/languages/lua",
   "examples/languages/perl",
   "examples/languages/php",
   "examples/languages/python",
@@ -234,6 +235,10 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ruby]
 paths = ["examples/languages/ruby"]
+depends_on = ["example-shared"]
+
+[input_groups.example-lua]
+paths = ["examples/languages/lua"]
 depends_on = ["example-shared"]
 
 [input_groups.example-perl]
@@ -684,6 +689,11 @@ path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
 
 [[check_suite]]
+language = "lua"
+path = "examples/languages/lua"
+input_groups = ["example-lua"]
+
+[[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
@@ -790,6 +800,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/ruby"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/lua"
 after = "."
 phase = "setup"
 

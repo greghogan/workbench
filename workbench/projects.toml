@@ -73,6 +73,11 @@ id = "workbench-typescript"
 name = "typescript"
 path = "examples/languages/typescript"
 
+[[project]]
+id = "workbench-lua"
+name = "lua"
+path = "examples/languages/lua"
+
 [[language_root]]
 ci_compatibility = false
 language = "typescript"
@@ -156,3 +161,12 @@ path = "examples/languages/perl"
 ci_compatibility = false
 language = "raku"
 path = "examples/languages/raku"
+
+[[language_root]]
+ci_compatibility = false
+language = "lua"
+path = "examples/languages/lua"
+compiler = "clang"
+managed_compilers = { nix = "gcc", guix = "gcc" }
+standard = "17"
+compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }

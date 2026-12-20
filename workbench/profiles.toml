@@ -561,6 +561,11 @@ inputs = [
   "examples/languages/javascript/package.json",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/lua/.llvm-version",
+  "examples/languages/lua/.tool-versions",
+  "examples/languages/lua/luarocks-archives.json",
+  "examples/languages/lua/luarocks.lock",
+  "examples/languages/lua/workbench-count-0.1.0-1.rockspec",
   "examples/languages/perl/.perl-version",
   "examples/languages/perl/cpanfile",
   "examples/languages/perl/cpanfile.snapshot",
@@ -616,6 +621,24 @@ workspace = "host"
 container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-nix"
+paths = [
+  ".",
+  "app",
+  "examples/frameworks/react",
+  "examples/languages/c",
+  "examples/languages/cpp",
+  "examples/languages/go",
+  "examples/languages/java",
+  "examples/languages/javascript",
+  "examples/languages/lua",
+  "examples/languages/perl",
+  "examples/languages/php",
+  "examples/languages/python",
+  "examples/languages/raku",
+  "examples/languages/ruby",
+  "examples/languages/rust",
+  "examples/languages/typescript",
+]
 inputs = [
   ".devcontainer/nix/image.nix",
   ".tool-versions",
@@ -670,6 +693,16 @@ inputs = [
   "examples/languages/javascript/package.nix",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/lua/.tool-versions",
+  "examples/languages/lua/check-inputs.nix",
+  "examples/languages/lua/flake.lock",
+  "examples/languages/lua/flake.nix",
+  "examples/languages/lua/luarocks-archives.json",
+  "examples/languages/lua/luarocks.lock",
+  "examples/languages/lua/managed-check-inputs.json",
+  "examples/languages/lua/managed-extra-inputs.json",
+  "examples/languages/lua/package.nix",
+  "examples/languages/lua/scripts/install-dev-tools.sh",
   "examples/languages/perl/cpanfile",
   "examples/languages/perl/cpanfile.snapshot",
   "examples/languages/perl/cpan-archives.json",
@@ -755,6 +788,24 @@ workspace = "host"
 container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 registry = "ghcr.io/greghogan/workbench/development-guix"
+paths = [
+  ".",
+  "app",
+  "examples/frameworks/react",
+  "examples/languages/c",
+  "examples/languages/cpp",
+  "examples/languages/go",
+  "examples/languages/java",
+  "examples/languages/javascript",
+  "examples/languages/lua",
+  "examples/languages/perl",
+  "examples/languages/php",
+  "examples/languages/python",
+  "examples/languages/raku",
+  "examples/languages/ruby",
+  "examples/languages/rust",
+  "examples/languages/typescript",
+]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
@@ -809,6 +860,15 @@ inputs = [
   "examples/languages/javascript/package.scm",
   "examples/languages/javascript/pnpm-lock.yaml",
   "examples/languages/javascript/pnpm-workspace.yaml",
+  "examples/languages/lua/.tool-versions",
+  "examples/languages/lua/check-inputs.scm",
+  "examples/languages/lua/luarocks-archives.json",
+  "examples/languages/lua/luarocks.lock",
+  "examples/languages/lua/managed-check-inputs.json",
+  "examples/languages/lua/managed-extra-inputs.json",
+  "examples/languages/lua/manifest.scm",
+  "examples/languages/lua/package.scm",
+  "examples/languages/lua/scripts/install-dev-tools.sh",
   "examples/languages/perl/cpanfile",
   "examples/languages/perl/cpanfile.snapshot",
   "examples/languages/perl/cpan-archives.json",
@@ -912,6 +972,8 @@ inputs = [
   "examples/languages/java/.java-version",
   "examples/languages/java/.tool-versions",
   "examples/languages/javascript/.node-version",
+  "examples/languages/lua/.llvm-version",
+  "examples/languages/lua/.tool-versions",
   "examples/languages/perl/.perl-version",
   "examples/languages/raku/.tool-versions",
   "examples/languages/php/.composer-version",
@@ -955,6 +1017,11 @@ inputs = [
   "examples/languages/java/flake.nix",
   "examples/languages/javascript/flake.lock",
   "examples/languages/javascript/flake.nix",
+  "examples/languages/lua/check-inputs.nix",
+  "examples/languages/lua/flake.lock",
+  "examples/languages/lua/flake.nix",
+  "examples/languages/lua/managed-check-inputs.json",
+  "examples/languages/lua/scripts/install-dev-tools.sh",
   "examples/languages/perl/flake.lock",
   "examples/languages/perl/flake.nix",
   "examples/languages/raku/flake.lock",
@@ -997,6 +1064,10 @@ inputs = [
   "examples/languages/go/manifest.scm",
   "examples/languages/java/manifest.scm",
   "examples/languages/javascript/manifest.scm",
+  "examples/languages/lua/check-inputs.scm",
+  "examples/languages/lua/managed-check-inputs.json",
+  "examples/languages/lua/manifest.scm",
+  "examples/languages/lua/scripts/install-dev-tools.sh",
   "examples/languages/perl/manifest.scm",
   "examples/languages/raku/manifest.scm",
   "examples/languages/php/manifest.scm",
@@ -1010,3 +1081,50 @@ inputs = [
   "scripts/prepare-guix-profiles.mjs",
 ]
 prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]
+
+[recipes.lua-native]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "lua", "{artifact}"]
+
+[profiles.lua-native]
+builder = "native"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "lua-native", formats = ["archive"] },
+]
+
+[recipes.lua-nix-closure]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.lua-nix-closure]
+builder = "nix"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-nix-closure", formats = ["archive"] },
+]
+
+[recipes.lua-guix-portable]
+owner = "workbench-lua"
+inputs = ["LICENSE", "examples/languages/lua", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.lua-guix-portable]
+builder = "guix"
+projects = ["workbench-lua"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "lua-guix-portable", formats = ["archive"] },
+]
