@@ -29,3 +29,18 @@ role = "format-write"
 requires_setup = false
 command = ["sh", "-eu", "-c", "exec java --enable-native-access=ALL-UNNAMED -jar \"$WORKBENCH_KTLINT_JAR\" --format 'src/**/*.kt'"]
 stages = []
+
+[[command]]
+role = "build"
+command = ["node", "{workbench}/bin/workbench.mjs", "kotlin-gradle-exec", "task", ":assemble"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage", ".gradle", ".kotlin"]
+stages = []

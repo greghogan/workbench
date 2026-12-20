@@ -9,6 +9,7 @@ import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
 import { readLanguageRoots } from "../projects/project-configuration.js";
 import { luaInstallation, prepareLuaTree, verifyLuaInstallation, type LuaPreparationTools } from "./lua-manager.js";
 import { luaLockFile, readLuaInputs, selectLuaRockspec } from "./lua-lock.mjs";
+import { sevenZipCommand } from "./seven-zip.js";
 import { executeOwnedTool, findTool } from "./tool-execution.js";
 
 const luaCovReporter = `
@@ -89,7 +90,14 @@ function luaTools(directory: string, env: NodeJS.ProcessEnv): LuaPreparationTool
   return {
     interpreter,
     compiler,
-    ...(windows ? { linker: requiredTool("link.exe") } : {}),
+    ...(windows
+      ? {
+          linker: requiredTool(
+            join(dirname(required(env.WORKBENCH_MSVC_CC, "Select the MSVC SDK to build Lua rocks")), "link.exe"),
+          ),
+          archiver: requiredTool(sevenZipCommand()),
+        }
+      : {}),
     include: env.WORKBENCH_LUA_INCLUDE ?? join(root, "include"),
     library,
     luaRocks: rocks ? join(rocks, "src/bin/luarocks") : requiredTool("luarocks"),

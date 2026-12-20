@@ -37,6 +37,21 @@ command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
 stages = []
 
 [[command]]
+role = "build"
+command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "release"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", "coverage"]
+stages = []
+
+[[command]]
 role = "format-write"
 requires_setup = false
 command = ["node", "{workbench}/bin/workbench.mjs", "lua-check-exec", "format-write"]

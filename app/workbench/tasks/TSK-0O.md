@@ -108,6 +108,7 @@ JDK, and rejects a post-Java-17 API.
 The Maven starter runs ktlint with a verified standalone distribution. Its Kotlin compiler plugin uses reviewed Guava
 and Plexus versions, and the frozen dependency graph is checked by the normal Maven advisory gate.
 
-The Gradle starter shares application code between JVM and Node.js builds. The build locks the compiler and library
-inputs, including Kotlin libraries distributed as `.klib` files. Workbench prepares those inputs before running the
-target checks offline and takes the target inventory from the configured Gradle build.
+The Gradle starter shares application code between the JVM and JavaScript builds. Node.js and Chromium run the same
+JavaScript output. The build locks the compiler and library inputs, including Kotlin libraries distributed as `.klib`
+files. Workbench prepares those inputs before running the target checks offline and takes the target inventory from the
+configured Gradle build.

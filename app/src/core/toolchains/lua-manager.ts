@@ -26,6 +26,7 @@ export interface LuaPreparationTools {
   interpreter: string;
   compiler: string;
   linker?: string;
+  archiver?: string;
   include: string;
   library: string;
   luaRocks: string;
@@ -67,6 +68,7 @@ export function luaInstallationIdentity(
     tools.interpreter,
     tools.compiler,
     ...(tools.linker ? [tools.linker] : []),
+    ...(tools.archiver ? [tools.archiver] : []),
     tools.library,
     tools.luaRocks,
     tools.luaRocksAdmin,
@@ -193,7 +195,9 @@ export async function prepareLuaTree(options: {
       const project = join(work.directory, "project");
       const configuration = join(home, "config.lua");
       for (const path of [home, repository, selected, project]) mkdirSync(path);
-      writeFileSync(configuration, "rocks_servers = {}\nrocks_trees = {}\nwrap_bin_scripts = false\n");
+      const settings = ["rocks_servers = {}", "rocks_trees = {}", "wrap_bin_scripts = false"];
+      if (tools.archiver) settings.push("variables = { SEVENZ = " + JSON.stringify('"' + tools.archiver + '"') + " }");
+      writeFileSync(configuration, settings.join("\n") + "\n");
       const env = {
         ...safeEnv,
         HOME: home,

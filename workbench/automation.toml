@@ -237,6 +237,25 @@ depends_on = ["example-shared"]
 paths = ["examples/languages/ruby"]
 depends_on = ["example-shared"]
 
+[input_groups.example-lua]
+paths = ["examples/languages/lua"]
+depends_on = ["example-shared"]
+
+[input_groups.example-kotlin]
+paths = [
+  "examples/languages/kotlin/.java-version",
+  "examples/languages/kotlin/.mvn",
+  "examples/languages/kotlin/.tool-versions",
+  "examples/languages/kotlin/pom.xml",
+  "examples/languages/kotlin/scripts",
+  "examples/languages/kotlin/src",
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-kotlin-gradle]
+paths = ["examples/languages/kotlin/gradle"]
+depends_on = ["example-shared"]
+
 [input_groups.example-perl]
 paths = ["examples/languages/perl"]
 depends_on = ["example-shared"]
@@ -684,6 +703,21 @@ path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
 
 [[check_suite]]
+language = "lua"
+path = "examples/languages/lua"
+input_groups = ["example-lua"]
+
+[[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin"
+input_groups = ["example-kotlin"]
+
+[[check_suite]]
+language = "kotlin"
+path = "examples/languages/kotlin/gradle"
+input_groups = ["example-kotlin-gradle"]
+
+[[check_suite]]
 language = "perl"
 path = "examples/languages/perl"
 input_groups = ["example-perl"]
@@ -794,6 +828,21 @@ after = "."
 phase = "setup"
 
 [[check_order]]
+root = "examples/languages/lua"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/kotlin"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/kotlin/gradle"
+after = "."
+phase = "setup"
+
+[[check_order]]
 root = "examples/languages/perl"
 after = "."
 phase = "setup"
@@ -827,15 +876,3 @@ stages = []
 project = "workbench-app"
 source_map = "workbench/source-map.md"
 source_paths = ["src", "test", "resources"]
-
-[[check_suite]]
-language = "lua"
-path = "examples/languages/lua"
-
-[[check_suite]]
-language = "kotlin"
-path = "examples/languages/kotlin"
-
-[[check_suite]]
-language = "kotlin"
-path = "examples/languages/kotlin/gradle"
