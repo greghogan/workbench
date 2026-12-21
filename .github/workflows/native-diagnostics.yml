@@ -59,11 +59,11 @@ jobs:
             container=$(docker run -d --cap-add=SYS_ADMIN --cap-add=NET_ADMIN \
               --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined \
               --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workbench,readonly" "$image")
-            trap 'docker rm -f "$container" >/dev/null' EXIT
+            trap 'docker logs "$container" >&2; docker rm -f "$container" >/dev/null' EXIT
             docker exec --workdir "/workbench/$ELIXIR_ROOT" "$container" sh -ec '
               guix=/opt/workbench-guix/bin/guix
               tries=0
-              until "$guix" gc --list-roots >/dev/null 2>&1; do
+              until test -S /var/guix/daemon-socket/socket; do
                 tries=$((tries+1)); test "$tries" -lt 30; sleep 1
               done
               "$guix" describe --format=channels | grep -F 5d16df327a45ca8e2bca79f8e0d66d911bc12392
