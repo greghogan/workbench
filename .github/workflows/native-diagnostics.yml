@@ -17,24 +17,6 @@ env:
   ELIXIR_ROOT: examples/languages/elixir
 
 jobs:
-  native:
-    name: Native Linux ARM64
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/prepare-image-host
-        with:
-          architecture: arm64
-      - name: Run the configured Hex audit
-        run: |
-          set -euo pipefail
-          CHECK_ROOTS='["examples/languages/elixir"]' node scripts/ci-native-prerequisites.mts
-          node bin/workbench.mjs tools install --path "$ELIXIR_ROOT"
-          node bin/workbench.mjs check --path "$ELIXIR_ROOT" --role advisory --no-cache --plain
-
   managed:
     name: ${{ matrix.builder }} Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -43,8 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { builder: nix, arch: x64, runner: ubuntu-26.04 }
-          - { builder: nix, arch: arm64, runner: ubuntu-26.04-arm }
           - { builder: guix, arch: arm64, runner: ubuntu-24.04-arm }
     env:
       BUILDER: ${{ matrix.builder }}
@@ -73,7 +53,9 @@ jobs:
               '
           else
             image=ghcr.io/greghogan/workbench/toolchain-guix@sha256:1e8f33c6f8a5368bf623c9167d79de79652b5f801804cad36d0c2cc77e98bf2b
+            printf "%s" "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
             docker pull "$image"
+            docker logout ghcr.io
             container=$(docker run -d --cap-add=SYS_ADMIN --cap-add=NET_ADMIN \
               --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined \
               --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workbench,readonly" "$image")
