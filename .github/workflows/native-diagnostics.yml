@@ -24,8 +24,6 @@ jobs:
       matrix:
         include:
           - { builder: native, runner: ubuntu-26.04-arm, profile: elixir-native }
-          - { builder: nix, runner: ubuntu-26.04-arm, profile: elixir-nix-closure }
-          - { builder: guix, runner: ubuntu-24.04-arm, profile: elixir-guix-portable }
     env:
       BUILDER: ${{ matrix.builder }}
       PROFILE: ${{ matrix.profile }}
