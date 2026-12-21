@@ -110,7 +110,7 @@ async function runElixirMix(directory: string, distribution: string, role: strin
     executeOwnedTool(file, args, { cwd: directory, env, signal });
   const runMix = (args: string[], env: NodeJS.ProcessEnv) => run(mix, args, env);
 
-  if (role === "prepare" && !scoped) {
+  if ((role === "prepare" || role === "release") && !scoped) {
     await prepareDependencies({
       destination: prepared,
       cache: "Mix dependencies",
@@ -158,7 +158,7 @@ async function runElixirMix(directory: string, distribution: string, role: strin
         );
       },
     });
-    return;
+    if (role === "prepare") return;
   }
 
   const env = mixEnvironment(base, payload, join(build, "mix-test"), false);
