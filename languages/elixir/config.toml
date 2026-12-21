@@ -1,0 +1,13 @@
+schema_version = 1
+id = "elixir"
+name = "Elixir"
+summary = "Elixir and Erlang/OTP with locked Hex dependencies and ExUnit checks"
+reference = "examples/languages/elixir"
+manifests = ["mix.exs"]
+native_tools = ["erlang", "elixir"]
+starter = [
+  ".tool-versions", ".gitignore", ".formatter.exs", "mix.exs", "mix.lock",
+  "lib/workbench_count.ex", "test/test_helper.exs", "test/workbench_count_test.exs",
+  "scripts/coverage.exs", "scripts/locked-hex.exs", "README.md", "LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

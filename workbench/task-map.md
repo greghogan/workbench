@@ -20,3 +20,4 @@ No unfinished tasks.
 - [workbench-typescript](../examples/languages/typescript/workbench/task-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/task-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/task-map.md)
+- [workbench-elixir](../examples/languages/elixir/workbench/task-map.md)
