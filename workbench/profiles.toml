@@ -1345,25 +1345,3 @@ variants = [
   { target = "linux-x64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
 ]
-
-[[development.profiles]]
-name = "elixir-ci-nix"
-builder = "nix"
-workspace = "host"
-container_config = ".devcontainer/nix/devcontainer.json"
-[development.profiles.offline]
-paths = ["examples/languages/elixir"]
-inputs = ["channels.scm", ".devcontainer/nix", "examples/languages/elixir"]
-prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "nix", "{image}"]
-verify = ["sh", "-ec", 'node "$1/bin/workbench.mjs" project add .; exec node "$1/bin/workbench.mjs" check --path examples/languages/elixir --environment "$2" --stage commit --no-cache --plain', "verify-elixir", "{workbench}", "nix"]
-
-[[development.profiles]]
-name = "elixir-ci-guix"
-builder = "guix"
-workspace = "host"
-container_config = ".devcontainer/guix/devcontainer.json"
-[development.profiles.offline]
-paths = ["examples/languages/elixir"]
-inputs = ["channels.scm", ".devcontainer/guix", "examples/languages/elixir"]
-prepare = ["node", "{workbench}/scripts/prepare-managed-development.mjs", "guix", "{image}"]
-verify = ["sh", "-ec", 'node "$1/bin/workbench.mjs" project add .; exec node "$1/bin/workbench.mjs" check --path examples/languages/elixir --environment "$2" --stage commit --no-cache --plain', "verify-elixir", "{workbench}", "guix"]

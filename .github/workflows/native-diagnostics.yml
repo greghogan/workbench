@@ -1,50 +1,98 @@
-name: Elixir ARM64 managed checks
-run-name: Elixir ARM64 managed checks
+name: Elixir live advisories
+run-name: Elixir live advisories
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: read
 
 defaults:
   run:
     shell: bash
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  ELIXIR_ROOT: examples/languages/elixir
+
 jobs:
-  checks:
-    name: ${{ matrix.builder }} ARM64 checks
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.builder == 'guix' && 180 || 100 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { builder: nix, runner: ubuntu-26.04-arm }
-          - { builder: guix, runner: ubuntu-24.04-arm }
-    env:
-      BUILDER: ${{ matrix.builder }}
-      GH_TOKEN: ${{ github.token }}
+  native:
+    name: Native Linux ARM64
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: ./.github/actions/prepare-image-host
         with:
           architecture: arm64
-      - name: Prepare the selected locked environment and test without networking
+      - name: Run the configured Hex audit
         run: |
           set -euo pipefail
-          test "$(uname -m)" = aarch64
-          node bin/workbench.mjs config set --scope global "preparation.${BUILDER}_store" managed
-          node bin/workbench.mjs offline-exec prepare "elixir-ci-${BUILDER}" --build --allow-hosted-build
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
+          CHECK_ROOTS='["examples/languages/elixir"]' node scripts/ci-native-prerequisites.mts
+          node bin/workbench.mjs tools install --path "$ELIXIR_ROOT"
+          node bin/workbench.mjs check --path "$ELIXIR_ROOT" --role advisory --no-cache --plain
+
+  managed:
+    name: ${{ matrix.builder }} Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { builder: nix, arch: x64, runner: ubuntu-26.04 }
+          - { builder: nix, arch: arm64, runner: ubuntu-26.04-arm }
+          - { builder: guix, arch: arm64, runner: ubuntu-24.04-arm }
+    env:
+      BUILDER: ${{ matrix.builder }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: elixir-${{ matrix.builder }}-arm64-checks
-          path: |
-            ~/.cache/workbench/offline-profiles/
-            ~/.cache/workbench/check-logs/
-          if-no-files-found: ignore
-          retention-days: 14
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-image-host
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Run the Workbench Mix preparation and live audit in the pinned shell
+        run: |
+          set -euo pipefail
+          if [[ "$BUILDER" == nix ]]; then
+            image=nixos/nix@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+            docker run --rm --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workbench,readonly" \
+              --workdir "/workbench/$ELIXIR_ROOT" "$image" sh -ec '
+                mkdir -p /tmp/elixir-build /tmp/elixir-cache
+                export WORKBENCH_BUILD_DIR=/tmp/elixir-build WORKBENCH_STORAGE_ROOT=/tmp/elixir-cache
+                export WORKBENCH_PROJECT_ROOT=/workbench WORKBENCH_DISTRIBUTION_ROOT=/workbench
+                export WORKBENCH_EPHEMERAL_CHECKOUT=1 WORKBENCH_SELF_HOSTED_SOURCE=/workbench
+                exec nix --extra-experimental-features "nix-command flakes" develop --no-update-lock-file "path:$PWD#default" --command sh -ec "
+                  node /workbench/bin/workbench.mjs elixir-mix-exec prepare
+                  node /workbench/bin/workbench.mjs elixir-mix-exec advisory
+                "
+              '
+          else
+            image=ghcr.io/greghogan/workbench/toolchain-guix@sha256:1e8f33c6f8a5368bf623c9167d79de79652b5f801804cad36d0c2cc77e98bf2b
+            docker pull "$image"
+            container=$(docker run -d --cap-add=SYS_ADMIN --cap-add=NET_ADMIN \
+              --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workbench,readonly" "$image")
+            trap 'docker rm -f "$container" >/dev/null' EXIT
+            docker exec --workdir "/workbench/$ELIXIR_ROOT" "$container" sh -ec '
+              guix=/opt/workbench-guix/bin/guix
+              tries=0
+              until "$guix" gc --list-roots >/dev/null 2>&1; do
+                tries=$((tries+1)); test "$tries" -lt 30; sleep 1
+              done
+              "$guix" describe --format=channels | grep -F 5d16df327a45ca8e2bca79f8e0d66d911bc12392
+              mkdir -p /tmp/elixir-build /tmp/elixir-cache
+              export WORKBENCH_BUILD_DIR=/tmp/elixir-build WORKBENCH_STORAGE_ROOT=/tmp/elixir-cache
+              export WORKBENCH_PROJECT_ROOT=/workbench WORKBENCH_DISTRIBUTION_ROOT=/workbench
+              export WORKBENCH_EPHEMERAL_CHECKOUT=1 WORKBENCH_SELF_HOSTED_SOURCE=/workbench
+              export WORKBENCH_ARTIFACT_KIND=development
+              exec "$guix" shell -m manifest.scm -- sh -ec "
+                node /workbench/bin/workbench.mjs elixir-mix-exec prepare
+                node /workbench/bin/workbench.mjs elixir-mix-exec advisory
+              "
+            '
+          fi

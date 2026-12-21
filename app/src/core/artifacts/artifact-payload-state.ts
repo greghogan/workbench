@@ -6,6 +6,8 @@ import { type ArtifactPlanEntry } from "./artifact-catalog.js";
 import { hashFile } from "../runtime/file-reads.js";
 import { ownedPath } from "../runtime/paths.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
+import { createCacheScratch } from "../runtime/owned-scratch.mjs";
+import { cacheScratchRoot } from "../storage/storage.js";
 import { publisherSigningPolicy, type PublisherSigningPolicy } from "./publisher-signatures.mts";
 import {
   artifactFileName,
@@ -72,8 +74,14 @@ export async function verifyPayload(
     throw new StateConflict("Prepared artifact does not match the receiving project profile inputs");
   const native = selected.backend === "native";
   const verifier = verifierKey(root, row, undefined, selected);
-  const nativeScratch = native ? nativeArchiveScratch(root, "verify") : undefined;
-  const scratch = nativeScratch?.directory ?? mkdtempSync(join(directory, ".verify-"));
+  // Windows release launchers can load libraries relative to the extracted executable.
+  // Keep the verification path short even when the artifact cache has deeply nested generations.
+  const ownedScratch = native
+    ? nativeArchiveScratch(root, "verify")
+    : process.platform === "win32" && row.archive
+      ? createCacheScratch(directory, "release verify", cacheScratchRoot())
+      : undefined;
+  const scratch = ownedScratch?.directory ?? mkdtempSync(join(directory, ".verify-"));
   try {
     // Give the verifier its own path, outside the checkout and separate from the retained candidate.
     // Native restore authenticates this private copy before extraction and checks its complete inventory.
@@ -124,7 +132,7 @@ export async function verifyPayload(
     manifestOutput(directory, verified);
     return verified;
   } finally {
-    if (nativeScratch) nativeScratch.release();
+    if (ownedScratch) ownedScratch.release();
     else rmSync(scratch, { recursive: true, force: true });
   }
 }
