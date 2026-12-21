@@ -39,6 +39,7 @@ import {
 import { planningPaths, parsePlanReference } from "./plan-model.js";
 import { planningScopes, planningWork, readPlan, readPlans, type PlanView } from "./planning-store.js";
 import { planningRecord } from "./planning-read-model.js";
+import { approvedExperiments } from "../../experiments/experiment-plans.js";
 import { workGraph, workReference } from "./work-plans.js";
 import { readPlanOperations, writePlanOperation, type StoredPlanOperation } from "./plan-operation-store.js";
 import { taskPlanDigest } from "../task-plan.js";
@@ -415,7 +416,7 @@ export async function changeWorkQueue(
     }
     change = { ...change, reference: selected };
   }
-  const result = changeTaskQueue(root, change, expected);
+  const result = changeTaskQueue(root, change, expected, change.action === "move" ? approvedExperiments(root) : []);
   maintainPlanning(root);
   return change.action === "start" ? { ...result, startedReference: change.reference } : result;
 }

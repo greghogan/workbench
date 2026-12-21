@@ -535,7 +535,7 @@ export class WorkspaceCollector {
         .filter(
           (record) =>
             record.type === "EXP" &&
-            record.status === "Planned" &&
+            (record.status === "Planned" || record.status === "Running") &&
             !record.local &&
             !record.collection &&
             !record.archive &&

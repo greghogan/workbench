@@ -91,8 +91,16 @@ test("validation reports links left behind by an executable update until sync re
     expect(realpathSync(join(root, ".agents/skills/review-work"))).toBe(
       join(distribution, "skills/workflows/review-work"),
     );
-    syncSkills(root, next);
+    skills.refreshSkillLinks(root, next);
     expect(skills.skillLinkWarning(root, next)).toBeUndefined();
+    const link = join(root, ".agents/skills/review-work");
+    expect(realpathSync(link)).toBe(join(next, "skills/workflows/review-work"));
+    rmSync(link);
+    skills.refreshSkillLinks(root, next);
+    expect(existsSync(link)).toBe(false);
+    expect(skills.skillLinkWarning(root, next)).toContain("workbench sync");
+    syncSkills(root, next);
+    expect(existsSync(link)).toBe(true);
   }));
 
 test("skills start disabled and selected language/environment skills follow project applicability", () =>

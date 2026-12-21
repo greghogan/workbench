@@ -1,0 +1,27 @@
+{
+  "image": "node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f",
+  "commands": [
+    {
+      "argv": [
+        "env",
+        "RELEASE_DISTRIBUTION=none",
+        "RELEASE_COOKIE=workbench_reference",
+        "{bin}/workbench_count",
+        "eval",
+        "WorkbenchCount.main(\"one two three\")"
+      ],
+      "stdout": "{\"words\":3}\n"
+    },
+    {
+      "argv": [
+        "env",
+        "RELEASE_DISTRIBUTION=none",
+        "RELEASE_COOKIE=workbench_reference",
+        "{bin}/workbench_count",
+        "eval",
+        "WorkbenchCount.main(\" \")"
+      ],
+      "stdout": "{\"words\":0}\n"
+    }
+  ]
+}
