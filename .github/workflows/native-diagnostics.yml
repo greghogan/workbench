@@ -54,7 +54,11 @@ jobs:
           else
             image=ghcr.io/greghogan/workbench/toolchain-guix@sha256:1e8f33c6f8a5368bf623c9167d79de79652b5f801804cad36d0c2cc77e98bf2b
             printf "%s" "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-            docker pull "$image"
+            for attempt in 1 2 3 4; do
+              if docker pull "$image"; then break; fi
+              test "$attempt" -lt 4
+              sleep "$((attempt * 10))"
+            done
             docker logout ghcr.io
             container=$(docker run -d --cap-add=SYS_ADMIN --cap-add=NET_ADMIN \
               --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined \
