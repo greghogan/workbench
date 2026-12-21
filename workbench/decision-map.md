@@ -98,6 +98,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   and packages.
 - [workbench:ADR-1D: Kotlin](decisions/ADR-1D.md) — Kotlin build systems, verified inputs, runtime targets, and portable
   verification.
+- [workbench:ADR-1E: Elixir](decisions/ADR-1E.md) — Compatible Elixir and Erlang/OTP runtimes, frozen Hex inputs, and
+  portable Mix checks.
 
 ## Subproject decisions maps
 
@@ -117,3 +119,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-typescript](../examples/languages/typescript/workbench/decision-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/decision-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)
+- [workbench-elixir](../examples/languages/elixir/workbench/decision-map.md)

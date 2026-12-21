@@ -208,3 +208,4 @@ __pycache__/
 # Local citation documents; bibliographic records remain tracked.
 /examples/languages/lua/library/citations/
 /examples/languages/kotlin/library/citations/
+/examples/languages/elixir/library/citations/

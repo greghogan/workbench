@@ -570,6 +570,9 @@ inputs = [
   "examples/languages/kotlin/gradle/gradle/kotlin-native-toolchain.json",
   "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
   "examples/languages/kotlin/pom.xml",
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/mix.exs",
+  "examples/languages/elixir/mix.lock",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/luarocks-archives.json",
@@ -635,6 +638,7 @@ paths = [
   "examples/frameworks/react",
   "examples/languages/c",
   "examples/languages/cpp",
+  "examples/languages/elixir",
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
@@ -720,6 +724,16 @@ inputs = [
   "examples/languages/kotlin/managed-extra-inputs.json",
   "examples/languages/kotlin/package.nix",
   "examples/languages/kotlin/pom.xml",
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/check-inputs.nix",
+  "examples/languages/elixir/flake.lock",
+  "examples/languages/elixir/flake.nix",
+  "examples/languages/elixir/managed-check-inputs.json",
+  "examples/languages/elixir/managed-extra-inputs.json",
+  "examples/languages/elixir/mix.exs",
+  "examples/languages/elixir/mix.lock",
+  "examples/languages/elixir/package.nix",
+  "examples/languages/elixir/scripts/locked-hex.exs",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/check-inputs.nix",
   "examples/languages/lua/flake.lock",
@@ -820,6 +834,7 @@ paths = [
   "examples/frameworks/react",
   "examples/languages/c",
   "examples/languages/cpp",
+  "examples/languages/elixir",
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
@@ -904,6 +919,15 @@ inputs = [
   "examples/languages/kotlin/manifest.scm",
   "examples/languages/kotlin/package.scm",
   "examples/languages/kotlin/pom.xml",
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/check-inputs.scm",
+  "examples/languages/elixir/managed-check-inputs.json",
+  "examples/languages/elixir/managed-extra-inputs.json",
+  "examples/languages/elixir/manifest.scm",
+  "examples/languages/elixir/mix.exs",
+  "examples/languages/elixir/mix.lock",
+  "examples/languages/elixir/package.scm",
+  "examples/languages/elixir/scripts/locked-hex.exs",
   "examples/languages/lua/.tool-versions",
   "examples/languages/lua/check-inputs.scm",
   "examples/languages/lua/luarocks-archives.json",
@@ -1020,6 +1044,7 @@ inputs = [
   "examples/languages/kotlin/.tool-versions",
   "examples/languages/kotlin/gradle/.java-version",
   "examples/languages/kotlin/gradle/.tool-versions",
+  "examples/languages/elixir/.tool-versions",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/perl/.perl-version",
@@ -1071,6 +1096,11 @@ inputs = [
   "examples/languages/kotlin/gradle/flake.nix",
   "examples/languages/kotlin/gradle/managed-extra-inputs.json",
   "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/check-inputs.nix",
+  "examples/languages/elixir/flake.lock",
+  "examples/languages/elixir/flake.nix",
+  "examples/languages/elixir/managed-check-inputs.json",
   "examples/languages/lua/check-inputs.nix",
   "examples/languages/lua/flake.lock",
   "examples/languages/lua/flake.nix",
@@ -1123,6 +1153,10 @@ inputs = [
   "examples/languages/kotlin/managed-extra-inputs.json",
   "examples/languages/kotlin/ktlint.scm",
   "examples/languages/kotlin/manifest.scm",
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/check-inputs.scm",
+  "examples/languages/elixir/managed-check-inputs.json",
+  "examples/languages/elixir/manifest.scm",
   "examples/languages/lua/check-inputs.scm",
   "examples/languages/lua/managed-check-inputs.json",
   "examples/languages/lua/manifest.scm",
@@ -1261,4 +1295,51 @@ projects = ["workbench-kotlin"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "kotlin-guix-portable", formats = ["archive"] },
+]
+
+[recipes.elixir-native]
+owner = "workbench-elixir"
+inputs = ["LICENSE", "examples/languages/elixir"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "elixir", "{artifact}"]
+
+[profiles.elixir-native]
+builder = "native"
+projects = ["workbench-elixir"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "elixir-native", formats = ["archive"] },
+]
+
+[recipes.elixir-nix-closure]
+owner = "workbench-elixir"
+inputs = ["LICENSE", "examples/languages/elixir", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.elixir-nix-closure]
+builder = "nix"
+projects = ["workbench-elixir"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "elixir-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "elixir-nix-closure", formats = ["archive"] },
+]
+
+[recipes.elixir-guix-portable]
+owner = "workbench-elixir"
+inputs = ["LICENSE", "examples/languages/elixir", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.elixir-guix-portable]
+builder = "guix"
+projects = ["workbench-elixir"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
 ]

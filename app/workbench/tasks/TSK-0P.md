@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-P: Add Elixir language support
@@ -39,7 +39,7 @@ relocatable profile.
 ## Delivery checklist
 
 - [x] Provide pinned Elixir and Erlang/OTP runtimes and verified Hex preparation for locked Mix projects.
-- [ ] Ship the Elixir starter and reference checks, qualify the eight targets, and document the supported release
+- [x] Ship the Elixir starter and reference checks, qualify the eight targets, and document the supported release
       profiles.
 
 ## Implementing-agent detail
@@ -72,9 +72,12 @@ existing artifact profiles to stage and verify releases.
 
 ## Implementation account
 
-Native Linux builds OTP from the authenticated source archive. macOS and Windows use the pinned target archives.
-Connected preparation uses Mix's frozen resolver and the signed Hex registry. Managed environments reuse the same locked
-sources through their fixed-output inputs.
+Native Linux builds OTP from the authenticated upstream source. The macOS archive has publisher attestation evidence.
+The Windows OTP ZIP and the Elixir ZIP use the pinned release digests recorded in the native asset catalog.
 
-Mix preparation retains verified dependencies in the configured cache across checkout snapshots. Scoped checks read the
-prepared tree through a read-only mount. Rebar3 and Mix compile into private output directories.
+Connected Mix preparation uses the frozen resolver and the signed Hex registry. Nix and Guix prepare the same locked
+sources from their fixed-output inputs. Scoped checks read the reusable source tree through a read-only mount and
+compile in separate output directories. Coverage counts executable lines in a shipped module that the tests never load.
+
+The consumer checks exercised starter creation and adoption. The reference checks, live Hex advisory checks, and
+relocated releases passed on all eight targets. The Windows release ran from a path with spaces.

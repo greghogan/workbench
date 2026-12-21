@@ -260,6 +260,18 @@ Decision map: [workbench-kotlin](examples/languages/kotlin/workbench/decision-ma
 
 Example Kotlin application.
 
+## workbench-elixir
+
+Applies to: `examples/languages/elixir/` and descendants.
+
+Decision map: [workbench-elixir](examples/languages/elixir/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Elixir application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then
