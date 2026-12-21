@@ -20,3 +20,4 @@ No records.
 - [workbench-typescript](../examples/languages/typescript/workbench/experiment-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/experiment-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/experiment-map.md)
+- [workbench-elixir](../examples/languages/elixir/workbench/experiment-map.md)
