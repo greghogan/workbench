@@ -495,13 +495,7 @@ export async function prepareIsolatedChecks(
     const bundledTools = sameBundles ? stagedBundle : join(scratch.directory, "bundle");
     if (!sameBundles && toolRoot === project && existsSync(distributionBundle))
       cpSync(distributionBundle, bundledTools, { recursive: true, mode: constants.COPYFILE_FICLONE });
-    const dependencies = await preparedMounts(
-      project,
-      directory,
-      env,
-      [...new Set(groups.flatMap(({ luaTrees }) => luaTrees ?? []))],
-      signal,
-    );
+    const dependencies = await preparedMounts(project, directory, env, groups, signal);
     for (const [index, group] of groups.entries()) {
       signal?.throwIfAborted();
       const scope = join(scratch.directory, String(index));
