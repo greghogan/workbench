@@ -76,6 +76,10 @@ export function standaloneTools(directory: string): Map<string, string> {
       if (!version || !/^\d{4}\.(?:0[1-9]|1[0-2])$/.test(version))
         throw new Error(`${path}: rakudo requires an exact YYYY.MM release`);
       tools.set(name, version);
+    } else if (name === "erlang") {
+      if (!version || !/^\d+(?:\.\d+){1,4}$/.test(version))
+        throw new Error(`${path}: erlang requires an exact Erlang/OTP release`);
+      tools.set(name, version);
     } else tools.set(name, exactVersion(version, path));
   }
   return tools;

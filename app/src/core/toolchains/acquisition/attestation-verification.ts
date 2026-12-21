@@ -2,17 +2,17 @@ import { bundleFromJSON } from "@sigstore/bundle";
 import { createHash } from "node:crypto";
 import { HashAlgorithm, TrustedRoot } from "@sigstore/protobuf-specs";
 import { Verifier, toSignedEntity, toTrustMaterial } from "@sigstore/verify";
-import type { ArtifactAttestation } from "./artifact-attestations.js";
+import { attestationSizeLimit, type ArtifactAttestation } from "./artifact-attestations.js";
 
 /** Authenticate a signed digest statement; streaming acquisition must still match that digest. */
 export function verifyAttestation(
   text: string,
   digest: string,
-  metadata: Pick<ArtifactAttestation, "signer" | "subject" | "roots" | "release" | "format">,
+  metadata: Pick<ArtifactAttestation, "signer" | "subject" | "roots" | "release" | "format" | "predicate">,
   algorithm: "sha256" | "sha512" = "sha256",
   artifact?: Buffer,
 ): void {
-  if (text.length > 2 * 1024 ** 2) throw new Error("artifact attestation exceeds its size limit");
+  if (text.length > attestationSizeLimit(metadata)) throw new Error("artifact attestation exceeds its size limit");
   let records: unknown[];
   try {
     const document = JSON.parse(text) as { attestations?: { bundle: unknown }[] };
@@ -50,6 +50,7 @@ export function verifyAttestation(
           const claim = bundle.content.messageSignature.messageDigest;
           if (
             metadata.release ||
+            metadata.predicate ||
             algorithm !== "sha256" ||
             !artifact ||
             claim.algorithm !== HashAlgorithm.SHA2_256 ||
@@ -76,7 +77,9 @@ export function verifyAttestation(
         if (
           statement._type !== "https://in-toto.io/Statement/v1" ||
           statement.predicateType !==
-            (metadata.release ? "https://in-toto.io/attestation/release/v0.2" : "https://slsa.dev/provenance/v1")
+            (metadata.release
+              ? "https://in-toto.io/attestation/release/v0.2"
+              : (metadata.predicate ?? "https://slsa.dev/provenance/v1"))
         )
           throw new Error("artifact attestation has an unexpected statement type");
         if (

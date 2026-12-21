@@ -55,6 +55,7 @@ import {
   buildRuby,
   buildPhp,
   buildPerl,
+  buildErlang,
   buildRakudo,
   rakudoStarSource,
   buildLua,
@@ -75,7 +76,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl" | "rakudo" | "lua";
+  build?: "ruby" | "php" | "perl" | "rakudo" | "lua" | "erlang";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -423,7 +424,13 @@ async function installLockedAsset(
           buildEnvironment,
         );
       } else if (asset.build) {
-        const build = { ruby: buildRuby, php: buildPhp, perl: buildPerl, rakudo: buildRakudo }[asset.build];
+        const build = {
+          ruby: buildRuby,
+          php: buildPhp,
+          perl: buildPerl,
+          rakudo: buildRakudo,
+          erlang: buildErlang,
+        }[asset.build];
         content = await build(
           content,
           staging,
