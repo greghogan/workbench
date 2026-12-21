@@ -18,6 +18,7 @@ report their results separately for each configured package and format. See the 
 | -------------------------------------------------------- | ---------------- | ------------------ | ------------------ | ------------------ | ------------- | --------------- | -------------- | ---------------- |
 | [C](../examples/languages/c/README.md)                   | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [C++](../examples/languages/cpp/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Elixir](../examples/languages/elixir/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -38,6 +39,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 
 - C: no advisory; coverage on Native Linux x64.
 - C++: no advisory; coverage on Native Linux x64.
+- Elixir: coverage on Native Linux x64.
 - Go: coverage on Native Linux x64.
 - Java: coverage on Native Linux x64.
 - JavaScript: coverage on Native Linux x64.

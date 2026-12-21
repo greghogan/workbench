@@ -14,7 +14,7 @@ import { syncReleaseIndexes } from "./releases.js";
 import { syncAgents } from "./agents.js";
 import { skillCatalog } from "../skills/skill-catalog.js";
 import { validateRecords, validateRelationships } from "./records.js";
-import { readChecks } from "../execution/checks/check-configuration.js";
+import { checkSuiteWarnings, readChecks } from "../execution/checks/check-configuration.js";
 import { ciMatrix } from "../execution/ci/ci.js";
 import { selectedCompiler } from "../toolchains/compilers.js";
 import { validateCommitPolicy } from "../git/commit.js";
@@ -46,21 +46,22 @@ type ValidationObserver = (phase: {
   status: "passed" | "failed";
 }) => void;
 
+interface ValidationReport {
+  errors: string[];
+  warnings: string[];
+  markdownFiles: number;
+}
+
 /** One validation observes one configuration; subsequent invocations acquire fresh values. */
-export function validationReport(
-  root: string,
-  observe?: ValidationObserver,
-): Promise<{ errors: string[]; markdownFiles: number }> {
+export function validationReport(root: string, observe?: ValidationObserver): Promise<ValidationReport> {
   return withConfigurationSnapshot(() =>
     withRepositoryReads(() => withRecordObservation(() => inspectValidation(root, observe))),
   );
 }
 
-async function inspectValidation(
-  root: string,
-  observe?: ValidationObserver,
-): Promise<{ errors: string[]; markdownFiles: number }> {
+async function inspectValidation(root: string, observe?: ValidationObserver): Promise<ValidationReport> {
   const errors: string[] = [];
+  const warnings: string[] = [];
   let last = performance.now(),
     started = new Date().toISOString(),
     issues = 0;
@@ -82,7 +83,7 @@ async function inspectValidation(
     errors.push(String(error));
   }
   for (const action of [
-    () => readChecks(root),
+    () => warnings.push(...checkSuiteWarnings(root, readChecks(root))),
     () => {
       if (existsSync(join(root, projectPaths.profiles))) readArtifactCatalog(root);
     },
@@ -185,10 +186,11 @@ async function inspectValidation(
     errors.push(String(error));
   }
   report("Validation documentation");
-  return { errors, markdownFiles: files.size };
+  return { errors, warnings, markdownFiles: files.size };
 }
 export async function validate(root: string, observe?: ValidationObserver): Promise<void> {
-  const { errors, markdownFiles } = await validationReport(root, observe);
+  const { errors, warnings, markdownFiles } = await validationReport(root, observe);
+  for (const warning of warnings) writeDiagnosticText(`Warning: ${warning}`);
   if (errors.length) {
     for (const error of errors) writeDiagnosticText(error);
     throw new Error(`Workbench validation failed (${String(errors.length)} issue(s)).`);

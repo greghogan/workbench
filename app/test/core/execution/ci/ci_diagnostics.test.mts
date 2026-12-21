@@ -163,6 +163,22 @@ test("workflow choices match the supported diagnostic platforms and groups", () 
   });
 });
 
+test("archive diagnostics use the selected root and target on the host", () => {
+  const project = "examples/languages/racket";
+  const plan = (releasePackage: string) =>
+    planDiagnostic(repository, "linux-arm64", "development", "project-archive", { project, releasePackage });
+  expect(plan("racket-native")).toMatchObject({
+    operation: { kind: "archive" },
+    candidate: false,
+    image: undefined,
+    releasePackage: "racket-native",
+  });
+  expect(plan("racket-guix-portable").store).toBe("guix");
+  expect(plan("racket-nix-closure").store).toBe("nix");
+  expect(() => plan("ocaml-native")).toThrow(/owned by/);
+  expect(() => plan("")).toThrow(/archive profile/);
+});
+
 test("registered project roots use their native profiles and configured network partitions", () => {
   const project = "examples/languages/c";
   const plan = planDiagnostic(repository, "linux-x64", "gcc", "project-checks", { project });

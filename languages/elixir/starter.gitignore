@@ -1,0 +1,10 @@
+/.direnv/
+/.envrc.local
+/build/
+/_build/
+/deps/
+/cover/
+/coverage/*
+!/coverage/coverage-summary.json
+/dist/
+/erl_crash.dump
