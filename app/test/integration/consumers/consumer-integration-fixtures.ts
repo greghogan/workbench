@@ -56,6 +56,11 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "std::ranges::count(data, needle)",
     after: "std::ranges::count(data, needle) + 1",
   },
+  elixir: {
+    path: "lib/workbench_count.ex",
+    before: "text |> String.split() |> length()",
+    after: "text |> String.split() |> Enum.drop(1) |> length()",
+  },
   go: {
     standaloneGate: true,
     path: "count.go",
