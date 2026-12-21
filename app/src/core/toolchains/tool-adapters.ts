@@ -115,7 +115,8 @@ const adapters: Record<string, ToolAdapter> = {
         ...probeFor(version)("elixir", "Elixir"),
         args: ["-e", "IO.write(System.version())"],
         match: "exact",
-        windowsSuffix: ".bat",
+        // Use the same upstream shell launcher the Mix runner uses on Windows.
+        windowsSuffix: "",
       },
     ],
   },
