@@ -1,5 +1,5 @@
-name: Elixir ARM64 qualification
-run-name: Elixir ARM64 qualification
+name: Elixir ARM64 managed checks
+run-name: Elixir ARM64 managed checks
 
 on:
   workflow_dispatch:
@@ -11,23 +11,20 @@ defaults:
   run:
     shell: bash
 
-env:
-  GH_TOKEN: ${{ github.token }}
-
 jobs:
-  archives:
-    name: ${{ matrix.builder }} ARM64
+  checks:
+    name: ${{ matrix.builder }} ARM64 checks
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.builder == 'guix' && 180 || 100 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { builder: native, runner: ubuntu-26.04-arm, profile: elixir-native }
+          - { builder: nix, runner: ubuntu-26.04-arm }
+          - { builder: guix, runner: ubuntu-24.04-arm }
     env:
       BUILDER: ${{ matrix.builder }}
-      PROFILE: ${{ matrix.profile }}
-      ELIXIR_ROOT: examples/languages/elixir
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,31 +33,18 @@ jobs:
       - uses: ./.github/actions/prepare-image-host
         with:
           architecture: arm64
-      - name: Verify runner and configure preparation
+      - name: Prepare the selected locked environment and test without networking
         run: |
           set -euo pipefail
           test "$(uname -m)" = aarch64
-          mkdir -p "$RUNNER_TEMP/elixir-evidence"
-          git rev-parse HEAD >"$RUNNER_TEMP/elixir-evidence/revision"
-          if [[ "$BUILDER" == native ]]; then
-            CHECK_ROOTS='["examples/languages/elixir"]' node scripts/ci-native-prerequisites.mts
-            node bin/workbench.mjs tools install --path "$ELIXIR_ROOT"
-          else
-            node bin/workbench.mjs config set --scope global "preparation.${BUILDER}_store" managed
-          fi
-      - name: Run configured native reference gate
-        if: matrix.builder == 'native'
-        run: |
-          node bin/workbench.mjs prepare --path "$ELIXIR_ROOT"
-          node bin/workbench.mjs check --path "$ELIXIR_ROOT" --stage ci --no-cache --plain \
-            --report "$RUNNER_TEMP/elixir-evidence/checks.json"
-      - name: Build and verify the configured release archive
-        run: |
-          node bin/workbench.mjs artifact build "$PROFILE" --kind release --target linux-arm64 --format archive \
-            --json >"$RUNNER_TEMP/elixir-evidence/archive.json"
+          node bin/workbench.mjs config set --scope global "preparation.${BUILDER}_store" managed
+          node bin/workbench.mjs offline-exec prepare "elixir-ci-${BUILDER}" --build --allow-hosted-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: elixir-${{ matrix.builder }}-arm64
-          path: ${{ runner.temp }}/elixir-evidence/
+          name: elixir-${{ matrix.builder }}-arm64-checks
+          path: |
+            ~/.cache/workbench/offline-profiles/
+            ~/.cache/workbench/check-logs/
+          if-no-files-found: ignore
           retention-days: 14
