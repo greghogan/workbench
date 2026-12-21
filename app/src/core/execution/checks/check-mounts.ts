@@ -12,6 +12,7 @@ import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
+import { scopedMixInstallation } from "../../toolchains/elixir-mix.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
 import { verifyCpanInstallation, perlCheckInstallation } from "../../toolchains/perl-manager.js";
@@ -446,13 +447,14 @@ export async function preparedMounts(
   project: string,
   directory: string,
   env: NodeJS.ProcessEnv,
-  luaTrees: readonly LuaTreeRole[],
+  groups: readonly CheckIsolationGroup[],
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
   const mounts: PreparedMount[] = [];
   const konan = env.WORKBENCH_PREPARE_HOST_CACHE ? undefined : scopedKotlinNative(directory);
   if (konan) mounts.push({ name: "konan", path: konan, variable: "WORKBENCH_CHECK_KONAN", environment: {} });
+  const luaTrees = [...new Set(groups.flatMap(({ luaTrees }) => luaTrees ?? []))];
   for (const { role, series, path } of await scopedLuaTree(project, directory, env, luaTrees, signal)) {
     mounts.push({
       name: "lua-" + role,
@@ -487,6 +489,14 @@ export async function preparedMounts(
       variable: "WORKBENCH_CHECK_PREPARED_RAKU",
       environment: { WORKBENCH_RAKU_RUNTIME: runtime },
     });
+  }
+  if (
+    groups.some(({ setup }) =>
+      setup.some((entry) => entry.directory === directory && entry.command.includes("elixir-mix-exec")),
+    )
+  ) {
+    const path = await scopedMixInstallation(directory, env, signal);
+    mounts.push({ name: "mix", path, variable: "WORKBENCH_CHECK_PREPARED_MIX", environment: {} });
   }
   return mounts;
 }

@@ -7,8 +7,12 @@ export interface ArtifactAttestation {
   signer: string;
   subject: string;
   roots: string;
+  predicate?: "https://spdx.dev/Document/v2.3";
   release?: { repository: string; tag: string };
 }
+
+export const attestationSizeLimit = (metadata: Pick<ArtifactAttestation, "predicate">) =>
+  (metadata.predicate === "https://spdx.dev/Document/v2.3" ? 8 : 2) * 1024 ** 2;
 
 export async function authenticateAttestation(
   metadata: ArtifactAttestation,
@@ -16,7 +20,7 @@ export async function authenticateAttestation(
   signal?: AbortSignal,
   artifactPath?: string,
 ): Promise<void> {
-  const proof = await artifactProof(metadata.url, 2 * 1024 ** 2, "artifact attestation", signal);
+  const proof = await artifactProof(metadata.url, attestationSizeLimit(metadata), "artifact attestation", signal);
   const { verifyAttestation } = await import("./attestation-verification.js");
   const artifact =
     artifactPath === undefined ? undefined : readBoundedFile(artifactPath, 256 * 1024 ** 2, "signed gem archive");
