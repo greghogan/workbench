@@ -90,6 +90,36 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  erlang: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      {
+        ...probeFor(version)("erl", "Erlang/OTP"),
+        args: [
+          "-noshell",
+          "-eval",
+          '{ok, _} = application:ensure_all_started(ssl), {ok, V} = file:read_file(filename:join([code:root_dir(), "releases", erlang:system_info(otp_release), "OTP_VERSION"])), io:put_chars(string:trim(V)), halt().',
+        ],
+        match: "exact",
+      },
+    ],
+  },
+  elixir: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: ["erlang"],
+    probes: ({ version }) => [
+      {
+        ...probeFor(version)("elixir", "Elixir"),
+        args: ["-e", "IO.write(System.version())"],
+        match: "exact",
+        // Use the same upstream shell launcher the Mix runner uses on Windows.
+        windowsSuffix: "",
+      },
+    ],
+  },
   perl: {
     artifactEnvironment: "perl",
     installer: "artifact",

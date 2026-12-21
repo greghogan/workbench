@@ -49,6 +49,26 @@ export function runtimeBuildCommands(signal: AbortSignal): RuntimeBuildCommands 
   };
 }
 
+/** Install OTP at its eventual prefix while keeping unpublished build output in a private image. */
+export async function buildErlang(
+  source: string,
+  staging: string,
+  destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
+  const env = runtimeBuildEnvironment(query, process.env, process.platform, ["elixir"]);
+  const options = { cwd: source, env };
+  const image = join(staging, "image");
+  reportImageTool("erlang", "configure");
+  await run("sh", ["./configure", `--prefix=${destination}`, "--without-javac", "--without-wx"], options);
+  reportImageTool("erlang", "compile");
+  await run("make", [`-j${String(cpuBudget())}`], options);
+  reportImageTool("erlang", "install");
+  await run("make", ["install", `DESTDIR=${image}`], options);
+  reportImageTool("erlang", "complete");
+  return join(image, destination);
+}
+
 export async function buildPerl(
   source: string,
   staging: string,
