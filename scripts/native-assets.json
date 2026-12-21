@@ -1614,6 +1614,119 @@
       }
     }
   },
+  "erlang": {
+    "28.5.0.11": {
+      "linux-x64": {
+        "url": "https://github.com/erlang/otp/releases/download/OTP-28.5.0.11/otp_src_28.5.0.11.tar.gz",
+        "sha256": "8a16d1cc815be6c3ae327cfafb56bc84b309334867df2cf477e6778dd215d717",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "erlang",
+        "tarReader": "stream",
+        "attestation": {
+          "url": "https://github.com/erlang/otp/releases/download/OTP-28.5.0.11/otp_src_28.5.0.11.tar.gz.sigstore",
+          "predicate": "https://spdx.dev/Document/v2.3",
+          "signer": "https://github.com/erlang/otp/.github/workflows/main.yaml@refs/tags/OTP-28.5.0.11",
+          "subject": "otp_src_28.5.0.11.tar.gz",
+          "roots": "scripts/keys/sigstore-trusted-root.jsonl"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://github.com/erlang/otp/releases/download/OTP-28.5.0.11/otp_src_28.5.0.11.tar.gz",
+        "sha256": "8a16d1cc815be6c3ae327cfafb56bc84b309334867df2cf477e6778dd215d717",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "build": "erlang",
+        "tarReader": "stream",
+        "attestation": {
+          "url": "https://github.com/erlang/otp/releases/download/OTP-28.5.0.11/otp_src_28.5.0.11.tar.gz.sigstore",
+          "predicate": "https://spdx.dev/Document/v2.3",
+          "signer": "https://github.com/erlang/otp/.github/workflows/main.yaml@refs/tags/OTP-28.5.0.11",
+          "subject": "otp_src_28.5.0.11.tar.gz",
+          "roots": "scripts/keys/sigstore-trusted-root.jsonl"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/erlef/otp_builds/releases/download/OTP-28.5.0.11/OTP-28.5.0.11-macos-arm64.tar.gz",
+        "sha256": "c731759fa210c5f973254ee0de40c71c606655e4bbde09ec4ef8f01878ff3866",
+        "format": "tar",
+        "strip": 0,
+        "bin": "bin",
+        "attestation": {
+          "url": "https://api.github.com/repos/erlef/otp_builds/attestations/sha256:c731759fa210c5f973254ee0de40c71c606655e4bbde09ec4ef8f01878ff3866",
+          "signer": "https://github.com/erlef/otp_builds/.github/workflows/build.yaml@refs/heads/main",
+          "subject": "otp.tar.gz",
+          "roots": "scripts/keys/sigstore-trusted-root.jsonl"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/erlang/otp/releases/download/OTP-28.5.0.11/otp_win64_28.5.0.11.zip",
+        "sha256": "ec976eb29b8a711d3a385cafd1f210a4678bb81beaba656e8e6b5ec3ae33e91c",
+        "format": "zip",
+        "strip": 0,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The published Sigstore statement covers the source and documentation archives. The release asset metadata supplies the Windows ZIP digest.",
+          "source": "https://github.com/erlang/otp/releases/tag/OTP-28.5.0.11",
+          "checked": "2026-12-21"
+        }
+      }
+    }
+  },
+  "elixir": {
+    "1.19.7": {
+      "linux-x64": {
+        "url": "https://github.com/elixir-lang/elixir/releases/download/v1.19.7/elixir-otp-28.zip",
+        "sha256": "3e76be45d819bc65f238c308ad29bcc91e06effeb6508a92f57dd65f48371e5c",
+        "format": "zip",
+        "strip": 0,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The published Sigstore statement signs the SBOM files. The ZIP is pinned to the release asset digest and the independently published SHA-256 sidecar.",
+          "source": "https://github.com/elixir-lang/elixir/releases/tag/v1.19.7",
+          "checked": "2026-12-21"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://github.com/elixir-lang/elixir/releases/download/v1.19.7/elixir-otp-28.zip",
+        "sha256": "3e76be45d819bc65f238c308ad29bcc91e06effeb6508a92f57dd65f48371e5c",
+        "format": "zip",
+        "strip": 0,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The published Sigstore statement signs the SBOM files. The ZIP is pinned to the release asset digest and the independently published SHA-256 sidecar.",
+          "source": "https://github.com/elixir-lang/elixir/releases/tag/v1.19.7",
+          "checked": "2026-12-21"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/elixir-lang/elixir/releases/download/v1.19.7/elixir-otp-28.zip",
+        "sha256": "3e76be45d819bc65f238c308ad29bcc91e06effeb6508a92f57dd65f48371e5c",
+        "format": "zip",
+        "strip": 0,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The published Sigstore statement signs the SBOM files. The ZIP is pinned to the release asset digest and the independently published SHA-256 sidecar.",
+          "source": "https://github.com/elixir-lang/elixir/releases/tag/v1.19.7",
+          "checked": "2026-12-21"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/elixir-lang/elixir/releases/download/v1.19.7/elixir-otp-28.zip",
+        "sha256": "3e76be45d819bc65f238c308ad29bcc91e06effeb6508a92f57dd65f48371e5c",
+        "format": "zip",
+        "strip": 0,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The published Sigstore statement signs the SBOM files. The ZIP is pinned to the release asset digest and the independently published SHA-256 sidecar.",
+          "source": "https://github.com/elixir-lang/elixir/releases/tag/v1.19.7",
+          "checked": "2026-12-21"
+        }
+      }
+    }
+  },
   "lua": {
     "5.4.9": {
       "linux-x64": {

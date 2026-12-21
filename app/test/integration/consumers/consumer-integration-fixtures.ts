@@ -36,6 +36,11 @@ export const consumerFaults: Record<string, { path: string; before: string; afte
     before: "std::ranges::count(data, needle)",
     after: "std::ranges::count(data, needle) + 1",
   },
+  elixir: {
+    path: "lib/workbench_count.ex",
+    before: "text |> String.split() |> length()",
+    after: "text |> String.split() |> Enum.drop(1) |> length()",
+  },
   go: {
     path: "count.go",
     before: "return bytes.Count(data, []byte{needle})",

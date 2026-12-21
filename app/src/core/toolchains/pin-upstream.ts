@@ -178,6 +178,8 @@ const sources: ReadonlyMap<string, Source> = new Map([
     }),
   ],
   ["rakudo", releases("rakudo/rakudo", "")],
+  ["elixir", releases("elixir-lang/elixir", "v")],
+  ["erlang", releases("erlang/otp", "OTP-")],
   ["cmake", releases("Kitware/CMake")],
   ["ninja", releases("ninja-build/ninja")],
   ["uv", releases("astral-sh/uv", "")],

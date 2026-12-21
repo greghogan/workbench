@@ -25,3 +25,4 @@
 - [workbench-typescript](../examples/languages/typescript/workbench/citation-map.md)
 - [workbench-lua](../examples/languages/lua/workbench/citation-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/citation-map.md)
+- [workbench-elixir](../examples/languages/elixir/workbench/citation-map.md)

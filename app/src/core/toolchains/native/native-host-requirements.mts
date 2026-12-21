@@ -65,6 +65,14 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
   )
     languages.push("raku");
   if (
+    runtime === "erlang" ||
+    roots.some((root) => {
+      const path = join(root, ".tool-versions");
+      return existsSync(path) && /^[\t ]*erlang[\t ]/m.test(readFileSync(path, "utf8"));
+    })
+  )
+    languages.push("elixir");
+  if (
     roots.some((root) => {
       const path = join(root, ".tool-versions");
       return existsSync(path) && /^[\t ]*chromium-headless-shell[\t ]/m.test(readFileSync(path, "utf8"));
@@ -93,6 +101,9 @@ export function nativeHostRequirements(
           ? ["build-essential", "perl"]
           : []),
         ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
+        ...(platform === "linux" && languages.includes("elixir")
+          ? ["build-essential", "libncurses-dev", "libssl-dev"]
+          : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
       ]),
     ],

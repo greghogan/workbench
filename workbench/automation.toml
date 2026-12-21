@@ -129,6 +129,7 @@ paths = [
   "examples/frameworks",
   "examples/languages/c",
   "examples/languages/cpp",
+  "examples/languages/elixir",
   "examples/languages/go/.envrc",
   "examples/languages/go/.gitignore",
   "examples/languages/go/.go-version",
@@ -236,6 +237,22 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ruby]
 paths = ["examples/languages/ruby"]
+depends_on = ["example-shared"]
+
+[input_groups.example-elixir]
+paths = ["examples/languages/elixir"]
+depends_on = ["example-shared"]
+
+[input_groups.example-elixir-prepare]
+paths = [
+  "examples/languages/elixir/.tool-versions",
+  "examples/languages/elixir/mix.exs",
+  "examples/languages/elixir/mix.lock",
+  "examples/languages/elixir/managed-check-inputs.json",
+  "examples/languages/elixir/managed-extra-inputs.json",
+  "examples/languages/elixir/scripts/coverage.exs",
+  "examples/languages/elixir/scripts/locked-hex.exs",
+]
 depends_on = ["example-shared"]
 
 [input_groups.example-lua]
@@ -718,6 +735,12 @@ path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
 
 [[check_suite]]
+language = "elixir"
+path = "examples/languages/elixir"
+input_groups = ["example-elixir"]
+check_inputs.setup = ["example-elixir-prepare"]
+
+[[check_suite]]
 language = "lua"
 path = "examples/languages/lua"
 input_groups = ["example-lua"]
@@ -874,6 +897,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/cpp"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/elixir"
 after = "."
 phase = "setup"
 

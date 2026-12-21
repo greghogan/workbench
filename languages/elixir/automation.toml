@@ -1,0 +1,49 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "prepare"]
+
+[[command]]
+role = "format"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "format"]
+
+[[command]]
+role = "type"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "compile"]
+
+[[command]]
+role = "test"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "test"]
+
+[command.coverage]
+report = "coverage-summary.json"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "coverage"]
+stages = ["commit", "ci"]
+environments = ["native"]
+
+[command.coverage.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+toolchain = false
+
+[[command]]
+role = "advisory"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "advisory"]
+online = true
+stages = ["ci"]
+
+[[command]]
+role = "release"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
+stages = []
+
+[[command]]
+role = "build"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
+stages = []
+
+[[command]]
+role = "format-write"
+command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "format-write"]
+stages = []

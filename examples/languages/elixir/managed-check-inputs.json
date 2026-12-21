@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    ".tool-versions": "79d3aa47aeb6bf467d1aebb5dd919b2de8ad8dfbb0dab72055a594f74c4e5706",
+    "managed-extra-inputs.json": "4f17a0eb985404b5471d7f54def0fd6fae57eccf8a6c05592bd4c6693b689070",
+    "mix.lock": "c9ac6701f3c8ad998ff1ad41c2faca4f1fed034f65c0c8c2eabdda6ef30e291e"
+  },
+  "inputs": [
+    {
+      "url": "https://builds.hex.pm/installs/1.19.0/hex-2.8.0-otp-28.ez",
+      "hash": "sha256-/lfIYA/SZBAjO/5fwjuUIINizzlY0UYc0CbFlOrOZ7I=",
+      "destination": "hex/hex-2.8.0.ez"
+    },
+    {
+      "url": "https://repo.hex.pm/tarballs/jason-1.4.5.tar",
+      "hash": "sha256-sMgjmWECvNAjmzwkROsAQJty9qFAwZULyLRX2DazBoQ=",
+      "destination": "hex/jason-1.4.5.tar"
+    },
+    {
+      "url": "https://github.com/erlang/rebar3/releases/download/3.27.0/rebar3",
+      "hash": "sha256-r4WqtB+f10vdY0Hr32/pyIB3qrn46sgjcVg/oC8rC98=",
+      "destination": "hex/rebar3"
+    },
+    {
+      "url": "https://repo.hex.pm/tarballs/telemetry-1.4.2.tar",
+      "hash": "sha256-ko9klQZlBgd4YsDRZGYJ7tiRpDJr7jEmulS2CvYf67E=",
+      "destination": "hex/telemetry-1.4.2.tar"
+    }
+  ]
+}

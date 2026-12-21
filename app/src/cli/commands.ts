@@ -147,6 +147,7 @@ const commands: Record<string, Admission> = {
   "raku-check-exec": { internal: true, policy: true },
   "perl-check-exec": { internal: true, policy: true },
   "lua-check-exec": { internal: true, policy: true },
+  "elixir-mix-exec": { internal: true, policy: true },
   "kotlin-gradle-exec": { internal: true, policy: true },
   "kotlin-gradle-verify-archive": { internal: true, policy: false },
   "perl-compare-abi": { internal: true, policy: true },
