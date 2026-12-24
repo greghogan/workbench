@@ -7,7 +7,11 @@ import { registerMavenCommands } from "./maven.js";
 import { listNativeTools } from "./native-tool-output.js";
 import { listToolProfiles } from "./tool-profile-output.js";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { nativeCheckEnvironment } from "../core/execution/checks/check-environment.js";
+import { readLanguageRoots } from "../core/projects/project-configuration.js";
+import { safeRelative } from "../core/runtime/files.js";
+import { refreshOcamlLock } from "../core/toolchains/ocaml-opam.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { listToolPins } from "./tool-pin-output.js";
 import { requireProjectRegistration } from "./project-admission.js";
@@ -49,6 +53,31 @@ export function registerToolCommands(program: Command, root: string): void {
       });
     });
   registerMavenCommands(tools, root);
+  tools
+    .command("ocaml-lock")
+    .description("Resolve a native OCaml lock against a pinned opam repository without building packages")
+    .option("--path <path>", "Registered OCaml root relative to the project; defaults to the current directory")
+    .option("--compiler <version>", "Select an exact OCaml compiler instead of the development pin")
+    .option("--snapshot <commit>", "Select an opam repository commit")
+    .option("--sha256 <digest>", "Expected SHA-256 of the pinned opam repository archive")
+    .option("--with-coverage", "Include Bisect_ppx in the native profile")
+    .action(
+      async (options: {
+        path?: string;
+        compiler?: string;
+        snapshot?: string;
+        sha256?: string;
+        withCoverage?: boolean;
+      }) => {
+        const directory = options.path === undefined ? process.cwd() : resolve(root, options.path);
+        const path = safeRelative(root, directory).replaceAll("\\", "/") || ".";
+        if (!readLanguageRoots(root).some((entry) => entry.path === path && entry.language === "ocaml"))
+          throw new Error("Select a registered OCaml root with --path");
+        const env = nativeCheckEnvironment(root, directory);
+        if (options.compiler !== undefined) env.WORKBENCH_OCAML_COMPILER = options.compiler;
+        await refreshOcamlLock(directory, env, options);
+      },
+    );
   tools
     .command("profiles")
     .description("List named compiler/runtime selections shared by local execution and CI")

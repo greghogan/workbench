@@ -102,6 +102,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   portable Mix checks.
 - [workbench:ADR-1F: Racket](decisions/ADR-1F.md) — Racket CS, locked package archives, and headless checks and
   releases.
+- [workbench:ADR-1G: OCaml](decisions/ADR-1G.md) — Verified opam switches, frozen source inputs, and Dune checks and
+  releases.
 
 ## Subproject decisions maps
 
@@ -123,3 +125,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/decision-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/decision-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/decision-map.md)

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { planCICache } from "../../../../src/core/execution/ci/ci-cache-plan.ts";
+import { hostedSwitchKey, planCICache } from "../../../../src/core/execution/ci/ci-cache-plan.ts";
 import type { CacheInspectionRequest } from "../../../../src/core/execution/ci/ci-cache-inspection.ts";
 import { parse } from "yaml";
 import { parse as parseTOML, stringify as stringifyTOML } from "smol-toml";
@@ -164,23 +164,27 @@ test.skipIf(process.platform !== "linux")(
     const config = configFromData(parseTOML(readFileSync(configPath, "utf8")), undefined, configPath);
     required(config.ci, "Expected fixture value: config.ci").cache = { artifacts: { llvm: "cache", clang: "cache" } };
     writeFileSync(configPath, stringifyTOML(config));
-    const keys = [];
-    for (const version of ["21.1.8", "22.1.8", "23.1.4"]) {
+    const versions = ["21.1.8", "22.1.8", "23.1.4"] as const;
+    const cached = versions.map((version) => {
       const fields = cacheTarget(root, checkout, { runtime: "clang", version, paths: ["examples/languages/c"] });
-      keys.push(fields["llvm-key"]);
       expect(fields["llvm-key"]).toMatch(/^llvm-v3-/);
       expect(fields["llvm-paths"]).toContain(join(root, "workbench-ci", "cache", "toolchains", "llvm"));
       expect(fields["llvm-paths"]).not.toContain("downloads");
-      expect(
-        required(fields["llvm-paths"], 'Fixture value fields["llvm-paths"]')
-          .split("\n")
-          .filter((path: string | string[]) => path.includes("toolchains/llvm/")),
-      ).toHaveLength(1);
+      const sdk = required(fields["llvm-paths"], 'Fixture value fields["llvm-paths"]')
+        .split("\n")
+        .filter((path) => path.includes(join("toolchains", "llvm") + "/"));
+      expect(sdk).toHaveLength(1);
       if (version !== "23.1.4") expect(fields["clang-paths"]).toContain(join("toolchains", "clang", version));
       else expect(fields["clang-key"]).toBeUndefined();
       expect(fields["llvm-paths"]).not.toContain(join("toolchains", "clang"));
-    }
-    expect(new Set(keys).size).toBe(1);
+      return { sdk, key: fields["llvm-key"], paths: fields["llvm-paths"] };
+    });
+    const [first, second, current] = cached;
+    expect(first?.sdk).toEqual(current?.sdk);
+    expect(second).toEqual(first);
+    expect(first?.paths).toContain(join("toolchains", "llvm-runtime"));
+    expect(current?.paths).not.toContain(join("toolchains", "llvm-runtime"));
+    expect(current?.key).not.toBe(first?.key);
     const action = parse(readFileSync(join(repository, ".github/actions/ci-cache/action.yml"), "utf8")) as {
       runs: { steps: import("../../../fixtures/workflow.mjs").WorkflowStep[] };
     };
@@ -280,4 +284,12 @@ test.each(["perl", "raku"])("focused %s downloads retain the locked files and om
   expect(paths).not.toContain(join(cache, "go-mod"));
   expect(paths).not.toContain(join(cache, "downloads", "composer"));
   expect(plan["downloads-key"]).toBeDefined();
+});
+
+test("a hosted switch key follows only the address and locked dependency inputs", () => {
+  const path = "examples/languages/ocaml";
+  const hash = hostedSwitchKey(process.cwd(), [path], "D:\\wb");
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(hostedSwitchKey(process.cwd(), [path], "C:\\wb")).not.toBe(hash);
+  expect(hostedSwitchKey(process.cwd(), ["examples/languages/nim"], "D:\\wb")).toBeUndefined();
 });

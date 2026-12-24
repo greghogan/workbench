@@ -1,0 +1,14 @@
+{
+  "bin/main.ml": {
+    "lines": {
+      "total": 6,
+      "covered": 5
+    }
+  },
+  "lib/workbench_count.ml": {
+    "lines": {
+      "total": 5,
+      "covered": 5
+    }
+  }
+}

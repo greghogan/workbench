@@ -1,4 +1,6 @@
+import { registeredSwitches } from "../storage/short-opam.js";
 import { luaInputFiles } from "../toolchains/lua-lock.mjs";
+import { opamBuildInputs } from "../toolchains/ocaml-opam-metadata.js";
 import { kotlinGradleInputs, usesMaven } from "../toolchains/jvm-build-system.js";
 import { inputStamp } from "../runtime/file-identity.js";
 import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
@@ -349,6 +351,7 @@ export function buildPaths(
     ...new Set([
       ".tool-versions",
       ...languages.flatMap((language) => languageInputs[language] ?? []),
+      ...(languages.includes("ocaml") ? opamBuildInputs(directory) : []),
       ...languageRoots.flatMap((entry) => [
         ...(usesMaven(entry) ? mavenInputs : []),
         ...(entry.build_system === "gradle" ? [...kotlinGradleInputs(directory), ...mavenInputs] : []),
@@ -385,6 +388,9 @@ export function buildPaths(
       architecture,
       compiler,
       runtime,
+      ...(environment === "native" && languages.includes("ocaml")
+        ? { ocamlCompiler: currentExecutionEnvironment().WORKBENCH_OCAML_COMPILER }
+        : {}),
       localCI,
       nativeArtifacts,
       microsoftSDK: microsoftSDK?.identity,
@@ -462,7 +468,7 @@ export function buildPaths(
     compilerSelection.compilerUse !== "none" &&
     execution.WORKBENCH_PREPARED !== "1" &&
     execution.WORKBENCH_DEVCONTAINER !== "1" &&
-    languages.some((language) => ["racket"].includes(language))
+    languages.some((language) => ["ocaml", "racket"].includes(language))
   ) {
     const owner = execution.WORKBENCH_LOCAL_CONFIG_ROOT;
     const packageCheckout = !execution.WORKBENCH_CONTAINER_CHECKOUT && owner ? realpathSync(owner) : checkout;
@@ -815,7 +821,7 @@ export function cleanCheckBuild(generation: CheckBuildGeneration, stillOwned: ()
     if (!existsSync(directory)) return true;
     if (buildUseBlocker(identity)) return false;
     withCacheLocksSync(
-      kind === "dependencies" ? [directory, ...[]].sort() : [],
+      kind === "dependencies" ? [directory, ...registeredSwitches(storageRoot, directory)].sort() : [],
       () => {
         withCacheMeasurementLocks([directory], () => {
           if (!stillOwned()) return;
@@ -823,7 +829,7 @@ export function cleanCheckBuild(generation: CheckBuildGeneration, stillOwned: ()
           if (kind === "dependencies") {
             guixProfileRegistrations(directory);
             releaseGuixProfiles(directory);
-            for (const prefix of []) removeOwnedCacheSync(prefix);
+            for (const prefix of registeredSwitches(storageRoot, directory)) removeOwnedCacheSync(prefix);
           }
           removeOwnedCacheSync(directory);
         });
@@ -855,7 +861,7 @@ export function cleanBuilds(paths: BuildPaths, dependencies = false): void {
         if (buildOwnerKey(owner) === buildOwnerKey(paths.identity)) {
           directories.push(directory);
           if (kind === "dependencies")
-            for (const prefix of []) registrations.add(prefix);
+            for (const prefix of registeredSwitches(paths.storageRoot, directory)) registrations.add(prefix);
           if (owner.environment === "guix" || owner.environment === "nix")
             registrations.add(join(paths.dependencyRoots, `${owner.environment}-${owner.fingerprint}`));
         }
@@ -867,7 +873,7 @@ export function cleanBuilds(paths: BuildPaths, dependencies = false): void {
         for (const directory of directories) {
           if (dependencies) {
             releaseGuixProfiles(directory);
-            for (const prefix of []) removeOwnedCacheSync(prefix);
+            for (const prefix of registeredSwitches(paths.storageRoot, directory)) removeOwnedCacheSync(prefix);
           }
           removeOwnedCacheSync(directory);
         }
