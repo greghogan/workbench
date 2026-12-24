@@ -16,7 +16,7 @@ import type { CompilerSelection } from "../../toolchains/compilers.js";
 const regularCheckStages = ["commit", "ci"] as const;
 const onlineCheckStages = ["ci", "pre-push"] as const;
 export const checkStages = [...regularCheckStages, "pre-push"] as const;
-export const preparedCheckInputs = ["mix", "racket"] as const;
+export const preparedCheckInputs = ["mix", "ocaml", "racket"] as const;
 export type PreparedCheckInput = (typeof preparedCheckInputs)[number];
 
 export function coverageVariant(check: ConfiguredCheck, coverage: NonNullable<ConfiguredCheck["coverage"]>) {
