@@ -1,12 +1,10 @@
-import { reviewWorkflows, type CommentSelection } from "../core/review/review-workflow.js";
-import { InvalidInput } from "../core/runtime/input-errors.js";
-import { DocumentReviewStore } from "../core/review/document-reviews.js";
+import { registerReviewCommands } from "./review-commands.js";
 import { projectPaths } from "../core/projects/project-paths.js";
 import { Command, CommanderError, Help, Option } from "commander";
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hasCollectionProject } from "../core/collections/collections.js";
-import { checkPolicyCompatibility } from "../core/collections/policy-compatibility.js";
+import { checkExecutionPolicyCompatibility } from "../core/collections/policy-compatibility.js";
 import { readUserConfig, userConfigValues } from "../core/configuration/user-config.js";
 import { diagnosticOptions } from "../core/diagnostics/diagnostic-contract.mjs";
 import { resolveDiagnosticOptions } from "../core/diagnostics/diagnostic-options.js";
@@ -22,6 +20,7 @@ import {
   LogScope,
   settleCleanup,
   UserFacingError,
+  writeDiagnosticText,
 } from "../core/diagnostics/diagnostics.mjs";
 import { configurePresentation } from "../core/diagnostics/presentation.js";
 import { terminalColumns } from "../core/diagnostics/terminal-text.js";
@@ -37,6 +36,7 @@ import { readConfig, readLanguageRoots } from "../core/projects/project-configur
 import { distributionRoot, projectRoot } from "../core/projects/project-context.js";
 import { registrationRoot } from "../core/projects/project-registration.js";
 import { inspectProjectRegistration, projectRegistration, Registration } from "../core/projects/project-registry.js";
+import { hookStatus, managedHookWarnings } from "../core/projects/projects.js";
 import { checkDocExamples } from "../core/records/doc-examples.js";
 import { formatFiles } from "../core/records/formatting.js";
 import { syncMaps } from "../core/records/maps.js";
@@ -44,10 +44,8 @@ import { syncRecordSequences } from "../core/records/record-sequences.js";
 import { syncReleaseIndexes } from "../core/records/releases.js";
 import { synchronize } from "../core/records/sync.js";
 import { validate } from "../core/records/validation.js";
-import { checkStagedPolicies } from "../core/review/commit-policies.js";
 import { checkSecrets } from "../core/runtime/secrets.js";
 import { withMicrosoftSDKOperation } from "../core/toolchains/msvc.js";
-import { registerAgentReviewCommands } from "./agent-review.js";
 import { registerCacheCommands } from "./cache.js";
 import { registerCheckCommands } from "./checks.js";
 import { registerCollectionCommands } from "./collections.js";
@@ -76,7 +74,6 @@ import { registerProjectCommands } from "./projects.js";
 import { registerIntegrationCommands } from "./branch-integration.js";
 import { registerRecordCommands } from "./records.js";
 import { registerReleaseCommands } from "./releases.js";
-import { explainReview, reviewInteractively } from "./review.js";
 import { registerServerCommands } from "./server.js";
 import { registerSetupCommands } from "./setup.js";
 import { registerSkillCommands } from "./skills.js";
@@ -308,56 +305,7 @@ export function createCLI(root: string = projectRoot()) {
   registerReleaseCommands(program, root);
   registerFeedbackCommands(program, root);
   registerServerCommands(program, root, () => diagnosticSession?.directory);
-  const review = registerCommand(program, "review")
-    .description("Review protected records or record agent change and task review")
-    .option("--commit <revision>", "Review protected files in one retained commit")
-    .option("--explain <path>", "Explain confirmation of one project-relative file without changing it")
-    .action((options: { commit?: string; explain?: string }) => {
-      if (options.explain !== undefined) {
-        explainReview(root, options.explain, options.commit);
-        return;
-      }
-      return reviewInteractively(root, undefined, options.commit);
-    });
-  registerAgentReviewCommands(review, root);
-  review
-    .command("comments")
-    .description("Read submitted document comments by review ID or list open reviews")
-    .argument("[id...]")
-    .option("--all", "Read all reviews awaiting an agent in this checkout")
-    .option("--checkout <id>", "Require --all to run in the specified checkout")
-    .option("--project <id>", "Limit --all to a project and its descendants")
-    .option("--collection <id>", "Limit --all to a collection")
-    .addOption(
-      new Option("--workflow <page>", "Limit --all to the selected workflow page").choices([...reviewWorkflows]),
-    )
-    .action(async (ids: string[], options: CommentSelection & { all?: boolean }) => {
-      const store = new DocumentReviewStore(root);
-      if (Boolean(ids.length) === Boolean(options.all)) throw new InvalidInput("Supply either review IDs or --all");
-      if (options.checkout !== undefined && !options.all) throw new InvalidInput("--checkout requires --all");
-      if (!options.all && (options.project || options.collection || options.workflow))
-        throw new InvalidInput("--project, --collection, and --workflow require --all");
-      if (options.project && options.collection) throw new InvalidInput("Select either --project or --collection");
-      const { openCommentIds, writeReviews } = await import("./review-comments.js");
-      if (options.all) {
-        ids = openCommentIds(root, store, options);
-      }
-      await writeReviews(store, ids, Boolean(options.all));
-    });
-  review
-    .command("addressed")
-    .description("Mark a document review as addressed")
-    .argument("<id>")
-    .action((id: string) => {
-      new DocumentReviewStore(root).close(id);
-      console.log("Marked review addressed.");
-    });
-  review
-    .command("check", { hidden: true })
-    .argument("<repository>", "Owning checkout for the staged review receipt")
-    .action((repository: string) => {
-      checkStagedPolicies(resolve(repository), process.env.WORKBENCH_REVIEW_TREE);
-    });
+  registerReviewCommands(program, root);
   registerCommand(program, "update-prepare", { hidden: true }).action(async () => {
     if (!process.env.WORKBENCH_UPDATE_PREPARATION || realpathSync(process.env.WORKBENCH_UPDATE_PREPARATION) !== root)
       throw new Error("update-prepare is an internal operation; use 'workbench update REVISION'");
@@ -385,7 +333,11 @@ export function createCLI(root: string = projectRoot()) {
   registerCommand(program, "validate")
     .description("Validate structure and generated files without running project check commands")
     .argument("[root]", "Project tree", undefined)
-    .action((requested?: string) => validate(requested ? resolve(requested) : root));
+    .action((requested?: string) => {
+      const project = requested ? resolve(requested) : root;
+      for (const warning of managedHookWarnings(hookStatus(project))) writeDiagnosticText("Warning: " + warning);
+      return validate(project);
+    });
   registerEnvironmentInternals(program, root);
   registerDevelopmentCommands(program, root);
   registerArtifactCommands(program, root);
@@ -482,7 +434,7 @@ export function createCLI(root: string = projectRoot()) {
       await requireProjectRegistration(explicitTree ? resolve(explicitTree) : root);
     if (admission.policy) {
       const requested = isGateCommand(action) || action.name() === "devcontainer-exec" ? action.args[0] : undefined;
-      checkPolicyCompatibility(requested ? resolve(requested) : root);
+      checkExecutionPolicyCompatibility(requested ? resolve(requested) : root);
     }
   });
   // Commander dispatches a subcommand before parsing its options. Most invocations

@@ -21,3 +21,4 @@ No records.
 - [workbench-lua](../examples/languages/lua/workbench/release-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/release-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/release-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/release-map.md)

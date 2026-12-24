@@ -3,6 +3,8 @@ import { validateHostedCI } from "../../../../src/core/execution/ci/ci-validatio
 import { registryRequest } from "../../../../src/core/artifacts/registry-api.ts";
 import { ciDestination } from "../../../../src/core/execution/ci/ci-destinations.ts";
 import { CIProvider } from "../../../../src/core/execution/ci/ci-hosting.ts";
+import { checkSuiteWarnings } from "../../../../src/core/execution/checks/check-configuration.ts";
+vi.mock("../../../../src/core/execution/checks/check-configuration.ts", () => ({ checkSuiteWarnings: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/ci-destinations.ts", () => ({ ciDestination: vi.fn() }));
 vi.mock("../../../../src/core/execution/ci/ci-workflows.ts", () => ({
   renderCIWorkflow: () => "stages: [check]\ncheck: {script: [true]}\n",
@@ -20,7 +22,12 @@ function destination() {
 }
 test("routine validation remains local and explicitly selected server validation checks parent and child without creating pipelines", async () => {
   destination();
-  await expect(validateHostedCI("/fixture", "gitlab")).resolves.toMatchObject({ scope: "local", valid: true });
+  vi.mocked(checkSuiteWarnings).mockReturnValue(["python@.: no check suite"]);
+  await expect(validateHostedCI("/fixture", "gitlab")).resolves.toMatchObject({
+    scope: "local",
+    valid: true,
+    warnings: ["python@.: no check suite"],
+  });
   expect(registryRequest).not.toHaveBeenCalled();
   vi.mocked(registryRequest).mockResolvedValue({ valid: true, errors: [], warnings: [] });
   await expect(validateHostedCI("/fixture", "gitlab", true)).resolves.toMatchObject({

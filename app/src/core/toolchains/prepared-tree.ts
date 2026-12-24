@@ -1,21 +1,62 @@
 import { parsePreparedReceipt } from "./prepared-receipt.js";
+import { writeAtomic } from "../runtime/file-publication.mjs";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { realpathSync, lstatSync, mkdirSync } from "node:fs";
 import { regularTree, InvalidInventoryEntry } from "../runtime/tree-inventory.js";
 import { createCacheScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { cacheScratchRoot } from "../storage/storage.js";
+import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
 import { stageOwnedCacheTree, withCacheWriter, type CachePublisher } from "../storage/cache-operations.js";
 import { dirname, join } from "node:path";
 import { hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
+import { ownedPath } from "../runtime/paths.js";
 
 export type Verification = "shape" | "content";
 
-async function inventory(directory: string, verification: Verification, signal?: AbortSignal) {
+/** Registered build generations own their prepared trees. Standalone preparation has a shared fallback. */
+export function preparedPackageDirectory(manager: string, identity: string, env: NodeJS.ProcessEnv) {
+  const cache = env.WORKBENCH_CACHE_HOME ?? userDirectory("cache");
+  // Prepared containers use the same package-cache mount for connected acquisition and offline execution.
+  const storage =
+    env.WORKBENCH_PREPARED === "1"
+      ? cache
+      : (env.WORKBENCH_PACKAGE_DEPENDENCIES_DIR ?? env.WORKBENCH_STORAGE_ROOT ?? cache);
+  return ownedPath(storage, `package-managers/${manager}/${identity}`);
+}
+
+/** Multiple launcher names can point at a single binary. Never cache probes across executions. */
+export async function toolFingerprints(paths: readonly string[], signal?: AbortSignal) {
+  const digests = new Map<string, string>();
+  const fingerprints: string[][] = [];
+  for (const path of paths) {
+    signal?.throwIfAborted();
+    const executable = realpathSync(path);
+    const digest = digests.get(executable) ?? (await hashFileAsync(executable, signal));
+    digests.set(executable, digest);
+    fingerprints.push([executable, digest]);
+  }
+  return fingerprints;
+}
+
+/** Trust the checked mount only after verification at scope creation. Unscoped roles may see mutable state. */
+export async function requirePreparedInput(
+  label: string,
+  receipt: string,
+  tree: string,
+  identity: string,
+  signal?: AbortSignal,
+) {
+  if (!(await preparedTreeReady(receipt, tree, identity, "content", signal)))
+    throw new Error(label + " missing or damaged; run workbench prepare for this root");
+}
+
+type Links = "reject" | "internal";
+async function inventory(directory: string, verification: Verification, signal?: AbortSignal, links: Links = "reject") {
   const shape = createHash("sha256"),
     content = createHash("sha256");
-  for await (const { path, name, file } of regularTree(directory, signal)) {
-    if (!file) shape.update(JSON.stringify([name, "directory"]));
+  for await (const { path, name, file, link } of regularTree(directory, signal, links)) {
+    if (link !== undefined) shape.update(JSON.stringify([name, "link", link]));
+    else if (!file) shape.update(JSON.stringify([name, "directory"]));
     else {
       shape.update(JSON.stringify([name, file.size, file.mode & 0o111]));
       if (verification === "content") content.update(await hashFileAsync(path, signal, file.size));
@@ -38,10 +79,11 @@ export async function writePreparedTreeReceipt(
   directory: string,
   identity: string,
   signal?: AbortSignal,
+  links: Links = "reject",
 ) {
-  const { shape, content } = await inventory(directory, "content", signal);
+  const { shape, content } = await inventory(directory, "content", signal, links);
   signal?.throwIfAborted();
-  writeFileSync(path, `${identity}\n${shape}\n${content}\n`);
+  writeAtomic(path, `${identity}\n${shape}\n${content}\n`, 0o600, () => signal?.throwIfAborted());
 }
 
 // A check using a previously prepared, read-only mount only needs its bound receipt.
@@ -62,12 +104,12 @@ export async function verifiedInstallation(
   receipt: string,
   directory: string,
   identity: string,
-  policy: { mount: "verified" } | { verify: Verification },
+  policy: { mount: "verified" } | { verify: Verification; links?: Links },
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
   if ("mount" in policy) return Boolean(preparedReceipt(receipt, directory, identity));
-  return preparedTreeReady(receipt, directory, identity, policy.verify, signal);
+  return preparedTreeReady(receipt, directory, identity, policy.verify, signal, policy.links);
 }
 
 export async function preparedTreeReady(
@@ -76,12 +118,13 @@ export async function preparedTreeReady(
   identity: string,
   verification: Verification,
   signal?: AbortSignal,
+  links: Links = "reject",
 ) {
   signal?.throwIfAborted();
   const proof = preparedReceipt(path, directory, identity);
   if (!proof) return false;
   try {
-    const actual = await inventory(directory, verification, signal);
+    const actual = await inventory(directory, verification, signal, links);
     return proof.shape === actual.shape && (verification === "shape" || proof.content === actual.content);
   } catch (error) {
     if (

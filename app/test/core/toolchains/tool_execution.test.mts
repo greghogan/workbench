@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, test } from "vitest";
-import { execute } from "../../../src/core/toolchains/tool-execution.ts";
+import { checkWindowsCommand, execute } from "../../../src/core/toolchains/tool-execution.ts";
 
 test("native execution needs no shell and preserves literal arguments", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench-tool-execution-")));
@@ -22,4 +22,19 @@ test("native execution needs no shell and preserves literal arguments", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("Windows command budgets count quoted backslashes, astral characters and the final NUL", () => {
+  expect(() => {
+    checkWindowsCommand(["x", "a".repeat(32764)]);
+  }).not.toThrow();
+  expect(() => {
+    checkWindowsCommand(["x", "a".repeat(32765)]);
+  }).toThrow(/32767/);
+  expect(() => {
+    checkWindowsCommand(["x", "🙂".repeat(16383)]);
+  }).toThrow(/32767/);
+  expect(() => {
+    checkWindowsCommand(["x", " " + "a".repeat(32760) + "\\"]);
+  }).toThrow(/32767/);
 });

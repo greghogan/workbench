@@ -1,0 +1,14 @@
+{
+  "bin/workbench-count.rkt": {
+    "lines": {
+      "total": 12,
+      "covered": 12
+    }
+  },
+  "lib/count.rkt": {
+    "lines": {
+      "total": 8,
+      "covered": 8
+    }
+  }
+}

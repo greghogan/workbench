@@ -1,6 +1,6 @@
 import { assertGradleChecksums, mavenChecksums } from "../../../toolchains/maven/maven-lock.mjs";
 import { required, record, records, string, strings, stringRecord } from "../../../runtime/values.mjs";
-import { dependencyInputHash } from "../../../toolchains/dependency-identity.mjs";
+import { sha256Integrity, dependencyInputHash } from "../../../toolchains/dependency-identity.mjs";
 import { type ManagedSource, managedSource, managedDeclaration } from "./managed-source-contract.mjs";
 export interface PackagePlatform {
   os?: string[];
@@ -38,6 +38,12 @@ import {
   rakuLockFile,
   readRakuLock,
 } from "../../../toolchains/raku-lock.mjs";
+import {
+  racketArchiveDestination,
+  racketInputs,
+  racketLockFile,
+  readRacketLock,
+} from "../../../toolchains/racket-lock.mjs";
 import { cpanInputFiles, cpanLockFile, readCpanLock } from "../../../toolchains/cpan-lock.mjs";
 import {
   luaArchiveDestination,
@@ -87,7 +93,6 @@ export function readNpmLock(value: unknown): NpmLock {
 }
 
 const sha256 = (bytes: BinaryLike) => createHash("sha256").update(bytes).digest("hex");
-const sri = (hex: string) => `sha256-${Buffer.from(hex, "hex").toString("base64")}`;
 const text = (root: string, name: string) => readFileSync(join(root, name), "utf8");
 
 function artifact(url: string, hash: unknown, destination: string, platforms?: string[]) {
@@ -135,7 +140,7 @@ export function mavenCheckInputs(root: string) {
   return Array.from(checksums, ([path, digest]) =>
     artifact(
       origins[path] ?? `https://maven-central.storage-download.googleapis.com/maven2/${path}`,
-      sri(digest),
+      sha256Integrity(digest),
       `maven/${path}`,
     ),
   );
@@ -230,12 +235,12 @@ export function rubyCheckInputs(root: string) {
     if (!publicArchives.has(archive)) return [];
     const pin = publishers.get(archive);
     return [
-      artifact(`https://rubygems.org/downloads/${archive}`, sri(checksum), `gems/${archive}`, selected),
+      artifact(`https://rubygems.org/downloads/${archive}`, sha256Integrity(checksum), `gems/${archive}`, selected),
       ...(pin?.bundle === undefined
         ? [
             artifact(
               gemAttestationUrl(archive),
-              sri(pin?.proof_sha256 ?? sha256("[]")),
+              sha256Integrity(pin?.proof_sha256 ?? sha256("[]")),
               `gem-proofs/${archive}.json`,
               selected,
             ),
@@ -259,7 +264,11 @@ export function cargoCheckInputs(root: string) {
       const crate = string(entry.name, "Missing crate name"),
         version = string(entry.version, "Missing crate version");
       const name = `${crate}-${version}.crate`;
-      return artifact(`https://static.crates.io/crates/${crate}/${name}`, sri(entry.checksum), `cargo/${name}`);
+      return artifact(
+        `https://static.crates.io/crates/${crate}/${name}`,
+        sha256Integrity(entry.checksum),
+        `cargo/${name}`,
+      );
     });
 }
 
@@ -283,7 +292,7 @@ export function pythonCheckInputs(root: string) {
               .map((arch) => `linux-${arch}`);
       if (!selected.length) return [];
       if (!/^sha256:[a-f0-9]{64}$/.test(file.hash)) throw new Error(`Invalid locked Python integrity: ${name}`);
-      return [artifact(file.url, sri(file.hash.slice(7)), `python/${name}`, selected)];
+      return [artifact(file.url, sha256Integrity(file.hash.slice(7)), `python/${name}`, selected)];
     }),
   );
 }
@@ -315,15 +324,20 @@ export function composerCheckInputs(root: string) {
         if (!digest || !/^[a-f0-9]{64}$/.test(digest)) throw new Error(`Missing reviewed Composer integrity: ${key}`);
         return artifact(
           string(entry.dist.url, "Invalid Composer URL"),
-          sri(digest),
+          sha256Integrity(digest),
           `composer/${directory === "." ? "application" : directory}/${entry.name}/${digest}.zip`,
         );
       });
   });
 }
 
+interface ManagedExtraInputOverride {
+  inventory: Buffer;
+  sourceBytes: ReadonlyMap<string, Buffer>;
+}
+
 /** A builder consumes these dependency identities; dependency resolution stays in the language's lock. */
-export function managedCheckInputs(root: string, registryBytes?: Buffer) {
+export function managedCheckInputs(root: string, registryBytes?: Buffer, proposedExtra?: ManagedExtraInputOverride) {
   const inputs: ManagedSource[] = [];
   const sourceHashes: Record<string, string> = {};
   for (const [file, generate, sources] of [
@@ -332,13 +346,30 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
       npmCheckInputs,
       ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".npmrc"],
     ],
+    [
+      racketLockFile,
+      (root: string) =>
+        readRacketLock(root)
+          .filter(({ platforms }) => !platforms || platforms.some((platform) => platform.startsWith("linux-")))
+          .map((entry) =>
+            artifact(
+              entry.url,
+              sha256Integrity(entry.sha256),
+              racketArchiveDestination(entry),
+              entry.platforms?.filter((platform) => platform.startsWith("linux-")),
+            ),
+          ),
+      racketInputs,
+    ],
     ["Cargo.lock", cargoCheckInputs, ["Cargo.toml", "Cargo.lock"]],
     ["uv.lock", pythonCheckInputs, ["pyproject.toml", "uv.lock"]],
     ["Gemfile.lock", rubyCheckInputs, ["Gemfile", "Gemfile.lock", gemPublisherFile]],
     [
       cpanLockFile,
       (root: string) =>
-        [...readCpanLock(root).archives].map(([path, entry]) => artifact(entry.url, sri(entry.sha256), `cpan/${path}`)),
+        [...readCpanLock(root).archives].map(([path, entry]) =>
+          artifact(entry.url, sha256Integrity(entry.sha256), `cpan/${path}`),
+        ),
       cpanInputFiles,
     ],
     [
@@ -353,12 +384,24 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
       luaLockFile,
       (root: string) =>
         readLuaArchives(root).flatMap((archive) => [
-          artifact(archive.url, sri(archive.sha256), luaArchiveDestination(archive)),
+          artifact(archive.url, sha256Integrity(archive.sha256), luaArchiveDestination(archive)),
           ...(archive.rockspec
-            ? [artifact(archive.rockspec.url, sri(archive.rockspec.sha256), luaRockspecDestination(archive))]
+            ? [
+                artifact(
+                  archive.rockspec.url,
+                  sha256Integrity(archive.rockspec.sha256),
+                  luaRockspecDestination(archive),
+                ),
+              ]
             : []),
           ...(archive.signature
-            ? [artifact(archive.signature.url, sri(archive.signature.sha256), luaArchiveDestination(archive) + ".sig")]
+            ? [
+                artifact(
+                  archive.signature.url,
+                  sha256Integrity(archive.signature.sha256),
+                  luaArchiveDestination(archive) + ".sig",
+                ),
+              ]
             : []),
         ]),
       luaInputFiles,
@@ -391,9 +434,10 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         sourceHashes[source] = dependencyInputHash(source, readFileSync(join(root, source)));
   }
   const extraFile = join(root, "managed-extra-inputs.json");
-  if (existsSync(extraFile)) {
-    const extra = managedDeclaration(JSON.parse(readFileSync(extraFile, "utf8")));
-    sourceHashes["managed-extra-inputs.json"] = sha256(readFileSync(extraFile));
+  const extraBytes = proposedExtra?.inventory ?? (existsSync(extraFile) ? readFileSync(extraFile) : undefined);
+  if (extraBytes) {
+    const extra = managedDeclaration(JSON.parse(extraBytes.toString("utf8")));
+    sourceHashes["managed-extra-inputs.json"] = sha256(extraBytes);
     if (extra.schema_version !== 1) throw new Error("Unknown managed extra-input schema");
     for (const [file, expected] of Object.entries(extra.source_hashes)) {
       if (
@@ -403,8 +447,8 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         file.split("/").some((part) => !part || part === ".." || part === ".")
       )
         throw new Error("Unsafe supplemental source path");
-      if (dependencyInputHash(file, readFileSync(join(root, file))) !== expected)
-        throw new Error(`${file}: refresh derived managed inputs`);
+      const source = proposedExtra?.sourceBytes.get(file) ?? readFileSync(join(root, file));
+      if (dependencyInputHash(file, source) !== expected) throw new Error(`${file}: refresh derived managed inputs`);
       sourceHashes[file] = expected;
     }
     inputs.push(...extra.inputs.map((entry) => artifact(entry.url, entry.hash, entry.destination, entry.platforms)));

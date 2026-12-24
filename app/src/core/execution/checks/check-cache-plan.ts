@@ -51,6 +51,7 @@ function checkPartitions(session: Session): ConfiguredCheck[][] {
             requiresWholeProjectCheck(check),
             build ? check.name : null,
             check.requiresBuild ?? [],
+            check.preparedInputs ?? [],
           ]);
     const partition = partitions.get(key);
     if (partition) partition.push(check);

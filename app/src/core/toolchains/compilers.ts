@@ -14,6 +14,8 @@ export interface CompilerSelection {
   compilerVersion?: string;
   toolchain?: string | false;
   environment?: string;
+  /** A focused session can omit analysis tools or the entire backend compiler. */
+  compilerUse?: "compile" | "none" | undefined;
 }
 const compareVersions = (left: string, right: string): number => left.localeCompare(right, "en", { numeric: true });
 
@@ -24,7 +26,7 @@ function exact(value: unknown, source: string): string {
 }
 
 /** Registry policy is shared by compiler selection, CI, dependencies, and build identities. */
-export function compilerPolicy(directory: string): (LanguageRoot & { standards: Record<string, string> }) | undefined {
+export function compilerPolicy(directory: string) {
   directory = realpathSync(directory);
   let root = directory;
   while (!existsSync(join(root, projectPaths.projects))) {
@@ -33,9 +35,7 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
     root = parent;
   }
   const entries = readLanguageRoots(root).filter((entry) => resolve(root, entry.path) === directory);
-  const native = entries.filter(
-    (entry) => entry.language === "c" || entry.language === "cpp" || entry.language === "lua",
-  );
+  const native = entries.filter((entry) => ["c", "cpp", "lua"].includes(entry.language));
   for (const entry of entries)
     if (
       !native.includes(entry) &&
@@ -98,13 +98,18 @@ export function compilerPolicy(directory: string): (LanguageRoot & { standards: 
   if (!existsSync(join(directory, ".llvm-version"))) throw new Error(`${policy.path}: C/C++ requires .llvm-version`);
   return {
     ...policy,
+    llvmAnalysis: native.some(({ language }) => language === "c" || language === "cpp"),
     standards: Object.fromEntries(
       native.map((entry) => [
-        entry.language === "lua" ? "c" : entry.language,
+        entry.language === "cpp" ? "cpp" : "c",
         required(entry.standard, "expected validated language standard"),
       ]),
     ),
   };
+}
+
+export function usesLLVMAnalysis(directory: string, selection: CompilerSelection): boolean {
+  return selection.compilerUse === undefined && (compilerPolicy(directory)?.llvmAnalysis ?? true);
 }
 
 export function selectedCompiler(
@@ -113,6 +118,7 @@ export function selectedCompiler(
   platform = process.platform,
   architecture?: string,
 ) {
+  if (selection.compilerUse === "none") return undefined;
   const profile = selectedToolProfile(directory, selection.toolchain, platform, architecture);
   const policy = compilerPolicy(directory);
   if (!policy) {

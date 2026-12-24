@@ -16,16 +16,17 @@ test.each(roots)("standalone %s ignores generated and personal files while retai
   try {
     copyFileSync(join(examples, example, ".gitignore"), join(root, ".gitignore"));
     execFileSync("git", ["-C", root, "init", "--quiet", "--template="]);
-    const retained = [".envrc", "coverage/coverage-summary.json", "source.txt", "workbench/config.toml"];
-    for (const path of [
+    const retained = [".envrc", "source.txt", "workbench/config.toml"];
+    const ignored = [
       ".envrc.local",
       ".direnv/environment",
       "build/objects/output.o",
       "dist/package/archive.tar",
       "coverage/coverage-final.json",
       "coverage/tests.json",
-      ...retained,
-    ]) {
+    ];
+    (example === "languages/nim" ? ignored : retained).push("coverage/coverage-summary.json");
+    for (const path of [...ignored, ...retained]) {
       const destination = join(root, path);
       mkdirSync(dirname(destination), { recursive: true });
       writeFileSync(destination, "fixture\n");

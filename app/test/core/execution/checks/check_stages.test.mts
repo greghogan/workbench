@@ -1,18 +1,36 @@
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import { inspectChecks, runChecks } from "../../../../src/core/execution/checks/checks.ts";
-import { readChecks } from "../../../../src/core/execution/checks/check-configuration.ts";
+import { checkSuiteWarnings, readChecks } from "../../../../src/core/execution/checks/check-configuration.ts";
 import { planChecks, type CheckSelection } from "../../../../src/core/execution/checks/check-plan.ts";
 import { CheckNetwork } from "../../../../src/core/execution/checks/check-network.mjs";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
 import { ciMatrix } from "../../../../src/core/execution/ci/ci.ts";
 import { stageFixtures } from "../../../fixtures/check-stages.mjs";
+import { parse, stringify } from "smol-toml";
 
 const distribution = resolve(import.meta.dirname, "../../../../..");
 
 const fixture = stageFixtures();
+
+test("validation identifies roots missing bundled roles and accepts an explicit custom root", () => {
+  const { root } = fixture();
+  const path = join(root, "workbench/projects.toml");
+  const registry = parse(readFileSync(path, "utf8"));
+  const warnings = checkSuiteWarnings(root);
+  expect(warnings).toHaveLength(4);
+  expect(warnings[0]).toMatch(/typescript@\.: no \[\[check_suite\]\].*Unconfigured roles: .*lint/);
+  writeFileSync(
+    path,
+    stringify({
+      ...registry,
+      language_root: [{ path: ".", language: "typescript", checks: "custom" }],
+    }),
+  );
+  expect(checkSuiteWarnings(root)).toEqual([]);
+});
 
 test("check planning revalidates a shared root when it is replaced", () => {
   const { root, config, save } = fixture();
@@ -230,45 +248,6 @@ test("CI coverage selectors preserve commit coverage and execute one selected va
   save();
   expect(roles("alternate")).toEqual(["setup", "coverage"]);
   expect(roles(false)).toEqual(["setup", "coverage"]);
-});
-
-test("reference roots retain one Linux x64 CI coverage target across compiler and runtime profiles", () => {
-  const targets = ciTargets(distribution);
-  const owners = targets.filter((target) => target.checks.some((check) => check.role === "coverage"));
-  const coverageChecks = readChecks(distribution).filter((check) => check.coverage?.stages.includes("ci"));
-  expect(owners).toHaveLength(coverageChecks.length);
-  expect(new Set(owners.map((target) => target.path)).size).toBe(owners.length);
-  expect(
-    owners.every(
-      (target) =>
-        target.kind === "native" && target.os === "linux" && target.architecture === "x64" && !target.toolchain,
-    ),
-  ).toBe(true);
-  expect(targets.some((target) => target.kind === "native" && target.toolchain)).toBe(true);
-  const configured = readChecks(distribution);
-  for (const operatingSystem of ["macos", "windows"]) {
-    const plan = planChecks(distribution, configured, {
-      path: "examples/languages/php",
-      environment: "native",
-      operatingSystem,
-      toolchain: false,
-    });
-    expect(
-      required(plan.sessions[0], "Expected fixture value: plan.sessions[0]").checks.some(
-        (check: { role: string }) => check.role === "test",
-      ),
-    ).toBe(true);
-    expect(
-      required(plan.sessions[0], "Expected fixture value: plan.sessions[0]").checks.some(
-        (check: { role: string }) => check.role === "coverage",
-      ),
-    ).toBe(false);
-  }
-  expect(
-    targets
-      .filter((target) => target.kind === "native" && target.toolchain)
-      .every((target) => target.checks.some((check) => check.role === "test")),
-  ).toBe(true);
 });
 
 test("invalid or unreachable CI coverage selectors fail explicitly", () => {

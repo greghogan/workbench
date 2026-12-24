@@ -179,6 +179,27 @@ test("failure excerpts omit protocol noise and bound large logs while preserving
   }
 });
 
+test.each([
+  "Main.hs:41:9: error: missing input",
+  'File "foo.ml", line 3, characters 2-8:',
+  "count.nim(4, 8) Error: invalid expression",
+  "main.rkt:2:9: unbound identifier",
+  "#=== ERROR while fetching sources for dune.3.25.0 ===#",
+  "OpamSolution.Fetch_fail: archive unavailable",
+])("focused output preserves %s amid progress lines", async (cause) => {
+  const root = mkdtempSync(join(tmpdir(), "wb-diagnostic-"));
+  try {
+    const path = join(root, "build.log");
+    const progress = "Compiling package\n".repeat(2000);
+    writeFileSync(path, progress + cause + "\ncontext line\n" + progress);
+    const excerpt = await checkFailureExcerpt(path);
+    expect(excerpt).toContain(cause);
+    expect(excerpt).toContain("context line");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("compiler warnings in the discarded middle retain their source and context under -Werror", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-compiler-excerpt-"));
   try {

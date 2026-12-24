@@ -9,7 +9,7 @@ import { type Project, type CheckDefinition } from "../../projects/project-model
 import { catalog, languageBuildDefinition } from "../../configuration/language-config.js";
 import { readCheckOrder } from "./check-order.js";
 import { checkEnvironment, type CheckEnvironment } from "../environments/environments.js";
-import { checkPolicy, commandArguments } from "./check-plan.js";
+import { checkPolicy, commandArguments, type PreparedCheckInput } from "./check-plan.js";
 import { checkInputGroups, type DeclaredCheckInputs } from "./check-input-scope.js";
 import {
   withConfigurationSnapshot,
@@ -33,6 +33,7 @@ export interface ConfiguredCheck {
   maxWorkers?: number;
   workerLimitSource?: "project" | "checkout" | "invocation";
   requiresSetup: boolean;
+  preparedInputs?: PreparedCheckInput[];
   requiresBuild?: string[];
   coverage: ReturnType<typeof checkPolicy>["coverage"];
   ciTargets?: import("./check-targets.js").CheckTargets;
@@ -112,6 +113,8 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   for (const suite of config.check_suite ?? []) {
     const registered = roots.find((entry) => entry.language === suite.language && entry.path === suite.path);
     if (!registered) throw new Error(`check_suite: register ${suite.language}@${suite.path} as a language root first`);
+    if (registered.checks === "custom")
+      throw new Error(`check_suite: ${suite.language}@${suite.path} declares checks = "custom"`);
     const definition = languages.find((entry) => entry.id === suite.language);
     if (!definition) throw new Error(`check_suite: unknown language '${suite.language}'`);
     const language = languageBuildDefinition(definition, registered.build_system);
@@ -157,6 +160,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
           "parallel",
           "max_workers",
           "requires_setup",
+          "prepared_inputs",
           "requires_build",
           "environment",
           "warn_seconds",
@@ -276,6 +280,7 @@ export function checkExecutionDescription(
     check.dockerImage,
     check.maxWorkers,
     check.requiresSetup,
+    ...(check.preparedInputs ? [{ preparedInputs: check.preparedInputs }] : []),
     check.requiresBuild,
     check.inputs,
     check.online,

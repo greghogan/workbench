@@ -556,7 +556,12 @@ export async function prepareIsolatedChecks(
           }
         }
       }
-      mountDependencies(dependencies.filter(({ luaTree }) => !luaTree || group.luaTrees?.includes(luaTree)));
+      mountDependencies(
+        dependencies.filter(
+          ({ luaTree, binding }) =>
+            (!luaTree || group.luaTrees?.includes(luaTree)) && (!binding || group.preparedInputs?.includes(binding)),
+        ),
+      );
       if (
         group.setup.some(
           ({ directory: root, command }) =>

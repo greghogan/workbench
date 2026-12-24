@@ -100,6 +100,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   verification.
 - [workbench:ADR-1E: Elixir](decisions/ADR-1E.md) — Compatible Elixir and Erlang/OTP runtimes, frozen Hex inputs, and
   portable Mix checks.
+- [workbench:ADR-1F: Racket](decisions/ADR-1F.md) — Racket CS, locked package archives, and headless checks and
+  releases.
 
 ## Subproject decisions maps
 
@@ -120,3 +122,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-lua](../examples/languages/lua/workbench/decision-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/decision-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/decision-map.md)

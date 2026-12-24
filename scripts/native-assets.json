@@ -1000,94 +1000,6 @@
       }
     }
   },
-  "llvm-runtime": {
-    "70.1-2": {
-      "linux-x64": {
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb",
-        "sha256": "58a154f6307289813da2276f900498ef536ae7c0522d2cf31a3c3c5cf62dfd9a",
-        "format": "deb",
-        "strip": 0,
-        "bin": "usr/lib/x86_64-linux-gnu",
-        "repository": {
-          "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/Release",
-          "signature": {
-            "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/Release.gpg",
-            "keys": "scripts/keys/ubuntu.asc",
-            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
-          },
-          "index": "main/binary-amd64/Packages.xz",
-          "indexSha256": "37cb57f1554cbfa71c5a29ee9ffee18a9a8c1782bb0568e0874b7ff4ce8f9c11",
-          "package": "libicu70",
-          "version": "70.1-2",
-          "architecture": "amd64"
-        }
-      },
-      "linux-arm64": {
-        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/libicu70_70.1-2_arm64.deb",
-        "sha256": "ac68372cf4a976e6a206858fd9b28c68e49d37d650b9b8653270038a6e7bc174",
-        "format": "deb",
-        "strip": 0,
-        "bin": "usr/lib/aarch64-linux-gnu",
-        "repository": {
-          "url": "https://ports.ubuntu.com/ubuntu-ports/dists/jammy/Release",
-          "signature": {
-            "url": "https://ports.ubuntu.com/ubuntu-ports/dists/jammy/Release.gpg",
-            "keys": "scripts/keys/ubuntu.asc",
-            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
-          },
-          "index": "main/binary-arm64/Packages.xz",
-          "indexSha256": "b80d1f097198f4a2d80f84db0252263d902051a695040acbc085f033048bc9bb",
-          "package": "libicu70",
-          "version": "70.1-2",
-          "architecture": "arm64"
-        }
-      }
-    }
-  },
-  "llvm-xml-runtime": {
-    "2.9.13+dfsg-1ubuntu0.14": {
-      "linux-x64": {
-        "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1ubuntu0.14_amd64.deb",
-        "sha256": "16e395b2c52d6ab232053468febc69f0876956ec2fae357a941a2a8dab36574f",
-        "format": "deb",
-        "strip": 0,
-        "bin": "usr/lib/x86_64-linux-gnu",
-        "repository": {
-          "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release",
-          "signature": {
-            "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release.gpg",
-            "keys": "scripts/keys/ubuntu.asc",
-            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
-          },
-          "index": "main/binary-amd64/Packages.xz",
-          "indexSha256": "68d9f0d67fbc308f0e4c5d29913a6129f0cfd121e61924a255950f72d1a84b78",
-          "package": "libxml2",
-          "version": "2.9.13+dfsg-1ubuntu0.14",
-          "architecture": "amd64"
-        }
-      },
-      "linux-arm64": {
-        "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1ubuntu0.14_arm64.deb",
-        "sha256": "1e85b731baabd51331d70a6392c652bc39fa2c231ff784555bd6a61631009387",
-        "format": "deb",
-        "strip": 0,
-        "bin": "usr/lib/aarch64-linux-gnu",
-        "repository": {
-          "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release",
-          "signature": {
-            "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release.gpg",
-            "keys": "scripts/keys/ubuntu.asc",
-            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
-          },
-          "index": "main/binary-arm64/Packages.xz",
-          "indexSha256": "e0519f161211f45d16fc5e9bca32c4fe5a0b4adac4cf1d6324960e72ddedcc7e",
-          "package": "libxml2",
-          "version": "2.9.13+dfsg-1ubuntu0.14",
-          "architecture": "arm64"
-        }
-      }
-    }
-  },
   "java": {
     "25.0.5+8": {
       "linux-x64": {
@@ -1995,6 +1907,63 @@
           "reason": "Gradle publishes SHA-256 for the distribution archive.",
           "source": "https://downloads.gradle.org/distributions/gradle-9.8.1-bin.zip.sha256",
           "checked": "2026-12-20"
+        }
+      }
+    }
+  },
+  "racket": {
+    "9.3": {
+      "linux-x64": {
+        "url": "https://download.racket-lang.org/releases/9.3/installers/racket-minimal-9.3-x86_64-linux-buster-cs.tgz",
+        "sha256": "8f469b7e93645fc876594470d884775aafff7688f530fd38be873fb44c71ca6a",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The upstream release page publishes SHA-256 for the relocatable tarball. It does not publish a detached signature for that archive.",
+          "source": "https://download.racket-lang.org/releases/9.3/",
+          "checked": "2026-12-21"
+        },
+        "glibcMinimum": "2.28",
+        "tarReader": "stream"
+      },
+      "linux-arm64": {
+        "url": "https://download.racket-lang.org/releases/9.3/installers/racket-minimal-9.3-aarch64-linux-buster-cs.tgz",
+        "sha256": "221a1f77ba11ab090ec5ff77c5a95abfe1f72d3b8b879d694fc5d807567015be",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The upstream release page publishes SHA-256 for the relocatable tarball. It does not publish a detached signature for that archive.",
+          "source": "https://download.racket-lang.org/releases/9.3/",
+          "checked": "2026-12-21"
+        },
+        "glibcMinimum": "2.28",
+        "tarReader": "stream"
+      },
+      "darwin-arm64": {
+        "url": "https://download.racket-lang.org/releases/9.3/installers/racket-minimal-9.3-aarch64-macosx-cs.tgz",
+        "sha256": "93c498c54804945c53412395e9ec7b33c56834f541710c2b3e161182be0c2670",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The upstream release page publishes SHA-256 for the relocatable tarball. It does not publish a detached signature for that archive.",
+          "source": "https://download.racket-lang.org/releases/9.3/",
+          "checked": "2026-12-21"
+        },
+        "tarReader": "stream"
+      },
+      "win32-x64": {
+        "url": "https://download.racket-lang.org/releases/9.3/installers/racket-minimal-9.3-x86_64-win32-cs.tgz",
+        "sha256": "eebeb6b02056bcc4196fe5fe843f8412402f247bae5fe297a1adcbc09edec471",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The upstream release page publishes SHA-256 for the relocatable tarball. It does not publish a detached signature for that archive.",
+          "source": "https://download.racket-lang.org/releases/9.3/",
+          "checked": "2026-12-21"
         }
       }
     }

@@ -12,6 +12,7 @@ import { buildPaths } from "../../artifacts/builds.js";
 import { NativeToolUnavailable } from "../../toolchains/tool-probes.js";
 import { checkGroupExecution, freshCheckSessions, scopedCheckGroups } from "./check-cache-plan.js";
 import {
+  receiptMiss,
   openCheckReceipt,
   revalidateCheckResults,
   saveCheckReceipts,
@@ -41,23 +42,46 @@ function selectReport(report: CheckRunResult, session: CheckPlan["sessions"][num
   };
 }
 
-export async function withScopedCheckGroups(
-  root: string,
-  options: CheckSelection,
-  plan: CheckPlan,
-  groups: Groups,
+/** Compose the scoped key in execution order. The build producer and consumer
+ * agree on the isolated key before any product identity is bound to it. */
+function scopedFingerprint(
+  inputs: CheckFingerprint,
+  backend: CheckIsolationBackend | undefined,
+  products?: readonly string[],
+) {
+  const source = backend && inputs.scopedSource ? inputDigest([inputs.key, backend.identity]) : inputs.key;
+  const key = products ? inputDigest([source, products]) : source;
+  return key === inputs.key ? inputs : { ...inputs, key };
+}
+
+export async function withScopedCheckGroups({
+  root,
+  options,
+  plan,
+  groups,
+  inputs,
+  run,
+  signal,
+  recordReport,
+  isolation,
+  freshOnly,
+}: {
+  root: string;
+  options: CheckSelection;
+  plan: CheckPlan;
+  groups: Groups;
   inputs: {
     before: () => ReturnType<typeof checkFingerprintBatch>;
     after: () => ReturnType<typeof checkFingerprintBatch>;
     observe: CheckPhaseObserver | undefined;
     admit: ((selected: CheckPlan) => void) | undefined;
-  },
-  run: CheckGateRunner,
-  signal?: AbortSignal,
-  recordReport?: (report: CheckRunResult) => void,
-  isolation?: { backend: CheckIsolationBackend | undefined },
-  freshOnly = false,
-): Promise<void> {
+  };
+  run: CheckGateRunner;
+  signal: AbortSignal | undefined;
+  recordReport: ((report: CheckRunResult) => void) | undefined;
+  isolation: { backend: CheckIsolationBackend | undefined } | undefined;
+  freshOnly: boolean;
+}): Promise<void> {
   const batch = inputs.before();
   const hasBuildOutputs = (group: Groups[number]) => group.build !== undefined || group.builds.length > 0;
   const observe = async (group: Groups[number], { scope, backend }: ReturnType<typeof checkGroupExecution>) => {
@@ -67,8 +91,7 @@ export async function withScopedCheckGroups(
     if (group.reusable) {
       try {
         if (!freshOnly || (backend && hasBuildOutputs(group))) {
-          inputs = await batch.fingerprint(group.evidence, scope);
-          if (backend && inputs.scopedSource) inputs.key = inputDigest([inputs.key, backend.identity]);
+          inputs = scopedFingerprint(await batch.fingerprint(group.evidence, scope), backend);
         } else if (backend) {
           captured = await batch.isolation(group.evidence, scope);
         }
@@ -129,12 +152,30 @@ export async function withScopedCheckGroups(
         if (!savedProducts.has(key)) savedProducts.set(key, checkBuildProductIdentity(directory, key));
         return savedProducts.get(key);
       });
-      if (identities.some((identity) => identity === undefined)) return undefined;
-      receiptInputs = { ...inputs, key: inputDigest([inputs.key, identities]) };
+      if (!identities.every((identity) => identity !== undefined)) return undefined;
+      receiptInputs = scopedFingerprint(inputs, undefined, identities);
     }
     return openCheckReceipt(root, options, { ...plan, sessions: [group.session] }, receiptInputs, group.path);
   };
   const entries = observations.map((observation) => receiptFor(observation));
+  // Resolve baselines lazily and before invalidation. Never persist file contents or environment values.
+  if (options.verbose ?? process.env.WORKBENCH_VERBOSE === "1") {
+    for (const [index, observation] of observations.entries()) {
+      const entry = entries[index],
+        { group, inputs: fingerprint } = observation;
+      if (entry?.hit) continue;
+      const reason = freshOnly
+        ? "fresh execution requested"
+        : !group.reusable
+          ? "always runs"
+          : !fingerprint
+            ? "inputs unavailable"
+            : !entry
+              ? "build products or ownership unverified"
+              : receiptMiss(entry, fingerprint).reason;
+      writeDiagnosticText("Check group " + group.path + ": " + reason + ".");
+    }
+  }
   const fresh = freshCheckSessions(
     plan,
     groups,
@@ -209,6 +250,7 @@ export async function withScopedCheckGroups(
           outputs: source.inputScope.outputs ?? [],
           source: source.scopedSource,
           backend,
+          preparedInputs: [...new Set(fresh.flatMap(({ preparedInputs }) => preparedInputs ?? []))],
           luaTrees: fresh
             .flatMap(({ command }) => {
               const index = command.indexOf("lua-check-exec");
@@ -251,19 +293,16 @@ export async function withScopedCheckGroups(
       for (const { group, inputs, scope, backend } of observations) {
         if (!inputs) continue;
         signal?.throwIfAborted();
-        const next = await current.revalidate(group.evidence, scope);
-        const key = backend && next.scopedSource ? inputDigest([next.key, backend.identity]) : next.key;
+        const next = scopedFingerprint(await current.revalidate(group.evidence, scope), backend);
         if (backend && !group.session.checks.some((check) => freshChecks.has(check)))
           for (const build of group.builds) {
             const buildKey = builders.get(build.name)?.inputs?.key;
             if (buildKey && freshChecks.has(build) && savedProducts.get(buildKey) !== executedProducts.get(buildKey))
               throw new Error(`Prerequisite outputs from '${build.name}' changed while checking; rerun the gate`);
           }
-        if (key === inputs.key) continue;
         const changed = changedRunInputs(inputs, next);
-        throw new Error(
-          `check inputs changed during execution; rerun checks (${changed.join(", ") || "input scope"} in ${group.path})`,
-        );
+        if (!changed) continue;
+        throw new Error(`check inputs changed during execution; rerun checks (${changed.join(", ")} in ${group.path})`);
       }
       return true;
     },

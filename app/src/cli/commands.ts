@@ -147,6 +147,7 @@ const commands: Record<string, Admission> = {
   "raku-check-exec": { internal: true, policy: true },
   "perl-check-exec": { internal: true, policy: true },
   "lua-check-exec": { internal: true, policy: true },
+  "racket-package-exec": { internal: true, policy: true },
   "elixir-mix-exec": { internal: true, policy: true },
   "kotlin-gradle-exec": { internal: true, policy: true },
   "kotlin-gradle-verify-archive": { internal: true, policy: false },
@@ -163,7 +164,8 @@ const commands: Record<string, Admission> = {
 
   "pre-push": { inspection: ["status", "list"], project: true, registration: true, policy: true, explicitRoot: true },
 
-  prepare: { project: true, registration: true, policy: true, explicitRoot: true },
+  // Prepare checks compatibility against the selected Git snapshot in its own handler.
+  prepare: { project: true, registration: true, explicitRoot: true },
 
   project: { launcher: true, explicitRoot: true, children: { status: { inspection: true } } },
 

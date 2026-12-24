@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
+  toolFingerprints,
+  preparedPackageDirectory,
   preparedReceipt,
   verifiedInstallation,
   prepareDependencies,
@@ -21,6 +23,21 @@ import {
   writePreparedTreeReceipt,
 } from "../../../src/core/toolchains/prepared-tree.ts";
 
+test("prepared containers retain the mounted package cache when build storage changes", () => {
+  const directory = mkdtempSync(join(tmpdir(), "workbench-prepared-mount-"));
+  try {
+    expect(
+      preparedPackageDirectory("racket", "verified", {
+        WORKBENCH_PREPARED: "1",
+        WORKBENCH_CACHE_HOME: join(directory, "cache"),
+        WORKBENCH_STORAGE_ROOT: join(directory, "outputs"),
+        WORKBENCH_PACKAGE_DEPENDENCIES_DIR: join(directory, "build-generation"),
+      }),
+    ).toBe(join(directory, "cache", "package-managers", "racket", "verified"));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 test("prepared dependencies distinguish metadata, missing files, and changed bytes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "workbench-prepared-tree-"));
   try {
@@ -151,6 +168,72 @@ test("ordinary reuse skips acquisition, explicit preparation refreshes inputs, a
     });
     await expect(prepareDependencies(opts)).rejects.toThrow();
     expect(build).not.toHaveBeenCalled();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "compiler switches bind internal aliases to their inventoried targets",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "wb-switch-"));
+    try {
+      const tree = join(root, "prefix"),
+        file = join(tree, "compiler"),
+        alias = join(tree, "cc"),
+        proof = join(root, "ready");
+      mkdirSync(tree);
+      writeFileSync(file, "one");
+      writeFileSync(join(tree, "compiler2"), "one");
+      symlinkSync("compiler", alias);
+      const signal = new AbortController().signal;
+      const ready = () => preparedTreeReady(proof, tree, "key", "content", signal, "internal");
+      await writePreparedTreeReceipt(proof, tree, "key", signal, "internal");
+      expect(await ready()).toBe(true);
+      writeFileSync(file, "two");
+      expect(await ready()).toBe(false);
+      writeFileSync(file, "one");
+      rmSync(alias);
+      symlinkSync("compiler2", alias);
+      expect(await ready()).toBe(false);
+      rmSync(alias);
+      symlinkSync("../ready", alias);
+      expect(await ready()).toBe(false);
+      rmSync(file);
+      expect(await ready()).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a cancelled inventory cannot replace a ready proof", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wb-cancel-"));
+  try {
+    const proof = join(root, "ready"),
+      tree = join(root, "payload");
+    mkdirSync(tree);
+    writeFileSync(join(tree, "file"), "old");
+    await writePreparedTreeReceipt(proof, tree, "old");
+    await expect(writePreparedTreeReceipt(proof, tree, "new", AbortSignal.abort())).rejects.toThrow();
+    expect(await preparedTreeReady(proof, tree, "old", "content")).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("tool fingerprints share one binary per selection and detect replacement at the same path", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wb-probes-"));
+  try {
+    const bin = join(root, "compiler");
+    writeFileSync(bin, "abc");
+    await expect(toolFingerprints([bin], AbortSignal.abort())).rejects.toThrow();
+    const initial = await toolFingerprints([bin, bin]);
+    expect(initial[0]).toEqual(initial[1]);
+    writeFileSync(join(root, "main.ml"), "print_endline");
+    expect(await toolFingerprints([bin, bin])).toEqual(initial);
+    writeFileSync(bin, "xyz");
+    expect(await toolFingerprints([bin, bin])).not.toEqual(initial);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

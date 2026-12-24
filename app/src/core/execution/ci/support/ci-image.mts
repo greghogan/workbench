@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { linuxImageSdkPackages } from "../../../toolchains/native/linux-sdk.mts";
 
 /** Local CI recipe. Node is authenticated before execution. */
 export function ciImageContext(
@@ -34,12 +35,13 @@ export function ciImageContext(
   cpSync(key, join(context, "node.asc"));
   signature.keys = "node.asc";
   writeFileSync(join(context, "bootstrap.json"), JSON.stringify(asset));
+  writeFileSync(join(context, "sdk-packages"), linuxImageSdkPackages(architecture).join("\n") + "\n");
   const hash = createHash("sha256")
     .update(
       JSON.stringify([
         image,
         architecture,
-        ...["Dockerfile", "bootstrap.py", "bootstrap.json", "node.asc"].map((name) =>
+        ...["Dockerfile", "bootstrap.py", "bootstrap.json", "node.asc", "sdk-packages"].map((name) =>
           readFileSync(join(context, name), "utf8"),
         ),
       ]),

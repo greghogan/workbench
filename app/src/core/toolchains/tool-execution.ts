@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { environmentValue } from "../execution/environments/host-environment.js";
 import { required } from "../runtime/invariants.js";
 import { processFailure } from "../runtime/process-outcome.mjs";
@@ -37,6 +37,42 @@ export function findTool(command: string, env = process.env, cwd = process.cwd()
   return undefined;
 }
 
+/** A selected environment can use an absolute executable or an absolute PATH entry. */
+export function findSelectedTool(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (isAbsolute(command)) return findTool(command, env);
+  if (/[\\/]/.test(command)) return undefined;
+  for (const directory of (environmentValue(env, "PATH") ?? "").split(delimiter)) {
+    if (!isAbsolute(directory)) continue;
+    const executable = findTool(join(directory, command), env);
+    if (executable) return executable;
+  }
+  return undefined;
+}
+
+/** CreateProcessW counts UTF-16 units including the NUL. Use the escaped argv representation,
+ * never the joined display form. Tools with smaller launcher limits use their own stdin protocol. */
+export function checkWindowsCommand(argv: readonly string[]) {
+  let size = 0;
+  for (const arg of argv) {
+    const quoted = !arg || /[ \t"]/.test(arg);
+    let escapes = 0;
+    for (const char of arg) {
+      if (char === '"') size += escapes + 1;
+      escapes = char === "\\" ? escapes + 1 : 0;
+    }
+    size += arg.length + 1 + (quoted ? 2 + escapes : 0);
+    if (size > 32767)
+      throw new Error(
+        "Windows command line exceeds 32767 UTF-16 units. Use the tool's response file or standard input.",
+      );
+  }
+}
+function checkedInvocation(command: string, args: string[], env = process.env, cwd = process.cwd()) {
+  const argv = commandInvocation(command, args, env, cwd);
+  if (process.platform === "win32") checkWindowsCommand(argv);
+  return argv;
+}
+
 export function commandInvocation(command: string, args: string[], env = process.env, cwd = process.cwd()): string[] {
   if (process.platform !== "win32" || /\.(?:exe|com)$/i.test(command)) return [command, ...args];
   const path = findTool(command, env, cwd) ?? command;
@@ -60,7 +96,7 @@ export function execute(
   } = {},
 ): string {
   const { capture, stdoutToStderr, stdin, ...rest } = options;
-  const invocation = commandInvocation(command, args, rest.env, rest.cwd);
+  const invocation = checkedInvocation(command, args, rest.env, rest.cwd);
   const result = spawnSync(required(invocation[0], "tool execution needs a command"), invocation.slice(1), {
     stdio: capture
       ? [stdin ?? "ignore", "pipe", "pipe"]
@@ -102,7 +138,7 @@ export async function executeOwnedTool(
     input?: string;
   },
 ): Promise<string> {
-  const [executable, ...arguments_] = commandInvocation(command, args, env, cwd);
+  const [executable, ...arguments_] = checkedInvocation(command, args, env, cwd);
   const file = required(executable, "tool execution needs a command");
   const options = {
     cwd,

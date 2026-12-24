@@ -5,7 +5,7 @@ import {
   platformEnvironmentNames,
   platformHostDirectories,
 } from "../environments/host-environment.js";
-import { nativeHostRequirements } from "../../toolchains/native/native-host-requirements.mjs";
+import { nativeHostRequirements } from "../../toolchains/native/native-host-requirements.mts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import {
   windowsGitExecutable,

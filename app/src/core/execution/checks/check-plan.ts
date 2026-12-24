@@ -11,8 +11,13 @@ import { readCheckOrder } from "./check-order.js";
 import { CheckNetwork, readCheckNetwork } from "./check-network.mjs";
 import type { CheckIsolationGroup } from "./check-isolation.js";
 import { normalizedCoverageReports } from "./coverage-contract.mjs";
+import type { CompilerSelection } from "../../toolchains/compilers.js";
 
-export const checkStages = ["commit", "ci"] as const;
+const regularCheckStages = ["commit", "ci"] as const;
+const onlineCheckStages = ["ci", "pre-push"] as const;
+export const checkStages = [...regularCheckStages, "pre-push"] as const;
+export const preparedCheckInputs = ["mix", "racket"] as const;
+export type PreparedCheckInput = (typeof preparedCheckInputs)[number];
 
 export function coverageVariant(check: ConfiguredCheck, coverage: NonNullable<ConfiguredCheck["coverage"]>) {
   // Legacy producers still share the checkout's coverage directory.
@@ -61,6 +66,20 @@ export type CheckPlan = ReturnType<typeof planChecks> & {
   isolated?: { directory: string; group: CheckIsolationGroup }[];
 };
 
+export function checkCompilerUse(
+  checks: readonly ConfiguredCheck[],
+  options: CompilerSelection,
+): CompilerSelection["compilerUse"] {
+  if (checks.some(({ language }) => language !== "lua")) return undefined;
+  const needsCompiler =
+    options.compiler !== undefined ||
+    options.compilerVersion !== undefined ||
+    checks.some(
+      ({ language, role }) => !["format", "format-write", "dependency-lock"].includes(role),
+    );
+  return needsCompiler ? "compile" : "none";
+}
+
 /** Assign display numbers in plan order before the scheduler can reorder checks. */
 export function checkNumbers({ sessions }: Pick<CheckPlan, "sessions">) {
   let total = 0;
@@ -88,13 +107,24 @@ export function checkPolicy(entry: CheckDefinition) {
     );
   if (entry.requires_setup !== undefined && typeof entry.requires_setup !== "boolean")
     throw new InvalidInput(`${entry.name}: requires_setup must be Boolean`);
+  const selectedInputs = selectedValues(
+    entry.prepared_inputs ?? [],
+    preparedCheckInputs,
+    `${entry.name}: prepared_inputs`,
+  );
+  const preparedInputs = preparedCheckInputs.filter((input) => selectedInputs.includes(input));
+  if (preparedInputs.length && (entry.role === "setup" || entry.requires_setup === false))
+    throw new InvalidInput(`${entry.name}: prepared_inputs requires a check that depends on setup`);
+  const defaultStages = entry.online ? onlineCheckStages : entry.role === "setup" ? checkStages : regularCheckStages;
   const stages = selectedValues(
-    entry.stages ?? (entry.extended ? [] : entry.online ? ["ci"] : [...checkStages]),
+    entry.stages ?? (entry.extended ? [] : [...defaultStages]),
     checkStages,
     `${entry.name}: stages`,
   );
   if (manualCheckRoles.includes(entry.role) && stages.length)
     throw new InvalidInput(`${entry.name}: ${entry.role} must be manual-only (stages = [])`);
+  if (stages.includes("pre-push") && !entry.online && entry.role !== "setup")
+    throw new InvalidInput(`${entry.name}: the pre-push stage requires online = true`);
   if (entry.role === "coverage") throw new InvalidInput(`${entry.name}: declare coverage as a test check's variant`);
   let coverage;
   if (entry.coverage !== undefined) {
@@ -121,7 +151,7 @@ export function checkPolicy(entry: CheckDefinition) {
       command: entry.coverage.command,
       report,
       stages: selectedValues(
-        entry.coverage.stages ?? (entry.online ? stages : [...checkStages]),
+        entry.coverage.stages ?? (entry.online ? stages : [...regularCheckStages]),
         checkStages,
         `${entry.name}: coverage.stages`,
       ),
@@ -167,11 +197,16 @@ export function checkPolicy(entry: CheckDefinition) {
     ...(entry.parallel ? { parallel: true } : {}),
     extended: entry.extended ?? false,
     requiresSetup: entry.requires_setup ?? true,
+    ...(preparedInputs.length ? { preparedInputs } : {}),
   };
 }
 
 export function hostOperatingSystem(): string {
   return process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform;
+}
+
+function usesCITargets(stage: string | undefined): boolean {
+  return stage === "ci" || stage === "pre-push";
 }
 
 export function coverageApplies(
@@ -184,7 +219,7 @@ export function coverageApplies(
 ): boolean {
   const coverage = check.coverage;
   if (!coverage?.stages.includes(stage)) return false;
-  const targets = stage === "ci" ? coverage.ci : coverage;
+  const targets = usesCITargets(stage) ? coverage.ci : coverage;
   return targetExclusion(targets, { operatingSystem: os, environment, architecture, toolchain }) === undefined;
 }
 
@@ -260,9 +295,10 @@ export function planChecks(root: string, checks: ConfiguredCheck[], options: Che
     options.afterCommit === true && includeExtended(check) && check.stages.includes("commit");
   const inRegularStage = (check: ConfiguredCheck) => !stage || check.stages.includes(stage);
   const inStage = (check: ConfiguredCheck) =>
-    !alreadySelected(check) && (inRegularStage(check) || (includeExtended(check) && (!check.online || stage === "ci")));
+    !alreadySelected(check) &&
+    (inRegularStage(check) || (includeExtended(check) && (!check.online || usesCITargets(stage))));
   const ciExclusion = (check: ConfiguredCheck) =>
-    stage !== "ci" && !(includeExtended(check) && (!stage || !inRegularStage(check)))
+    !usesCITargets(stage) && !(includeExtended(check) && (!stage || !inRegularStage(check)))
       ? undefined
       : targetExclusion(check.ciTargets ?? {}, {
           operatingSystem: executionOS(override ?? check.environment),

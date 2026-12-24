@@ -113,6 +113,7 @@ __pycache__/
 !/app/src/core/toolchains/lua-lock.mjs
 !/app/src/core/toolchains/maven/maven-lock.mjs
 !/app/src/core/toolchains/raku-lock.mjs
+!/app/src/core/toolchains/racket-lock.mjs
 !/app/src/core/execution/environments/managed/managed-contract.mjs
 !/app/src/core/execution/environments/managed/guix-manager-cache.mjs
 !/scripts/managed-files.mjs
@@ -126,6 +127,7 @@ __pycache__/
 !/scripts/native-c-checks.mjs
 !/scripts/native-coverage.mjs
 !/scripts/cmake-targets.mjs
+!/app/src/core/toolchains/native/linux-sdk.mjs
 !/app/src/core/toolchains/native/native-host-requirements.mjs
 !/scripts/native-pgo.mjs
 !/scripts/optimization-artifact.mjs
@@ -209,3 +211,4 @@ __pycache__/
 /examples/languages/lua/library/citations/
 /examples/languages/kotlin/library/citations/
 /examples/languages/elixir/library/citations/
+/examples/languages/racket/library/citations/

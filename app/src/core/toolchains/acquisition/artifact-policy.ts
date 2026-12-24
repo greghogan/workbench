@@ -12,6 +12,21 @@ export interface ArchiveFilter {
 
 export const filterIdentity = (filter: ArchiveFilter): string => digest(JSON.stringify(filter));
 
+/** Installation and offline provenance must apply the same reviewed per-asset bounds. */
+export function toolArchiveLimits(asset: ToolAsset) {
+  const { entries = artifactLimits.entries, retained = artifactLimits.retained } = asset.archiveLimits ?? {};
+  if (!Number.isSafeInteger(entries) || entries < 1 || entries > 400_000)
+    throw new Error("artifact entry override must be between 1 and 400,000");
+  if (
+    !Number.isSafeInteger(retained) ||
+    retained < 1 ||
+    retained > 5 * 1024 ** 3 ||
+    (asset.archiveLimits?.retained !== undefined && asset.format !== "zip")
+  )
+    throw new Error("retained byte overrides require a ZIP archive and a limit between 1 byte and 5 GiB");
+  return { ...artifactLimits, entries, retained };
+}
+
 /** Record proof identities and trust digests, without copying whole keyrings into each installation. */
 export function acquisitionProvenance(asset: ToolAsset) {
   const signature = asset.signature ?? asset.checksums?.signature ?? asset.repository?.signature;
@@ -28,11 +43,12 @@ export function acquisitionProvenance(asset: ToolAsset) {
     phpExtensions: asset.phpExtensions,
     glibcMinimum: asset.glibcMinimum,
     // Source-build recipe changes invalidate the affected compiled installations.
-    buildRevision: asset.build ? { php: 3, ruby: 2, perl: 1, rakudo: 1, lua: 1, erlang: 1 }[asset.build] : undefined,
+    buildRevision: asset.build
+      ? { php: 3, ruby: 2, perl: 1, rakudo: 1, lua: 1, erlang: 1 }[asset.build]
+      : undefined,
     filter: asset.filter,
     limits: {
-      ...artifactLimits,
-      entries: asset.archiveLimits?.entries ?? artifactLimits.entries,
+      ...toolArchiveLimits(asset),
       windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog,
     },
     evidence: {

@@ -1,6 +1,6 @@
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { existsSync, readdirSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { completeCacheInspection, completeCacheInspectionAsync } from "../storage/cache-size.js";
 import { cacheSizeMarker, cacheGenerationMarker } from "../storage/cache-generation.mjs";
@@ -8,6 +8,7 @@ import { readLanguageRoots } from "../projects/project-configuration.js";
 import { readBuildGeneration, type BuildIdentity } from "../artifacts/builds.js";
 import { nativeInstallationPlan } from "./native/native-tools.js";
 import type { CompilerSelection } from "./compilers.js";
+import { checkCompilerUse, type CheckPlan, type CheckSelection } from "../execution/checks/check-plan.js";
 import { userDirectory } from "../storage/storage.js";
 import { ownedPath } from "../runtime/paths.js";
 import { withToolCacheAdmission } from "./tool-cache-lock.js";
@@ -77,6 +78,17 @@ export function selectedToolRequirements(
   return plan.map((entry) =>
     toolRequirement({ name: entry.tool, version: entry.version }, "directory" in entry ? entry.directory : undefined),
   );
+}
+
+export function checkToolRequirements(root: string, sessions: CheckPlan["sessions"], options: CheckSelection) {
+  return sessions
+    .filter(({ environment }) => environment === "native")
+    .flatMap(({ directory, checks }) =>
+      selectedToolRequirements(root, relative(root, directory).split(sep).join("/") || ".", {
+        ...options,
+        compilerUse: checkCompilerUse(checks, options),
+      }),
+    );
 }
 
 function retained(reference: ResultToolReference): boolean {

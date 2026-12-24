@@ -21,3 +21,4 @@ No records.
 - [workbench-lua](../examples/languages/lua/workbench/environment-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/environment-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/environment-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/environment-map.md)

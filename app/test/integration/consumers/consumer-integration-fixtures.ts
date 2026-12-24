@@ -56,6 +56,11 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "std::ranges::count(data, needle)",
     after: "std::ranges::count(data, needle) + 1",
   },
+  racket: {
+    path: "lib/count.rkt",
+    before: "(~> text (string-split whitespace) length)",
+    after: "(~> text (string-split whitespace) length add1)",
+  },
   elixir: {
     path: "lib/workbench_count.ex",
     before: "text |> String.split() |> length()",

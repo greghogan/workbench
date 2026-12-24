@@ -3,7 +3,7 @@ import { packageOutput } from "../artifacts/package-output.js";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { ownedPath, relativePath } from "../runtime/paths.js";
-import { macosSDK } from "../execution/checks/check-macos-isolation.js";
+import { selectMacosSDK } from "../execution/checks/check-macos-isolation.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { createCacheScratch } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
@@ -193,8 +193,7 @@ export async function executeLuaCheck(root: string, directory: string, distribut
         ),
         series: required(env.WORKBENCH_CHECK_LUA_SERIES, "Missing Lua series"),
       }));
-    if (process.platform === "darwin" && !env.SDKROOT)
-      env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
+    selectMacosSDK(env);
     const rockspec = configuredRockspec(root, directory);
     return prepareLuaTrees(
       { directory, distribution, tools: tools(), signal, env, ...(rockspec ? { rockspec } : {}) },
