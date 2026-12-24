@@ -17,10 +17,11 @@ export interface LanguageRoot {
   build_system?: "maven" | "gradle";
   rockspec?: string;
   path: string;
+  checks?: "custom";
   ci_environments?: string[];
   ci_versions?: string[];
   ci_platforms?: string[];
-  checks?: "custom";
+  ci_managed_architectures?: Record<string, string[]>;
   ci_compatibility?: boolean;
   standard?: string;
   compiler?: CompilerFamily;
