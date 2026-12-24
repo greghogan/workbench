@@ -1,4 +1,5 @@
 import { executeLuaCheck } from "../core/toolchains/lua-check.js";
+import { executeHaskellCabal } from "../core/toolchains/haskell-cabal.js";
 import { executeOcamlOpamRole } from "../core/toolchains/ocaml-opam.js";
 import { executeNimNimbleRole } from "../core/toolchains/nim-nimble.js";
 import { executeRacketPackageRole } from "../core/toolchains/racket-packages.js";
@@ -183,6 +184,20 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "lua-check-exec", { hidden: true })
     .argument("<role>")
     .action((role: string) => executeLuaCheck(root, process.cwd(), distributionRoot(root), role));
+  registerCommand(program, "haskell-cabal-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices([
+        "prepare",
+        "format",
+        "format-write",
+        "lint",
+        "compile",
+        "coverage",
+        "test",
+        "release",
+      ]),
+    )
+    .action((role: string) => executeHaskellCabal(process.cwd(), role));
   registerCommand(program, "ocaml-package-exec", { hidden: true })
     .addArgument(
       new Argument("<role>").choices([
@@ -339,7 +354,9 @@ export function registerToolInternals(program: Command, root: string): void {
                     ...(asset.build ? { build: asset.build } : {}),
                     ...(asset.runtimeLibraries === undefined ? {} : { runtimeLibraries: asset.runtimeLibraries }),
                     components,
-                    ...(baseline ? { comparison: nativeAbiChanges(baseline, tool, components) } : {}),
+                    ...(baseline
+                      ? { comparison: nativeAbiChanges(baseline, tool, components, basename(destination)) }
+                      : {}),
                   }),
               );
               if ((tool === "llvm" || tool === "clang") && asset.runtimeLibraries === undefined)

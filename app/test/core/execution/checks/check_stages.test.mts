@@ -250,6 +250,60 @@ test("CI coverage selectors preserve commit coverage and execute one selected va
   expect(roles(false)).toEqual(["setup", "coverage"]);
 });
 
+test("reference CI coverage follows each root's platform policy and excludes alternate toolchain profiles", () => {
+  const targets = ciTargets(distribution);
+  const owners = new Map<string, string[]>();
+  for (const target of targets) {
+    if (!target.checks.some((check) => check.role === "coverage")) continue;
+    expect(target.kind === "environment" || (target.kind === "native" && !target.toolchain)).toBe(true);
+    const platforms = owners.get(target.path) ?? [];
+    platforms.push(`${target.environment}/${target.os}/${target.architecture}`);
+    owners.set(target.path, platforms);
+  }
+  const configured = readChecks(distribution);
+  const coverageRoots = configured
+    .filter((check) => check.coverage?.stages.includes("ci"))
+    .map((check) => relative(distribution, check.directory).replaceAll("\\", "/") || ".");
+  expect([...owners.keys()].sort()).toEqual(coverageRoots.sort());
+  const managedPlatforms = ["guix", "nix"].flatMap((environment) =>
+    ["x64", "arm64"].map((architecture) => `${environment}/linux/${architecture}`),
+  );
+  const expandedCoverage = new Map([
+    ["examples/languages/ocaml", ["guix/linux/x64"]],
+    ["examples/languages/haskell", ["native/linux/x64", "guix/linux/x64", "nix/linux/x64"]],
+    [
+      "examples/languages/racket",
+      ["native/linux/x64", "native/linux/arm64", "native/macos/arm64", "native/windows/x64", ...managedPlatforms],
+    ],
+  ]);
+  for (const [path, actual] of owners)
+    expect(actual.sort(), path).toEqual((expandedCoverage.get(path) ?? ["native/linux/x64"]).sort());
+  expect(targets.some((target) => target.kind === "native" && target.toolchain)).toBe(true);
+  for (const operatingSystem of ["macos", "windows"]) {
+    const plan = planChecks(distribution, configured, {
+      path: "examples/languages/php",
+      environment: "native",
+      operatingSystem,
+      toolchain: false,
+    });
+    expect(
+      required(plan.sessions[0], "Expected fixture value: plan.sessions[0]").checks.some(
+        (check: { role: string }) => check.role === "test",
+      ),
+    ).toBe(true);
+    expect(
+      required(plan.sessions[0], "Expected fixture value: plan.sessions[0]").checks.some(
+        (check: { role: string }) => check.role === "coverage",
+      ),
+    ).toBe(false);
+  }
+  expect(
+    targets
+      .filter((target) => target.kind === "native" && target.toolchain)
+      .every((target) => target.checks.some((check) => check.role === "test")),
+  ).toBe(true);
+});
+
 test("invalid or unreachable CI coverage selectors fail explicitly", () => {
   const { root, config, save } = fixture();
   const coverage = required(config.check[1], "Expected fixture value: config.check[1]").coverage;

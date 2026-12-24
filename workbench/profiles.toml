@@ -576,6 +576,13 @@ inputs = [
   "examples/languages/kotlin/pom.xml",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/workbench-count.cabal",
+  "examples/languages/haskell/cabal.project",
+  "examples/languages/haskell/cabal.project.freeze",
+  "examples/languages/haskell/hackage-lock.json",
+  "examples/languages/haskell/managed-check-inputs.json",
+  "examples/languages/haskell/managed-extra-inputs.json",
   "examples/languages/nim/.tool-versions",
   "examples/languages/nim/.llvm-version",
   "examples/languages/nim/.gcc-version",
@@ -665,6 +672,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/haskell",
   "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/racket",
@@ -788,6 +796,17 @@ inputs = [
   "examples/languages/nim/package.nix",
   "examples/languages/nim/check-inputs.nix",
   "examples/languages/nim/flake.lock",
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/workbench-count.cabal",
+  "examples/languages/haskell/cabal.project",
+  "examples/languages/haskell/cabal.project.freeze",
+  "examples/languages/haskell/hackage-lock.json",
+  "examples/languages/haskell/managed-check-inputs.json",
+  "examples/languages/haskell/managed-extra-inputs.json",
+  "examples/languages/haskell/flake.nix",
+  "examples/languages/haskell/package.nix",
+  "examples/languages/haskell/check-inputs.nix",
+  "examples/languages/haskell/flake.lock",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -899,6 +918,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/haskell",
   "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/racket",
@@ -1018,6 +1038,16 @@ inputs = [
   "examples/languages/nim/manifest.scm",
   "examples/languages/nim/package.scm",
   "examples/languages/nim/check-inputs.scm",
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/workbench-count.cabal",
+  "examples/languages/haskell/cabal.project",
+  "examples/languages/haskell/cabal.project.freeze",
+  "examples/languages/haskell/hackage-lock.json",
+  "examples/languages/haskell/managed-check-inputs.json",
+  "examples/languages/haskell/managed-extra-inputs.json",
+  "examples/languages/haskell/manifest.scm",
+  "examples/languages/haskell/package.scm",
+  "examples/languages/haskell/check-inputs.scm",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1150,6 +1180,7 @@ inputs = [
   "examples/languages/kotlin/gradle/.tool-versions",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/haskell/.tool-versions",
   "examples/languages/nim/.tool-versions",
   "examples/languages/nim/.llvm-version",
   "examples/languages/nim/.gcc-version",
@@ -1219,6 +1250,10 @@ inputs = [
   "examples/languages/nim/flake.nix",
   "examples/languages/nim/managed-check-inputs.json",
   "examples/languages/nim/managed-extra-inputs.json",
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/flake.nix",
+  "examples/languages/haskell/managed-check-inputs.json",
+  "examples/languages/haskell/managed-extra-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -1288,6 +1323,10 @@ inputs = [
   "examples/languages/nim/manifest.scm",
   "examples/languages/nim/managed-check-inputs.json",
   "examples/languages/nim/managed-extra-inputs.json",
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/manifest.scm",
+  "examples/languages/haskell/managed-check-inputs.json",
+  "examples/languages/haskell/managed-extra-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1622,4 +1661,53 @@ projects = ["workbench-nim"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
+]
+
+
+[recipes.haskell-native]
+owner = "workbench-haskell"
+inputs = ["LICENSE", "examples/languages/haskell"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "release"]
+verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
+verify_inputs = ["examples/languages/haskell/scripts/release-verify.mjs"]
+
+[profiles.haskell-native]
+builder = "native"
+projects = ["workbench-haskell"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "haskell-native", formats = ["archive"] },
+]
+
+[recipes.haskell-nix-closure]
+owner = "workbench-haskell"
+inputs = ["LICENSE", "examples/languages/haskell", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.haskell-nix-closure]
+builder = "nix"
+projects = ["workbench-haskell"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "haskell-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "haskell-nix-closure", formats = ["archive"] },
+]
+
+[recipes.haskell-guix-portable]
+owner = "workbench-haskell"
+inputs = ["LICENSE", "examples/languages/haskell", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.haskell-guix-portable]
+builder = "guix"
+projects = ["workbench-haskell"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
 ]
