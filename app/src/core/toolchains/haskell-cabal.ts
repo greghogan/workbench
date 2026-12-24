@@ -78,7 +78,8 @@ export function cabalEnvironment(home: string, store: string, repository: string
   const config = join(home, "workbench.config");
   const path = (file: string) => {
     if (/[\r\n]/.test(file)) throw new Error("Cabal state paths cannot contain line breaks");
-    return file.replaceAll("\\", "/");
+    // Hackage Security needs a native drive root (D:\) when updating the Windows index.
+    return file;
   };
   writeFileSync(
     config,

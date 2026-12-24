@@ -1,11 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import { validateCabalPlan } from "../../../../examples/languages/haskell/scripts/cabal-plan.mts";
 import { parseHackageLock } from "../../../../examples/languages/haskell/scripts/hackage-lock.mts";
 import {
+  cabalEnvironment,
   executeHaskellCabal,
   scopedHaskellInstallation,
   selectedHaskellTools,
@@ -16,6 +26,20 @@ import * as toolExecution from "../../../src/core/toolchains/tool-execution.ts";
 
 const reference = resolve(import.meta.dirname, "../../../../examples/languages/haskell");
 const indexState = "2026-02-01T00:00:00Z";
+
+test("Cabal receives native cache and store paths including spaces", () => {
+  const home = mkdtempSync(join(tmpdir(), "cabal home-"));
+  try {
+    const store = join(home, "package store");
+    const env = cabalEnvironment(home, store, "repository workbench-hackage");
+    const lines = readFileSync(env.CABAL_CONFIG, "utf8").split("\n");
+    expect(lines).toContain(`remote-repo-cache: ${join(home, "packages")}`);
+    expect(lines).toContain(`store-dir: ${store}`);
+    expect(() => cabalEnvironment(home, "bad\npath", "")).toThrow("line breaks");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test.each([
   ["linux-x64", "artifact", "artifact"],
