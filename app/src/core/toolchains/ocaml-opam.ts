@@ -22,7 +22,7 @@ import { copyFileDigest, hashFileAsync } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
-import { createOwnedScratch, createWindowsDirectoryAlias } from "../runtime/owned-scratch.mjs";
+import { createOwnedScratch, shortWindowsScratchParent } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
 import { withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
@@ -177,17 +177,6 @@ export function initOpamArgs(repository: string, env: NodeJS.ProcessEnv, platfor
   return ["init", "--bare", "--yes", "--no-setup", "--no-opamrc", ...windows, "workbench", repository];
 }
 
-async function initializeOpam(repository: string, env: NodeJS.ProcessEnv, run: (args: string[]) => Promise<unknown>) {
-  // MSYS2 rsync cannot inspect the full, commit-qualified path in a deep Windows dependency cache.
-  // Only the source of this initial copy is temporary. Keep the installed switch at its permanent prefix.
-  const alias = await createWindowsDirectoryAlias(repository, 120);
-  try {
-    await run(initOpamArgs(alias?.path ?? repository, env));
-  } finally {
-    alias?.release();
-  }
-}
-
 async function prepareSwitch(
   directory: string,
   nativeOpam: string,
@@ -204,7 +193,6 @@ async function prepareSwitch(
   const offline = environment.WORKBENCH_OFFLINE === "1";
   const storage = environment.WORKBENCH_STORAGE_ROOT ?? userDirectory("cache");
   const opamRoot = join(destination, "opam");
-  const repository = join(destination, "repository");
   const env = localOpamEnvironment(environment, opamRoot);
   const opam = (args: string[], captureLimit?: number) =>
     executeOwnedTool(nativeOpam, args, { cwd: directory, env, signal, ...(captureLimit ? { captureLimit } : {}) });
@@ -234,35 +222,42 @@ async function prepareSwitch(
       if (opamText(markerFile).trim() !== identity)
         throw new Error(`Preserving unrecognized OCaml cache: ${destination}`);
       rmSync(opamRoot, { recursive: true, force: true });
-      rmSync(repository, { recursive: true, force: true });
       const recipes = new Set(
         lock.packages.map(
           (pkg) => `opam-repository-${selected.commit}/packages/${pkg.name}/${opamPackageIdentity(pkg)}`,
         ),
       );
-      const content = await unpackOpamRepository(
-        selected,
-        destination,
-        repository,
-        offline,
-        signal,
-        (prefix, path) => path === `${prefix}repo` || recipes.has(path.split("/").slice(0, 4).join("/")),
-      );
-      const sources = lock.packages.flatMap((pkg) =>
-        opamPackageSources(opamText(ownedPath(content, `packages/${pkg.name}/${opamPackageIdentity(pkg)}/opam`))),
-      );
-      const downloads = ownedPath(storage, "downloads/opam");
-      const uniqueSources = [
-        ...new Map(
-          sources.map((source) => [sourceCachePath(join(opamRoot, "download-cache"), source.checksum), source]),
-        ).entries(),
-      ];
-      const cached = await mapWork(
-        uniqueSources,
-        { capacity: 4, signal },
-        async ([local, source]) => [local, await acquireSource(downloads, source, offline, signal)] as const,
-      );
-      await initializeOpam(content, env, opam);
+      // opam resolves junctions before invoking rsync. Keep the verified source physically short
+      // while leaving the compiler switch at its permanent path.
+      const scratch = createOwnedScratch(shortWindowsScratchParent(destination), "opam-repo");
+      let cached: (readonly [string, string])[];
+      try {
+        const content = await unpackOpamRepository(
+          selected,
+          scratch.directory,
+          join(scratch.directory, "repository"),
+          offline,
+          signal,
+          (prefix, path) => path === `${prefix}repo` || recipes.has(path.split("/").slice(0, 4).join("/")),
+        );
+        const sources = lock.packages.flatMap((pkg) =>
+          opamPackageSources(opamText(ownedPath(content, `packages/${pkg.name}/${opamPackageIdentity(pkg)}/opam`))),
+        );
+        const downloads = ownedPath(storage, "downloads/opam");
+        const uniqueSources = [
+          ...new Map(
+            sources.map((source) => [sourceCachePath(join(opamRoot, "download-cache"), source.checksum), source]),
+          ).entries(),
+        ];
+        cached = await mapWork(
+          uniqueSources,
+          { capacity: 4, signal },
+          async ([local, source]) => [local, await acquireSource(downloads, source, offline, signal)] as const,
+        );
+        await opam(initOpamArgs(content, env));
+      } finally {
+        scratch.release();
+      }
       for (const [local, file] of cached) {
         mkdirSync(dirname(local), { recursive: true, mode: 0o700 });
         copyFileSync(file, local);
@@ -376,7 +371,7 @@ export async function refreshOcamlLock(
     const retainCoverage = selectedPackages?.some(({ name }) => name === "bisect_ppx");
     const build = required(base.WORKBENCH_BUILD_DIR, "Select a Workbench build directory");
     mkdirSync(build, { recursive: true, mode: 0o700 });
-    const scratch = createOwnedScratch(build, "opam-lock");
+    const scratch = createOwnedScratch(shortWindowsScratchParent(build), "opam-lock");
     try {
       const opamRoot = join(scratch.directory, "opam");
       const local = localOpamEnvironment(env, opamRoot);
@@ -396,7 +391,7 @@ export async function refreshOcamlLock(
         signal,
         (prefix, path) => path === `${prefix}repo` || (path.startsWith(`${prefix}packages/`) && path.endsWith("/opam")),
       );
-      await initializeOpam(content, local, run);
+      await run(initOpamArgs(content, local));
       await run(["switch", "create", switchName, "--empty", "--yes", "--no-switch"]);
       await run([
         "switch",
