@@ -1,0 +1,17 @@
+schema_version = 1
+id = "ocaml"
+name = "OCaml"
+summary = "OCaml with Dune, locked opam dependencies, and compiler checks"
+reference = "examples/languages/ocaml"
+manifests = ["dune-project"]
+native_tools = ["opam"]
+pass_environment = ["WORKBENCH_OCAML_COMPILER", "CC", "AR", "AS", "LD", "RANLIB", "CFLAGS", "CPPFLAGS", "LDFLAGS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"]
+starter = [
+  ".tool-versions", ".ocaml-version", ".gitignore", ".ocamlformat", "dune", "dune-project",
+  "workbench_count.opam", "opam-repository.json", "workbench_count.opam.locked",
+  "workbench_count.opam.locked.4.14.5", "workbench_count.opam.locked.4.14.5.win32-x64",
+  "workbench_count.opam.locked.win32-x64",
+  "bin/dune", "bin/main.ml", "lib/dune", "lib/workbench_count.ml", "lib/workbench_count.mli",
+  "test/dune", "test/test_count.ml", "scripts/coverage.mjs", "scripts/release-verify.mjs", "README.md", "LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

@@ -1,5 +1,6 @@
-import { acquisitionFiles, variableManifest } from "./ci-acquisition-files.js";
+import { readOpamProject } from "../../toolchains/ocaml-opam-metadata.js";
 import { artifactProofPath } from "../../toolchains/acquisition/artifact-proofs.js";
+import { acquisitionFiles, variableManifest } from "./ci-acquisition-files.js";
 import { cpanLockFile, readCpanLock } from "../../toolchains/cpan-lock.mjs";
 import { rakuLockFile, readRakuLock } from "../../toolchains/raku-lock.mjs";
 import { luaArchiveInputs, luaLockFile, readLuaArchives } from "../../toolchains/lua-lock.mjs";
@@ -16,17 +17,12 @@ import { basename, join, relative, resolve } from "node:path";
 import { ciBuildCachePaths, ciCacheEnvironment } from "./support/ci-layout.mjs";
 import { guixChannelFile } from "../environments/managed/managed-contract.mjs";
 
-export function planCICache(
-  project: string,
-  target: CacheInspectionRequest["target"],
-  cache: string,
-  compressionLevel = "3",
-) {
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
+function discoverCacheInputs(project: string, target: CacheInspectionRequest["target"], cache: string) {
   const source = distributionRoot(project);
   const roots = target.paths ?? ["."];
   const variables = ciCacheEnvironment(cache, join(cache, "..", "data"), true);
   const inputs = sourceInventory(project, roots);
-  const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
   // An installed artifact depends on its pin, not which roots declare the same pin.
   const pinInputs = (files: string[]) =>
     [...new Set(inputs(files).map(([path, value]) => JSON.stringify([basename(path), value.trim()])))].sort();
@@ -40,27 +36,6 @@ export function planCICache(
   ].sort();
   const platform = `${process.platform}-${process.arch}`;
   const windows = process.platform === "win32";
-  // Reacquire these prebuilt tools through the verified installer on each hosted job.
-  // Keep local reuse and reuse between roots within the job; reserve Actions storage
-  // for expensive builds rather than prebuilt SDK installations.
-  const redownload = new Set([
-    "llvm",
-    "clang",
-    "gcc",
-    "java",
-    "node",
-    "go",
-    "cmake",
-    "ninja",
-    "uv",
-    "shfmt",
-    "shellcheck",
-    "actionlint",
-    "cargo-nextest",
-    "cargo-llvm-cov",
-  ]);
-  // Project policy controls hosted retention only; installers still reuse verified local files.
-  // Collect every source identity in the same process as tool and package-manager planning.
   const sourceGroups = {
     acquisition: [
       "app/src/core/toolchains/tool-downloads.ts",
@@ -82,6 +57,7 @@ export function planCICache(
     packageManager: [
       "app/src/core/artifacts/package-manager.ts",
       "app/src/core/toolchains/toolchains.ts",
+      "app/src/core/toolchains/package-manager-pin.ts",
       "app/src/core/toolchains/tool-downloads.ts",
     ],
     container: [
@@ -101,6 +77,38 @@ export function planCICache(
   };
   const sourceFiles = [...new Set(Object.values(sourceGroups).flat())];
   const inspection = inspectCICache(project, { target, sources: sourceFiles });
+  return { source, roots, variables, inputs, pinInputs, guixChannels, platform, windows, sourceGroups, inspection };
+}
+
+export function planCICache(
+  project: string,
+  target: CacheInspectionRequest["target"],
+  cache: string,
+  compressionLevel = "3",
+) {
+  const { source, roots, variables, inputs, pinInputs, guixChannels, platform, windows, sourceGroups, inspection } =
+    discoverCacheInputs(project, target, cache);
+  // Reacquire these prebuilt tools through the verified installer on each hosted job.
+  // Keep local reuse and reuse between roots within the job; reserve Actions storage
+  // for expensive builds rather than prebuilt SDK installations.
+  const redownload = new Set([
+    "llvm",
+    "clang",
+    "gcc",
+    "java",
+    "node",
+    "go",
+    "cmake",
+    "ninja",
+    "uv",
+    "shfmt",
+    "shellcheck",
+    "actionlint",
+    "cargo-nextest",
+    "cargo-llvm-cov",
+  ]);
+  // Project policy controls hosted retention only; installers still reuse verified local files.
+  // Collect every source identity in the same process as tool and package-manager planning.
   const defaults = new Map(inspection.defaults.map((entry) => [entry.path, entry]));
   const retained = (tool: string) =>
     inspection.retention[tool] ? inspection.retention[tool] === "cache" : !redownload.has(tool);
@@ -213,6 +221,12 @@ export function planCICache(
       ? [pinInputs([".python-version"]), target.runtime === "python" ? target.version : undefined]
       : undefined,
   ]);
+  // Switches embed their absolute prefix. Never use a prefix-restore key or move a switch
+  // between projects. Preparation checks the selected compiler and all installed bytes again.
+  const windowsSwitch =
+    windows && !managed && plan.some((entry) => entry.tool === "opam" && retained(entry.tool))
+      ? hostedSwitchKey(project, roots, cache, tools)
+      : undefined;
   const managers = inspection.managers;
   const managerKey = hash([
     [...new Set(managers.map((entry) => entry.identity))].sort(),
@@ -271,6 +285,10 @@ export function planCICache(
       ]),
     ].join("\n"),
   );
+  if (windowsSwitch) {
+    output("ocaml-key", "opam-v1-" + platform + "-" + windowsSwitch);
+    output("ocaml-paths", join(cache, "opam"));
+  }
   if (managers.length || inputs(["Gemfile.lock"]).length) {
     output("package-managers-key", `package-managers-v1-${platform}-${managerKey}`);
     output(
@@ -350,6 +368,36 @@ export function planCICache(
   }
 
   return measuredPlan;
+}
+
+export function hostedSwitchKey(project: string, roots: readonly string[], storage: string, toolKey = "") {
+  const switches = roots.flatMap((path) => {
+    const directory = resolve(project, path);
+    if (!existsSync(join(directory, "opam-repository.json"))) return [];
+    const projectInputs = readOpamProject(directory);
+    const files = [
+      ".tool-versions",
+      ".ocaml-version",
+      "opam-repository.json",
+      projectInputs.manifest,
+      ...new Set(projectInputs.profiles.map((variant) => variant.lock)),
+    ];
+    return sourceInventory(project, [path])(files);
+  });
+  if (!switches.length) return;
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        storage,
+        project,
+        toolKey,
+        process.env.ImageOS ?? "",
+        process.env.ImageVersion ?? "",
+        switches,
+        "short-prefix-1",
+      ]),
+    )
+    .digest("hex");
 }
 
 function cacheOutput(compressionLevel: string) {

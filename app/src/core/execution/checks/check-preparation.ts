@@ -239,6 +239,7 @@ export function prepareCheckCommand({
             "gcc",
             "llvm",
             "racket",
+            "opam",
           ].includes(tool),
         );
         recordResultToolBatch([
