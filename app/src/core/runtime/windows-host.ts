@@ -1,3 +1,4 @@
+import { ocamlUtilities } from "../toolchains/native/msys-sdk.mts";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
@@ -32,6 +33,17 @@ export function windowsGitDirectories(git: string, host: Pick<GitProbe, "exists"
   const utilities = win32.resolve(bin, "../../usr/bin");
   return host.exists(win32.join(utilities, "bash.exe")) ? [bin, host.canonical(utilities)] : [];
 }
+/** opam's system-mingw lock needs GNU Make and the compiler from the same complete MSYS2 installation. */
+export function windowsOcamlDirectories(search: readonly string[], exists: (path: string) => boolean = existsSync) {
+  const utilities = search.find((dir) => exists(win32.join(dir, "pacman.exe")) && exists(win32.join(dir, "make.exe")));
+  if (!utilities) return [];
+  const compiler = win32.resolve(utilities, "../../mingw64/bin");
+  if (!exists(win32.join(compiler, "gcc.exe"))) throw new Error(`Install the MSYS2 MinGW64 GCC under ${compiler}`);
+  const missing = ocamlUtilities.filter((name) => !exists(win32.join(utilities, name + ".exe")));
+  if (missing.length) throw new Error(`Incomplete MSYS2 runtime at ${utilities}: missing ${missing.join(", ")}`);
+  return [compiler, utilities];
+}
+
 export function normalizeWindowsPaths(
   env: NodeJS.ProcessEnv,
   canonical: (path: string) => string = realpathSync,

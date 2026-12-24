@@ -1967,5 +1967,61 @@
         }
       }
     }
+  },
+  "opam": {
+    "2.6.1": {
+      "linux-x64": {
+        "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux",
+        "sha256": "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "opam",
+        "signature": {
+          "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux.sig",
+          "keys": "scripts/keys/opam.asc",
+          "signers": ["92C526AE50DF39470EB2911BED4CF1CA67CBAA92"]
+        }
+      },
+      "linux-arm64": {
+        "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-arm64-linux",
+        "sha256": "8b24ef2f3f44a31763f54878454fb52afa1f2db7e00abed58b8d4e7ee7e290a6",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "opam",
+        "signature": {
+          "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-arm64-linux.sig",
+          "keys": "scripts/keys/opam.asc",
+          "signers": ["92C526AE50DF39470EB2911BED4CF1CA67CBAA92"]
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-arm64-macos",
+        "sha256": "3e7f67bda3ba0bf72f597917b17dc337ed5a1bd48224df8b747bb35ce05c569e",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "opam",
+        "signature": {
+          "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-arm64-macos.sig",
+          "keys": "scripts/keys/opam.asc",
+          "signers": ["92C526AE50DF39470EB2911BED4CF1CA67CBAA92"]
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-windows.exe",
+        "sha256": "2548f0592abfa728432c85ef6d08bf97c295c1859ddca61876e33884336c130c",
+        "format": "binary",
+        "strip": 0,
+        "bin": ".",
+        "executable": "opam.exe",
+        "signature": {
+          "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-windows.exe.sig",
+          "keys": "scripts/keys/opam.asc",
+          "signers": ["92C526AE50DF39470EB2911BED4CF1CA67CBAA92"]
+        }
+      }
+    }
   }
 }

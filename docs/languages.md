@@ -24,6 +24,7 @@ report their results separately for each configured package and format. See the 
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [OCaml](../examples/languages/ocaml/README.md)           | ✅                | ✅                  | ✅                  | ✅                  | ✅             | ✅               | ✅              | ✅                |
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -46,6 +47,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - JavaScript: coverage on Native Linux x64.
 - Kotlin: no format; coverage on Native Linux x64.
 - Lua: no advisory; coverage on Native Linux x64.
+- OCaml: coverage on Guix Linux x64.
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
 - Python: coverage on Native Linux x64.

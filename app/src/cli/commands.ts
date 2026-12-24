@@ -147,6 +147,7 @@ const commands: Record<string, Admission> = {
   "raku-check-exec": { internal: true, policy: true },
   "perl-check-exec": { internal: true, policy: true },
   "lua-check-exec": { internal: true, policy: true },
+  "ocaml-package-exec": { internal: true, policy: true },
   "racket-package-exec": { internal: true, policy: true },
   "elixir-mix-exec": { internal: true, policy: true },
   "kotlin-gradle-exec": { internal: true, policy: true },
@@ -220,6 +221,7 @@ const commands: Record<string, Admission> = {
       profiles: { project: true, policy: false },
       install: { project: true, policy: true },
       maven: { project: true, policy: true },
+      "ocaml-lock": { project: true, policy: true },
     },
   },
 

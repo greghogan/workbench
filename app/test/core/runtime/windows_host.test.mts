@@ -1,9 +1,25 @@
+import { ocamlUtilities } from "../../../src/core/toolchains/native/msys-sdk.mts";
 import { expect, test } from "vitest";
 import {
   normalizeWindowsPaths,
   windowsGitExecutable,
   windowsGitDirectories,
+  windowsOcamlDirectories,
 } from "../../../src/core/runtime/windows-host.ts";
+
+test("the OCaml switch uses one MSYS2 runtime ahead of Git Bash and UCRT", () => {
+  const tools = "C:\\Tool SDK\\usr\\bin",
+    gcc = "C:\\Tool SDK\\mingw64\\bin";
+  const files = new Set([`${tools}\\pacman.exe`, `${tools}\\make.exe`]);
+  const search = ["C:\\Git\\usr\\bin", "C:\\Tool SDK\\ucrt64\\bin", tools];
+  const exists = (path: string) => files.has(path);
+  expect(windowsOcamlDirectories(search.slice(0, 2), exists)).toEqual([]);
+  expect(() => windowsOcamlDirectories(search, exists)).toThrow(/MinGW64 GCC/);
+  files.add(`${gcc}\\gcc.exe`);
+  expect(() => windowsOcamlDirectories(search, exists)).toThrow(/missing sh, patch/);
+  for (const command of ocamlUtilities) files.add(`${tools}\\${command}.exe`);
+  expect(windowsOcamlDirectories(search, exists)).toEqual([gcc, tools]);
+});
 
 test.each(["mingw64", "ucrt64", "clangarm64"])("%s Git uses its own native tools and MSYS utilities", (runtime) => {
   const bin = `C:\\Git\\${runtime}\\bin`;

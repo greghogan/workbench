@@ -127,6 +127,7 @@ __pycache__/
 !/scripts/native-c-checks.mjs
 !/scripts/native-coverage.mjs
 !/scripts/cmake-targets.mjs
+!/app/src/core/toolchains/native/msys-sdk.mjs
 !/app/src/core/toolchains/native/linux-sdk.mjs
 !/app/src/core/toolchains/native/native-host-requirements.mjs
 !/scripts/native-pgo.mjs
@@ -212,3 +213,4 @@ __pycache__/
 /examples/languages/kotlin/library/citations/
 /examples/languages/elixir/library/citations/
 /examples/languages/racket/library/citations/
+/examples/languages/ocaml/library/citations/
