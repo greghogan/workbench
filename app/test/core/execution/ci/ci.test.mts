@@ -147,6 +147,29 @@ test("CI derives root coverage, native pins and minima without duplicating langu
   ).toBe("24.19.0");
 });
 
+test("a managed architecture restriction preserves the other environments and native platforms", () => {
+  const { root, registry, config } = fixture();
+  writeFileSync(
+    join(root, "workbench/config.toml"),
+    config.replace(
+      'environments = ["guix", "nix-docker"]',
+      'environments = ["guix", "nix-docker"]\n[ci.architectures]\nlinux = ["x64", "arm64"]',
+    ),
+  );
+  const unrestricted = ciMatrix(root);
+  writeFileSync(
+    join(root, "workbench/projects.toml"),
+    registry.replace('path = "web"', 'path = "web"\nci_managed_architectures.guix = ["x64"]'),
+  );
+  const restricted = ciMatrix(root);
+  expect(restricted.native).toEqual(unrestricted.native);
+  expect(restricted.environments.include).toEqual(
+    unrestricted.environments.include.filter(
+      ({ environment, architecture }) => environment !== "guix" || architecture !== "arm64",
+    ),
+  );
+});
+
 test("roots can narrow native platforms and runtime compatibility while retaining managed environments", () => {
   const { root, registry } = fixture();
   writeFileSync(

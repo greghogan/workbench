@@ -29,6 +29,7 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
       roots.some(
         (entry) =>
           entry.ci_environments !== undefined ||
+          entry.ci_managed_architectures !== undefined ||
           entry.ci_versions !== undefined ||
           entry.ci_platforms !== undefined ||
           entry.ci_compatibility !== undefined,
@@ -49,7 +50,14 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
   );
   const paths = new Map<
     string,
-    { path: string; languages: string[]; environments: string[]; platforms: typeof platforms; compatibility: boolean }
+    {
+      path: string;
+      languages: string[];
+      environments: string[];
+      managedArchitectures: Record<string, string[]>;
+      platforms: typeof platforms;
+      compatibility: boolean;
+    }
   >();
   for (const entry of roots) {
     if (entry.ci_compatibility === false && entry.ci_versions !== undefined)
@@ -57,6 +65,21 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
     const enabled = [
       ...selection(entry.ci_environments ?? selected, selected, `${entry.path}: ci_environments`),
     ].sort();
+    const restrictions = entry.ci_managed_architectures ?? {};
+    if (Object.keys(restrictions).some((environment) => !enabled.includes(environment)))
+      throw new Error(`${entry.path}: ci_managed_architectures names a disabled environment`);
+    const managedArchitectures = Object.fromEntries(
+      enabled.map((environment) => {
+        const available = environment === "devcontainer" ? ["x64"] : ciArchitectures(config, "linux");
+        const chosen = selection(
+          restrictions[environment] ?? available,
+          available,
+          `${entry.path}: ci_managed_architectures.${environment}`,
+        );
+        if (!chosen.length) throw new Error(`${entry.path}: use ci_environments to disable an environment`);
+        return [environment, available.filter((architecture) => chosen.includes(architecture))];
+      }),
+    );
     const allowed = platforms.map((platform) => `${platform.os}-${platform.architecture}`);
     const selectedPlatforms = selection(entry.ci_platforms ?? allowed, allowed, `${entry.path}: ci_platforms`);
     if (!selectedPlatforms.length) throw new Error(`${entry.path}: ci_platforms must select at least one platform`);
@@ -67,7 +90,7 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
     const existing = paths.get(entry.path);
     if (existing) {
       if (
-        JSON.stringify(existing.environments) !== JSON.stringify(enabled) ||
+        JSON.stringify(existing.managedArchitectures) !== JSON.stringify(managedArchitectures) ||
         JSON.stringify(existing.platforms) !== JSON.stringify(rootPlatforms) ||
         existing.compatibility !== compatibility
       )
@@ -80,6 +103,7 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
         path: entry.path,
         languages: [entry.language],
         environments: enabled,
+        managedArchitectures,
         platforms: rootPlatforms,
         compatibility,
       });

@@ -4,6 +4,10 @@ Workbench resolves CI coverage from `workbench/config.toml`, registered language
 their commands. `workbench pre-commit` runs the commit gate; `workbench check matrix` prints CI coverage. Use
 `--grouped` for hosted jobs or `--targets` for exact roots, tool selections, phases, and commands.
 
+A language root can narrow the architectures for one managed environment. For example,
+`ci_managed_architectures.guix = ["x64"]` selects Guix x64 while the root retains its configured native and Nix coverage.
+Use `ci_environments` to select which managed environments the root supports.
+
 The reference workflows use GitHub Actions and GHCR. Git hooks work independently of the Git host. Use
 `workbench ci setup --remote REMOTE` to generate GitHub Actions or GitLab CI/CD workflows with paired registry defaults,
 explicit registry overrides, and destination-specific push checks. See [hosts, adapters, and registries](ci-hosting.md)
