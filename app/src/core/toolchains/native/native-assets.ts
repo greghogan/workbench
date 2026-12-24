@@ -24,6 +24,7 @@ import { readLanguageRoots } from "../../projects/project-configuration.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { NativeToolUnavailable } from "../tool-probes.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
+import { haskellCheckToolBootstrap, haskellCheckToolRecipe } from "./haskell-check-tool-recipes.js";
 
 export interface Tool {
   name: string;
@@ -231,9 +232,14 @@ export function selectedNativeCatalogEntries(
 ) {
   const native = catalog === "native-assets" ? nativeAssetCatalog(distribution) : undefined;
   const llvm = catalog === "llvm-assets" ? llvmAssetCatalog(distribution) : undefined;
-
+  const bootstrap = native
+    ? tools.flatMap((tool) => {
+        const recipe = haskellCheckToolRecipe(tool, platform);
+        return recipe && !pinnedAsset(native, tool, platform) ? haskellCheckToolBootstrap(recipe) : [];
+      })
+    : [];
   return Object.fromEntries(
-    tools.flatMap((tool) => {
+    [...tools, ...bootstrap].flatMap((tool) => {
       const asset = native
         ? pinnedAsset(native, tool, platform)
         : llvmTools.has(tool.name)

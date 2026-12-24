@@ -1,0 +1,46 @@
+cabal-version:      3.4
+name:               workbench-count
+version:            0.1.0
+synopsis:           Count words in a command-line argument
+description:        A Workbench reference application with a library and executable.
+license:            Apache-2.0
+license-file:       LICENSE
+author:             Workbench contributors
+maintainer:         Workbench contributors
+category:           Text
+build-type:         Simple
+extra-source-files: README.md SPLIT-LICENSE
+
+common warnings
+  default-language: GHC2021
+  ghc-options:
+    -Wall -Wcompat -Widentities -Wincomplete-record-updates
+    -Wincomplete-uni-patterns -Wmissing-export-lists
+    -Wredundant-constraints -Wpartial-fields
+
+library
+  import:           warnings
+  exposed-modules:  Workbench.Count
+  hs-source-dirs:   src
+  build-depends:
+    base >=4.20 && <4.23,
+    split >=0.2.5 && <0.3
+
+executable workbench-count
+  import:           warnings
+  main-is:          Main.hs
+  hs-source-dirs:   app
+  build-depends:
+    base >=4.20 && <4.23,
+    workbench-count
+
+test-suite workbench-count-test
+  import:           warnings
+  type:             exitcode-stdio-1.0
+  main-is:          Main.hs
+  hs-source-dirs:   test
+  build-depends:
+    base >=4.20 && <4.23,
+    process >=1.6 && <1.7,
+    workbench-count
+  build-tool-depends: workbench-count:workbench-count

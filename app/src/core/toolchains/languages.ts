@@ -5,6 +5,7 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
 import { opamProjectManifests, readOpamProject } from "./ocaml-opam-metadata.js";
+import { readHackageLock, verifyCabalProject } from "./hackage-metadata.js";
 import { frozenNimbleInputs, nimbleManifest } from "./nimble-inputs.mts";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
@@ -165,6 +166,8 @@ export function planLanguage(
   if (existsSync(directory) && !lstatSync(directory).isDirectory())
     throw new Error(`${normalized}: language root must be a real directory`);
   if (options.adopt && !existsSync(directory)) throw new Error(`${normalized}: existing language root is missing`);
+  if (options.adopt && languageId === "haskell" && existsSync(join(directory, "hackage-lock.json")))
+    verifyCabalProject(directory, readHackageLock(directory));
   if (options.adopt && languageId === "nim") {
     nimbleManifest(directory);
     if (existsSync(join(directory, "nimble.lock")) && existsSync(join(directory, "managed-extra-inputs.json")))

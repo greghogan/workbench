@@ -131,6 +131,7 @@ paths = [
   "examples/languages/cpp",
   "examples/languages/elixir",
   "examples/languages/racket",
+  "examples/languages/haskell",
   "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/go/.envrc",
@@ -262,6 +263,21 @@ paths = [
   "examples/languages/nim/managed-check-inputs.json",
   "examples/languages/nim/managed-extra-inputs.json",
 
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-haskell]
+paths = ["examples/languages/haskell"]
+depends_on = ["example-shared"]
+
+[input_groups.example-haskell-prepare]
+paths = [
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/workbench-count.cabal",
+  "examples/languages/haskell/cabal.project",
+  "examples/languages/haskell/cabal.project.freeze",
+  "examples/languages/haskell/hackage-lock.json",
+  "examples/languages/haskell/managed-check-inputs.json",
 ]
 depends_on = ["example-shared"]
 
@@ -784,6 +800,12 @@ input_groups = ["example-nim"]
 check_inputs.setup = ["example-nim-prepare"]
 
 [[check_suite]]
+language = "haskell"
+path = "examples/languages/haskell"
+input_groups = ["example-haskell"]
+check_inputs.setup = ["example-haskell-prepare"]
+
+[[check_suite]]
 language = "racket"
 path = "examples/languages/racket"
 input_groups = ["example-racket"]
@@ -962,6 +984,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/nim"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/haskell"
 after = "."
 phase = "setup"
 
