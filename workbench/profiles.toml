@@ -576,6 +576,15 @@ inputs = [
   "examples/languages/kotlin/pom.xml",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
+  "examples/languages/nim/workbench_count.nimble",
+  "examples/languages/nim/nimble.lock",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
   "examples/languages/ocaml/.tool-versions",
   "examples/languages/ocaml/.ocaml-version",
   "examples/languages/ocaml/workbench_count.opam",
@@ -656,6 +665,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/racket",
   "examples/languages/go",
@@ -765,6 +775,19 @@ inputs = [
   "examples/languages/ocaml/package.nix",
   "examples/languages/ocaml/check-inputs.nix",
   "examples/languages/ocaml/flake.lock",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
+  "examples/languages/nim/workbench_count.nimble",
+  "examples/languages/nim/nimble.lock",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
+  "examples/languages/nim/flake.nix",
+  "examples/languages/nim/package.nix",
+  "examples/languages/nim/check-inputs.nix",
+  "examples/languages/nim/flake.lock",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -876,6 +899,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/racket",
   "examples/languages/go",
@@ -982,6 +1006,18 @@ inputs = [
   "examples/languages/ocaml/manifest.scm",
   "examples/languages/ocaml/package.scm",
   "examples/languages/ocaml/check-inputs.scm",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
+  "examples/languages/nim/workbench_count.nimble",
+  "examples/languages/nim/nimble.lock",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
+  "examples/languages/nim/manifest.scm",
+  "examples/languages/nim/package.scm",
+  "examples/languages/nim/check-inputs.scm",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1114,6 +1150,11 @@ inputs = [
   "examples/languages/kotlin/gradle/.tool-versions",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
   "examples/languages/ocaml/.tool-versions",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
@@ -1174,6 +1215,10 @@ inputs = [
   "examples/languages/ocaml/.tool-versions",
   "examples/languages/ocaml/flake.nix",
   "examples/languages/ocaml/managed-check-inputs.json",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/flake.nix",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -1239,6 +1284,10 @@ inputs = [
   "examples/languages/ocaml/.tool-versions",
   "examples/languages/ocaml/manifest.scm",
   "examples/languages/ocaml/managed-check-inputs.json",
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/manifest.scm",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1524,4 +1573,53 @@ projects = ["workbench-ocaml"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
+]
+
+
+[recipes.nim-native]
+owner = "workbench-nim"
+inputs = ["LICENSE", "examples/languages/nim"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "nim-package-exec", "release"]
+verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
+verify_inputs = ["examples/languages/nim/scripts/release-verify.mjs"]
+
+[profiles.nim-native]
+builder = "native"
+projects = ["workbench-nim"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "nim-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "nim-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "nim-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "nim-native", formats = ["archive"] },
+]
+
+[recipes.nim-nix-closure]
+owner = "workbench-nim"
+inputs = ["LICENSE", "examples/languages/nim", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.nim-nix-closure]
+builder = "nix"
+projects = ["workbench-nim"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "nim-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "nim-nix-closure", formats = ["archive"] },
+]
+
+[recipes.nim-guix-portable]
+owner = "workbench-nim"
+inputs = ["LICENSE", "examples/languages/nim", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.nim-guix-portable]
+builder = "guix"
+projects = ["workbench-nim"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "nim-guix-portable", formats = ["archive"] },
 ]

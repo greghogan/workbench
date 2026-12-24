@@ -46,6 +46,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
 /** These modules are consumed inside bundles and need no standalone JavaScript file. */
 export const bundledOnlySources: ReadonlySet<string> = new Set([
   "scripts/standalone-count-release.mts",
+  "app/src/core/toolchains/nimble-inputs.mts",
   "app/src/core/verification/document-fixtures.mts",
   "app/src/core/execution/checks/check-network.mts",
   "app/src/core/execution/ci/support/ci-image.mts",
@@ -246,7 +247,9 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 const bundledSources = new Set<string>([
   "scripts/inspect-tool-zip.mts",
   "app/src/core/toolchains/native/native-host-requirements.mts",
+  "examples/languages/nim/scripts/release-verify.mts",
   "examples/languages/ocaml/scripts/release-verify.mts",
+  "examples/languages/nim/scripts/managed-release.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/toolchains/lua-lock.mts",

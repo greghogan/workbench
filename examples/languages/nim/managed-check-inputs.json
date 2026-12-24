@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "managed-extra-inputs.json": "11e0da9dde89af5808c4e0140c4cac184777b0bc38a8c57dde1ef9ab02d21cd1",
+    "nimble.lock": "2a0f3b97feb86e1a653cb12a2a9a0bdc7e127526820c18ac38fceb88e79d465b",
+    "workbench_count.nimble": "0ee681f9c90c23710a10e45d4d27a115bf79e7aa5eb46f0bc773470e5053f55e"
+  },
+  "inputs": [
+    {
+      "url": "https://codeload.github.com/treeform/jsony/tar.gz/bb647e1ca21af25ffdc423bcb96feeeeae963ca2",
+      "hash": "sha256-4gGOBlALyXQYuc+XfJmTm2nBzHpe0eWYynfltPOYji0=",
+      "destination": "nimble/jsony-1.1.6.tar.gz"
+    }
+  ]
+}

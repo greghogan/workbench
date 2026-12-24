@@ -5,6 +5,7 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
 import { opamProjectManifests, readOpamProject } from "./ocaml-opam-metadata.js";
+import { frozenNimbleInputs, nimbleManifest } from "./nimble-inputs.mts";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -164,6 +165,11 @@ export function planLanguage(
   if (existsSync(directory) && !lstatSync(directory).isDirectory())
     throw new Error(`${normalized}: language root must be a real directory`);
   if (options.adopt && !existsSync(directory)) throw new Error(`${normalized}: existing language root is missing`);
+  if (options.adopt && languageId === "nim") {
+    nimbleManifest(directory);
+    if (existsSync(join(directory, "nimble.lock")) && existsSync(join(directory, "managed-extra-inputs.json")))
+      frozenNimbleInputs(directory);
+  }
   if (options.adopt && languageId === "ocaml") {
     const manifests = opamProjectManifests(directory);
     if (!manifests.length) throw new Error(`${normalized}: select a Dune root containing an opam manifest`);
@@ -207,7 +213,7 @@ export function planLanguage(
     roots.push({
       language: languageId,
       path: normalized,
-      ...(!options.adopt || (["lua"].includes(languageId) && existsSync(join(directory, ".llvm-version")))
+      ...(!options.adopt || (["lua", "nim"].includes(languageId) && existsSync(join(directory, ".llvm-version")))
         ? language.starter_root
         : {}),
       ...(system ? { build_system: system } : {}),

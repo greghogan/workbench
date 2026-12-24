@@ -440,7 +440,7 @@ export function toolCacheGroup(tool: string): string {
   if (tool === "rakudo" || tool === "raku") return "raku";
   if (tool === "elixir" || tool === "erlang") return "elixir";
   if (tool === "opam") return "ocaml";
-  if (tool === "racket") return tool;
+  if (tool === "nim" || tool === "racket") return tool;
   if (tool === "composer" || tool === "xdebug") return "php";
   if (tool === "bundler") return "ruby";
   return ["ruby", "php", "perl", "go", "java"].includes(tool) ? tool : "build-tools";

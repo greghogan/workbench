@@ -97,6 +97,17 @@ test("LLVM is always selected, GCC is required only for the selected family, and
   expect(() => selectedCompiler(root, { compiler: "msvc" })).toThrow(/supported family/);
 });
 
+test.each(["x64", "arm64"])("LLVM selects private runtimes for the Linux %s archive it will use", (architecture) => {
+  const { root } = fixture();
+  writeFileSync(join(root, ".llvm-version"), "23.1.4");
+  expect(nativeTools(root, undefined, {}, "linux", architecture).map(({ name }) => name)).toEqual(["llvm"]);
+  expect(
+    nativeTools(root, undefined, { compiler: "clang", compilerVersion: "22.1.8" }, "linux", architecture).map(
+      ({ name }) => name,
+    ),
+  ).toEqual(["llvm", "llvm-runtime", "llvm-xml-runtime", "clang"]);
+});
+
 test.skipIf(process.platform !== "linux")(
   "paths inspects the named compiler profile without creating build storage",
   () => {

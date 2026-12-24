@@ -148,6 +148,7 @@ const commands: Record<string, Admission> = {
   "perl-check-exec": { internal: true, policy: true },
   "lua-check-exec": { internal: true, policy: true },
   "ocaml-package-exec": { internal: true, policy: true },
+  "nim-package-exec": { internal: true, policy: true },
   "racket-package-exec": { internal: true, policy: true },
   "elixir-mix-exec": { internal: true, policy: true },
   "kotlin-gradle-exec": { internal: true, policy: true },

@@ -131,6 +131,7 @@ paths = [
   "examples/languages/cpp",
   "examples/languages/elixir",
   "examples/languages/racket",
+  "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/go/.envrc",
   "examples/languages/go/.gitignore",
@@ -243,6 +244,25 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ocaml]
 paths = ["examples/languages/ocaml"]
+depends_on = ["example-shared"]
+
+[input_groups.example-nim]
+paths = ["examples/languages/nim"]
+depends_on = ["example-shared"]
+
+[input_groups.example-nim-prepare]
+paths = [
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
+  "examples/languages/nim/workbench_count.nimble",
+  "examples/languages/nim/nimble.lock",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
+
+]
 depends_on = ["example-shared"]
 
 [input_groups.example-racket]
@@ -758,6 +778,12 @@ path = "examples/languages/ocaml"
 input_groups = ["example-ocaml"]
 
 [[check_suite]]
+language = "nim"
+path = "examples/languages/nim"
+input_groups = ["example-nim"]
+check_inputs.setup = ["example-nim-prepare"]
+
+[[check_suite]]
 language = "racket"
 path = "examples/languages/racket"
 input_groups = ["example-racket"]
@@ -931,6 +957,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/ocaml"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/nim"
 after = "."
 phase = "setup"
 

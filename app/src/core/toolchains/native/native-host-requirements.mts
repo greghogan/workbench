@@ -38,6 +38,7 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
     ["rakudo", "raku"],
     ["erlang", "elixir"],
     ["chromium-headless-shell", "browser"],
+    ["nim", "nim"],
   ] as const)
     if (tools.has(name) || runtime === name) languages.push(language);
   return languages;
@@ -58,7 +59,7 @@ export function nativeHostRequirements(
       ...(goCompiler || windowsOcaml ? ["gcc"] : []),
       ...(windowsOcaml ? ["make", "pacman", ...ocamlUtilities] : []),
       ...(platform === "darwin" && buildTools ? ["brew"] : []),
-      ...(platform === "darwin" && languages.some((language) => ["ocaml"].includes(language))
+      ...(platform === "darwin" && languages.some((language) => ["nim", "ocaml"].includes(language))
         ? ["xcrun"]
         : []),
     ],

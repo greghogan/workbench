@@ -16,7 +16,7 @@ import type { CompilerSelection } from "../../toolchains/compilers.js";
 const regularCheckStages = ["commit", "ci"] as const;
 const onlineCheckStages = ["ci", "pre-push"] as const;
 export const checkStages = [...regularCheckStages, "pre-push"] as const;
-export const preparedCheckInputs = ["mix", "ocaml", "racket"] as const;
+export const preparedCheckInputs = ["mix", "nim", "ocaml", "racket"] as const;
 export type PreparedCheckInput = (typeof preparedCheckInputs)[number];
 
 export function coverageVariant(check: ConfiguredCheck, coverage: NonNullable<ConfiguredCheck["coverage"]>) {
@@ -70,12 +70,12 @@ export function checkCompilerUse(
   checks: readonly ConfiguredCheck[],
   options: CompilerSelection,
 ): CompilerSelection["compilerUse"] {
-  if (checks.some(({ language }) => language !== "lua")) return undefined;
+  if (checks.some(({ language }) => language !== "nim" && language !== "lua")) return undefined;
   const needsCompiler =
     options.compiler !== undefined ||
     options.compilerVersion !== undefined ||
     checks.some(
-      ({ language, role }) => !["format", "format-write", "dependency-lock"].includes(role),
+      ({ language, role }) => language !== "nim" || !["format", "format-write", "dependency-lock"].includes(role),
     );
   return needsCompiler ? "compile" : "none";
 }

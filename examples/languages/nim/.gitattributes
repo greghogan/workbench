@@ -1,0 +1,3 @@
+*.nimble text eol=lf
+nimble.lock text eol=lf
+managed-extra-inputs.json text eol=lf

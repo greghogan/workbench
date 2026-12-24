@@ -274,12 +274,16 @@ export async function resolveNativeArtifacts(
           return [platform, recipe];
         }),
       );
-      for (const value of Object.values(recipes)) {
-        const recipe = record(value, "Invalid LLVM archive");
+      const known = record(llvm[entry.selected.version] ?? {}, "Invalid LLVM recipes");
+      for (const [platform, recipe] of Object.entries(recipes)) {
         recipe.sha256 = hash(assetFor(entry.selected, string(recipe.name, "Missing LLVM filename")).sha256);
-      }
-      for (const [platform, recipe] of Object.entries(recipes))
+        const prior = record(known[platform] ?? {}, "Invalid LLVM archive");
+        // A runtime decision belongs to one platform's exact archive bytes.
+        delete recipe.runtimeLibraries;
+        if (prior.sha256 === recipe.sha256 && prior.runtimeLibraries !== undefined)
+          recipe.runtimeLibraries = prior.runtimeLibraries;
         result.push({ catalog: NativeCatalog.LLVM, tool: "llvm", version: entry.selected.version, platform, recipe });
+      }
     }
   }
   return result;

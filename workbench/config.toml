@@ -27,7 +27,7 @@ nix_docker_image = "nixos/nix@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5
 [ci]
 operating_systems = [ "linux", "macos", "windows" ]
 environments = [ "guix", "nix" ]
-toolchains = [ "node-22", "node-24", "gcc", "msvc" ]
+toolchains = [ "node-22", "node-24", "gcc", "msvc", "nim-2-2" ]
 
 [ci.images]
 native = "native-toolchain"
@@ -94,3 +94,8 @@ name = "msvc"
 paths = ["examples/languages/c", "examples/languages/cpp"]
 compiler = "msvc"
 platforms = ["windows-x64"]
+
+[[toolchains.profiles]]
+name = "nim-2-2"
+paths = ["examples/languages/nim"]
+tools.nim = "2.2.16"

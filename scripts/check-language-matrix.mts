@@ -26,7 +26,7 @@ const targets = readCITargets(
 const rows = referenceLanguages(process.cwd())
   .map(({ id, name, reference }) => {
     // Adding a root must keep runner discovery and the installed starter exercise in sync.
-    if (["ocaml"].includes(id) && !nativeHostLanguages([reference]).includes(id))
+    if (["nim", "ocaml"].includes(id) && !nativeHostLanguages([reference]).includes(id))
       throw new Error(reference + ": host prerequisites cannot identify the language root");
     const supported = platforms.map(([, environment, os, architecture]) =>
       targets.some(

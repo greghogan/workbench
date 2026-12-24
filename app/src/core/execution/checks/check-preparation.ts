@@ -240,6 +240,7 @@ export function prepareCheckCommand({
             "llvm",
             "racket",
             "opam",
+            "nim",
           ].includes(tool),
         );
         recordResultToolBatch([

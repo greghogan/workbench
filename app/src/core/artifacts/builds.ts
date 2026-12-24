@@ -5,6 +5,7 @@ import { kotlinGradleInputs, usesMaven } from "../toolchains/jvm-build-system.js
 import { inputStamp } from "../runtime/file-identity.js";
 import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
 import { racketInputs } from "../toolchains/racket-lock.mjs";
+import { lockFile as nimbleLockFile, sourcesFile as nimbleSourcesFile } from "../toolchains/nimble-inputs.mts";
 import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
@@ -84,6 +85,7 @@ const languageInputs: Record<string, string[]> = {
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
   raku: [".tool-versions", ...rakuInputFiles],
   racket: racketInputs,
+  nim: [nimbleLockFile, nimbleSourcesFile],
   perl: [".perl-version", ...cpanInputFiles],
   lua: [".tool-versions", ...luaInputFiles],
   php: [
@@ -364,6 +366,7 @@ export function buildPaths(
       ...(["guix", "nix", "nix-docker"].includes(environment) ? ["managed-check-inputs.json"] : []),
       ...readdirSync(directory).filter(
         (file) =>
+          (languages.includes("nim") && file.endsWith(".nimble")) ||
           (environment === "guix" && file !== "channels.scm" && file.endsWith(".scm")) ||
           ((environment === "nix" || environment === "nix-docker") && file.endsWith(".nix")),
       ),
@@ -468,7 +471,7 @@ export function buildPaths(
     compilerSelection.compilerUse !== "none" &&
     execution.WORKBENCH_PREPARED !== "1" &&
     execution.WORKBENCH_DEVCONTAINER !== "1" &&
-    languages.some((language) => ["ocaml", "racket"].includes(language))
+    languages.some((language) => ["nim", "ocaml", "racket"].includes(language))
   ) {
     const owner = execution.WORKBENCH_LOCAL_CONFIG_ROOT;
     const packageCheckout = !execution.WORKBENCH_CONTAINER_CHECKOUT && owner ? realpathSync(owner) : checkout;

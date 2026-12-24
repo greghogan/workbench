@@ -228,6 +228,15 @@ export async function exerciseConsumerProfile(
             writeFileSync(fault.path, fault.original);
           }
           await check(`${language}-recovered`, project, ["--role", "test"]);
+          // Exercise the installed release runner and the starter's copied verifier as a pair.
+          if (starter.fixture.verifyRelocation)
+            await cli(
+              `${language}-relocation`,
+              project,
+              ["check", "--path", application, "--role", "release", "--role", "release-verify", "--no-cache"],
+              false,
+              env,
+            );
           const tracked = (await git(`${language}-tracked`, project, ["ls-files", "-z"])).split("\0").filter(Boolean);
           const before = consumerSnapshot(project, tracked);
           const rejected = await cli(
