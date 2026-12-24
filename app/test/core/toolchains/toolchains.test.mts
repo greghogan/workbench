@@ -103,6 +103,20 @@ test("host mismatches stop the command, while explicit environment toolchains re
   });
 });
 
+test("the GHC probe matches its exact stdout version and retains loader diagnostics", () => {
+  fixture(({ root, stub, run }) => {
+    writeFileSync(join(root, ".tool-versions"), "ghc 9.14.2\n");
+    stub("ghc", "echo loader-warning >&2; echo 9.14.2");
+    const matched = run(["true"]);
+    assert.equal(matched.status, 0, matched.stderr);
+    assert.match(matched.stderr, /loader-warning/);
+    stub("ghc", "echo 9.14.2 >&2; echo 9.14.3");
+    assert.notEqual(run(["true"]).status, 0);
+    stub("ghc", "echo 9.14.2; exit 1");
+    assert.notEqual(run(["true"]).status, 0);
+  });
+});
+
 test("Python checks preserve the inspected interpreter and disable automatic substitutions", () => {
   fixture(({ root, stub, run }) => {
     writeFileSync(join(root, ".python-version"), "3.11.14\n");

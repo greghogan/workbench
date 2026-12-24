@@ -106,6 +106,20 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  ghc: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      { ...probeFor(version)("ghc", "GHC"), args: ["--numeric-version"], match: "exact", stdoutOnly: true },
+    ],
+  },
+  cabal: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(version)("cabal", "Cabal"), args: ["--numeric-version"], match: "exact" }],
+  },
   opam: {
     installer: "artifact",
     environment: "artifact",
