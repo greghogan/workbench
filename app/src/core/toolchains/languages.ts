@@ -5,7 +5,7 @@ import { readBoundedFile } from "../runtime/file-reads.js";
 import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
 import { required } from "../runtime/invariants.js";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse, type TomlTable } from "smol-toml";
 import { editToml } from "../configuration/toml-edit.js";
@@ -41,8 +41,25 @@ export function discoverLanguages(root: string, path: string): LanguageEvidence[
       invalidPom = true;
     }
   }
+  // Extension manifests select existing top-level project files, with no recursive traversal.
+  const files = languages.some(({ manifests }) => manifests.some((item) => item.startsWith("*.")))
+    ? lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()
+      ? readdirSync(directory, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map(({ name }) => name)
+          .sort()
+      : []
+    : [];
   return languages.flatMap<LanguageEvidence>((language) => {
-    const manifest = language.manifests.find((name) => existsSync(join(directory, name)));
+    const manifest = language.manifests
+      .map((name) =>
+        name.startsWith("*.")
+          ? files.find((file) => file.endsWith(name.slice(1)))
+          : existsSync(join(directory, name))
+            ? name
+            : undefined,
+      )
+      .find((name) => name !== undefined);
     if (language.id === "lua" && lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
       const rockspecs = luaRockspecs(directory);
       if (rockspecs.length > 1)
@@ -174,7 +191,7 @@ export function planLanguage(
     roots.push({
       language: languageId,
       path: normalized,
-      ...(!options.adopt || (languageId === "lua" && existsSync(join(directory, ".llvm-version")))
+      ...(!options.adopt || (["lua"].includes(languageId) && existsSync(join(directory, ".llvm-version")))
         ? language.starter_root
         : {}),
       ...(system ? { build_system: system } : {}),

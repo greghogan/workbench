@@ -10,6 +10,7 @@ export interface ToolProbe {
   reportArgs?: string[];
   compilerVariable?: "WORKBENCH_CC" | "WORKBENCH_CXX" | "WORKBENCH_MSVC_CC";
   showOutput?: boolean;
+  stdoutOnly?: boolean;
   invocation?: (command: string[]) => string[];
 }
 
@@ -25,9 +26,13 @@ const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 /** Shared shell matcher, emitted once per guard to keep command arguments bounded. */
 export const probePrelude = String.raw`workbench_quiet_tools=0
 workbench_probe() {
-  tool_name=$1 tool_source=$2 tool_expected=$3 tool_mode=$4 tool_enforce=$5 tool_environment=$6 tool_output=$7
-  shift 7
-  tool_actual=$("$@" 2>&1) || { printf 'workbench: cannot execute %s for %s; run workbench tools install or supply matching tools on PATH\n%s\n' "$tool_name" "$tool_source" "$tool_actual" >&2; exit 1; }
+  tool_name=$1 tool_source=$2 tool_expected=$3 tool_mode=$4 tool_enforce=$5 tool_environment=$6 tool_output=$7 tool_stdout=$8
+  shift 8
+  if [ "$tool_stdout" = true ]; then
+    tool_actual=$("$@")
+  else
+    tool_actual=$("$@" 2>&1)
+  fi || { printf 'workbench: cannot execute %s for %s; run workbench tools install or supply matching tools on PATH\n%s\n' "$tool_name" "$tool_source" "$tool_actual" >&2; exit 1; }
   tool_actual=$(printf "%s" "$tool_actual" | tr -d "\r")
   if [ "$tool_enforce" = true ] && [ "$tool_mode" != none ]; then
     tool_match=false
@@ -72,6 +77,7 @@ export function probeScript(
       String(enforce),
       managed ? "pinned environment" : "host",
       String(!probe.reportArgs && probe.showOutput !== false),
+      String(probe.stdoutOnly === true),
       ...invoke(command),
     ]
       .map(quote)

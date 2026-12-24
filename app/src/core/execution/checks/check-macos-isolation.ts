@@ -99,11 +99,20 @@ export function macosSDK(env: NodeJS.ProcessEnv) {
   return macosDeveloperPath(env, ["--sdk", "macosx", "--show-sdk-path"]);
 }
 
+/** Standalone compilers bypass Apple's compiler driver. Honor an explicitly selected sysroot. */
+export function selectMacosSDK(env: NodeJS.ProcessEnv) {
+  if (process.platform === "darwin" && !env.SDKROOT) {
+    const sdk = macosSDK(env);
+    if (!sdk) throw new Error("Select an installed macOS SDK with xcode-select");
+    env.SDKROOT = sdk;
+  }
+}
+
 /** Resolve Apple tool shims before entering the App Sandbox, where xcrun cannot run. */
 export function macosDeveloperTools(env: NodeJS.ProcessEnv) {
   const git = macosDeveloperPath(env, ["--find", "git"]);
   const clang = macosDeveloperPath(env, ["--find", "clang"]);
-  const sdk = macosSDK(env);
+  const sdk = env.SDKROOT ?? macosSDK(env);
   const binaries = [...new Set([git, clang].flatMap((tool) => (tool ? [dirname(tool)] : [])))];
   const runtime = [...binaries.map(dirname), ...(sdk ? [sdk] : [])];
   const target = process.arch === "arm64" ? "AARCH64" : "X86_64";

@@ -12,6 +12,8 @@ import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
+import { scopedRacketInstallation } from "../../toolchains/racket-packages.js";
+import type { PreparedCheckInput } from "./check-plan.js";
 import { scopedMixInstallation } from "../../toolchains/elixir-mix.js";
 import { rakuCheckInstallation, verifyRakuInstallation } from "../../toolchains/raku-manager.js";
 import { cpanLockFile } from "../../toolchains/cpan-lock.mjs";
@@ -61,6 +63,7 @@ export interface CheckIsolationGroup {
   coverage?: { contents: string | null };
   instrumented?: boolean;
   luaTrees?: LuaTreeRole[];
+  preparedInputs?: PreparedCheckInput[];
   setup: { directory: string; command: string[] }[];
   preparedSetup?: "ruby-gems";
   build?: { name: string; outputs: string[]; key: string; reuse: boolean };
@@ -348,7 +351,11 @@ export function prepareCheckMounts(options: {
     }
     for (const dependency of dependencies) {
       const source = cacheSource(dependency.path);
-      const mounted = group.backend.kind === "linux" ? "/run/workbench/" + dependency.name : source;
+      const mounted = dependency.preservePath
+        ? dependency.path
+        : group.backend.kind === "linux"
+          ? "/run/workbench/" + dependency.name
+          : source;
       tools.push({ source, destination: mounted });
       Object.assign(environment, dependency.environment, { [dependency.variable]: mounted });
     }
@@ -439,7 +446,14 @@ interface PreparedMount {
   path: string;
   environment: Record<string, string>;
   luaTree?: LuaTreeRole;
+  preservePath?: boolean;
+  binding?: PreparedCheckInput;
 }
+
+const preparedInputResolvers = {
+  mix: scopedMixInstallation,
+  racket: scopedRacketInstallation,
+} satisfies Record<PreparedCheckInput, typeof scopedRacketInstallation>;
 
 // Validate each tree once at the mount boundary. The producer verified its bytes
 // during publication. Commands in the read-only view only need the bound receipt.
@@ -490,13 +504,15 @@ export async function preparedMounts(
       environment: { WORKBENCH_RAKU_RUNTIME: runtime },
     });
   }
-  if (
-    groups.some(({ setup }) =>
-      setup.some((entry) => entry.directory === directory && entry.command.includes("elixir-mix-exec")),
-    )
-  ) {
-    const path = await scopedMixInstallation(directory, env, signal);
-    mounts.push({ name: "mix", path, variable: "WORKBENCH_CHECK_PREPARED_MIX", environment: {} });
+  for (const binding of new Set(groups.flatMap(({ preparedInputs }) => preparedInputs ?? []))) {
+    mounts.push({
+      name: binding,
+      binding,
+      path: await preparedInputResolvers[binding](directory, env, signal),
+      variable: "WORKBENCH_CHECK_PREPARED_" + binding.toUpperCase(),
+      environment: {},
+      preservePath: false,
+    });
   }
   return mounts;
 }

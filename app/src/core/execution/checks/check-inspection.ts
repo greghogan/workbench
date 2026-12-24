@@ -61,6 +61,7 @@ function inspectConfiguredChecks(root: string, options: CheckSelection) {
       ...(check.extended ? { extended: true } : {}),
       online: check.online,
       requiresSetup: check.requiresSetup,
+      ...(check.preparedInputs ? { preparedInputs: check.preparedInputs } : {}),
       ...(check.requiresBuild ? { requiresBuild: check.requiresBuild } : {}),
       ...(check.inputs ? { inputs: check.inputs } : {}),
     };
