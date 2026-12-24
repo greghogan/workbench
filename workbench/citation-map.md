@@ -26,3 +26,7 @@
 - [workbench-lua](../examples/languages/lua/workbench/citation-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/citation-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/citation-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/citation-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/citation-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/citation-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/citation-map.md)

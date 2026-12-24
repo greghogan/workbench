@@ -21,3 +21,7 @@ No records.
 - [workbench-lua](../examples/languages/lua/workbench/experiment-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/experiment-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/experiment-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/experiment-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/experiment-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/experiment-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/experiment-map.md)

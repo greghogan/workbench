@@ -21,3 +21,7 @@ No records.
 - [workbench-lua](../examples/languages/lua/workbench/environment-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/environment-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/environment-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/environment-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/environment-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/environment-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/environment-map.md)

@@ -100,6 +100,14 @@ Scope charter: [CHARTER.md](CHARTER.md).
   verification.
 - [workbench:ADR-1E: Elixir](decisions/ADR-1E.md) — Compatible Elixir and Erlang/OTP runtimes, frozen Hex inputs, and
   portable Mix checks.
+- [workbench:ADR-1F: Racket](decisions/ADR-1F.md) — Racket CS, locked package archives, and headless checks and
+  releases.
+- [workbench:ADR-1G: OCaml](decisions/ADR-1G.md) — Verified opam switches, frozen source inputs, and Dune checks and
+  releases.
+- [workbench:ADR-1H: Nim](decisions/ADR-1H.md) — Pinned Nim and C toolchains, frozen Nimble sources, and native
+  releases.
+- [workbench:ADR-1I: Haskell](decisions/ADR-1I.md) — Signed GHC and Cabal tools, frozen Hackage inputs, and compiled
+  releases.
 
 ## Subproject decisions maps
 
@@ -120,3 +128,7 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-lua](../examples/languages/lua/workbench/decision-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/decision-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/decision-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/decision-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/decision-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/decision-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/decision-map.md)
