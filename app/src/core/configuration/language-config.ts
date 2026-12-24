@@ -20,7 +20,7 @@ export interface Language {
   native_tools?: string[];
   starter?: string[];
   starter_assets?: { path: string; source: string }[];
-  starter_root?: Pick<LanguageRoot, "standard" | "compiler" | "lto" | "compilers">;
+  starter_root?: Pick<LanguageRoot, "standard" | "compiler" | "managed_compilers" | "lto" | "compilers">;
   pass_environment?: string[];
   command: (Omit<CheckDefinition, "name" | "project" | "path"> & {
     name?: string;

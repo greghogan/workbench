@@ -104,6 +104,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   releases.
 - [workbench:ADR-1G: OCaml](decisions/ADR-1G.md) — Verified opam switches, frozen source inputs, and Dune checks and
   releases.
+- [workbench:ADR-1H: Nim](decisions/ADR-1H.md) — Pinned Nim and C toolchains, frozen Nimble sources, and native
+  releases.
 
 ## Subproject decisions maps
 
@@ -126,3 +128,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-elixir](../examples/languages/elixir/workbench/decision-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/decision-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/decision-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/decision-map.md)

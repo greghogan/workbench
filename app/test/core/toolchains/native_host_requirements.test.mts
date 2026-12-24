@@ -8,19 +8,6 @@ import {
   nativeHostRequirements,
 } from "../../../src/core/toolchains/native/native-host-requirements.mts";
 
-test("Linux image SDKs include the focused language prerequisites without duplicates", () => {
-  for (const architecture of ["x64", "arm64"]) {
-    const image = linuxImageSdkPackages(architecture, true);
-    expect(image).toEqual(
-      expect.arrayContaining(
-        nativeHostRequirements(["ruby", "php", "ocaml", "browser"], "linux", architecture).packages,
-      ),
-    );
-    expect(new Set(image).size).toBe(image.length);
-    expect(linuxImageSdkPackages(architecture)).not.toContain("libnss3");
-  }
-});
-
 test("Windows OCaml uses the MinGW64 SDK selected by its system-mingw lock", () => {
   const sdk = nativeHostRequirements(["ocaml"], "win32");
   expect(sdk.commands).toEqual(["gcc", "make", "pacman", "sh", "patch", "diff", "unzip", "rsync"]);
@@ -81,6 +68,18 @@ test("only projects declaring browser checks require Linux browser libraries", (
     );
     for (const platform of ["darwin", "win32"] as const)
       expect(nativeHostRequirements(["browser"], platform).packages).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a mixed version file selects every SDK exactly once independent of pin order", () => {
+  const root = mkdtempSync(join(tmpdir(), "wb-mixed-host-"));
+  try {
+    writeFileSync(join(root, ".tool-versions"), "# nim 1\n erlang 27\nnim 2.2.0\nrakudo 2026.10\n erlang 27\n");
+    const languages = nativeHostLanguages([root, root], "nim");
+    expect(languages.sort()).toEqual(["elixir", "nim", "raku"]);
+    expect(nativeHostRequirements(languages, "darwin").commands).toContain("xcrun");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

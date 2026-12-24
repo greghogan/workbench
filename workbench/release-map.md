@@ -23,3 +23,4 @@ No records.
 - [workbench-elixir](../examples/languages/elixir/workbench/release-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/release-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/release-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/release-map.md)
