@@ -80,21 +80,22 @@ gh workflow run native-diagnostics.yml --ref ci/browser-fix \
   -f target=windows-x64 -f profile=node-24 -f group=browser-startup
 ```
 
-| Group | Selection | What runs |
-| --- | --- | --- |
-| `project-setup` | `project` selects a registered root. | The preparation phase used by the full gate. |
-| `macos-check-isolation` | Select `macos-arm64`. | Requires App Sandbox to read declared inputs, deny omitted inputs in a child process, and run a newly built executable. Ordinary check reports identify when the runner falls back to unscoped execution. |
-| `windows-cache-recovery` | Select `windows-x64`. | Cache contention, recovery, cancellation, and archive extraction checks. |
-| `windows-java-replacement` | Select `windows-x64`. | Java output replacement in a deep directory. |
-| `windows-perl-preparation` | Select `windows-x64`. | Cold and warm CPAN preparation followed by loading the compiled JSON::XS extension. |
-| `windows-ruby-preparation` | Select `windows-x64`. | Builds and checks Ruby native extensions with a deep installation destination. |
-| `project-checks` | `project` is a registered language root. Set `check` to an exact configured name to run one check. | The selected root's CI checks and their prerequisites. Linux uses the configured offline and online partitions. |
-| `consumer-language` | `language` is one bundled starter ID, such as `ruby` or `cpp`. | The installed candidate's consumer scenarios for that language, including real checks and rejection of an introduced test failure. |
-| `kotlin-android` | Select `linux-x64` and the development profile. | Prepare SDK inputs, assemble the debug APK, and run it on a disposable emulator. |
-| `kotlin-native-cross` | Select `linux-x64` and the development profile. | Build the Linux and Windows desktop packages and run the cross-built executables on their native runners. |
-| `installed-services` | Select the native target. | The service installation and lifecycle suite on a disposable hosted runner. |
-| `signed-archive-import` | Select the native target. | Builds and signs a native toolchain archive and verifies offline import into an empty cache. Linux uses the configured verified toolchain image. |
-| `release-package` | `project` is a registered root with a native release package in the CI catalog. Set `package` to its exact CI package ID if more than one matches. | The catalog recipe and verifier for the selected package. |
+| Group                      | Selection                                                                                                                                                 | What runs                                                                                                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project-setup`            | `project` selects a registered root.                                                                                                                      | The preparation phase used by the full gate.                                                                                                                                                              |
+| `macos-check-isolation`    | Select `macos-arm64`.                                                                                                                                     | Requires App Sandbox to read declared inputs, deny omitted inputs in a child process, and run a newly built executable. Ordinary check reports identify when the runner falls back to unscoped execution. |
+| `windows-cache-recovery`   | Select `windows-x64`.                                                                                                                                     | Cache contention, recovery, cancellation, and archive extraction checks.                                                                                                                                  |
+| `windows-java-replacement` | Select `windows-x64`.                                                                                                                                     | Java output replacement in a deep directory.                                                                                                                                                              |
+| `windows-perl-preparation` | Select `windows-x64`.                                                                                                                                     | Cold and warm CPAN preparation followed by loading the compiled JSON::XS extension.                                                                                                                       |
+| `windows-ruby-preparation` | Select `windows-x64`.                                                                                                                                     | Builds and checks Ruby native extensions with a deep installation destination.                                                                                                                            |
+| `project-checks`           | `project` is a registered language root. Set `check` to an exact configured name to run one check.                                                        | The selected root's CI checks and their prerequisites. Linux uses the configured offline and online partitions.                                                                                           |
+| `consumer-language`        | `language` is one bundled starter ID, such as `ruby` or `cpp`.                                                                                            | The installed candidate's consumer scenarios for that language, including real checks and rejection of an introduced test failure.                                                                        |
+| `kotlin-android`           | Select `linux-x64` and the development profile.                                                                                                           | Prepare SDK inputs, assemble the debug APK, and run it on a disposable emulator.                                                                                                                          |
+| `kotlin-native-cross`      | Select `linux-x64` and the development profile.                                                                                                           | Build the Linux and Windows desktop packages and run the cross-built executables on their native runners.                                                                                                 |
+| `installed-services`       | Select the native target.                                                                                                                                 | The service installation and lifecycle suite on a disposable hosted runner.                                                                                                                               |
+| `signed-archive-import`    | Select the native target.                                                                                                                                 | Builds and signs a native toolchain archive and verifies offline import into an empty cache. Linux uses the configured verified toolchain image.                                                          |
+| `project-archive`          | Set `project` to a registered root and `package` to one of its release profiles, such as `racket-native`, `racket-nix-closure` or `racket-guix-portable`. | Build and verify the archive on the selected host, including Linux targets whose usual checks run in an image.                                                                                            |
+| `release-package`          | `project` is a registered root with a native release package in the CI catalog. Set `package` to its exact CI package ID if more than one matches.        | The catalog recipe and verifier for the selected package.                                                                                                                                                 |
 
 Omit `project` to select the repository root (`.`). For example, to run the C example's Linux ARM64 checks with GCC:
 
@@ -106,6 +107,18 @@ gh workflow run native-diagnostics.yml --ref ci/c-fix \
 The consumer and service diagnostics and the Workbench root release can reuse a native package from a Checks run.
 Set `candidate_run` to its run ID and `candidate_attempt` for a rerun. Workbench verifies the repository, revision,
 native target, and package checksum before using it. Leave the run field empty to build the package on that runner.
+
+### Interpreting a focused rerun
+
+Inspect the runner assignment before spending time investigating source changes. A job with no runner and no
+started step has no target evidence. Check the runner pool and workflow permissions, then retry once on the same
+revision if capacity returns. If a phase started, use its first diagnostic and the retained log. Rerun only the affected
+root, profile and target after fixing the cause. A successful setup does not qualify the archive. The hosted phase
+table records the revision, target, runtime and duration of each operation independently.
+
+A Windows opam switch is reusable only at its physical installation path. The hosted cache selects the same checkout
+prefix, runner image revision, compiler, repository and lock inputs. Preparation verifies the restored tree before
+using it and regenerates a damaged owned installation. Never move the installed switch between workspaces.
 
 ## Network acquisition and failures
 
@@ -143,7 +156,7 @@ artifacts are prepared and exercised outside their source checkout. Independent 
 
 Native targets with manual `integration` checks (`stages = []`) run those checks after their ordinary CI gate and before
 release preparation. Checks already assigned to the CI stage run within that gate, once. Workbench uses the separate
-phase for the ten-language installed-consumer suite on each native platform. The phase is independent of release
+phase to exercise the installed package in consuming projects on each native platform. The phase is independent of release
 selection and runs with `workbench ci --no-release`; named toolchain profiles and managed environments retain their own
 configured checks. Run the suite directly with `workbench check --role integration --path . --environment native`. See
 [consumer integration and release preparation](contributing.md#consumer-integration) for scenarios, reports and
@@ -214,6 +227,15 @@ own their own tool versions and reject native profile overrides. Existing per-ro
 request focused runtime tests; the reference uses named profiles so selections are also useful in development.
 
 ## Host caches or prepared images
+
+The cache summary records scan time and file and directory counts. Partial results identify unreadable or vanished entries.
+A measurement failure leaves the operation result intact.
+
+For native timings compare the same target, operation, runner and check set. The cache report records restore time
+separately from the elapsed job interval. An exact key hit, a fallback restore and a miss describe different starting
+conditions. An unreported restore supplies no evidence. Compare SDK and package preparation separately from the checks.
+A job with several roots reports elapsed time per target. Targets can overlap, so their durations do not add up to wall
+time. All restored content goes through the same verification as a fresh installation.
 
 Native hosts install and verify declared tools. `[ci.cache.artifacts]` selects `"cache"` or `"download"` for artifact
 groups such as `llvm`, `gcc`, `rust`, `node`, `java`, `go`, `cmake`, `ninja`, and `uv`. Downloads remain locally
@@ -290,15 +312,14 @@ Optional `offline.paths` restricts which roots the profile supports. Recipes ret
 successful project build outputs. The native recipe installs verified tools; managed recipes retain their own builder
 stores.
 
-Without an explicit `offline.verify`, Workbench runs the shared preparation recipe in verification mode. It selects the
-profile's roots independently of CI coverage, runs each root's `build` role, then its `smoke` role in one fresh checkout
-with networking disabled and without host caches. All ten bundled language starters provide these roles. The shared
-session retains build outputs through smoke execution. Their smoke commands execute the README console examples and
-check the program's output. These are the same examples checked by the ordinary `docs` checks, with no separate image
-test suite to maintain. Run a smoke check independently with `workbench check --path ROOT --role smoke`. Projects can
-adapt their language definition or add smoke commands to `workbench/automation.toml`. Roots with entirely project-owned
-checks must supply these roles themselves. An explicit `offline.verify` command replaces the shared verifier when the
-application needs a different qualification workflow; it still must prove fresh offline build and execution.
+Without an explicit `offline.verify`, Workbench selects the profile's roots independently of CI coverage. In a fresh
+checkout with networking disabled and no host caches, it runs the configured `build` and `smoke` checks for each root in
+one session so smoke commands can exercise the fresh build.
+
+Run `workbench check --path ROOT --role smoke --list` to see which smoke checks a root provides. Omit `--list` to run
+them. A starter can reuse its README examples to verify the program's output. Add missing roles to the language
+definition or to `workbench/automation.toml`. An explicit `offline.verify` command replaces the shared verifier and must
+still prove fresh offline build and execution.
 
 Package-manifest identities normalize presentation, sort top-level keys and known unordered dependency maps, and omit
 ordinary command scripts. Arrays and other nested maps retain their order, including conditional exports and imports.
@@ -455,3 +476,11 @@ Node pin and run the complete behavior suite and browser checks on the selected 
 to the CI stage; ordinary commit checks and explicit role checks keep their scope.
 Other consumers can select a named tool profile with `ci.toolchain = "PROFILE"`. Unspecified checks run on every
 profile.
+
+### Timing and cache evidence
+
+The restore summary separates exact hits, fallback hits and misses. The retained file count, directory count and scan
+duration show how much time went into measurement itself. Overlapping roots within a group are measured once. Partial
+measurements include the filesystem error code. A reporting failure leaves the qualification result unchanged.
+A finished check followed by a failed worker exit, report collection or consumer operation does not qualify a release.
+Compare the same operation and runner with like cache states before drawing conclusions about execution time.

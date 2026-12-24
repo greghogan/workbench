@@ -16,13 +16,12 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   checkFingerprintBatch,
   coverageDirectories,
-  changedCheckInputs,
   changedRunInputs,
   changedEnvironmentVariables,
   changedConfigurationFiles,
   type CheckFingerprint,
 } from "./check-inputs.js";
-import { openCheckReceipt, previousInputs, revalidateCheckResults, saveCheckReceipts } from "./check-cache-store.js";
+import { openCheckReceipt, receiptMiss, revalidateCheckResults, saveCheckReceipts } from "./check-cache-store.js";
 import type { CheckPlan, CheckSelection } from "./check-plan.js";
 import { NativeToolUnavailable } from "../../toolchains/tool-probes.js";
 import { checkGateInputScope } from "./check-input-scope.js";
@@ -130,18 +129,18 @@ export async function withCachedChecks(
     );
   const groups = scopedCheckGroups(root, plan, !!isolation);
   if (groups && (!freshOnly || isolation)) {
-    await withScopedCheckGroups(
+    await withScopedCheckGroups({
       root,
       options,
       plan,
       groups,
-      { before: inputsBefore, after: inputsAfter, observe, admit },
+      inputs: { before: inputsBefore, after: inputsAfter, observe, admit },
       run,
       signal,
       recordReport,
       isolation,
       freshOnly,
-    );
+    });
     prepared();
     return;
   }
@@ -174,7 +173,7 @@ export async function withCachedChecks(
     await runFresh("Cache ownership could not be verified", plan, inputScope);
     return;
   }
-  const { storageRoot, directory, identity, receipt, hit, invalidate } = entry;
+  const { receipt, hit, invalidate } = entry;
   const count = plan.sessions.reduce((sum, session) => sum + session.checks.length, 0);
   if (hit) {
     if (verbose)
@@ -220,8 +219,8 @@ export async function withCachedChecks(
         signal,
         observe,
       });
-      if (current && (inputs.key !== current.key || inputs.freshSource !== current.freshSource)) {
-        const changed = changedRunInputs(inputs, current);
+      const changed = current && changedRunInputs(inputs, current);
+      if (changed) {
         const variables = changedEnvironmentVariables(inputs, current);
         throw new Error(
           `check inputs changed while refreshing security checks (${changed.join(", ")}${variables.length ? "; variables: " + variables.join(", ") : ""}); rerun checks`,
@@ -238,19 +237,17 @@ export async function withCachedChecks(
     return;
   }
   admit?.(plan);
-  const previous = options.cache === false ? undefined : previousInputs(storageRoot, directory, identity);
-  const changed = previous ? changedCheckInputs(previous, inputs) : [];
+  const { previous, changed, reason } =
+    options.cache === false
+      ? { previous: undefined, changed: [], reason: "Fresh run requested" }
+      : receiptMiss(entry, inputs);
   diagnostic(
     LogLevel.Debug,
     DiagnosticOperation.CheckCache,
     options.cache === false ? DiagnosticOutcome.Discarded : DiagnosticOutcome.Missing,
     { changedCategories: changed.join(", "), elapsedMs: performance.now() - started },
   );
-  writeDiagnosticText(
-    options.cache === false
-      ? "Running fresh checks (--no-cache)."
-      : `Check cache miss: ${changed.length ? `${changed.join(", ")} changed` : "no reusable successful result"}.`,
-  );
+  writeDiagnosticText(options.cache === false ? "Running fresh checks (--no-cache)." : `Check cache miss: ${reason}.`);
   if (previous) {
     describeChanges("environment variables", changedEnvironmentVariables(previous, inputs), "Values");
     describeChanges("configuration files", changedConfigurationFiles(previous, inputs), "Contents");
@@ -260,11 +257,7 @@ export async function withCachedChecks(
   invalidate();
   let report: CheckRunResult;
   try {
-    report = await runFresh(
-      options.cache === false ? "Fresh run requested" : changed.length ? `${changed.join(", ")} changed` : "Cache miss",
-      plan,
-      inputScope,
-    );
+    report = await runFresh(reason, plan, inputScope);
   } catch (error) {
     try {
       invalidate();
@@ -280,9 +273,10 @@ export async function withCachedChecks(
       observe,
     });
     if (!current) return;
-    if (inputs.key !== current.key || inputs.freshSource !== current.freshSource) {
+    const differences = changedRunInputs(inputs, current);
+    if (differences) {
       writeDiagnosticText(
-        `Checks passed; inputs changed during execution (${changedRunInputs(inputs, current).join(", ")}), so this result was not cached.`,
+        `Checks passed; inputs changed during execution (${differences.join(", ")}), so this result was not cached.`,
       );
       return;
     }

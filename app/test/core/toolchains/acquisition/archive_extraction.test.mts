@@ -1,3 +1,4 @@
+import { zipFootprint } from "../../../../../scripts/inspect-tool-zip.mts";
 import { zip } from "../../../fixtures/zip.mts";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { gzipSync, zstdCompressSync } from "node:zlib";
 import tar from "tar-stream";
 import { afterEach, expect, test, vi } from "vitest";
 import { boundTarArchive, extractZipArchive } from "../../../../src/core/toolchains/acquisition/archive-extraction.ts";
+import { acquisitionProvenance } from "../../../../src/core/toolchains/acquisition/artifact-policy.ts";
 import { artifactLimits } from "../../../../src/core/toolchains/acquisition/artifact-streams.ts";
 import { extractArchive, installAsset } from "../../../../src/core/toolchains/tool-downloads.ts";
 import { extractVerifiedTar } from "../../../../src/core/toolchains/filtered-artifacts.ts";
@@ -211,6 +213,25 @@ test("entry overrides reject values outside the declared hard cap before any dow
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+test("a pinned ZIP byte allowance applies during extraction and in the installation evidence", async () => {
+  const { archive, destination } = fixture(zip([{ name: "tool", content: "ready" }]));
+  const asset = {
+    url: "https://tools.example/tool.zip",
+    sha256: "a".repeat(64),
+    format: "zip" as const,
+    strip: 0,
+    bin: ".",
+    archiveLimits: { entries: 10, retained: 4 },
+  };
+  await expect(extractArchive(archive, destination, asset)).rejects.toThrow(/retained byte limit/);
+  expect(acquisitionProvenance(asset).limits.retained).toBe(4);
+  expect(() => acquisitionProvenance({ ...asset, format: "tar" })).toThrow(/require a ZIP/);
+  expect(() =>
+    acquisitionProvenance({ ...asset, archiveLimits: { entries: 10, retained: 5 * 1024 ** 3 + 1 } }),
+  ).toThrow(/5 GiB/);
+  expect(artifactLimits.retained).toBe(4 * 1024 ** 3);
+});
+
 test("expired ZIP extraction deadlines reject and release the archive", async () => {
   const { archive, destination } = fixture(zip([{ name: "tool", content: "ready" }]));
   await expect(extractZipArchive(archive, destination, 0, { ...artifactLimits, milliseconds: 0 })).rejects.toThrow(
@@ -363,3 +384,16 @@ test.skipIf(process.platform === "win32")(
     );
   },
 );
+test("ZIP refresh evidence accounts for the retained prefix without writing a tool", async () => {
+  const { archive, destination } = fixture(
+    zip([
+      { name: "app/a", content: "abc" },
+      { name: "app/lib/tool.exe", content: "version 1" },
+    ]),
+  );
+  const stats = await zipFootprint(archive, 1);
+  expect(stats).toEqual({ entries: 2, retained: 12, maxFile: 9, longest: "lib/tool.exe", pathUnits: 12 });
+  expect(readdirSync(destination)).toEqual([]);
+  await expect(zipFootprint(archive, -1)).rejects.toThrow(/strip count/);
+  await expect(zipFootprint(archive, 1, AbortSignal.abort())).rejects.toThrow();
+});

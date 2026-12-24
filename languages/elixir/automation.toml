@@ -6,14 +6,17 @@ command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "prepare"
 
 [[command]]
 role = "format"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "format"]
 
 [[command]]
 role = "type"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "compile"]
 
 [[command]]
 role = "test"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "test"]
 
 [command.coverage]
@@ -29,21 +32,24 @@ toolchain = false
 
 [[command]]
 role = "advisory"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "advisory"]
 online = true
-stages = ["ci"]
 
 [[command]]
 role = "release"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
 stages = []
 
 [[command]]
 role = "build"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "release"]
 stages = []
 
 [[command]]
 role = "format-write"
+prepared_inputs = ["mix"]
 command = ["node", "{workbench}/bin/workbench.mjs", "elixir-mix-exec", "format-write"]
 stages = []

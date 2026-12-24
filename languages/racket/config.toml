@@ -1,0 +1,13 @@
+schema_version = 1
+id = "racket"
+name = "Racket"
+summary = "Headless Racket CS with locked packages, RackUnit checks, and native executables"
+reference = "examples/languages/racket"
+manifests = ["info.rkt"]
+native_tools = ["racket"]
+starter = [
+  ".tool-versions", ".gitignore", "info.rkt", "racket.lock.json",
+  "bin/workbench-count.rkt", "lib/count.rkt", "test/count-test.rkt", "test/command-test.rkt",
+  "scripts/check.rkt", "scripts/coverage.rkt", "scripts/paths.rkt", "README.md", "LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

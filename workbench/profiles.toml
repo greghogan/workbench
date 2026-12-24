@@ -38,7 +38,10 @@ offline_profile = "guix"
 
 [recipes.workbench-release]
 owner = "workbench-app"
-inputs = ["LICENSE", "README.md", "package.json", "pnpm-lock.yaml", "app/src", "app/resources", "bin", "languages", "skills", "scripts"]
+inputs = [
+  "LICENSE", "README.md", "package.json", "pnpm-lock.yaml", "app/src", "app/resources", "bin",
+  "languages", "skills", "scripts",
+]
 build = ["{node}", "{root}/scripts/package-workbench.mts", "--archive", "{artifact}"]
 verify = ["{node}", "{root}/scripts/workbench-release-archive.mjs", "{artifact}"]
 verify_inputs = ["scripts/workbench-release-archive.mjs", "app/src/core/distribution/release-archive.ts", "app/src/core/artifacts/release-directory.ts"]
@@ -528,6 +531,7 @@ container_config = ".devcontainer/devcontainer.json"
 registry = "ghcr.io/greghogan/workbench/development-native"
 inputs = [
   ".devcontainer/Dockerfile",
+  "app/src/core/toolchains/native/linux-sdk.mts",
   ".node-version",
   ".pnpmfile.cjs",
   ".npmrc",
@@ -571,6 +575,9 @@ inputs = [
   "examples/languages/kotlin/gradle/gradle/verification-metadata.xml",
   "examples/languages/kotlin/pom.xml",
   "examples/languages/elixir/.tool-versions",
+  "examples/languages/racket/.tool-versions",
+  "examples/languages/racket/info.rkt",
+  "examples/languages/racket/racket.lock.json",
   "examples/languages/elixir/mix.exs",
   "examples/languages/elixir/mix.lock",
   "examples/languages/lua/.llvm-version",
@@ -616,6 +623,7 @@ inputs = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "scripts/bootstrap-tools.json",
+  "scripts/haskell-check-tools",
   "scripts/keys",
   "scripts/llvm-assets.json",
   "scripts/native-assets.json",
@@ -639,6 +647,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/racket",
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
@@ -724,6 +733,15 @@ inputs = [
   "examples/languages/kotlin/managed-extra-inputs.json",
   "examples/languages/kotlin/package.nix",
   "examples/languages/kotlin/pom.xml",
+  "examples/languages/racket/.tool-versions",
+  "examples/languages/racket/check-inputs.nix",
+  "examples/languages/racket/flake.lock",
+  "examples/languages/racket/flake.nix",
+  "examples/languages/racket/managed-check-inputs.json",
+  "examples/languages/racket/info.rkt",
+  "examples/languages/racket/racket.lock.json",
+  "examples/languages/racket/package.nix",
+  "examples/languages/racket/scripts/managed-release.sh",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -835,6 +853,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/racket",
   "examples/languages/go",
   "examples/languages/java",
   "examples/languages/javascript",
@@ -919,6 +938,14 @@ inputs = [
   "examples/languages/kotlin/manifest.scm",
   "examples/languages/kotlin/package.scm",
   "examples/languages/kotlin/pom.xml",
+  "examples/languages/racket/.tool-versions",
+  "examples/languages/racket/check-inputs.scm",
+  "examples/languages/racket/manifest.scm",
+  "examples/languages/racket/managed-check-inputs.json",
+  "examples/languages/racket/info.rkt",
+  "examples/languages/racket/racket.lock.json",
+  "examples/languages/racket/package.scm",
+  "examples/languages/racket/scripts/managed-release.sh",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1019,12 +1046,17 @@ kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-native"
 verify = [
   "sh", "-ec",
-  'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native',
+  'test "$(printf workbench | bzip2 -c | bzip2 -dc)" = workbench || { echo "Offline bzip2 round trip failed" >&2; exit 1; }; exec node "$1/bin/workbench.mjs" image-tool-probe native --inspect-abi',
   "verify-native-tools", "{workbench}",
 ]
-verify_inputs = ["app/src/cli/tool-internals.ts", "app/src/core/toolchains/native/native-tools.ts"]
+verify_inputs = [
+  "app/src/cli/tool-internals.ts",
+  "app/src/core/toolchains/native/native-elf-abi.ts",
+  "app/src/core/toolchains/native/native-tools.ts",
+]
 inputs = [
   ".devcontainer/Dockerfile",
+  "app/src/core/toolchains/native/linux-sdk.mts",
   ".node-version",
   ".tool-versions",
   "examples/frameworks/react/.node-version",
@@ -1045,6 +1077,7 @@ inputs = [
   "examples/languages/kotlin/gradle/.java-version",
   "examples/languages/kotlin/gradle/.tool-versions",
   "examples/languages/elixir/.tool-versions",
+  "examples/languages/racket/.tool-versions",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/perl/.perl-version",
@@ -1058,6 +1091,7 @@ inputs = [
   "examples/languages/rust/rust-toolchain.toml",
   "examples/languages/typescript/.node-version",
   "scripts/bootstrap-tools.json",
+  "scripts/haskell-check-tools",
   "scripts/keys",
   "scripts/llvm-assets.json",
   "scripts/native-assets.json",
@@ -1074,7 +1108,7 @@ container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-nix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
+managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket"]
 inputs = [
   ".devcontainer/nix/image.nix",
   "browser.nix",
@@ -1096,6 +1130,10 @@ inputs = [
   "examples/languages/kotlin/gradle/flake.nix",
   "examples/languages/kotlin/gradle/managed-extra-inputs.json",
   "examples/languages/kotlin/managed-extra-inputs.json",
+  "examples/languages/racket/check-inputs.nix",
+  "examples/languages/racket/flake.nix",
+  "examples/languages/racket/managed-check-inputs.json",
+  "examples/languages/racket/racket.lock.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -1133,7 +1171,7 @@ container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-guix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp"]
+managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket"]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
@@ -1153,6 +1191,11 @@ inputs = [
   "examples/languages/kotlin/managed-extra-inputs.json",
   "examples/languages/kotlin/ktlint.scm",
   "examples/languages/kotlin/manifest.scm",
+  "examples/languages/racket/check-inputs.scm",
+  "examples/languages/racket/manifest.scm",
+  "examples/languages/racket/package.scm",
+  "examples/languages/racket/managed-check-inputs.json",
+  "examples/languages/racket/racket.lock.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1342,4 +1385,52 @@ projects = ["workbench-elixir"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "elixir-guix-portable", formats = ["archive"] },
+]
+
+[recipes.racket-native]
+owner = "workbench-racket"
+inputs = ["LICENSE", "examples/languages/racket"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "racket-package-exec", "release"]
+verify = ["{node}", "{workbench}/scripts/verify-word-count-release.mjs", "racket", "{artifact}"]
+verify_inputs = ["scripts/verify-word-count-release.mjs"]
+
+[profiles.racket-native]
+builder = "native"
+projects = ["workbench-racket"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "racket-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "racket-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "racket-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "racket-native", formats = ["archive"] },
+]
+
+[recipes.racket-nix-closure]
+owner = "workbench-racket"
+inputs = ["LICENSE", "examples/languages/racket", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.racket-nix-closure]
+builder = "nix"
+projects = ["workbench-racket"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "racket-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "racket-nix-closure", formats = ["archive"] },
+]
+
+[recipes.racket-guix-portable]
+owner = "workbench-racket"
+inputs = ["LICENSE", "examples/languages/racket", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.racket-guix-portable]
+builder = "guix"
+projects = ["workbench-racket"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
 ]

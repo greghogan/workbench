@@ -18,8 +18,15 @@ test("new helpers are neither shipped nor committed implicitly, while bootstrap 
   expect(untrackedToolingOutput("scripts/check-bootstrap.mjs")).toBe(false);
   expect(unshippedToolingOutput("scripts/check-bootstrap.mjs")).toBe(true);
   expect(toolingArtifact("app/src/core/runtime/owned-child.mts")).toMatchObject({ tracked: true, shipped: true });
-  for (const source of nativeSources)
-    expect(toolingArtifact(source)).toMatchObject({ tracked: false, shipped: false, emission: "none", output: null });
+  for (const source of nativeSources) {
+    const consumer = source.startsWith("examples/") || source.startsWith("languages/");
+    expect(toolingArtifact(source)).toMatchObject({
+      tracked: consumer,
+      shipped: consumer,
+      emission: "none",
+      output: null,
+    });
+  }
 });
 test("source-run modules reject compiler-only syntax and do not regenerate obsolete JavaScript", async () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-native-tooling-"));

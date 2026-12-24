@@ -189,12 +189,28 @@ retained paths, contents, permissions, and link targets. Compressed filtered-cac
 preserves the integrity manifest and upstream proof bytes needed for offline revalidation against the selected trust and
 artifact identity.
 
-On Linux x64 and ARM64, LLVM's ICU 70 runtime is installed privately in the same toolchain cache. LLVM 21 and 22 also
-need the older libxml2 linker ABI, acquired from a pinned Ubuntu snapshot. These packages are verified through the
+On Linux x64 and ARM64, the LLVM archive catalog selects any private runtimes required by the exact archive. The
+retained LLVM 23.1.4 tools use the system libraries. Older archives still select ICU 70, with LLVM 21.1.8 and 22.1.8
+also selecting the older libxml2 linker ABI from a pinned Ubuntu snapshot. These packages are verified through the
 signed release catalog, pinned package index, and exact package digest. Debian runtime extraction retains the declared
 library directory and copyright notices, excluding documentation links into separate packages. Native selection adds
 their private library directories for LLVM. The local CI image authenticates its initial Node runtime before activation
 and uses the same native tool installer afterward.
+
+Linux toolchain image qualification and compiler compatibility jobs use `readelf` from binutils to report the library
+names, symbol-version requirements, and embedded search paths of retained ELF components. The report identifies the
+target, tool version, artifact digest, and retained installation. It includes cached shared libraries so reviewers can
+follow dependencies such as LLD through libxml2 to ICU. Qualify every new native toolchain version on its supported
+targets, including an updated archive published under the same version. For Linux LLVM, use the report and a
+representative compile, link, and run on the supported host baseline to record `runtimeLibraries` for each new
+archive. An empty list records that no private runtime is needed. Qualification requires this decision and maintenance
+carries it forward only for identical archive bytes on the same target. Runtime checks cover features that load
+libraries and plugins on demand.
+
+For a pin change, save the previous `image-tool-probe native --inspect-abi` output and repeat the same probe with
+`--compare-abi <log>`. The comparison reports new libraries and symbol versions per file against the prior platform,
+version and archive digest. Select one baseline pin per tool and platform. Keep the new inspection with that pin's
+qualification evidence. A clean comparison still requires testing the installed tools.
 
 LLVM supplies the compiler and its tools, not a platform SDK. Linux needs system libc/C++ development headers and
 libraries (for example, `gcc-c++` and `glibc-devel` on Amazon Linux); macOS needs Xcode Command Line Tools; Windows
@@ -552,7 +568,7 @@ remove a root's build state while another operation owns it.
 
 Cleanup executes configured commands on the working checkout, without toolchain probes, dependency setup, or managed
 containers. `make release ROOT=.` prepares `dist/workbench`, a runnable copy excluding local settings, dependencies, and
-generated caches. All ten language references prepare release artifacts under the selected distribution directory,
+generated caches. The examples with a `release` role prepare release artifacts under the selected distribution directory,
 defaulting to `dist/`. Rust selects executable artifacts from Cargo's build report.
 
 Build outputs and dependency installations stay in gitignored project directories by default: Cargo `target/`,
@@ -632,6 +648,9 @@ caches are separate. The root must be outside the checkout. Ignored local storag
 settings. Separate namespaces identify canonical checkouts (including worktrees), language roots, environments,
 toolchain/lock inputs, and build modes.
 
+With external storage enabled, prepared Haskell, Nim, OCaml, and Racket dependencies belong to the checkout's build
+generation. They appear under Dependencies in cache inspection. Shared downloads can be reused to prepare another checkout.
+
 Local CI puts its source snapshot and job checkouts in `local-ci/` under the resolved external storage root.
 When external storage is disabled, local CI uses the Workbench cache. The local CI plan prints the scratch
 location. Container check jobs can use detached Git worktrees of the disposable snapshot. Prepared images use
@@ -655,6 +674,10 @@ receive the matching paths without loading another root's environment. Common sh
 each root loads its own `.envrc.local`. Existing personal settings are preserved. Direnv watches changes to storage
 preferences and tool inputs; an explicit Workbench shell retains its storage selection until reopened. Use the matching
 Workbench shell for managed environments. Plain commands outside a configured environment retain their native defaults.
+
+Activation uses the installed Workbench and its cached Node runtime. Run `workbench --version` to prepare the runtime
+or install the project executable pin before running `direnv reload`. If the tool cache is busy, activation stops
+after a short wait and can be retried once maintenance finishes.
 
 The project-owned `.pnpmfile.cjs` starter uses pnpm's `updateConfig` hook to apply these storage settings before direct
 `pnpm add`, `pnpm update`, and `pnpm install` commands write packages. Keep this file when copying a TypeScript,
@@ -900,6 +923,14 @@ compiler binaries, headers, runtime libraries, SDK headers/libraries, and SDK to
 vcpkg cache reuse after servicing, including STL or Windows library changes. Discovery uses the operation's supplied
 host environment and reports missing components without installing or updating Visual Studio globally.
 
+### Review large native ZIP toolchains
+
+When refreshing a large ZIP such as the Windows GHC distribution, first verify the publisher evidence and SHA-256.
+Run `node scripts/inspect-tool-zip.mjs --sha256 DIGEST --strip COUNT ARCHIVE` on that download. Use the recipe's strip
+count. Compare the retained bytes, largest entry, entry count and longest relative name with the extraction limits and
+available installation prefix. The report measures directory metadata. Actual installation still bounds the streams.
+Review any required limit change for the specific pinned asset before refreshing the catalog.
+
 ### Inspect a stalled installation
 
 A lock timeout reports the directory and observed owner state. Use `workbench cache recover PATH` for inspection.
@@ -913,3 +944,13 @@ Use isolated registrations for four disposable checkouts. Compare the idle hub, 
 open project streams. Let initial indexing finish, hold the streams open and inspect file observations and child Git
 processes alongside the service metrics. Count children that finish during the interval. A later process snapshot can
 miss them. Read syscall counts describe logical activity. Use mount statistics when investigating remote storage.
+
+Linux profiling reports the main process's logical bytes and calls in `processIO` when procfs is readable. For an
+idle comparison, use the same registered checkouts and server build for each sample. On Linux, attach
+`strace -f -c -e trace=%file,read,pread64,execve -p PID` to a disposable server after warm-up and stop the trace
+after the same interval with each set of tabs. Trace output can itself affect timing.
+
+For test runs, `WORKBENCH_PROFILE_COVERAGE=1` adds suite overlap and the longest suite spans to `timings.json`.
+Index zero of `millisecondsByActiveSuites` measures time between the first and last reported suites when none was
+active. Gaps can include worker startup, module loading and fixture setup. Compare them with collection and conversion
+times before changing worker budgets.

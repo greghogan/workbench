@@ -109,9 +109,8 @@ verify and copy generated inputs that differ from the read-only checkout. Hosts 
 verified private view. The commit gate also uses that view when the machine jobserver is available, so the gate can
 verify the socket's host ownership and coordinate its checks. Edit notifications are not used to certify a reusable result.
 
-Declare network-dependent commands with `online = true` in project checks or language automation. They default to the CI
-stage. `workbench pre-push` selects those configured for CI independently of their role. If none are configured, the
-command reports that explicitly.
+Declare network-dependent commands with `online = true` in project checks or language automation. They default to the
+`pre-push` and `ci` stages. `workbench pre-push` selects the `pre-push` stage and reports when it has no checks.
 
 `workbench validate` checks the registry, record schemas and relationships, canonical record formatting, generated-file
 freshness, documentation links, and source coverage. It does not rewrite files. Formatting and semantic checks are
@@ -186,13 +185,22 @@ toolchain = false
 
 A command's optional `ci` table can restrict `operating_systems`, `architectures`, and `environments`, using the same
 target names as CI coverage. Omitted lists select every supported target; lists must not be empty. These filters apply
-to CI-stage selection. Explicit manual role selection remains available for testing other targets.
+to `ci` and `pre-push`. Explicit manual role selection remains available for testing other targets.
 
-Omitted `stages` selects both commit and CI, or only CI for an online check; `stages = []` makes an operation
-manual-only. Checks require their root's setup by default. A command that can run without dependency installation may
+Omitted `stages` selects `commit` and `ci` for ordinary checks and `ci` and `pre-push` for online checks. An online
+check can use `stages = ["pre-push"]` when a dedicated hosted workflow already provides the same coverage. Use
+`stages = ["ci"]` for CI-only coverage and `stages = []` for a manual-only operation. To retain both gates when
+updating an online check that explicitly used `stages = ["ci"]` on an older Workbench, select both stages.
+
+Checks require their root's setup by default. Setup with no stage declaration is available to all three stages.
+A command that can run without dependency installation may
 declare `requires_setup = false`; built-in lockfile advisory checks do so. A group still runs setup first when any
 selected check requires it. This does not bypass environment selection or tool requirements, and online checks remain
 fresh. Explicitly selecting the setup role still executes it.
+
+The bundled Elixir, Haskell, Nim, OCaml, and Racket commands declare `prepared_inputs` when they consume their setup's
+package tree. Workbench verifies the tree and mounts it read-only for scoped checks that declare it. A check that skips
+setup cannot request a prepared tree.
 
 Roots normally wait for their ancestors to finish. A project can explicitly allow an independent root to start after
 another root's setup, or order sibling roots by completion:
@@ -514,8 +522,9 @@ package-manager metadata stay private. Package stores that need writes get a pri
 `workbench prepare` for the affected root when locked packages are missing.
 
 Native `workbench prepare` uses the selected Git snapshot's declarations. When every selected setup and acquisition
-command declares complete inputs, Workbench checks out those paths together with project policy and toolchain pins.
-Otherwise it uses the complete snapshot.
+command declares complete inputs, Workbench checks out those paths and the configuration and toolchain pins needed to run
+them. It checks project and local policy compatibility against the selected snapshot separately. Otherwise it uses the
+complete snapshot.
 
 When checking Workbench itself, its generated helpers and launcher are refreshed before the gate captures its inputs.
 The gate rebuilds those files using prepared dependencies and then verifies that the selected dependency graph remains
@@ -603,7 +612,9 @@ serial barriers and configured order for ties and independent checks without tim
 
 `languages/<id>/automation.toml` defines each language's reusable commands under `[[command]]`, including gate checks
 and manual build, release, formatting, and cleanup operations. `[[check_suite]]` selects these definitions for a
-registered language root; command roles and stages control when they run.
+registered language root; command roles and stages control when they run. `workbench validate` and `workbench ci
+validate` warn when custom automation omits bundled roles for a root without a suite. For a root intentionally using
+its own commands, set `checks = "custom"` on its `[[language_root]]` in `workbench/projects.toml`.
 
 `manifest.scm` lists the development tools. Select it explicitly for local development; Workbench and `.envrc` do not
 load Guix automatically. Optional [direnv integration](adoption.md#optional-direnv-integration) exports storage settings

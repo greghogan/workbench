@@ -21,3 +21,4 @@ No unfinished tasks.
 - [workbench-lua](../examples/languages/lua/workbench/task-map.md)
 - [workbench-kotlin](../examples/languages/kotlin/workbench/task-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/task-map.md)
+- [workbench-racket](../examples/languages/racket/workbench/task-map.md)
