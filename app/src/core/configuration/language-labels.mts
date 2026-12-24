@@ -4,6 +4,7 @@ export const languageLabels: Record<string, string> = {
   go: "Go",
   java: "Java",
   javascript: "JavaScript",
+  haskell: "Haskell",
   nim: "Nim",
   ocaml: "OCaml",
   racket: "Racket",

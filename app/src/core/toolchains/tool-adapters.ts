@@ -120,6 +120,18 @@ const adapters: Record<string, ToolAdapter> = {
     dependencies: [],
     probes: ({ version }) => [{ ...probeFor(version)("cabal", "Cabal"), args: ["--numeric-version"], match: "exact" }],
   },
+  ormolu: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [probeFor(version)("ormolu", "Ormolu")],
+  },
+  hlint: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(`HLint v${version},`)("hlint", "HLint"), match: "prefix" }],
+  },
   opam: {
     installer: "artifact",
     environment: "artifact",

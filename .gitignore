@@ -182,6 +182,8 @@ __pycache__/
 /app/src/core/toolchains/acquisition/metadata-http.mjs
 /app/src/core/toolchains/release-versions.mjs
 /app/src/core/toolchains/nimble-inputs.mjs
+/app/src/core/toolchains/cabal-plan.mjs
+/app/src/core/toolchains/hackage-lock.mjs
 /app/src/core/verification/document-fixtures.mjs
 /app/src/core/execution/checks/check-network.mjs
 /app/src/core/execution/ci/support/ci-image.mjs

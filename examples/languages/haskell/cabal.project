@@ -1,0 +1,6 @@
+packages: .
+tests: True
+write-ghc-environment-files: never
+
+package workbench-count
+  ghc-options: -Werror

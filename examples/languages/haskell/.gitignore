@@ -1,0 +1,10 @@
+/.direnv/
+/.envrc.local
+/build/
+/dist/
+/dist-newstyle/
+/coverage/*
+!/coverage/coverage-summary.json
+*.tix
+.ghc.environment.*
+cabal.project.local
