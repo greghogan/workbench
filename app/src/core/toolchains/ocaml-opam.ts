@@ -51,7 +51,7 @@ import {
   type SourceDigest,
 } from "./ocaml-opam-metadata.js";
 
-const switchName = "workbench";
+const switchName = process.platform === "win32" ? "wb" : "workbench";
 
 function sourceCachePath(root: string, checksum: SourceDigest) {
   return ownedPath(root, `${checksum.algorithm}/${checksum.value.slice(0, 2)}/${checksum.value}`);
@@ -471,10 +471,7 @@ export function opamSwitchDirectory(identity: string, env: NodeJS.ProcessEnv, pl
   const directory = preparedPackageDirectory("ocaml", identity, env);
   if (platform !== "win32" || env.WORKBENCH_PREPARED === "1" || !env.WORKBENCH_STORAGE_ROOT) return directory;
   // Preserve the generation boundary in the short name. The ownership proof still checks the complete identity.
-  return preparedPackageDirectory("ocaml", compactDigest(directory), {
-    ...env,
-    WORKBENCH_PACKAGE_DEPENDENCIES_DIR: env.WORKBENCH_STORAGE_ROOT,
-  });
+  return ownedPath(env.WORKBENCH_STORAGE_ROOT, `opam/${compactDigest(directory)}`);
 }
 
 async function nativeOcamlSelection(

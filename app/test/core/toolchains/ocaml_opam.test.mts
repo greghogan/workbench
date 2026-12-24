@@ -20,7 +20,17 @@ test("Windows opam switches keep a short stable prefix per dependency generation
     const identity = "b".repeat(64);
     const windows = opamSwitchDirectory(identity, env, "win32");
     expect(windows).toBe(opamSwitchDirectory(identity, env, "win32"));
-    expect(windows.length).toBeLessThan(root.length + 50);
+    // opam copies Dune's test tree even when it only builds the compiler tools.
+    const source = join(
+      windows,
+      "opam",
+      "wb",
+      ".opam-switch",
+      "sources",
+      "dune-build-info.3.25.0",
+      "test/blackbox-tests/test-cases/custom-cross-compilation/ppx-runtime-libraries-transitive.t/other-ppx/src/runtime/other_ppx_runtime.ml",
+    );
+    expect(source.length - root.length).toBeLessThan(212);
     expect(
       opamSwitchDirectory(identity, { ...env, WORKBENCH_PACKAGE_DEPENDENCIES_DIR: join(root, "other") }, "win32"),
     ).not.toBe(windows);
