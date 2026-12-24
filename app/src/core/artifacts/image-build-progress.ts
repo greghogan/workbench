@@ -16,7 +16,7 @@ import { userDirectory } from "../storage/storage.js";
 import { imageHash, imageProfileLock } from "./image-contract.js";
 import type { ImageTool, ImageToolPhase } from "./image-tool-progress.mjs";
 
-const tools = ["native", "nix", "guix", "ruby", "php", "perl", "rakudo", "erlang"] as const;
+const tools = ["native", "nix", "guix", "ruby", "php", "perl", "rakudo", "erlang", "ghc"] as const;
 const phases = ["snapshot", "acquire", "build", "configure", "compile", "install", "assemble", "verify"] as const;
 type Tool = (typeof tools)[number];
 type Phase = (typeof phases)[number];

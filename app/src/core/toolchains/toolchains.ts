@@ -80,6 +80,10 @@ export function standaloneTools(directory: string): Map<string, string> {
       if (!version || !/^\d+(?:\.\d+){1,4}$/.test(version))
         throw new Error(`${path}: erlang requires an exact Erlang/OTP release`);
       tools.set(name, version);
+    } else if (name === "cabal") {
+      if (!version || !/^\d+\.\d+\.\d+\.\d+$/.test(version))
+        throw new Error(`${path}: Cabal requires an exact four-component release`);
+      tools.set(name, version);
     } else if (name === "racket") {
       if (!version || !/^\d+\.\d+(?:\.\d+){0,2}$/.test(version))
         throw new Error(`${path}: racket requires an exact Racket release`);

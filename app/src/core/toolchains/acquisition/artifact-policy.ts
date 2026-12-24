@@ -17,6 +17,7 @@ export function toolArchiveLimits(asset: ToolAsset) {
   const { entries = artifactLimits.entries, retained = artifactLimits.retained } = asset.archiveLimits ?? {};
   if (!Number.isSafeInteger(entries) || entries < 1 || entries > 400_000)
     throw new Error("artifact entry override must be between 1 and 400,000");
+  // The Windows GHC ZIP includes MinGW and documentation. Keep the default for every other archive.
   if (
     !Number.isSafeInteger(retained) ||
     retained < 1 ||
@@ -44,7 +45,7 @@ export function acquisitionProvenance(asset: ToolAsset) {
     glibcMinimum: asset.glibcMinimum,
     // Source-build recipe changes invalidate the affected compiled installations.
     buildRevision: asset.build
-      ? { php: 3, ruby: 2, perl: 1, rakudo: 1, lua: 1, erlang: 1 }[asset.build]
+      ? { php: 3, ruby: 2, perl: 1, rakudo: 1, lua: 1, erlang: 1, ghc: 2 }[asset.build]
       : undefined,
     filter: asset.filter,
     limits: {
