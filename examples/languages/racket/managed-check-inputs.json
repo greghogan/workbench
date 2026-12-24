@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "info.rkt": "0f6430cfe4bf7d10697fa2b8b1403b33be30b706010083b2c02e0d521745ec7b",
+    "racket.lock.json": "b27817ded5a9a957ddb1f48d6e575c032069315541fb48ab4edce664d1d9df20"
+  },
+  "inputs": [
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/2d-lib.zip",
+      "hash": "sha256-/gP5rxNwEAiXnjFGvt3RmEcERXjGbRWWvnepolq99f0=",
+      "destination": "racket/2d-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/at-exp-lib.zip",
+      "hash": "sha256-v9sR+vQnkdbJNP/ilbjO1Nf83CakNpkdqJJAtttFMn0=",
+      "destination": "racket/at-exp-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/cext-lib.zip",
+      "hash": "sha256-ANbLaC7p/VwwPeDav/LqgPRczDYvWYsB8yR3BDSX5VA=",
+      "destination": "racket/cext-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/class-iop-lib.zip",
+      "hash": "sha256-pvkuLslbR1XQtvbCqWMAkvB9zFwwgr5+mlcmp4l4Fjw=",
+      "destination": "racket/class-iop-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/compatibility-lib.zip",
+      "hash": "sha256-rmp4PrefNgiPtP4/Sw+XmRUU5WJj6sy0yrfbxPqL9K8=",
+      "destination": "racket/compatibility-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/compiler-lib.zip",
+      "hash": "sha256-fHC/FrZxIq2xWyE4kzsfu0PSHFU7RUxwszmiUGVclIQ=",
+      "destination": "racket/compiler-lib.zip"
+    },
+    {
+      "url": "https://codeload.github.com/florence/cover/tar.gz/ad50ffa8f6246053bec24b39b9cae7fad1534373",
+      "hash": "sha256-rD6tBpmwmxxlDWaLG0EA3EjplEVLpZCru0GHujQzXxk=",
+      "destination": "racket/cover-lib.tar.gz"
+    },
+    {
+      "url": "https://codeload.github.com/rmculpepper/custom-load/tar.gz/142b32a0381d271f4bc6efbbcf3d306a0ee55566",
+      "hash": "sha256-hn6YHP7OscqVqpHy3Ema7ZR1E0UXN/vKZtSU79au8jY=",
+      "destination": "racket/custom-load.tar.gz"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/data-lib.zip",
+      "hash": "sha256-oCwEnMRCha8DkZ9Bw4chFBICLV0hjibd1ATFR+0hpcU=",
+      "destination": "racket/data-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/db-lib.zip",
+      "hash": "sha256-4SsCoYRfM9hVl3nAGxzYVlnVjd8TgmWV9hbwbQHltJU=",
+      "destination": "racket/db-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/distributed-places-doc.zip",
+      "hash": "sha256-xSvJv3Pjft4SuB7XorPH/XPqQbglOpEPmOM/qyJ2/GY=",
+      "destination": "racket/distributed-places-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/distributed-places-lib.zip",
+      "hash": "sha256-6/bLXlJln1UyZleSYKhkbTLF67RpQVlWcEpRydOznNY=",
+      "destination": "racket/distributed-places-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-doc.zip",
+      "hash": "sha256-4beFkDOSiAB/MymR+BXPTRMJnSGjlHzNgY3dzE/wWNM=",
+      "destination": "racket/draw-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-lib.zip",
+      "hash": "sha256-WgwiswaSHDr3CJSFF4QGE1A4Oriv8V5BESrD7+pC+K4=",
+      "destination": "racket/draw-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/dynext-lib.zip",
+      "hash": "sha256-CPhT6unCaU5BCqsSddMEBUN/67VfE9J5yM9rJ6HDCg4=",
+      "destination": "racket/dynext-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/errortrace-doc.zip",
+      "hash": "sha256-pmUL4pgZ5OlmsyZUDhqNkk4SPaGdV/kNWLqKt0glvfE=",
+      "destination": "racket/errortrace-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/errortrace-lib.zip",
+      "hash": "sha256-HCMvrSSJCDI3ZWAPZraRpUQB5pgcE8ELfB9VHLOknXs=",
+      "destination": "racket/errortrace-lib.zip"
+    },
+    {
+      "url": "https://codeload.github.com/sorawee/fmt/tar.gz/4e1ed68e596e656960b44a8244bb33eb4e65ec64",
+      "hash": "sha256-3ImtvvDVw3Wlz2YxJFch+jaHi+djdLx4Q34URltmLuE=",
+      "destination": "racket/fmt.tar.gz"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/future-visualizer-pict.zip",
+      "hash": "sha256-oMlboBLtJllQ1fP6jfroaTRPPuexmGUEVwq+fGiNkgM=",
+      "destination": "racket/future-visualizer-pict.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/future-visualizer.zip",
+      "hash": "sha256-iPwXk3GcYq0yzEVdHA59NblXhObwlXu86U+Tp7slBE0=",
+      "destination": "racket/future-visualizer.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-doc.zip",
+      "hash": "sha256-Rc15ZRt7z83wZ7aiTH23C+O5DDy8hLCIO76flJjSgkU=",
+      "destination": "racket/gui-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-lib.zip",
+      "hash": "sha256-+NeWc3vdA6NeJBadcHnPWNIkyIGCHQmpFBwvoxw+tNU=",
+      "destination": "racket/gui-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/icons.zip",
+      "hash": "sha256-FDXiHhfZJOfDL4paDlSwfg/7Lls5/Upfl02MuIgSmrI=",
+      "destination": "racket/icons.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/macro-debugger-text-lib.zip",
+      "hash": "sha256-AX3oCeibZB8xGMBqE9G419BoBVw3aZU7YEAUHysHSBQ=",
+      "destination": "racket/macro-debugger-text-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/net-doc.zip",
+      "hash": "sha256-U4Hhb3QqL6ppPa9g54SuxNB7DhKam4I+lSZxyGLvT2w=",
+      "destination": "racket/net-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/net-lib.zip",
+      "hash": "sha256-Rt/flQVwRqrJ9wWkT7y7BjtGUp68iIVSiadIe7S6qW4=",
+      "destination": "racket/net-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/option-contract-lib.zip",
+      "hash": "sha256-2upC3oycoBBxZ9FtfwQ1p7UrYERlXtXodU3pHIkHSvs=",
+      "destination": "racket/option-contract-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/parser-tools-lib.zip",
+      "hash": "sha256-gAkr+QTtML7jVkYAWwesy5ZuIjZBcQIwtDAsd9UwLm0=",
+      "destination": "racket/parser-tools-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pconvert-lib.zip",
+      "hash": "sha256-Al/9RmTrDSgH9wGbBqRd5P+2hMWeYQas+ROvTYwoddk=",
+      "destination": "racket/pconvert-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pict-doc.zip",
+      "hash": "sha256-9QCiUnulu2+jhOWrviQ0KSlI6QCRbTM2Cm9KuC7tiHA=",
+      "destination": "racket/pict-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pict-lib.zip",
+      "hash": "sha256-xnDDFfYvUqvgVu0uPHBe93tdYZThGz87KgEBAG/CetY=",
+      "destination": "racket/pict-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/planet-doc.zip",
+      "hash": "sha256-l6hagy0vtoHcX+1TU2LZE16qCCZDRO6yBQkDMQJAKl8=",
+      "destination": "racket/planet-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/planet-lib.zip",
+      "hash": "sha256-3D3Swb2US2WKDne3Tus3/OR7wXDiAuylF3kZGbSEUGU=",
+      "destination": "racket/planet-lib.zip"
+    },
+    {
+      "url": "https://codeload.github.com/sorawee/pretty-expressive/tar.gz/8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "hash": "sha256-LE6bVq9iVRXZJgVUAbw9zdsbx85+oRbpWd8241MVNwc=",
+      "destination": "racket/pretty-expressive-lib.tar.gz"
+    },
+    {
+      "url": "https://codeload.github.com/sorawee/pretty-expressive/tar.gz/8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "hash": "sha256-LE6bVq9iVRXZJgVUAbw9zdsbx85+oRbpWd8241MVNwc=",
+      "destination": "racket/pretty-expressive.tar.gz"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/profile-doc.zip",
+      "hash": "sha256-cG2j8Tz4h53Di3UGAW0JShvlXtDC7INGTa+wIddPu2A=",
+      "destination": "racket/profile-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/profile-lib.zip",
+      "hash": "sha256-dg9x3qnqAQ8QpRkp8lcdpOK9Gt8y8BjZg4Ie0rspgqw=",
+      "destination": "racket/profile-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/racket-doc.zip",
+      "hash": "sha256-34PFSGq1hc4xSAZBQXRoWce9NjrA7qfc53B/AP6UvYM=",
+      "destination": "racket/racket-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/racket-index.zip",
+      "hash": "sha256-ZlgyBYb69LQ9fGNyG6P6CwBbR/YsfhD4OhrdoIy/YuU=",
+      "destination": "racket/racket-index.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-doc.zip",
+      "hash": "sha256-4Fo70Lr9yWYua7FfD3IJzv9bwV8uPJd1SxrHLukJxfA=",
+      "destination": "racket/rackunit-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-gui.zip",
+      "hash": "sha256-mw1QaezXUXaTv94aCKKqDm7krQIs7rXHmjtqeOghMaU=",
+      "destination": "racket/rackunit-gui.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-lib.zip",
+      "hash": "sha256-N5W7VjrejA7nfMTuYh+1nnbOREBhr9B9ERaCT7ZIfQw=",
+      "destination": "racket/rackunit-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/readline-doc.zip",
+      "hash": "sha256-6adAMYqZM3tHJ1RBbcTAFSY2uc6g8OSAewswXmQQJ9E=",
+      "destination": "racket/readline-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/readline-lib.zip",
+      "hash": "sha256-cfpOQNtX/cpMDyw0mcQP1TY/r7RMf78RsS07B8BqK9E=",
+      "destination": "racket/readline-lib.zip"
+    },
+    {
+      "url": "https://codeload.github.com/Bogdanp/racket-review/tar.gz/8513e3c6646bd649113bdcb4b477cb866868ae18",
+      "hash": "sha256-pcNr3+ymUqAbUoJ13cOecVbJs4jsXZMjqOgTipBFQOw=",
+      "destination": "racket/review.tar.gz"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sandbox-lib.zip",
+      "hash": "sha256-CJ61GQ/Qgfm3qCfBDPu9Hog8eX1+ioBTle3vqatMojI=",
+      "destination": "racket/sandbox-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sasl-lib.zip",
+      "hash": "sha256-ox1Hei+SYXHSJWJVI5vEyVGE8gse8765xoqlWnDMTFs=",
+      "destination": "racket/sasl-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scheme-lib.zip",
+      "hash": "sha256-h9/lesHkHn5hXFbSPt0lRIsWy9teB3GUh/IutdB8OMk=",
+      "destination": "racket/scheme-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-doc.zip",
+      "hash": "sha256-3/YDUmsH+FOx++pZWLRBwwwL/iTv9jb64L/emp44l0U=",
+      "destination": "racket/scribble-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-html-lib.zip",
+      "hash": "sha256-m0QySrGWfHe/bP5Hix+QmP+pH/e5sJVTyyorVKKtwAM=",
+      "destination": "racket/scribble-html-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-lib.zip",
+      "hash": "sha256-Oa5AO7WMiYI8ZQ5xIk2uPctUt6oqi16Cn8pkY5Y1L2U=",
+      "destination": "racket/scribble-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-text-lib.zip",
+      "hash": "sha256-pQRFs98mQZw2m9yPmk9qD59MNcz+AcAnAibkGTeSj98=",
+      "destination": "racket/scribble-text-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sequence-tools-lib.zip",
+      "hash": "sha256-RI39oz9yxvZgknwYG8lPxMQK18sOB0bDwBgnAu7u7fk=",
+      "destination": "racket/sequence-tools-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/serialize-cstruct-lib.zip",
+      "hash": "sha256-1Y/dnsVE6qst0IbaAZEPm++1u3myTTAuR6lqkmdye9M=",
+      "destination": "racket/serialize-cstruct-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/simple-tree-text-markup-doc.zip",
+      "hash": "sha256-WaqYAdf6ewlj3smRxDoZMeHeSyWVJofabx1oLl6VCdM=",
+      "destination": "racket/simple-tree-text-markup-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/simple-tree-text-markup-lib.zip",
+      "hash": "sha256-1gZOs/GO0YESC0ylcHx/6EsX/lUSlvY8t38vP8bb1KM=",
+      "destination": "racket/simple-tree-text-markup-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/slideshow-doc.zip",
+      "hash": "sha256-9G/vjFcEz0jgOThkauncnIOS8WErSK1WZ1eI9WvhsEc=",
+      "destination": "racket/slideshow-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/slideshow-lib.zip",
+      "hash": "sha256-mm9DkOOoP/d6h2FDtDiOjg84znLEMekMz5rvoJVmDUs=",
+      "destination": "racket/slideshow-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/snip-lib.zip",
+      "hash": "sha256-9UQ/tzsLzhuxVotGa+akZWK3taiOw/rh8g8jLv7qCxo=",
+      "destination": "racket/snip-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/source-syntax.zip",
+      "hash": "sha256-kmk/fZ9xQ7B4hfJONaeK7oGlqyHCoQkXeIXsiUHiUL4=",
+      "destination": "racket/source-syntax.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/srfi-lite-lib.zip",
+      "hash": "sha256-bpk+8DQUliRzF0QsBVFXhIO91Urz4dcjAHIV6r5LBy4=",
+      "destination": "racket/srfi-lite-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/string-constants-doc.zip",
+      "hash": "sha256-gLMzyiP/4zfDrw6TsfDaJTEgs1Dajn+07FeNGhT6yKY=",
+      "destination": "racket/string-constants-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/string-constants-lib.zip",
+      "hash": "sha256-pW5z3ZslBDf+fuEqS96qDk4IERZtPiCpLp8XVWvwUZA=",
+      "destination": "racket/string-constants-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/syntax-color-doc.zip",
+      "hash": "sha256-RaSFgR7TjnDhsBlkyFQQHF5w/GB8qKfkZcfB4sdUEr8=",
+      "destination": "racket/syntax-color-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/syntax-color-lib.zip",
+      "hash": "sha256-uSGh+XdO0Ob/3cz2PS+98nG5NadIa4CoHmHXTlYSqy0=",
+      "destination": "racket/syntax-color-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/testing-util-lib.zip",
+      "hash": "sha256-WYphQQ7+NfKNE0ndUcTZ2Qv0rlD+KtlPPPEHELqLKfs=",
+      "destination": "racket/testing-util-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/tex-table.zip",
+      "hash": "sha256-ZFm0yk7CZqMzzvT9YFmblxMqppNQ8mlLttjZZqOEE+k=",
+      "destination": "racket/tex-table.zip"
+    },
+    {
+      "url": "https://codeload.github.com/lexi-lambda/threading/tar.gz/e79cfe551740baf9f696f452d7507a6f2ed00a05",
+      "hash": "sha256-QuzTWn5w/xylFzOUzo6g2mAiTxHErM9XdlMUUaqCo6k=",
+      "destination": "racket/threading-lib.tar.gz"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/typed-racket-lib.zip",
+      "hash": "sha256-qlnOJn57okrBrmKJf9YWRnU/Ca8Mm2Zuid8p1eyUUyI=",
+      "destination": "racket/typed-racket-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/unix-socket-lib.zip",
+      "hash": "sha256-xETWV6BoosoodfFODlzXP+FIZfIspxYMQ8u/9oIF7Q0=",
+      "destination": "racket/unix-socket-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/wxme-lib.zip",
+      "hash": "sha256-7GwqMSgeQ/QIds7u8tSM2KqcJwFK2u0D7mhpmFMz+KE=",
+      "destination": "racket/wxme-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/xrepl-doc.zip",
+      "hash": "sha256-H2FCqAoejF4Ty37YiZMrJeO2RHYiADS3XmN9+qxLTNs=",
+      "destination": "racket/xrepl-doc.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/xrepl-lib.zip",
+      "hash": "sha256-I86I46BlbOXPwYGUqFrFULgxN9HVwzSmTO5Pfchu6nA=",
+      "destination": "racket/xrepl-lib.zip"
+    },
+    {
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/zo-lib.zip",
+      "hash": "sha256-AfOYmTElttsNfdW7Gl14h4LC+OkVHD4ASeRRcSdYBoA=",
+      "destination": "racket/zo-lib.zip"
+    }
+  ]
+}

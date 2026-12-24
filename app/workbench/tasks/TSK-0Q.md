@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-Q: Add Racket language support
@@ -35,7 +35,7 @@ existing Nix closure and Guix portable profile workflows for managed releases.
 ## Delivery checklist
 
 - [x] Allow a language root to select architectures separately for each managed CI environment.
-- [ ] Deliver the Racket starter, locked preparation, checks, and release profiles for the supported targets.
+- [x] Deliver the Racket starter, locked preparation, checks, and release profiles for the supported targets.
 
 ## Implementing-agent detail
 
@@ -64,5 +64,24 @@ authorities, applicable checks, and any limits established during qualification.
 
 ## Implementation account
 
+Workbench creates headless Racket CS packages and adopts existing packages from `info.rkt`. Racket supplies some
+dependencies with the runtime. Workbench verifies the locked archives and installs the remaining dependencies and check
+tools in a private scope from a local catalog. This keeps a developer's personal packages from masking an undeclared
+dependency. The starter uses RackUnit and Cover. The release includes the command and its runtime so they can move
+together. Guix uses its pinned headless package and VM as release inputs.
+
 CI selects Linux architectures separately for each language root and managed environment. This lets a project qualify a
 target in Nix while the corresponding Guix package is unavailable, or vice versa, without reducing native coverage.
+Racket qualified on x64 and ARM64 in both Nix and Guix. The checks omit advisory scanning because no configured feed
+matches the locked catalog packages.
+
+The installed Workbench package passed starter creation and nested adoption on Linux x64.
+
+On Linux x64, checks passed in the native environment, in Guix, and in Docker with Nix, including shipped-source
+coverage. The native archive ran after relocation. The Nix closure and Guix archive ran offline in clean containers. On
+ARM64, preparation, formatting, linting, compilation, and coverage passed under emulation in Guix and Nix. The Nix ARM64
+closure ran in a fresh offline container.
+
+Hosted runners passed the native checks on Linux ARM64, macOS ARM64, and Windows x64. Each packaged command ran from a
+separate working directory. On native Linux ARM64, both the Guix archive and the Nix closure ran offline outside the
+checkout and host stores.

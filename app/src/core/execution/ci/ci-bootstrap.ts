@@ -39,7 +39,11 @@ const git=(...args)=>execFileSync("git",args,{stdio:"inherit"})
 git("init","--object-format="+(revision.length===64?"sha256":"sha1"),"${directory}")
 git("-C","${directory}","remote","add","origin",url.href)
 git("-C","${directory}","fetch","--depth","1","origin",revision)
-git("-C","${directory}","checkout","--detach",revision)`;
+git("-C","${directory}","checkout","--detach",revision)
+const read=(...args)=>execFileSync("git",["-C","${directory}",...args],{encoding:"utf8"}).trim()
+if(read("rev-parse","HEAD")!==revision||read("config","--local","--get","remote.origin.url")!==url.href)
+ throw new Error("Workbench checkout differs from the configured repository or revision")
+require("node:fs").writeFileSync("${directory}/workbench-source.json",JSON.stringify({schema_version:1,repository,revision}),{flag:"wx"})`;
   if (script.includes("'")) throw new Error("CI bootstrap must be a literal command");
   return "node -e '" + script + "'";
 }

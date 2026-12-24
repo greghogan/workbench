@@ -10,7 +10,6 @@ owner, the wait limit and a UTC deadline. Press Ctrl-C to cancel the wait. A tim
 Set `workbench config set execution.gate_wait_seconds 3600 --scope global` to wait an hour instead of the default
 30 minutes. The limit applies to admission, not to the runtime of an admitted check.
 
-
 Use the configured command when it already performs the work. Custom runners can import these modules from
 `WORKBENCH_DISTRIBUTION_ROOT` in the pinned Workbench installation.
 
@@ -46,6 +45,78 @@ a focused check, select both roots during preparation and then select the check'
 workbench prepare --path services/platform --path apps/demo
 workbench check --path services/platform
 ```
+
+### Preparing verified test fixtures
+
+A project can add an acquisition command alongside a language suite in `workbench/automation.toml`. For example, a
+Java service can download test executables before Maven runs its offline checks. Declare the acquisition script,
+all its helpers and the fixture pins as inputs so that preparation sees them and changes invalidate the CI cache key.
+
+```toml
+[input_groups.source-test-tools]
+paths = ["services/source/scripts", "services/source/tools", "services/source/fixtures.lock"]
+
+[[check]]
+name = "Prepare source test tools"
+path = "services/source"
+role = "acquire"
+environment = "native"
+requires_setup = false
+command = ["node", "scripts/check.mjs", "acquire"]
+input_groups = ["source-test-tools"]
+stages = []
+```
+
+Run `workbench prepare --path services/source` before the offline checks. Use `--staged` when preparing the index.
+The acquisition role runs during preparation even with an empty stage list. It needs its own runtime available and
+can run before the language's setup.
+
+For native checks with external build storage, add `services/source/fixtures.lock` to the input group above to opt
+into atomic preparation. Include every tool version, platform and verified digest. The project owns the file format.
+Workbench selects a directory under `WORKBENCH_FIXTURES_DIR` by the SHA-256 of its bytes. Supply all fixtures for that
+root in one acquisition command. During preparation this variable points to a private staging directory. Only a
+successful command with unchanged inputs can publish the set. An offline check sees the matching generation or gets a
+preparation diagnostic. Without the lock, the existing fixture directory remains project-managed.
+
+Use the same `WORKBENCH_FIXTURES_DIR` variable to write fixtures during acquisition and read them during checks.
+`WORKBENCH_DEPENDENCIES_DIR` can differ between the preparation snapshot and the checkout running offline checks.
+
+For example, use a JSON object keyed by tool name, with a pinned SHA-256 and download URL per entry. Declare the
+helper and lock as inputs of both checks. This example assumes the project's normal signature policy also runs before
+publication and use when required.
+
+```js
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const role = process.argv[2];
+const directory = process.env.WORKBENCH_FIXTURES_DIR;
+if (!directory) throw new Error("Run this script through Workbench with external build storage");
+const pins = JSON.parse(await readFile("fixtures.lock", "utf8"));
+const properties = {};
+for (const [name, pin] of Object.entries(pins)) {
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error("Invalid fixture name");
+  const path = join(directory, name);
+  let bytes;
+  if (role === "acquire") {
+    const response = await fetch(pin.url, { signal: AbortSignal.timeout(60000), redirect: "error" });
+    if (!response.ok) throw new Error(name + ": HTTP " + response.status);
+    bytes = Buffer.from(await response.arrayBuffer());
+  } else {
+    bytes = await readFile(path);
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== pin.sha256) throw new Error(name + ": digest mismatch");
+  if (role === "acquire") await writeFile(path, bytes, { flag: "wx", mode: 0o700 });
+  properties[name] = path;
+}
+if (role !== "acquire") await runJavaCheckCommand({ distribution, role, properties });
+```
+
+Run `workbench prepare --path services/source` with an empty cache, then run the offline integration check. Change one
+digest and interrupt the next acquisition. The new offline run must ask for preparation. Restoring the prior lock reuses
+the last complete set. Keep generated data under `WORKBENCH_BUILD_DIR`.
+`WORKBENCH_DEPENDENCIES_DIR` follows the temporary checkout and can be empty in the next check.
 
 Linux runs ordinary checks and builds with external networking blocked. A private network namespace preserves
 loopback for tests that start their own servers. Linux containers that already have only loopback use that network.
@@ -105,6 +176,11 @@ tags are checked at their commit; tags pointing to non-commit objects have no pr
 working tree and index untouched and never prompt for human record approval. The command `workbench pre-push` itself
 checks the selected project tree; it neither pushes commits nor installs hooks.
 
+In a consuming project, `workbench commit` finishes review bookkeeping in the same CLI that started the commit.
+Direct Git commits use the Workbench launcher on `PATH`. If Git saved the commit and bookkeeping failed, verify
+that `git rev-parse HEAD` matches the saved commit and run `workbench review finish-commit` with the project pin.
+Keep the saved commit while you recover its review evidence.
+
 `workbench secrets [path]` scans regular text files for recognized credentials. It includes tracked files in generated
 and dependency directories such as `dist`, `coverage`, and `vendor`. Untracked files in those directories are skipped.
 In a working checkout it reads current file contents. The commit hook scans the staged snapshot.
@@ -115,9 +191,8 @@ verify and copy generated inputs that differ from the read-only checkout. Hosts 
 verified private view. The commit gate also uses that view when the machine jobserver is available, so the gate can
 verify the socket's host ownership and coordinate its checks. Edit notifications are not used to certify a reusable result.
 
-Declare network-dependent commands with `online = true` in project checks or language automation. They default to the CI
-stage. `workbench pre-push` selects those configured for CI independently of their role. If none are configured, the
-command reports that explicitly.
+Declare network-dependent commands with `online = true` in project checks or language automation. They default to the
+`pre-push` and `ci` stages. `workbench pre-push` selects the `pre-push` stage and reports when it has no checks.
 
 `workbench validate` checks the registry, record schemas and relationships, canonical record formatting, generated-file
 freshness, documentation links, and source coverage. It does not rewrite files. Formatting and semantic checks are
@@ -192,13 +267,22 @@ toolchain = false
 
 A command's optional `ci` table can restrict `operating_systems`, `architectures`, and `environments`, using the same
 target names as CI coverage. Omitted lists select every supported target; lists must not be empty. These filters apply
-to CI-stage selection. Explicit manual role selection remains available for testing other targets.
+to `ci` and `pre-push`. Explicit manual role selection remains available for testing other targets.
 
-Omitted `stages` selects both commit and CI, or only CI for an online check; `stages = []` makes an operation
-manual-only. Checks require their root's setup by default. A command that can run without dependency installation may
+Omitted `stages` selects `commit` and `ci` for ordinary checks and `ci` and `pre-push` for online checks. An online
+check can use `stages = ["pre-push"]` when a dedicated hosted workflow already provides the same coverage. Use
+`stages = ["ci"]` for CI-only coverage and `stages = []` for a manual-only operation. To retain both gates when
+updating an online check that explicitly used `stages = ["ci"]` on an older Workbench, select both stages.
+
+Checks require their root's setup by default. Setup with no stage declaration is available to all three stages.
+A command that can run without dependency installation may
 declare `requires_setup = false`; built-in lockfile advisory checks do so. A group still runs setup first when any
 selected check requires it. This does not bypass environment selection or tool requirements, and online checks remain
 fresh. Explicitly selecting the setup role still executes it.
+
+The bundled Elixir, Haskell, Nim, OCaml, and Racket commands declare `prepared_inputs` when they consume their setup's
+package tree. Workbench verifies the tree and mounts it read-only for scoped checks that declare it. A check that skips
+setup cannot request a prepared tree.
 
 Roots normally wait for their ancestors to finish. A project can explicitly allow an independent root to start after
 another root's setup, or order sibling roots by completion:
@@ -520,8 +604,9 @@ package-manager metadata stay private. Package stores that need writes get a pri
 `workbench prepare` for the affected root when locked packages are missing.
 
 Native `workbench prepare` uses the selected Git snapshot's declarations. When every selected setup and acquisition
-command declares complete inputs, Workbench checks out those paths together with project policy and toolchain pins.
-Otherwise it uses the complete snapshot.
+command declares complete inputs, Workbench checks out those paths and the configuration and toolchain pins needed to run
+them. It checks project and local policy compatibility against the selected snapshot separately. Otherwise it uses the
+complete snapshot.
 
 When checking Workbench itself, its generated helpers and launcher are refreshed before the gate captures its inputs.
 The gate rebuilds those files using prepared dependencies and then verifies that the selected dependency graph remains
@@ -609,7 +694,9 @@ serial barriers and configured order for ties and independent checks without tim
 
 `languages/<id>/automation.toml` defines each language's reusable commands under `[[command]]`, including gate checks
 and manual build, release, formatting, and cleanup operations. `[[check_suite]]` selects these definitions for a
-registered language root; command roles and stages control when they run.
+registered language root; command roles and stages control when they run. `workbench validate` and `workbench ci
+validate` warn when custom automation omits bundled roles for a root without a suite. For a root intentionally using
+its own commands, set `checks = "custom"` on its `[[language_root]]` in `workbench/projects.toml`.
 
 `manifest.scm` lists the development tools. Select it explicitly for local development; Workbench and `.envrc` do not
 load Guix automatically. Optional [direnv integration](adoption.md#optional-direnv-integration) exports storage settings

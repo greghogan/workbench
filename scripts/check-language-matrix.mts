@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { nativeHostLanguages } from "../app/src/core/toolchains/native/native-host-requirements.mts";
 import { referenceLanguages } from "./reference-languages.mts";
 import { readCITargets } from "../app/src/core/execution/ci/support/ci-contract.mjs";
 
@@ -23,7 +24,10 @@ const targets = readCITargets(
   ),
 );
 const rows = referenceLanguages(process.cwd())
-  .map(({ name, reference }) => {
+  .map(({ id, name, reference }) => {
+    // Adding a root must keep runner discovery and the installed starter exercise in sync.
+    if (["haskell"].includes(id) && !nativeHostLanguages([reference]).includes(id))
+      throw new Error(reference + ": host prerequisites cannot identify the language root");
     const supported = platforms.map(([, environment, os, architecture]) =>
       targets.some(
         (target) =>

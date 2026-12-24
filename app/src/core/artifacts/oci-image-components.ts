@@ -31,7 +31,7 @@ function imageTools(root: string, profile: NativeImageProfile, target: string) {
   const paths = profile.offline.paths ?? readLanguageRoots(root).map(({ path }) => path);
   const cache = userDirectory("cache");
   return new Map(
-    nativeArtifactDownloads(root, paths, profile.toolchain, target)
+    nativeArtifactDownloads(root, paths, profile.toolchain ? { toolchain: profile.toolchain } : {}, target)
       // Source builds may encode both the image's userspace ABI and its installation prefix.
       .filter(({ asset }) => asset.build === undefined)
       .map((tool) => [relative(cache, tool.destination).split(sep).join("/"), tool]),

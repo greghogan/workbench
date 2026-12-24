@@ -9,7 +9,7 @@ import { processFailure } from "../runtime/process-outcome.mjs";
 import { managedInputRepository } from "../execution/environments/managed-inputs.js";
 import { type CachePublisher, withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
-import type { OwnedScratch } from "../runtime/owned-scratch.mjs";
+import { withWindowsToolDirectory, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
 import { cpanInputFiles, parseCpanLock, readCpanInputs, readCpanLock } from "./cpan-lock.mjs";
 import { execute, executeOwnedTool, findTool } from "./tool-execution.js";
@@ -282,8 +282,14 @@ export async function executePerlCheck(directory: string, distribution: string, 
     env.PERL5LIB = join(destination, "local/lib/perl5");
     env.PATH = [join(destination, "local/bin"), env.PATH].filter(Boolean).join(delimiter);
     return withProcessCancellation(async (signal) => {
-      const run = (arguments_: string[]) =>
-        executeOwnedTool("perl", arguments_, { cwd: directory, env, inheritInput: true, signal: signal });
+      // Strawberry Perl can start in a Unicode directory yet fail to open a
+      // relative script there. Keep the script and its arguments unchanged.
+      const run = (arguments_: string[]) => {
+        const execute = (cwd: string) => executeOwnedTool("perl", arguments_, { cwd, env, inheritInput: true, signal });
+        return process.platform === "win32" && /[^ -~]/.test(directory)
+          ? withWindowsToolDirectory(directory, directory.length - 1, execute)
+          : execute(directory);
+      };
       if (release) {
         const script = required(args[0], "Missing Perl release script");
         const output = required(

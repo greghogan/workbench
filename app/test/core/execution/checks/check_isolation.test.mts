@@ -741,10 +741,13 @@ test.each(["linux", "macos"] as const)(
     const scope = join(project, "..", "sandbox");
     const home = join(scope, "home");
     const temporary = join(scope, "tmp");
+    const packages = join(home, "packages");
+    const fixtures = join(packages, "fixtures");
     const maven = join(home, "maven"),
       modules = join(home, "modules");
     for (const name of [
       temporary,
+      fixtures,
       maven,
       modules,
       join(home, ".rustup"),
@@ -771,7 +774,13 @@ test.each(["linux", "macos"] as const)(
       scope,
       temporary,
       runtime: new Set<string>(),
-      env: { HOME: home, GOMODCACHE: modules, WORKBENCH_MAVEN_REPOSITORY: maven, RUSTUP_TOOLCHAIN: "stable" },
+      env: {
+        HOME: home,
+        GOMODCACHE: modules,
+        WORKBENCH_MAVEN_REPOSITORY: maven,
+        WORKBENCH_FIXTURES_DIR: fixtures,
+        RUSTUP_TOOLCHAIN: "stable",
+      },
     };
     const plan = prepareCheckMounts(options);
     expect(plan.environment).toMatchObject({
@@ -781,12 +790,13 @@ test.each(["linux", "macos"] as const)(
     });
     expect(plan.tools.map((tool) => tool.source)).toEqual(
       expect.arrayContaining(
-        [maven, modules, join(home, ".rustup"), join(home, ".cargo/registry"), join(home, ".cargo/git")].map((path) =>
-          realpathSync(path),
+        [fixtures, maven, modules, join(home, ".rustup"), join(home, ".cargo/registry"), join(home, ".cargo/git")].map(
+          (path) => realpathSync(path),
         ),
       ),
     );
     expect(readFileSync(join(temporary, "cargo/config.toml"), "utf8")).toContain("offline");
+    expect(plan.tools.some((tool) => tool.source === realpathSync(packages))).toBe(false);
     const alias = join(scope, "checkout-alias");
     symlinkSync(project, alias, "junction");
     for (const key of ["WORKBENCH_MAVEN_REPOSITORY", "GOMODCACHE", "RUSTUP_HOME"]) {

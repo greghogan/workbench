@@ -45,6 +45,7 @@ export const nativeSources: ReadonlySet<string> = new Set([
 ]);
 /** These modules are consumed inside bundles and need no standalone JavaScript file. */
 export const bundledOnlySources: ReadonlySet<string> = new Set([
+  "scripts/standalone-count-release.mts",
   "app/src/core/verification/document-fixtures.mts",
   "app/src/core/execution/checks/check-network.mts",
   "app/src/core/execution/ci/support/ci-image.mts",
@@ -137,6 +138,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "app/src/core/toolchains/lua-lock.mts",
   "app/src/core/toolchains/maven/maven-lock.mts",
   "app/src/core/toolchains/raku-lock.mts",
+  "app/src/core/toolchains/racket-lock.mts",
   "app/src/core/execution/environments/managed/managed-contract.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "scripts/managed-files.mts",
@@ -150,6 +152,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/native-c-checks.mts",
   "scripts/native-coverage.mts",
   "scripts/cmake-targets.mts",
+  "app/src/core/toolchains/native/linux-sdk.mts",
   "app/src/core/toolchains/native/native-host-requirements.mts",
   "app/src/core/runtime/owned-child.mts",
   "app/src/core/runtime/windows-process.mts",
@@ -179,6 +182,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/verify-word-count-release.mts",
   "app/src/core/runtime/windows-arguments.mts",
   "app/src/core/runtime/windows-utf8-console.mts",
+  "bin/checkout.cts",
   "bin/bundle-runtime.cts",
 ]);
 
@@ -226,7 +230,6 @@ export const maintainerSources: ReadonlySet<string> = new Set([
     "check-web-browser",
     "check-workflows",
     "ci-diagnostics",
-
     "coverage-processing",
     "coverage-worker",
     "coverage-workers",
@@ -244,7 +247,6 @@ export const maintainerSources: ReadonlySet<string> = new Set([
     "skill-evaluation-interface",
     "skill-evaluation-policy",
     "skill-evaluation-rebase",
-
     "test-coverage",
     "test-failures",
     "verify-managed-preparation",
@@ -252,6 +254,8 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 ]);
 const bundledSources = new Set<string>([
   "bin/checkout.cts",
+  "scripts/inspect-tool-zip.mts",
+  "app/src/core/toolchains/native/native-host-requirements.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/toolchains/lua-lock.mts",

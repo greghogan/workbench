@@ -209,9 +209,10 @@ Diagnostic reports and their selection are retained under `coverage/java-diagnos
 `WORKBENCH_BUILD_DIR/java-diagnostic`. These results do not replace ordinary reports or satisfy a required test,
 coverage, or full-gate check. Run the configured checks after diagnosing and fixing a problem.
 
-Verified fixture downloads belong under `WORKBENCH_DEPENDENCIES_DIR`, keyed by the declared version and integrity
-identity. Validate cached bytes and any required authentication before use. Keep generated fixtures and compilation
-outputs under `WORKBENCH_BUILD_DIR`; rebuilding those outputs should not discard reusable verified downloads.
+Register a project-owned `acquire` check alongside the Java suite. In native projects using external build storage,
+both the downloader and the offline reader should use `WORKBENCH_FIXTURES_DIR`. Verify the
+declared version, digest and authentication before use. Store generated data under `WORKBENCH_BUILD_DIR`.
+See [Preparing verified test fixtures](checks.md#preparing-verified-test-fixtures).
 
 ### Verifying a consumer
 

@@ -27,6 +27,7 @@ report their results separately for each configured package and format. See the 
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Python](../examples/languages/python/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Racket](../examples/languages/racket/README.md)         | ✅                | ✅                  | ✅                  | ✅                  | ✅             | ✅               | ✅              | ✅                |
 | [Raku](../examples/languages/raku/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Ruby](../examples/languages/ruby/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Rust](../examples/languages/rust/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -48,12 +49,16 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
 - Python: coverage on Native Linux x64.
+- Racket: no advisory.
 - Raku: no format; no coverage; no advisory.
 - Ruby: coverage on Native Linux x64.
 - Rust: coverage on Native Linux x64.
 - TypeScript: coverage on Native Linux x64.
 
 Perl uses Devel::Cover on native Linux x64. Its other targets run the behavioral and installed-command checks.
+
+The Racket example omits dependency advisory checks because Workbench has no configured feed that matches Racket catalog
+packages. Archive checksums verify the locked inputs but cannot identify known vulnerabilities.
 
 The Kotlin row describes the Maven/JVM reference. Select the [Gradle Multiplatform starter](../examples/languages/kotlin/gradle/README.md)
 with `workbench init --language kotlin --build-system gradle`.

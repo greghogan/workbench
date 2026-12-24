@@ -68,7 +68,6 @@ role = "advisory"
 requires_setup = false
 online = true
 command = [ "node", "{workbench}/bin/workbench.mjs", "advisories", "go" ]
-stages = [ "ci" ]
 
 [[command]]
 role = "release-verify"

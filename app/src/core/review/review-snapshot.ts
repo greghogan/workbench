@@ -112,6 +112,18 @@ export function decodePresentedReview(value: unknown): PresentedReview {
   const identity = decodeReviewChange(value.change);
   if (!identity || (value.contents !== null && typeof value.contents !== "string"))
     throw new InvalidInput("Invalid presented review version");
+  // A grouped experiment retains the identities of its files rather than their
+  // potentially large payloads. Confirmation revalidates the complete set under lock.
+  if ("experiment" in value) {
+    if (
+      typeof value.experiment !== "string" ||
+      !/^[a-f0-9]{64}$/.test(value.experiment) ||
+      value.contents !== null ||
+      identity.charter
+    )
+      throw new InvalidInput("Invalid experiment review");
+    return { head: value.head, change: identity, contents: null, experiment: value.experiment };
+  }
   if (
     identity.after.startsWith("000000:") !== (value.contents === null) ||
     !reviewContents(identity, value.contents ?? "")
