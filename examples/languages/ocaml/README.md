@@ -24,7 +24,7 @@ its recipes declare before installing the switch. The opam executable has an
 upstream detached signature. The repository snapshot uses its recorded SHA-256
 because GitHub provides that source archive without a detached signature.
 Native source builds require the platform C toolchain, make, and a POSIX shell.
-On Windows, put MSYS2's MinGW64 GCC and its GNU make and sh ahead of Git Bash
+On Windows, put MSYS2's MinGW64 GCC, GNU make, sh, patch, diffutils, and unzip ahead of Git Bash
 on PATH before preparation. For a default installation, use
 `C:\msys64\mingw64\bin` and `C:\msys64\usr\bin`. Workbench selects the MSYS2
 installation containing make for both lock refresh and switch preparation.

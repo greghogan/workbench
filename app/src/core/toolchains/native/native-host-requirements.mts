@@ -105,7 +105,7 @@ export function nativeHostRequirements(
   return {
     commands: [
       ...(goCompiler || windowsOcaml ? ["gcc"] : []),
-      ...(windowsOcaml ? ["make", "pacman"] : []),
+      ...(windowsOcaml ? ["make", "pacman", "unzip"] : []),
       ...(platform === "linux" && languages.includes("haskell") ? ["cc", "ld", "make"] : []),
       ...(platform === "darwin" && buildTools ? ["brew"] : []),
     ],
@@ -122,7 +122,7 @@ export function nativeHostRequirements(
           ? ["build-essential", "libncurses-dev", "libssl-dev"]
           : []),
         ...(platform === "linux" && languages.includes("ocaml") ? ["build-essential"] : []),
-        ...(windowsOcaml ? ["mingw-w64-x86_64-gcc", "make", "patch", "diffutils"] : []),
+        ...(windowsOcaml ? ["mingw-w64-x86_64-gcc", "make", "patch", "diffutils", "unzip"] : []),
         ...(platform === "linux" && languages.includes("haskell")
           ? ["build-essential", "libgmp-dev", "libffi-dev", "libncurses-dev"]
           : []),
