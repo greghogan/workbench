@@ -1,3 +1,4 @@
+import { registeredSwitches } from "./short-opam.js";
 import { groupByOwner } from "./cache-groups.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import { cacheGenerationIdentity } from "./cache-plan-identity.js";
@@ -258,7 +259,20 @@ function cacheEntry(
     owner = existsSync(lock) ? { lock } : {};
     owners.set(key, owner);
   }
-  const dependencies = managedDependencyDirectories(storageRoot, identity);
+  const switches = kind === "dependencies" ? registeredSwitches(storageRoot, directory) : [];
+  const dependencies = [...managedDependencyDirectories(storageRoot, identity), ...switches];
+  const size = cacheAmount(directory);
+  if (switches.length) {
+    // Keep individual paths in discovery so an asynchronous size scan visits both locations.
+    const parts = [size.measurement, ...switches.map((path) => cacheAmount(path).measurement)];
+    const bytes = totalBytes(parts.map((item) => item.bytes));
+    const measurement = { ...size.measurement };
+    measurement.state = parts.find((item) => item.state !== "ready")?.state ?? "ready";
+    size.bytes = bytes;
+    size.measurement = measurement;
+    if (bytes === undefined) delete measurement.bytes;
+    else measurement.bytes = bytes;
+  }
   let blockedBy = owner.lock ?? [`${directory}.lock`, ...dependencies.map((path) => `${path}.lock`)].find(existsSync);
   if (!blockedBy) {
     if (owner.user === undefined) owner.user = buildUseBlocker(identity) ?? null;
@@ -269,7 +283,7 @@ function cacheEntry(
     directory,
     identity,
     generation: cacheGenerationIdentity(directory),
-    ...cacheAmount(directory),
+    ...size,
     ...(blockedBy ? { blockedBy } : {}),
   };
 }
@@ -321,12 +335,16 @@ export function pruneBuildCache({
               ...(entry.kind !== "builds" ? [entry.directory] : []),
               ...(entry.kind === "checks" ? [ownedPath(dirname(entry.directory), latestCheckResult)] : []),
               ...managedDependencyDirectories(report.storageRoot, entry.identity),
+              ...(entry.kind === "dependencies" ? registeredSwitches(report.storageRoot, entry.directory) : []),
             ]),
           ),
         ].sort(),
         () =>
           withCacheMeasurementLocks(
-            group.map((entry) => entry.directory),
+            group.flatMap((entry) => [
+              entry.directory,
+              ...(entry.kind === "dependencies" ? registeredSwitches(report.storageRoot, entry.directory) : []),
+            ]),
             remove,
           ),
         { mutable: false },
@@ -350,7 +368,11 @@ export function pruneBuildCache({
           await pruneItem(
             `${basename(entry.identity.checkout)} / ${entry.identity.root} / ${entry.kind}`,
             async () => {
-              if (entry.kind === "dependencies") releaseGuixProfiles(entry.directory);
+              if (entry.kind === "dependencies") {
+                releaseGuixProfiles(entry.directory);
+                for (const prefix of registeredSwitches(report.storageRoot, entry.directory))
+                  await removeOwnedCache(prefix);
+              }
               if (entry.kind === "checks") {
                 const latest = ownedPath(dirname(entry.directory), latestCheckResult);
                 if (
@@ -618,7 +640,7 @@ export async function pruneCache({
         report: { ...report, entries },
         dependencies: dependencies,
         apply: true,
-        admissionHeld: false,
+
         independentOwners: report.checkout === null,
         progress: progress,
       });

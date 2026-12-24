@@ -22,3 +22,4 @@ No records.
 - [workbench-kotlin](../examples/languages/kotlin/workbench/release-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/release-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/release-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/release-map.md)

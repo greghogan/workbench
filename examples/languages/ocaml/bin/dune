@@ -1,0 +1,6 @@
+(executable
+ (name main)
+ (public_name workbench-count)
+ (libraries workbench_count yojson)
+ (instrumentation
+  (backend bisect_ppx)))

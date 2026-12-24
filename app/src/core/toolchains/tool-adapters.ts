@@ -106,6 +106,12 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  opam: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(version)("opam"), match: "exact" }],
+  },
   racket: {
     installer: "artifact",
     environment: "artifact",

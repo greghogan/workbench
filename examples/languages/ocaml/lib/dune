@@ -1,0 +1,4 @@
+(library
+ (public_name workbench_count)
+ (instrumentation
+  (backend bisect_ppx)))

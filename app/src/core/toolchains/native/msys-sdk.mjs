@@ -1,0 +1,6 @@
+// Generated from msys-sdk.mts; edit the TypeScript source.
+const ocamlUtilities = ["sh", "patch", "diff", "unzip", "rsync"];
+export {
+  ocamlUtilities
+};
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbIm1zeXMtc2RrLm10cyJdLCJzb3VyY2VzQ29udGVudCI6WyIvKiogb3BhbSB1c2VzIHRoZXNlIE1TWVMyIHV0aWxpdGllcyBldmVuIHdpdGggYSBwcmUtZmV0Y2hlZCByZXBvc2l0b3J5IGFuZCBleHRlcm5hbCBjb21waWxlci4gKi9cbmV4cG9ydCBjb25zdCBvY2FtbFV0aWxpdGllcyA9IFtcInNoXCIsIFwicGF0Y2hcIiwgXCJkaWZmXCIsIFwidW56aXBcIiwgXCJyc3luY1wiXTtcbiJdLCJtYXBwaW5ncyI6IjtBQUNPLE1BQU0saUJBQWlCLENBQUMsTUFBTSxTQUFTLFFBQVEsU0FBUyxPQUFPOyIsIm5hbWVzIjpbXSwiZmlsZSI6ImFwcC9zcmMvY29yZS90b29sY2hhaW5zL25hdGl2ZS9tc3lzLXNkay5tanMifQ==

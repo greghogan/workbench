@@ -143,6 +143,7 @@ export const bootstrapSources: ReadonlySet<string> = new Set([
   "scripts/native-c-checks.mts",
   "scripts/native-coverage.mts",
   "scripts/cmake-targets.mts",
+  "app/src/core/toolchains/native/msys-sdk.mts",
   "app/src/core/toolchains/native/linux-sdk.mts",
   "app/src/core/toolchains/native/native-host-requirements.mts",
   "scripts/native-pgo.mts",
@@ -245,6 +246,7 @@ export const maintainerSources: ReadonlySet<string> = new Set([
 const bundledSources = new Set<string>([
   "scripts/inspect-tool-zip.mts",
   "app/src/core/toolchains/native/native-host-requirements.mts",
+  "examples/languages/ocaml/scripts/release-verify.mts",
   "app/src/core/execution/environments/managed/guix-manager-cache.mts",
   "app/src/core/toolchains/cpan-lock.mts",
   "app/src/core/toolchains/lua-lock.mts",

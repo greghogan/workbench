@@ -22,3 +22,4 @@ No records.
 - [workbench-kotlin](../examples/languages/kotlin/workbench/environment-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/environment-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/environment-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/environment-map.md)

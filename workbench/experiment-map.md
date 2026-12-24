@@ -22,3 +22,4 @@ No records.
 - [workbench-kotlin](../examples/languages/kotlin/workbench/experiment-map.md)
 - [workbench-elixir](../examples/languages/elixir/workbench/experiment-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/experiment-map.md)
+- [workbench-ocaml](../examples/languages/ocaml/workbench/experiment-map.md)

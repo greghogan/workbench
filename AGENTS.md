@@ -284,6 +284,18 @@ Decision map: [workbench-racket](examples/languages/racket/workbench/decision-ma
 
 Example Racket application.
 
+## workbench-ocaml
+
+Applies to: `examples/languages/ocaml/` and descendants.
+
+Decision map: [workbench-ocaml](examples/languages/ocaml/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example OCaml application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

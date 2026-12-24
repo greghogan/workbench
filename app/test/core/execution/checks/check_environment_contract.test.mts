@@ -5,7 +5,16 @@ import { registerProject } from "../../../../src/core/projects/project-registry.
 import { configuredCheck, checkPlan } from "../../../fixtures/checks.mjs";
 import { required } from "../../../../src/core/runtime/invariants.ts";
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -154,6 +163,18 @@ test("native signing tools precede the MSYS GnuPG on PATH", onWindows, () => {
   const path = checkHostPath({ PATH: inputPath }).split(delimiter);
   expect(path[1]).toBe(realpathSync(native));
   expect(checkBaseEnvironment(root, root).PATH?.split(delimiter)[1]).toBe(realpathSync(native));
+});
+
+test("OCaml preparation and scoped checks use the canonical addresses of configured compiler tools", onLinux, () => {
+  const { base, root } = fixture(["ocaml"], ["CC", "LD"]);
+  const alias = join(base, "compiler-alias");
+  symlinkSync(process.execPath, alias);
+  vi.stubEnv("CC", alias);
+  vi.stubEnv("LD", "ld");
+
+  const environment = checkBaseEnvironment(root, root);
+  expect(environment.CC).toBe(realpathSync(process.execPath));
+  expect(environment.LD).toBe("ld");
 });
 
 test("native tools receive the declared environment rather than the caller environment", () => {

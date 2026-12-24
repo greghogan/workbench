@@ -576,6 +576,15 @@ inputs = [
   "examples/languages/kotlin/pom.xml",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/ocaml/.tool-versions",
+  "examples/languages/ocaml/.ocaml-version",
+  "examples/languages/ocaml/workbench_count.opam",
+  "examples/languages/ocaml/workbench_count.opam.locked",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
+  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
+  "examples/languages/ocaml/opam-repository.json",
+  "examples/languages/ocaml/managed-check-inputs.json",
   "examples/languages/racket/info.rkt",
   "examples/languages/racket/racket.lock.json",
   "examples/languages/elixir/mix.exs",
@@ -647,6 +656,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/ocaml",
   "examples/languages/racket",
   "examples/languages/go",
   "examples/languages/java",
@@ -742,6 +752,19 @@ inputs = [
   "examples/languages/racket/racket.lock.json",
   "examples/languages/racket/package.nix",
   "examples/languages/racket/scripts/managed-release.sh",
+  "examples/languages/ocaml/.tool-versions",
+  "examples/languages/ocaml/.ocaml-version",
+  "examples/languages/ocaml/workbench_count.opam",
+  "examples/languages/ocaml/workbench_count.opam.locked",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
+  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
+  "examples/languages/ocaml/opam-repository.json",
+  "examples/languages/ocaml/managed-check-inputs.json",
+  "examples/languages/ocaml/flake.nix",
+  "examples/languages/ocaml/package.nix",
+  "examples/languages/ocaml/check-inputs.nix",
+  "examples/languages/ocaml/flake.lock",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -853,6 +876,7 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/ocaml",
   "examples/languages/racket",
   "examples/languages/go",
   "examples/languages/java",
@@ -946,6 +970,18 @@ inputs = [
   "examples/languages/racket/racket.lock.json",
   "examples/languages/racket/package.scm",
   "examples/languages/racket/scripts/managed-release.sh",
+  "examples/languages/ocaml/.tool-versions",
+  "examples/languages/ocaml/.ocaml-version",
+  "examples/languages/ocaml/workbench_count.opam",
+  "examples/languages/ocaml/workbench_count.opam.locked",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5",
+  "examples/languages/ocaml/workbench_count.opam.locked.4.14.5.win32-x64",
+  "examples/languages/ocaml/workbench_count.opam.locked.win32-x64",
+  "examples/languages/ocaml/opam-repository.json",
+  "examples/languages/ocaml/managed-check-inputs.json",
+  "examples/languages/ocaml/manifest.scm",
+  "examples/languages/ocaml/package.scm",
+  "examples/languages/ocaml/check-inputs.scm",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1078,6 +1114,7 @@ inputs = [
   "examples/languages/kotlin/gradle/.tool-versions",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/racket/.tool-versions",
+  "examples/languages/ocaml/.tool-versions",
   "examples/languages/lua/.llvm-version",
   "examples/languages/lua/.tool-versions",
   "examples/languages/perl/.perl-version",
@@ -1108,7 +1145,7 @@ container_config = ".devcontainer/nix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-nix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket"]
+managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket", "examples/languages/ocaml"]
 inputs = [
   ".devcontainer/nix/image.nix",
   "browser.nix",
@@ -1134,6 +1171,9 @@ inputs = [
   "examples/languages/racket/flake.nix",
   "examples/languages/racket/managed-check-inputs.json",
   "examples/languages/racket/racket.lock.json",
+  "examples/languages/ocaml/.tool-versions",
+  "examples/languages/ocaml/flake.nix",
+  "examples/languages/ocaml/managed-check-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.nix",
   "examples/languages/elixir/flake.lock",
@@ -1171,7 +1211,7 @@ container_config = ".devcontainer/guix/devcontainer.json"
 [development.profiles.offline]
 kind = "toolchain"
 registry = "ghcr.io/greghogan/workbench/toolchain-guix"
-managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket"]
+managed_profiles = ["examples/languages/c", "examples/languages/cpp", "examples/languages/racket", "examples/languages/ocaml"]
 inputs = [
   ".devcontainer/guix/environments.scm",
   ".devcontainer/guix/image.json",
@@ -1196,6 +1236,9 @@ inputs = [
   "examples/languages/racket/package.scm",
   "examples/languages/racket/managed-check-inputs.json",
   "examples/languages/racket/racket.lock.json",
+  "examples/languages/ocaml/.tool-versions",
+  "examples/languages/ocaml/manifest.scm",
+  "examples/languages/ocaml/managed-check-inputs.json",
   "examples/languages/elixir/.tool-versions",
   "examples/languages/elixir/check-inputs.scm",
   "examples/languages/elixir/managed-check-inputs.json",
@@ -1433,4 +1476,52 @@ projects = ["workbench-racket"]
 variants = [
   { target = "linux-x64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "racket-guix-portable", formats = ["archive"] },
+]
+
+[recipes.ocaml-native]
+owner = "workbench-ocaml"
+inputs = ["LICENSE", "examples/languages/ocaml"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "release"]
+verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
+verify_inputs = ["examples/languages/ocaml/scripts/release-verify.mjs"]
+
+[profiles.ocaml-native]
+builder = "native"
+projects = ["workbench-ocaml"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "ocaml-native", formats = ["archive"] },
+]
+
+[recipes.ocaml-nix-closure]
+owner = "workbench-ocaml"
+inputs = ["LICENSE", "examples/languages/ocaml", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.ocaml-nix-closure]
+builder = "nix"
+projects = ["workbench-ocaml"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "ocaml-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "ocaml-nix-closure", formats = ["archive"] },
+]
+
+[recipes.ocaml-guix-portable]
+owner = "workbench-ocaml"
+inputs = ["LICENSE", "examples/languages/ocaml", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.ocaml-guix-portable]
+builder = "guix"
+projects = ["workbench-ocaml"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "ocaml-guix-portable", formats = ["archive"] },
 ]

@@ -12,6 +12,7 @@ import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
+import { scopedOcamlInstallation } from "../../toolchains/ocaml-opam.js";
 import { scopedRacketInstallation } from "../../toolchains/racket-packages.js";
 import type { PreparedCheckInput } from "./check-plan.js";
 import { scopedMixInstallation } from "../../toolchains/elixir-mix.js";
@@ -452,6 +453,7 @@ interface PreparedMount {
 
 const preparedInputResolvers = {
   mix: scopedMixInstallation,
+  ocaml: scopedOcamlInstallation,
   racket: scopedRacketInstallation,
 } satisfies Record<PreparedCheckInput, typeof scopedRacketInstallation>;
 
@@ -511,7 +513,7 @@ export async function preparedMounts(
       path: await preparedInputResolvers[binding](directory, env, signal),
       variable: "WORKBENCH_CHECK_PREPARED_" + binding.toUpperCase(),
       environment: {},
-      preservePath: false,
+      preservePath: binding === "ocaml",
     });
   }
   return mounts;

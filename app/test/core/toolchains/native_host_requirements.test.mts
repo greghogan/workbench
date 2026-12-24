@@ -1,11 +1,32 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { linuxImageSdkPackages } from "../../../src/core/toolchains/native/linux-sdk.mts";
 import { expect, test } from "vitest";
 import {
   nativeHostLanguages,
   nativeHostRequirements,
-} from "../../../src/core/toolchains/native/native-host-requirements.mjs";
+} from "../../../src/core/toolchains/native/native-host-requirements.mts";
+
+test("Linux image SDKs include the focused language prerequisites without duplicates", () => {
+  for (const architecture of ["x64", "arm64"]) {
+    const image = linuxImageSdkPackages(architecture, true);
+    expect(image).toEqual(
+      expect.arrayContaining(
+        nativeHostRequirements(["ruby", "php", "ocaml", "browser"], "linux", architecture).packages,
+      ),
+    );
+    expect(new Set(image).size).toBe(image.length);
+    expect(linuxImageSdkPackages(architecture)).not.toContain("libnss3");
+  }
+});
+
+test("Windows OCaml uses the MinGW64 SDK selected by its system-mingw lock", () => {
+  const sdk = nativeHostRequirements(["ocaml"], "win32");
+  expect(sdk.commands).toEqual(["gcc", "make", "pacman", "sh", "patch", "diff", "unzip", "rsync"]);
+  expect(sdk.packages).toEqual(expect.arrayContaining(["mingw-w64-x86_64-gcc", "unzip", "rsync"]));
+  expect(sdk.packages).not.toContain("mingw-w64-ucrt-x86_64-gcc");
+});
 
 test("Windows Go checks retain the compiler provided by their host SDK preparation", () => {
   const windows = nativeHostRequirements(["go"], "win32");

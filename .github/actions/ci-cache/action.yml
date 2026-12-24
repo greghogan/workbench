@@ -13,8 +13,10 @@ runs:
         CACHE_TARGET: ${{ inputs.target }}
       run: node scripts/ci-cache.mts
     - shell: bash
+      continue-on-error: true
       run: node scripts/ci-cache-metrics.mts start
     - name: Restore tools
+      id: restore_tools
       if: steps.plan.outputs.tools-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -22,6 +24,7 @@ runs:
         key: ${{ steps.plan.outputs.tools-key }}
         restore-keys: ${{ steps.plan.outputs.tools-restore-keys }}
     - name: Restore rust
+      id: restore_rust
       if: steps.plan.outputs.rust-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -29,6 +32,7 @@ runs:
         key: ${{ steps.plan.outputs.rust-key }}
         restore-keys: ${{ steps.plan.outputs.rust-restore-keys }}
     - name: Restore package-managers
+      id: restore_package_managers
       if: steps.plan.outputs.package-managers-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -36,13 +40,22 @@ runs:
         key: ${{ steps.plan.outputs.package-managers-key }}
         restore-keys: ${{ steps.plan.outputs.package-managers-restore-keys }}
     - name: Restore downloads
+      id: restore_downloads
       if: steps.plan.outputs.downloads-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.plan.outputs.downloads-paths }}
         key: ${{ steps.plan.outputs.downloads-key }}
         restore-keys: ${{ steps.plan.outputs.downloads-restore-keys }}
+    - name: Restore a verified OCaml switch at its original prefix
+      id: restore_ocaml
+      if: steps.plan.outputs.ocaml-key != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.plan.outputs.ocaml-paths }}
+        key: ${{ steps.plan.outputs.ocaml-key }}
     - name: Restore builds
+      id: restore_builds
       if: steps.plan.outputs.builds-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -50,9 +63,22 @@ runs:
         key: ${{ steps.plan.outputs.builds-key }}
         restore-keys: ${{ steps.plan.outputs.builds-restore-keys }}
     - name: Restore llvm
+      id: restore_llvm
       if: steps.plan.outputs.llvm-key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.plan.outputs.llvm-paths }}
         key: ${{ steps.plan.outputs.llvm-key }}
         restore-keys: ${{ steps.plan.outputs.llvm-restore-keys }}
+    - name: Record cache matches for timing comparisons
+      shell: bash
+      env:
+        WB_CACHE_TOOLS: ${{ steps.restore_tools.outputs.cache-hit }}
+        WB_CACHE_RUST: ${{ steps.restore_rust.outputs.cache-hit }}
+        WB_CACHE_PACKAGE_MANAGERS: ${{ steps.restore_package_managers.outputs.cache-hit }}
+        WB_CACHE_DOWNLOADS: ${{ steps.restore_downloads.outputs.cache-hit }}
+        WB_CACHE_OCAML: ${{ steps.restore_ocaml.outputs.cache-hit }}
+        WB_CACHE_BUILDS: ${{ steps.restore_builds.outputs.cache-hit }}
+        WB_CACHE_LLVM: ${{ steps.restore_llvm.outputs.cache-hit }}
+      continue-on-error: true
+      run: node scripts/ci-cache-metrics.mts restored

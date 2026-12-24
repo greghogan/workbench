@@ -69,7 +69,9 @@ await runCIEntry("Host SDK prerequisites", async () => {
       ]);
       if (process.env.GITHUB_PATH) {
         const { appendFileSync } = await import("node:fs");
-        appendFileSync(process.env.GITHUB_PATH, `${msys}/ucrt64/bin\n${msys}/usr/bin\n`);
+        const runtime = requirements.msysRuntime;
+        if (!runtime) throw new Error("Missing MSYS2 compiler runtime for Windows prerequisites");
+        appendFileSync(process.env.GITHUB_PATH, `${msys}/${runtime}/bin\n${msys}/usr/bin\n`);
       }
     }
   } finally {

@@ -1,4 +1,5 @@
 import { executeLuaCheck } from "../core/toolchains/lua-check.js";
+import { executeOcamlOpamRole } from "../core/toolchains/ocaml-opam.js";
 import { executeRacketPackageRole } from "../core/toolchains/racket-packages.js";
 import { executeElixirMix } from "../core/toolchains/elixir-mix.js";
 import { executeKotlinGradleCheck, verifyKotlinGradleArchive } from "../core/toolchains/kotlin-gradle.js";
@@ -181,6 +182,21 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "lua-check-exec", { hidden: true })
     .argument("<role>")
     .action((role: string) => executeLuaCheck(root, process.cwd(), distributionRoot(root), role));
+  registerCommand(program, "ocaml-package-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices([
+        "prepare",
+        "format",
+        "format-write",
+        "lint",
+        "compile",
+        "coverage",
+        "test",
+        "build",
+        "release",
+      ]),
+    )
+    .action((role: string) => executeOcamlOpamRole(process.cwd(), role));
   registerCommand(program, "racket-package-exec", { hidden: true })
     .addArgument(
       new Argument("<role>").choices([

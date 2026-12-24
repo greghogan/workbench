@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { ocamlUtilities } from "./msys-sdk.mts";
+import { linuxPackages } from "./linux-sdk.mts";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const markers = {
@@ -7,46 +9,12 @@ const markers = {
   php: ".php-version",
   perl: ".perl-version",
   go: ".go-version",
+  ocaml: ".ocaml-version",
 };
 const packages = {
-  linux: [
-    "build-essential",
-    "pkg-config",
-    "libssl-dev",
-    "libyaml-dev",
-    "libffi-dev",
-    "zlib1g-dev",
-    "libxml2-dev",
-    "libonig-dev",
-    "libcurl4-openssl-dev",
-    "autoconf",
-  ],
   darwin: ["pkg-config", "openssl@3", "libyaml", "libffi", "oniguruma", "autoconf", "libxml2", "libiconv", "curl"],
   win32: ["mingw-w64-ucrt-x86_64-gcc", "mingw-w64-ucrt-x86_64-make", "make"],
 };
-const browserPackages = [
-  "libglib2.0-0t64",
-  "libnspr4",
-  "libnss3",
-  "libatk1.0-0t64",
-  "libatk-bridge2.0-0t64",
-  "libdbus-1-3",
-  "libx11-6",
-  "libxcomposite1",
-  "libxdamage1",
-  "libxext6",
-  "libxfixes3",
-  "libxrandr2",
-  "libgbm1",
-  "libexpat1",
-  "libxcb1",
-  "libxkbcommon0",
-  "libudev1",
-  "libasound2t64",
-  "libatspi2.0-0t64",
-  "fonts-liberation",
-];
-
 /** CI discovers the same language identities used by check environment construction. */
 export function nativeHostLanguages(roots: readonly string[], runtime = ""): string[] {
   const languages = Object.entries(markers)
@@ -56,29 +24,22 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
         (["ruby", "php", "perl"].includes(language) && runtime === language),
     )
     .map(([language]) => language);
-  if (
-    runtime === "rakudo" ||
-    roots.some((root) => {
-      const path = join(root, ".tool-versions");
-      return existsSync(path) && /^[\t ]*rakudo[\t ]/m.test(readFileSync(path, "utf8"));
-    })
-  )
-    languages.push("raku");
-  if (
-    runtime === "erlang" ||
-    roots.some((root) => {
-      const path = join(root, ".tool-versions");
-      return existsSync(path) && /^[\t ]*erlang[\t ]/m.test(readFileSync(path, "utf8"));
-    })
-  )
-    languages.push("elixir");
-  if (
-    roots.some((root) => {
-      const path = join(root, ".tool-versions");
-      return existsSync(path) && /^[\t ]*chromium-headless-shell[\t ]/m.test(readFileSync(path, "utf8"));
-    })
-  )
-    languages.push("browser");
+  // A mixed root has one version file regardless of the number of tools it selects.
+  const tools = new Set<string>();
+  for (const root of roots) {
+    const path = join(root, ".tool-versions");
+    if (existsSync(path))
+      for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+        const name = /^[ \t]*([^#\s]+)/.exec(line)?.[1];
+        if (name) tools.add(name);
+      }
+  }
+  for (const [name, language] of [
+    ["rakudo", "raku"],
+    ["erlang", "elixir"],
+    ["chromium-headless-shell", "browser"],
+  ] as const)
+    if (tools.has(name) || runtime === name) languages.push(language);
   return languages;
 }
 
@@ -89,24 +50,27 @@ export function nativeHostRequirements(
   architecture: string = process.arch,
 ) {
   const goCompiler = platform === "win32" && languages.includes("go");
+  const windowsOcaml = platform === "win32" && languages.includes("ocaml");
   const buildTools = languages.some((language) => language === "ruby" || language === "php") || goCompiler;
   return {
-    commands: goCompiler ? ["gcc"] : platform === "darwin" && buildTools ? ["brew"] : [],
-    packages: [
-      ...new Set([
-        ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
-          ? packages[platform]
-          : []),
-        ...(platform === "linux" && architecture === "arm64" && languages.includes("raku")
-          ? ["build-essential", "perl"]
-          : []),
-        ...(platform === "linux" && languages.includes("perl") ? ["build-essential", "zlib1g-dev"] : []),
-        ...(platform === "linux" && languages.includes("elixir")
-          ? ["build-essential", "libncurses-dev", "libssl-dev"]
-          : []),
-        ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
-      ]),
+    msysRuntime: platform === "win32" ? (windowsOcaml ? "mingw64" : "ucrt64") : undefined,
+    commands: [
+      ...(goCompiler || windowsOcaml ? ["gcc"] : []),
+      ...(windowsOcaml ? ["make", "pacman", ...ocamlUtilities] : []),
+      ...(platform === "darwin" && buildTools ? ["brew"] : []),
+      ...(platform === "darwin" && languages.some((language) => ["ocaml"].includes(language))
+        ? ["xcrun"]
+        : []),
     ],
+    packages:
+      platform === "linux"
+        ? linuxPackages(languages, architecture)
+        : [
+            ...new Set([
+              ...(buildTools && (platform === "darwin" || platform === "win32") ? packages[platform] : []),
+              ...(windowsOcaml ? ["mingw-w64-x86_64-gcc", "make", "patch", "diffutils", "unzip", "rsync"] : []),
+            ]),
+          ],
     pkgConfigPackages:
       buildTools && platform === "darwin" ? ["openssl@3", "libyaml", "libffi", "oniguruma", "libxml2", "curl"] : [],
     msvcLinker: platform === "win32" && languages.includes("rust"),
