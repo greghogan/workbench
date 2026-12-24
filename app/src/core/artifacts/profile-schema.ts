@@ -13,7 +13,7 @@ export type Workspace = "host" | "devcontainer";
 export interface ToolProfile {
   name: string;
   paths: string[];
-  tools?: Partial<Record<"node" | "python" | "go" | "rust" | "java" | "ruby" | "php" | CompilerFamily, string>>;
+  tools?: Partial<Record<"node" | "python" | "go" | "rust" | "java" | "ruby" | "php" | "nim" | CompilerFamily, string>>;
   compiler?: CompilerFamily;
   platforms?: string[];
 }
@@ -75,7 +75,7 @@ export function validateToolProfiles(value: unknown, context: string): void {
         throw new InvalidInput(`${context}: tools must be a table of exact versions`);
       for (const [tool, version] of Object.entries(profile.tools)) {
         if (
-          !["node", "python", "go", "rust", "java", "ruby", "php", ...compilerFamilies].includes(tool) ||
+          !["node", "python", "go", "rust", "java", "ruby", "php", "nim", ...compilerFamilies].includes(tool) ||
           typeof version !== "string" ||
           !(tool === "java" ? /^\d+(?:\.\d+)*\+\d+$/ : /^\d+\.\d+\.\d+$/).test(version)
         )

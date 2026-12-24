@@ -28,3 +28,4 @@
 - [workbench-elixir](../examples/languages/elixir/workbench/citation-map.md)
 - [workbench-racket](../examples/languages/racket/workbench/citation-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/citation-map.md)
+- [workbench-nim](../examples/languages/nim/workbench/citation-map.md)
