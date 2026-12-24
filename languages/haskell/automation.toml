@@ -1,0 +1,66 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "prepare"]
+
+[[command]]
+role = "format"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "format"]
+
+[command.ci]
+environments = ["native", "guix", "nix", "nix-docker"]
+
+[[command]]
+role = "lint"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "lint"]
+
+[command.ci]
+environments = ["native", "guix", "nix", "nix-docker"]
+
+[[command]]
+role = "type"
+prepared_inputs = ["haskell"]
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "compile"]
+
+[[command]]
+role = "test"
+prepared_inputs = ["haskell"]
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "test"]
+
+[command.coverage]
+report = "coverage-summary.json"
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "coverage"]
+stages = ["commit", "ci"]
+operating_systems = ["linux"]
+architectures = ["x64"]
+environments = ["native", "guix", "nix"]
+
+[command.coverage.ci]
+toolchain = false
+
+[[command]]
+role = "advisory"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "advisories", "haskell"]
+online = true
+
+[[command]]
+role = "release"
+prepared_inputs = ["haskell"]
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "release"]
+stages = []
+
+[[command]]
+role = "build"
+prepared_inputs = ["haskell"]
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "compile"]
+stages = []
+
+[[command]]
+role = "format-write"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "haskell-cabal-exec", "format-write"]
+stages = []

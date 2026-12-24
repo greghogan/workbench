@@ -1,0 +1,14 @@
+{
+  "app/Main.hs": {
+    "lines": {
+      "total": 7,
+      "covered": 7
+    }
+  },
+  "src/Workbench/Count.hs": {
+    "lines": {
+      "total": 1,
+      "covered": 1
+    }
+  }
+}

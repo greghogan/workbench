@@ -11,7 +11,7 @@ import type { CompilerSelection } from "./compilers.js";
 import { checkCompilerUse, type CheckPlan, type CheckSelection } from "../execution/checks/check-plan.js";
 import { userDirectory } from "../storage/storage.js";
 import { ownedPath } from "../runtime/paths.js";
-import { withToolCacheAdmission } from "./tool-cache-lock.js";
+import { type ToolAdmission, withToolCacheAdmission } from "./tool-cache-lock.js";
 import { toolRequirement, isToolRequirement, type ToolRequirement } from "./tool-requirements.js";
 export interface ResultToolReference {
   directory: string;
@@ -109,11 +109,11 @@ function retained(reference: ResultToolReference): boolean {
 }
 
 /** Results own tool references. Removing a result releases them without a project lifecycle command. */
-export function recordResultTools(reference: ResultToolReference, admissionHeld = false): void {
-  recordResultToolBatch([reference], admissionHeld);
+export function recordResultTools(reference: ResultToolReference, lease?: ToolAdmission): void {
+  recordResultToolBatch([reference], lease);
 }
 
-export function recordResultToolBatch(references: readonly ResultToolReference[], admissionHeld = false): void {
+export function recordResultToolBatch(references: readonly ResultToolReference[], lease?: ToolAdmission): void {
   if (!references.length) return;
   const record = () => {
     const state = readIndex();
@@ -132,7 +132,7 @@ export function recordResultToolBatch(references: readonly ResultToolReference[]
     }
     writeAtomic(location(), JSON.stringify({ ...state, results: [...results.values()] }, null, 2) + "\n", 0o600);
   };
-  if (admissionHeld) record();
+  if (lease) record();
   else withToolCacheAdmission(record);
 }
 

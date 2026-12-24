@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-T: Add Haskell language support
@@ -41,7 +41,7 @@ existing Nix closure and Guix portable profile workflows for managed releases.
 ## Delivery checklist
 
 - [x] Install and probe GHC and Cabal from their signed native release catalogs.
-- [ ] Deliver the Haskell starter, frozen Hackage preparation, checks, and native and managed release profiles.
+- [x] Deliver the Haskell starter, frozen Hackage preparation, checks, and native and managed release profiles.
 
 ## Implementing-agent detail
 
@@ -68,5 +68,29 @@ the required checks.
 
 ## Implementation account
 
-Workbench uses the pinned GHC and Cabal executables from their verified release archives. Native preparation installs
-the compiler at its final prefix, and the required host tools are checked before installation.
+Workbench creates and adopts Cabal projects and installs GHC and Cabal from their signed release catalogs. Cabal's
+freeze file fixes versions, but a Hackage revision can change a package's dependency constraints without changing its
+version. Workbench authenticates the index and locks the metadata revisions and archive digests. Offline builds resolve
+against the verified local repository and must reproduce the locked plan before compilation.
+
+Workbench installs pinned Ormolu 0.8.1.1 and HLint 3.10 binaries where available. Linux ARM64 needs source builds for
+both tools and macOS ARM64 needs one for HLint. The source builds use frozen Cabal plans and authenticated Hackage
+inputs. HLint 3.10 requires the GHC 9.12 parser API. Building it with the signed GHC 9.12.4 distribution supplies those
+libraries directly, shortens the build, and lets the application keep GHC 9.14.2.
+
+HPC combines execution counts from the library tests and the command they launch. This captures code exercised only in
+the child process and counts instrumented lines in uncalled modules as missed.
+
+Linux x64 passed the native tool installation and the fresh prepared commit-stage checks for setup, format, lint, strict
+compilation, and HPC. The packaged command ran from a separate working directory. HPC exercised all eight shipped lines
+that start an instrumented expression. A separate fixture confirmed that Ormolu rejects formatting drift and repairs it,
+and HLint reports a lint finding with a failing status. Both checker locks also built from verified local Hackage
+sources on Linux x64. The relocated executables formatted or linted the reference after their Cabal stores were made
+inaccessible. The HLint build used the bundled libyaml source and required no system libyaml. The installed Workbench
+package passed starter creation and nested adoption on Linux x64.
+
+On Linux x64, the Guix checks and the Nix checks in Docker passed, including HPC. The Nix closure and Guix archive ran
+offline in clean containers. On ARM64, preparation, formatting, linting, compilation, and tests passed under emulation
+in Guix and Nix. Both ARM64 releases ran offline on a native Linux host. The connected advisory check passed.
+
+Native checks passed on Linux ARM64, macOS ARM64, and Windows x64. Each host ran the packaged command after relocation.
