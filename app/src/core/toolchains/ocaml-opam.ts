@@ -22,7 +22,7 @@ import { copyFileDigest, hashFileAsync } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
-import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createOwnedScratch, createWindowsDirectoryAlias } from "../runtime/owned-scratch.mjs";
 import { required } from "../runtime/invariants.js";
 import { withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
@@ -177,6 +177,17 @@ export function initOpamArgs(repository: string, env: NodeJS.ProcessEnv, platfor
   return ["init", "--bare", "--yes", "--no-setup", "--no-opamrc", ...windows, "workbench", repository];
 }
 
+async function initializeOpam(repository: string, env: NodeJS.ProcessEnv, run: (args: string[]) => Promise<unknown>) {
+  // MSYS2 rsync cannot inspect the full, commit-qualified path in a deep Windows dependency cache.
+  // Only the source of this initial copy is temporary. Keep the installed switch at its permanent prefix.
+  const alias = await createWindowsDirectoryAlias(repository, 120);
+  try {
+    await run(initOpamArgs(alias?.path ?? repository, env));
+  } finally {
+    alias?.release();
+  }
+}
+
 async function prepareSwitch(
   directory: string,
   nativeOpam: string,
@@ -251,7 +262,7 @@ async function prepareSwitch(
         { capacity: 4, signal },
         async ([local, source]) => [local, await acquireSource(downloads, source, offline, signal)] as const,
       );
-      await opam(initOpamArgs(content, env));
+      await initializeOpam(content, env, opam);
       for (const [local, file] of cached) {
         mkdirSync(dirname(local), { recursive: true, mode: 0o700 });
         copyFileSync(file, local);
@@ -385,7 +396,7 @@ export async function refreshOcamlLock(
         signal,
         (prefix, path) => path === `${prefix}repo` || (path.startsWith(`${prefix}packages/`) && path.endsWith("/opam")),
       );
-      await run(initOpamArgs(content, local));
+      await initializeOpam(content, local, run);
       await run(["switch", "create", switchName, "--empty", "--yes", "--no-switch"]);
       await run([
         "switch",
