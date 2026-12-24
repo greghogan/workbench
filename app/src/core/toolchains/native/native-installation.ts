@@ -2,12 +2,20 @@ import { retainedNativeArtifact } from "./native-artifact-records.js";
 import { toolAdapter } from "../tool-adapters.js";
 import { type Tool, assetFor, toolDirectory } from "./native-assets.js";
 import type { ToolAsset } from "../tool-downloads.js";
+import { resolveHaskellCheckTool, type HaskellCheckToolInstallation } from "./haskell-check-tools.js";
 
 type ManagedInstallation = { tool: Tool; asset?: undefined; destination?: undefined } & (
   { provider: "rustup" } | { provider: "uv" } | { provider: "visual-studio" } | { provider: "unavailable" }
 );
 export type NativeInstallation =
   | ManagedInstallation
+  | {
+      provider: "hackage";
+      tool: Tool;
+      build: HaskellCheckToolInstallation;
+      destination: string;
+      asset?: undefined;
+    }
   | {
       provider: "artifact";
       tool: Tool;
@@ -27,7 +35,9 @@ export function resolveNativeTool(
   const asset =
     assetFor(distribution, tool, directory, platform) ??
     (platform === `${process.platform}-${process.arch}` ? retainedNativeArtifact(tool) : undefined);
-  return asset
-    ? { provider: "artifact", tool, asset, destination: toolDirectory(tool, asset, platform) }
+  if (asset) return { provider: "artifact", tool, asset, destination: toolDirectory(tool, asset, platform) };
+  const build = resolveHaskellCheckTool(distribution, tool, platform);
+  return build
+    ? { provider: "hackage", tool, build, destination: build.destination }
     : { provider: "unavailable", tool };
 }

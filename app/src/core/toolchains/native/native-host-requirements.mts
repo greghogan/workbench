@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const markers = {
@@ -7,6 +7,8 @@ const markers = {
   php: ".php-version",
   perl: ".perl-version",
   go: ".go-version",
+  ocaml: ".ocaml-version",
+  haskell: "cabal.project",
 };
 const packages = {
   linux: [
@@ -57,6 +59,15 @@ export function nativeHostLanguages(roots: readonly string[], runtime = ""): str
     )
     .map(([language]) => language);
   if (
+    !languages.includes("haskell") &&
+    roots.some(
+      (root) =>
+        existsSync(root) &&
+        readdirSync(root, { withFileTypes: true }).some((file) => file.isFile() && file.name.endsWith(".cabal")),
+    )
+  )
+    languages.push("haskell");
+  if (
     runtime === "rakudo" ||
     roots.some((root) => {
       const path = join(root, ".tool-versions");
@@ -91,7 +102,12 @@ export function nativeHostRequirements(
   const goCompiler = platform === "win32" && languages.includes("go");
   const buildTools = languages.some((language) => language === "ruby" || language === "php") || goCompiler;
   return {
-    commands: goCompiler ? ["gcc"] : platform === "darwin" && buildTools ? ["brew"] : [],
+    commands: [
+      ...(goCompiler || (platform === "win32" && languages.includes("ocaml")) ? ["gcc"] : []),
+      ...(platform === "win32" && languages.includes("ocaml") ? ["make"] : []),
+      ...(platform === "linux" && languages.includes("haskell") ? ["cc", "ld", "make"] : []),
+      ...(platform === "darwin" && buildTools ? ["brew"] : []),
+    ],
     packages: [
       ...new Set([
         ...(buildTools && (platform === "linux" || platform === "darwin" || platform === "win32")
@@ -104,6 +120,11 @@ export function nativeHostRequirements(
         ...(platform === "linux" && languages.includes("elixir")
           ? ["build-essential", "libncurses-dev", "libssl-dev"]
           : []),
+        ...(platform === "linux" && languages.includes("ocaml") ? ["build-essential"] : []),
+        ...(platform === "win32" && languages.includes("ocaml") ? packages.win32 : []),
+        ...(platform === "linux" && languages.includes("haskell")
+          ? ["build-essential", "libgmp-dev", "libffi-dev", "libncurses-dev"]
+          : []),
         ...(platform === "linux" && languages.includes("browser") ? browserPackages : []),
       ]),
     ],
@@ -111,4 +132,13 @@ export function nativeHostRequirements(
       buildTools && platform === "darwin" ? ["openssl@3", "libyaml", "libffi", "oniguruma", "libxml2", "curl"] : [],
     msvcLinker: platform === "win32" && languages.includes("rust"),
   };
+}
+
+/** A reusable Linux runtime must satisfy the same SDK declarations as a focused hosted job. */
+export function linuxImageSdkPackages(architecture: string, browser = false): string[] {
+  return nativeHostRequirements(
+    ["ruby", "php", "perl", "raku", "elixir", "ocaml", "haskell", ...(browser ? ["browser"] : [])],
+    "linux",
+    architecture,
+  ).packages;
 }

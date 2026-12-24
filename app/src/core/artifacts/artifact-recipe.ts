@@ -416,7 +416,7 @@ export async function runRecipe(
     const packageReady = sharedPackage !== undefined && existsSync(sharedPackage);
     let packageDirectory = options.verificationPackage;
     if (packaging && !packageReady && !packageDirectory) {
-      packageDirectory = sharedPackage ?? join(output, "package");
+      packageDirectory = sharedPackage ?? join(output, phase === "verify" ? "extracted release" : "package");
       mkdirSync(packageDirectory, { mode: 0o700 });
       if (phase === "build") {
         env.WORKBENCH_PROJECT_ROOT = root;

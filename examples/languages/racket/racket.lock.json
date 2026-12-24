@@ -1,0 +1,801 @@
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "name": "2d-lib",
+      "revision": "57c016ac8d80d0980d873dc1d699b125416ebfb4",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "57c016ac8d80d0980d873dc1d699b125416ebfb4",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/2d-lib.zip",
+      "sha256": "fe03f9af13701008979e3146beddd19847044578c66d1596be77a9a25abdf5fd"
+    },
+    {
+      "name": "at-exp-lib",
+      "revision": "83c545ad70383880de60f4799e8d1fc86ad9a730",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "83c545ad70383880de60f4799e8d1fc86ad9a730",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/at-exp-lib.zip",
+      "sha256": "bfdb11faf42791d6c934ffe295b8ced4d7fcdc26a436991da89240b6db45327d"
+    },
+    {
+      "name": "cext-lib",
+      "revision": "ec452fd9bd6ed5802f34ab7413b208cd87fac0fc",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "ec452fd9bd6ed5802f34ab7413b208cd87fac0fc",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/cext-lib.zip",
+      "sha256": "00d6cb682ee9fd5c303de0dabff2ea80f45ccc362f598b01f32477043497e550"
+    },
+    {
+      "name": "class-iop-lib",
+      "revision": "118fdb624f9c6d92975a405968e57a3cf2f6bc5d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "118fdb624f9c6d92975a405968e57a3cf2f6bc5d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/class-iop-lib.zip",
+      "sha256": "a6f92e2ec95b4755d0b6f6c2a9630092f07dcc5c3082be7e9a5726a78978163c"
+    },
+    {
+      "name": "compatibility-lib",
+      "revision": "360c9347eadb2ee2258611e51ff734a6151bb49a",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "360c9347eadb2ee2258611e51ff734a6151bb49a",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/compatibility-lib.zip",
+      "sha256": "ae6a783eb79f36088fb4fe3f4b0f97991514e56263eaccb4cab7dbc4fa8bf4af"
+    },
+    {
+      "name": "compiler-lib",
+      "revision": "8270ecc4ff62a0770a89d4c680af2f5e36ee9a37",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "8270ecc4ff62a0770a89d4c680af2f5e36ee9a37",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/compiler-lib.zip",
+      "sha256": "7c70bf16b67122adb15b2138933b1fbb43d21c553b454c70b339a250655c9484"
+    },
+    {
+      "name": "cover-lib",
+      "revision": "ad50ffa8f6246053bec24b39b9cae7fad1534373",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "ad50ffa8f6246053bec24b39b9cae7fad1534373",
+      "authentication": "unavailable",
+      "format": "tar",
+      "subdirectory": "cover-lib",
+      "url": "https://codeload.github.com/florence/cover/tar.gz/ad50ffa8f6246053bec24b39b9cae7fad1534373",
+      "sha256": "ac3ead0699b09b1c650d668b1b4100dc48e994454ba590abbb4187ba34335f19"
+    },
+    {
+      "name": "custom-load",
+      "revision": "142b32a0381d271f4bc6efbbcf3d306a0ee55566",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "142b32a0381d271f4bc6efbbcf3d306a0ee55566",
+      "authentication": "unavailable",
+      "format": "tar",
+      "url": "https://codeload.github.com/rmculpepper/custom-load/tar.gz/142b32a0381d271f4bc6efbbcf3d306a0ee55566",
+      "sha256": "867e981cfeceb1ca95aa91f2dc499aed947513451737fbca66d494efd6aef236"
+    },
+    {
+      "name": "data-lib",
+      "revision": "1be17c4e5f7811053bc01b5a6b0d895436bfe96e",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "1be17c4e5f7811053bc01b5a6b0d895436bfe96e",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/data-lib.zip",
+      "sha256": "a02c049cc44285af03919f41c387211412022d5d218e26ddd404c547ed21a5c5"
+    },
+    {
+      "name": "db-lib",
+      "revision": "b220504ec2afe7c06da370ac5eb2a32cd72bed7e",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "b220504ec2afe7c06da370ac5eb2a32cd72bed7e",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/db-lib.zip",
+      "sha256": "e12b02a1845f33d8559779c01b1cd85659d58ddf13826595f616f06d01e5b495"
+    },
+    {
+      "name": "distributed-places-doc",
+      "revision": "97b22809424cdc054fba3650508a93d7b9275af1",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "97b22809424cdc054fba3650508a93d7b9275af1",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/distributed-places-doc.zip",
+      "sha256": "c52bc9bf73e37ede12b81ed7a2b3c7fd73ea41b8253a910f98e33fab2276fc66"
+    },
+    {
+      "name": "distributed-places-lib",
+      "revision": "0ea70ae79362b4b3cf5536c6e81d06f6a20ce47f",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0ea70ae79362b4b3cf5536c6e81d06f6a20ce47f",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/distributed-places-lib.zip",
+      "sha256": "ebf6cb5e52659f553266579260a8646d32c5ebb469415956704a51c9d3b39cd6"
+    },
+    {
+      "name": "draw-aarch64-macosx-3",
+      "revision": "7495b529090b1c02e5e46d2b32011f1fb0fe311b",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "7495b529090b1c02e5e46d2b32011f1fb0fe311b",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-aarch64-macosx-3.zip",
+      "sha256": "879a87622c1fc906b31d877abe2e773a9e0b6819cdb1cf03cb8b8b897529143e",
+      "platforms": [
+        "darwin-arm64"
+      ]
+    },
+    {
+      "name": "draw-doc",
+      "revision": "5f02ae996c4c2d8e09ad4c64094be9bb01bda13d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "5f02ae996c4c2d8e09ad4c64094be9bb01bda13d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-doc.zip",
+      "sha256": "e1b78590339288007f332991f815cf4d13099d21a3947ccd818dddcc4ff058d3"
+    },
+    {
+      "name": "draw-lib",
+      "revision": "d7314cddf50814d0b8bf2814638bba15228ec69d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "d7314cddf50814d0b8bf2814638bba15228ec69d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-lib.zip",
+      "sha256": "5a0c22b306921c3af70894851784061350383ab8aff15e41112ac3efea42f8ae"
+    },
+    {
+      "name": "draw-win32-x86_64-3",
+      "revision": "436a69d41dc1c806110098bc4be97bf2ff8ffe4a",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "436a69d41dc1c806110098bc4be97bf2ff8ffe4a",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/draw-win32-x86_64-3.zip",
+      "sha256": "4d4f08950a89421ca90e154009592c878a13110dfafade78382ff68cfb601780",
+      "platforms": [
+        "win32-x64"
+      ]
+    },
+    {
+      "name": "dynext-lib",
+      "revision": "382d06ddeefc214ed972aa46e1c609aeba6646a1",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "382d06ddeefc214ed972aa46e1c609aeba6646a1",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/dynext-lib.zip",
+      "sha256": "08f853eae9c2694e410aab1275d30405437febb55f13d279c8cf6b27a1c30a0e"
+    },
+    {
+      "name": "errortrace-doc",
+      "revision": "6d2425986f5d53699143ffc1f7574d69b612f697",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "6d2425986f5d53699143ffc1f7574d69b612f697",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/errortrace-doc.zip",
+      "sha256": "a6650be29819e4e966b326540e1a8d924e123da19d57f90d58ba8ab74825bdf1"
+    },
+    {
+      "name": "errortrace-lib",
+      "revision": "ebcc160583620f87f3efb84b47282cebcc40cff1",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "ebcc160583620f87f3efb84b47282cebcc40cff1",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/errortrace-lib.zip",
+      "sha256": "1c232fad248908323765600f66b691a54401e6981c13c10b7c1f551cb3a49d7b"
+    },
+    {
+      "name": "fmt",
+      "revision": "4e1ed68e596e656960b44a8244bb33eb4e65ec64",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "4e1ed68e596e656960b44a8244bb33eb4e65ec64",
+      "authentication": "unavailable",
+      "format": "tar",
+      "url": "https://codeload.github.com/sorawee/fmt/tar.gz/4e1ed68e596e656960b44a8244bb33eb4e65ec64",
+      "sha256": "dc89adbef0d5c375a5cf6631245721fa36878be76374bc78437e14465b662ee1"
+    },
+    {
+      "name": "future-visualizer",
+      "revision": "e427749c0bb6ca96dd8d93460f8548149bc589c2",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "e427749c0bb6ca96dd8d93460f8548149bc589c2",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/future-visualizer.zip",
+      "sha256": "88fc1793719c62ad32cc455d1c0e7d35b95784e6f0957bbce94f93a7bb25044d"
+    },
+    {
+      "name": "future-visualizer-pict",
+      "revision": "c6e05b70ab88c024b7e75c483250e1f33ac7ca54",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "c6e05b70ab88c024b7e75c483250e1f33ac7ca54",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/future-visualizer-pict.zip",
+      "sha256": "a0c95ba012ed265950d5f3fa8dfae869344f3ee7b1986504570abe7c688d9203"
+    },
+    {
+      "name": "gui-aarch64-macosx",
+      "revision": "3ee4a8c469877dfb78b9e5003065f4273588516d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "3ee4a8c469877dfb78b9e5003065f4273588516d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-aarch64-macosx.zip",
+      "sha256": "ffd51bf6e96d5a457c7adf66e8b90af00123aeceb00375486fc2aac91d9ab4fd",
+      "platforms": [
+        "darwin-arm64"
+      ]
+    },
+    {
+      "name": "gui-doc",
+      "revision": "e89e782af6203cfeae5b8d77d6592943598f1182",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "e89e782af6203cfeae5b8d77d6592943598f1182",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-doc.zip",
+      "sha256": "45cd79651b7bcfcdf067b6a24c7db70be3b90c3cbc84b0883bbe9f9498d28245"
+    },
+    {
+      "name": "gui-lib",
+      "revision": "31187c9593c5eaabcb1850c0120408d7d9734496",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "31187c9593c5eaabcb1850c0120408d7d9734496",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-lib.zip",
+      "sha256": "f8d796737bdd03a35e24169d7079cf58d224c881821d09a9141c2fa31c3eb4d5"
+    },
+    {
+      "name": "gui-win32-x86_64",
+      "revision": "b32ba2f4e15d9e3ad33ecda954b916ae4953372c",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "b32ba2f4e15d9e3ad33ecda954b916ae4953372c",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/gui-win32-x86_64.zip",
+      "sha256": "78f47b46a92d5109392c62e887f4608e241065e02466241b32ac65565ace1274",
+      "platforms": [
+        "win32-x64"
+      ]
+    },
+    {
+      "name": "icons",
+      "revision": "1626bb1368090049150d67c1cdedf444ef0cb7ae",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "1626bb1368090049150d67c1cdedf444ef0cb7ae",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/icons.zip",
+      "sha256": "1435e21e17d924e7c32f8a5a0e54b07e0ffb2e5b39fd4a5f974d8cb888129ab2"
+    },
+    {
+      "name": "macro-debugger-text-lib",
+      "revision": "cf3bc27653c7964428e2f4ccf1e4c26ebca02f59",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "cf3bc27653c7964428e2f4ccf1e4c26ebca02f59",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/macro-debugger-text-lib.zip",
+      "sha256": "017de809e89b641f3118c06a13d1b8d7d068055c3769953b6040141f2b074814"
+    },
+    {
+      "name": "net-doc",
+      "revision": "fcb39e346da1c6d0805f10674481dd778dd9f515",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "fcb39e346da1c6d0805f10674481dd778dd9f515",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/net-doc.zip",
+      "sha256": "5381e16f742a2faa693daf60e784aec4d07b0e129a9b823e952671c862ef4f6c"
+    },
+    {
+      "name": "net-lib",
+      "revision": "3a0b21cc9c66f6035c0c5f7f48d4f4c1a86c6b3b",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "3a0b21cc9c66f6035c0c5f7f48d4f4c1a86c6b3b",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/net-lib.zip",
+      "sha256": "46dfdf95057046aac9f705a44fbcbb063b46529ebc88855289a7487bb4baa96e"
+    },
+    {
+      "name": "option-contract-lib",
+      "revision": "bbb06c2fe3f8742252ec50810759073f442ef877",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "bbb06c2fe3f8742252ec50810759073f442ef877",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/option-contract-lib.zip",
+      "sha256": "daea42de8c9ca0107167d16d7f0435a7b52b6044655ed5e8754de91c89074afb"
+    },
+    {
+      "name": "parser-tools-lib",
+      "revision": "fbe6791cfd0acd14a4b14441bc60b169b8ea03ab",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "fbe6791cfd0acd14a4b14441bc60b169b8ea03ab",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/parser-tools-lib.zip",
+      "sha256": "80092bf904ed30bee35646005b07accb966e223641710230b4302c77d5302e6d"
+    },
+    {
+      "name": "pconvert-lib",
+      "revision": "f595cac5d847aa420bb9d2599c48a31888f3ecc5",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "f595cac5d847aa420bb9d2599c48a31888f3ecc5",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pconvert-lib.zip",
+      "sha256": "025ffd4664eb0d2807f7019b06a45de4ffb684c59e6106acf913af4d8c2875d9"
+    },
+    {
+      "name": "pict-doc",
+      "revision": "de07bce249d5478d27ae95dd69db089d1a2ac420",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "de07bce249d5478d27ae95dd69db089d1a2ac420",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pict-doc.zip",
+      "sha256": "f500a2527ba5bb6fa384e5abbe2434292948e900916d33360a6f4ab82eed8870"
+    },
+    {
+      "name": "pict-lib",
+      "revision": "0367dce3a86daafa360d1679c380a24e1c09a620",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0367dce3a86daafa360d1679c380a24e1c09a620",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/pict-lib.zip",
+      "sha256": "c670c315f62f52abe056ed2e3c705ef77b5d6194e11b3f3b2a0101006fc27ad6"
+    },
+    {
+      "name": "planet-doc",
+      "revision": "38971c4e384ff4984bf08f88b4e6f4a00ea7eec4",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "38971c4e384ff4984bf08f88b4e6f4a00ea7eec4",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/planet-doc.zip",
+      "sha256": "97a85a832d2fb681dc5fed535362d9135eaa08264344eeb20509033102402a5f"
+    },
+    {
+      "name": "planet-lib",
+      "revision": "d7d9e83cddf4daf4983dd82758ffea48300325e7",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "d7d9e83cddf4daf4983dd82758ffea48300325e7",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/planet-lib.zip",
+      "sha256": "dc3dd2c1bd944b658a0e77b74eeb37fce47bc170e202eca517791919b4845065"
+    },
+    {
+      "name": "pretty-expressive",
+      "revision": "8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "authentication": "unavailable",
+      "format": "tar",
+      "subdirectory": "pretty-expressive",
+      "url": "https://codeload.github.com/sorawee/pretty-expressive/tar.gz/8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "sha256": "2c4e9b56af625515d926055401bc3dcddb1bc7ce7ea116e959df36e353153707"
+    },
+    {
+      "name": "pretty-expressive-lib",
+      "revision": "8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "authentication": "unavailable",
+      "format": "tar",
+      "subdirectory": "pretty-expressive-lib",
+      "url": "https://codeload.github.com/sorawee/pretty-expressive/tar.gz/8cdb90b6a86d30715de309e4fbc86ac72b5f0715",
+      "sha256": "2c4e9b56af625515d926055401bc3dcddb1bc7ce7ea116e959df36e353153707"
+    },
+    {
+      "name": "profile-doc",
+      "revision": "0dc9aae3e8696b2917a7f8cd10493a9928aad97b",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0dc9aae3e8696b2917a7f8cd10493a9928aad97b",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/profile-doc.zip",
+      "sha256": "706da3f13cf8879dc38b7506016d094a1be55ed0c2ec83464dafb021d74fbb60"
+    },
+    {
+      "name": "profile-lib",
+      "revision": "0f455cfbdf8b339bf57dd4c783d0fcf68f34b88f",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0f455cfbdf8b339bf57dd4c783d0fcf68f34b88f",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/profile-lib.zip",
+      "sha256": "760f71dea9ea010f10a51929f2571da4e2bd1adf32f018d983821ed2bb2982ac"
+    },
+    {
+      "name": "racket-doc",
+      "revision": "c414f595fe6254ebd9bf260293e6e83457034962",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "c414f595fe6254ebd9bf260293e6e83457034962",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/racket-doc.zip",
+      "sha256": "df83c5486ab585ce3148064141746859c7bd363ac0eea7dce7707f00fe94bd83"
+    },
+    {
+      "name": "racket-index",
+      "revision": "4e976944fd165fb5de0fd29916b9fb6d65b3e159",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "4e976944fd165fb5de0fd29916b9fb6d65b3e159",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/racket-index.zip",
+      "sha256": "6658320586faf4b43d7c63721ba3fa0b005b47f62c7e10f83a1adda08cbf62e5"
+    },
+    {
+      "name": "rackunit-doc",
+      "revision": "759caf488bbc12c7bc0a7a349e537c115358ab57",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "759caf488bbc12c7bc0a7a349e537c115358ab57",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-doc.zip",
+      "sha256": "e05a3bd0bafdc9662e6bb15f0f7209ceff5bc15f2e3c97754b1ac72ee909c5f0"
+    },
+    {
+      "name": "rackunit-gui",
+      "revision": "9932d5409b3b4cc4e2dd5b3bd25da264c8cad464",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "9932d5409b3b4cc4e2dd5b3bd25da264c8cad464",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-gui.zip",
+      "sha256": "9b0d5069ecd7517693bfde1a08a2aa0e6ee4ad022ceeb5c79a3b6a78e82131a5"
+    },
+    {
+      "name": "rackunit-lib",
+      "revision": "47fed14bfd620d43a23df987da3d263157e389bd",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "47fed14bfd620d43a23df987da3d263157e389bd",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/rackunit-lib.zip",
+      "sha256": "3795bb563ade8c0ee77cc4ee621fb59e76ce444061afd07d1116824fb6487d0c"
+    },
+    {
+      "name": "readline-doc",
+      "revision": "533192d827bfacdc8987f530ccb7f92dc5989a27",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "533192d827bfacdc8987f530ccb7f92dc5989a27",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/readline-doc.zip",
+      "sha256": "e9a740318a99337b472754416dc4c0152636b9cea0f0e4807b0b305e641027d1"
+    },
+    {
+      "name": "readline-lib",
+      "revision": "2eb66393029f7c98068bd0362ea79679560ff6ae",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "2eb66393029f7c98068bd0362ea79679560ff6ae",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/readline-lib.zip",
+      "sha256": "71fa4e40db57fdca4c0f2c3499c40fd5363fafb44c7fbf11b12d3b07c06a2bd1"
+    },
+    {
+      "name": "review",
+      "revision": "8513e3c6646bd649113bdcb4b477cb866868ae18",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "8513e3c6646bd649113bdcb4b477cb866868ae18",
+      "authentication": "unavailable",
+      "format": "tar",
+      "url": "https://codeload.github.com/Bogdanp/racket-review/tar.gz/8513e3c6646bd649113bdcb4b477cb866868ae18",
+      "sha256": "a5c36bdfeca652a01b528275ddc39e7156c9b388ec5d9323a8e8138a904540ec"
+    },
+    {
+      "name": "sandbox-lib",
+      "revision": "0f7f37a8569982a0b82893581badc09b960b301d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0f7f37a8569982a0b82893581badc09b960b301d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sandbox-lib.zip",
+      "sha256": "089eb5190fd081f9b7a827c10cfbbd1e883c797d7e8a805395edefa9ab4ca232"
+    },
+    {
+      "name": "sasl-lib",
+      "revision": "747432c998a937de10814fd649dbdd69cc9d068f",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "747432c998a937de10814fd649dbdd69cc9d068f",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sasl-lib.zip",
+      "sha256": "a31d477a2f926171d2256255239bc4c95184f20b1ef3beb9c68aa55a70cc4c5b"
+    },
+    {
+      "name": "scheme-lib",
+      "revision": "5e4734e23cb705fb0586e7895ecbedc1572ff7d0",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "5e4734e23cb705fb0586e7895ecbedc1572ff7d0",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scheme-lib.zip",
+      "sha256": "87dfe57ac1e41e7e615c56d23edd25448b16cbdb5e07719487f22eb5d07c38c9"
+    },
+    {
+      "name": "scribble-doc",
+      "revision": "334db05cfe59e0af77cf278e0c84dd239b3296ba",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "334db05cfe59e0af77cf278e0c84dd239b3296ba",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-doc.zip",
+      "sha256": "dff603526b07f853b1fbea5958b441c30c0bfe24eff636fae0bfde9a9e389745"
+    },
+    {
+      "name": "scribble-html-lib",
+      "revision": "c9269dbbf84c3ad8ca9c89f1e2891317f8228d8e",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "c9269dbbf84c3ad8ca9c89f1e2891317f8228d8e",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-html-lib.zip",
+      "sha256": "9b44324ab1967c77bf6cfe478b1f9098ffa91ff7b9b09553cb2a2b54a2adc003"
+    },
+    {
+      "name": "scribble-lib",
+      "revision": "ee7f29e98896115182d794ee6a97de087fb6d5f5",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "ee7f29e98896115182d794ee6a97de087fb6d5f5",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-lib.zip",
+      "sha256": "39ae403bb58c89823c650e71224dae3dcb54b7aa2a8b5e829fca646396352f65"
+    },
+    {
+      "name": "scribble-text-lib",
+      "revision": "01926b2d6891dd45fea7378abe942f26328d72b0",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "01926b2d6891dd45fea7378abe942f26328d72b0",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/scribble-text-lib.zip",
+      "sha256": "a50445b3df26419c369bdc8f9a4f6a0f9f4c35ccfe01c0270226e41937928fdf"
+    },
+    {
+      "name": "sequence-tools-lib",
+      "revision": "28ea1a5f19ff61dcbdf9f1312a8dd4d6552782ff",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "28ea1a5f19ff61dcbdf9f1312a8dd4d6552782ff",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/sequence-tools-lib.zip",
+      "sha256": "448dfda33f72c6f660927c181bc94fc4c40ad7cb0e0746c3c0182702eeeeedf9"
+    },
+    {
+      "name": "serialize-cstruct-lib",
+      "revision": "2a4e5c8c7f0008f01e6d1b4dfdc4c781fdb8d701",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "2a4e5c8c7f0008f01e6d1b4dfdc4c781fdb8d701",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/serialize-cstruct-lib.zip",
+      "sha256": "d58fdd9ec544eaab2dd086da01910f9befb5bb79b24d302e47a96a9267727bd3"
+    },
+    {
+      "name": "simple-tree-text-markup-doc",
+      "revision": "8dba906e4fb3d1f4a49261c072311c841d68371f",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "8dba906e4fb3d1f4a49261c072311c841d68371f",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/simple-tree-text-markup-doc.zip",
+      "sha256": "59aa9801d7fa7b0963dec991c43a1931e1de4b25952687da6f1d682e5e9509d3"
+    },
+    {
+      "name": "simple-tree-text-markup-lib",
+      "revision": "860df50dbd46d11478de9e49b616a91372655515",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "860df50dbd46d11478de9e49b616a91372655515",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/simple-tree-text-markup-lib.zip",
+      "sha256": "d6064eb3f18ed181120b4ca5707c7fe84b17fe551296f63cb77f2f3fc6dbd4a3"
+    },
+    {
+      "name": "slideshow-doc",
+      "revision": "f5f825d0e051b2327f2289415b44f28929b771a6",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "f5f825d0e051b2327f2289415b44f28929b771a6",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/slideshow-doc.zip",
+      "sha256": "f46fef8c5704cf48e03938646ae9dc9c8392f1612b48ad56675788f56be1b047"
+    },
+    {
+      "name": "slideshow-lib",
+      "revision": "0e24a080e522642d852c86d24073e644ac5df665",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "0e24a080e522642d852c86d24073e644ac5df665",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/slideshow-lib.zip",
+      "sha256": "9a6f4390e3a83ff77a876143b4388e8e0f38ce72c431e90ccf9aefa095660d4b"
+    },
+    {
+      "name": "snip-lib",
+      "revision": "b7b12025606ccb68664f987d08bc7bb6533fc09d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "b7b12025606ccb68664f987d08bc7bb6533fc09d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/snip-lib.zip",
+      "sha256": "f5443fb73b0bce1bb1568b466be6a46562b7b5a88ec3fae1f20f232efeea0b1a"
+    },
+    {
+      "name": "source-syntax",
+      "revision": "125a63b2e3dffff5ff2ba6a2038976ec0dbde284",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "125a63b2e3dffff5ff2ba6a2038976ec0dbde284",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/source-syntax.zip",
+      "sha256": "92693f7d9f7143b07885f24e35a78aee81a5ab21c2a109177885ec8941e250be"
+    },
+    {
+      "name": "srfi-lite-lib",
+      "revision": "771fb5b446907527f18ddaeb130cee35a04d6470",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "771fb5b446907527f18ddaeb130cee35a04d6470",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/srfi-lite-lib.zip",
+      "sha256": "6e993ef0341496247317442c0551578483bdd54af3e1d723007215eabe4b072e"
+    },
+    {
+      "name": "string-constants-doc",
+      "revision": "bc88543da2755e9c040ef697949f24c9c688d6dd",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "bc88543da2755e9c040ef697949f24c9c688d6dd",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/string-constants-doc.zip",
+      "sha256": "80b333ca23ffe337c3af0e93b1f0da253120b350da8e7fb4ec578d1a14fac8a6"
+    },
+    {
+      "name": "string-constants-lib",
+      "revision": "716e650017a106d160bfe9797ad605abada4eec5",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "716e650017a106d160bfe9797ad605abada4eec5",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/string-constants-lib.zip",
+      "sha256": "a56e73dd9b250437fe7ee12a4bdeaa0e4e0811166d3e20a92e9f17556bf05190"
+    },
+    {
+      "name": "syntax-color-doc",
+      "revision": "fa54557917c19c8c27057d532bf8002d7f8925f4",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "fa54557917c19c8c27057d532bf8002d7f8925f4",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/syntax-color-doc.zip",
+      "sha256": "45a485811ed38e70e1b01964c854101c5e70fc607ca8a7e465c7c1e2c75412bf"
+    },
+    {
+      "name": "syntax-color-lib",
+      "revision": "69b651aea135db3b512e0031003191eeab940bae",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "69b651aea135db3b512e0031003191eeab940bae",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/syntax-color-lib.zip",
+      "sha256": "b921a1f9774ed0e6ffddccf63d2fbdf271b935a7486b80a81e61d74e5612ab2d"
+    },
+    {
+      "name": "testing-util-lib",
+      "revision": "553cf1892b27c1a5eda93770c949859479cfafce",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "553cf1892b27c1a5eda93770c949859479cfafce",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/testing-util-lib.zip",
+      "sha256": "598a61410efe35f28d1349dd51c4d9d90bf4ae50fe2ad94f3cf10710ba8b29fb"
+    },
+    {
+      "name": "tex-table",
+      "revision": "2b8f4567c074b6be404a51fd5ec812ce829d9f65",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "2b8f4567c074b6be404a51fd5ec812ce829d9f65",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/tex-table.zip",
+      "sha256": "6459b4ca4ec266a333cef4fd60599b97132aa69350f2694bb6d8d966a38413e9"
+    },
+    {
+      "name": "threading-lib",
+      "revision": "e79cfe551740baf9f696f452d7507a6f2ed00a05",
+      "catalog": "https://pkgs.racket-lang.org",
+      "catalog_checksum": "e79cfe551740baf9f696f452d7507a6f2ed00a05",
+      "authentication": "unavailable",
+      "format": "tar",
+      "subdirectory": "threading-lib",
+      "url": "https://codeload.github.com/lexi-lambda/threading/tar.gz/e79cfe551740baf9f696f452d7507a6f2ed00a05",
+      "sha256": "42ecd35a7e70ff1ca5173394ce8ea0da60224f11c4accf5776531451aa82a3a9"
+    },
+    {
+      "name": "typed-racket-lib",
+      "revision": "993ba65452c677de93e8fbf4f4309d20403dd329",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "993ba65452c677de93e8fbf4f4309d20403dd329",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/typed-racket-lib.zip",
+      "sha256": "aa59ce267e7ba24ac1ae62897fd61646753f09af0c9b666e89df29d5ec945322"
+    },
+    {
+      "name": "unix-socket-lib",
+      "revision": "7c41d334bbef65f4ba122e902fd817ef358f5052",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "7c41d334bbef65f4ba122e902fd817ef358f5052",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/unix-socket-lib.zip",
+      "sha256": "c444d657a068a2ca2875f14e0e5cd73fe14865f22ca7160c43cbbff68205ed0d"
+    },
+    {
+      "name": "wxme-lib",
+      "revision": "be7a0154c023f106c3933741e8c687b8579079c8",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "be7a0154c023f106c3933741e8c687b8579079c8",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/wxme-lib.zip",
+      "sha256": "ec6c2a31281e43f40876ceeef2d48cd8aa9c27014adaed03ee6869985333f8a1"
+    },
+    {
+      "name": "xrepl-doc",
+      "revision": "5768cd423f180e023c464a5addb12e1846091b1d",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "5768cd423f180e023c464a5addb12e1846091b1d",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/xrepl-doc.zip",
+      "sha256": "1f6142a80a1e8c5e13cb7ed889932b25e3b64476220034b75e637dfaac4b4cdb"
+    },
+    {
+      "name": "xrepl-lib",
+      "revision": "89c1f1dc5b4102d0136e388673c5ba2fa905cc05",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "89c1f1dc5b4102d0136e388673c5ba2fa905cc05",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/xrepl-lib.zip",
+      "sha256": "23ce88e3a0656ce5cfc18194a85ac550b83137d1d5c334a64cee4f7dc86eea70"
+    },
+    {
+      "name": "zo-lib",
+      "revision": "86cd5b899d7d253ac90fdb7d131ca7e4ed6d30d0",
+      "catalog": "https://download.racket-lang.org/releases/9.3/catalog",
+      "catalog_checksum": "86cd5b899d7d253ac90fdb7d131ca7e4ed6d30d0",
+      "authentication": "unavailable",
+      "format": "zip",
+      "url": "https://download.racket-lang.org/releases/9.3/pkgs/zo-lib.zip",
+      "sha256": "01f398993125b6db0d7dd5bb1a5d788782c2f8e9151c3e0049e4517127580680"
+    }
+  ]
+}

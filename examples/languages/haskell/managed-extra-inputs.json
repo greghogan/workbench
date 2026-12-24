@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source_hashes": {
+    "cabal.project.freeze": "cac63135c6cc1caa63510d1314094b6669fda28c4bc3f8ba70f9c6572d50e251",
+    "hackage-lock.json": "d9670298d29eefb59cf33464f8a5560c11ec13312549f2fbe4ebc6ea6084c19a"
+  },
+  "inputs": [
+    {
+      "url": "https://hackage-content.haskell.org/package/split-0.2.5/split-0.2.5.tar.gz",
+      "hash": "sha256-UtpAToOXwasjg1TI1P2afpxcrIhJzCzi5F+syF50qRM=",
+      "destination": "hackage/split-0.2.5.tar.gz"
+    },
+    {
+      "url": "https://hackage-content.haskell.org/package/split-0.2.5/revision/0.cabal",
+      "hash": "sha256-W8GuhIv97TCH6j5WiQjxt19W7N5vAt8/rRoTjdXHg9U=",
+      "destination": "hackage/split-0.2.5.cabal"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ import {
   platformEnvironmentNames,
   platformHostDirectories,
 } from "../environments/host-environment.js";
-import { nativeHostRequirements } from "../../toolchains/native/native-host-requirements.mjs";
+import { nativeHostRequirements } from "../../toolchains/native/native-host-requirements.mts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import {
   windowsGitExecutable,
@@ -47,6 +47,7 @@ const contextNames = [
   "WORKBENCH_DISTRIBUTION_MATERIALIZED",
   "WORKBENCH_EXECUTING_SPEC",
   "WORKBENCH_POLICY_REVIEW",
+  "WORKBENCH_ACQUISITION_POLICY_SOURCE",
   "WORKBENCH_PROFILE_CONTEXT",
   "WORKBENCH_WORKSPACE_CONTEXT",
   "WORKBENCH_TOOLCHAIN",
@@ -224,16 +225,14 @@ export function checkBaseEnvironment(
   // Integration checks can install SDKs for other roots declared by this project.
   const roots = readLanguageRoots(root);
   const hostLanguages = roots.map((entry) => entry.language);
+  const selectedRoots = roots.filter((entry) => resolve(root, entry.path) === directory);
   const requested = readConfig(root).checks?.pass_environment ?? [];
   const names = new Set([
     ...platformEnvironmentNames,
     ...(process.platform === "win32" ? ["ALLUSERSPROFILE", "SystemDrive"] : []),
     ...contextNames,
     ...hostLanguages.flatMap((language) => managerLocations[language] ?? []),
-    ...declaredCheckEnvironment(
-      root,
-      roots.filter((entry) => resolve(root, entry.path) === directory),
-    ),
+    ...declaredCheckEnvironment(root, selectedRoots),
   ]);
   const count = value(source, "GIT_CONFIG_COUNT");
   if (count !== undefined) {
@@ -263,6 +262,13 @@ export function checkBaseEnvironment(
       ? { PATH: callerPath }
       : hostEnvironment(env, nativeHostRequirements(hostLanguages).commands, platformHostDirectories(env), callerPath),
   );
+  if (selectedRoots.some(({ language }) => language === "ocaml")) {
+    // The opam switch retains its compiler paths. Resolve host aliases before preparation and scoped use.
+    for (const name of ["CC", "LD", "AR", "AS", "RANLIB"]) {
+      const tool = env[name];
+      if (tool && isAbsolute(tool)) env[name] = realpathSync(tool);
+    }
+  }
   return env;
 }
 

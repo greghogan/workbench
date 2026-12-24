@@ -36,6 +36,18 @@ export const consumerFaults: Record<string, { path: string; before: string; afte
     before: "std::ranges::count(data, needle)",
     after: "std::ranges::count(data, needle) + 1",
   },
+  racket: {
+    path: "lib/count.rkt",
+    before: "(~> text (string-split whitespace) length)",
+    after: "(~> text (string-split whitespace) length add1)",
+  },
+  ocaml: { path: "lib/workbench_count.ml", before: "(count + 1, true)", after: "(count + 2, true)" },
+  nim: { path: "src/workbench_count.nim", before: "inc result.words", after: "inc result.words, 2" },
+  haskell: {
+    path: "src/Workbench/Count.hs",
+    before: "countWords = length . wordsBy isSpace",
+    after: "countWords = (+ 1) . length . wordsBy isSpace",
+  },
   elixir: {
     path: "lib/workbench_count.ex",
     before: "text |> String.split() |> length()",

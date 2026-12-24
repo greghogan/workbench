@@ -1,0 +1,76 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "prepare"]
+
+[[command]]
+role = "format"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "format"]
+
+[[command]]
+role = "lint"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "lint"]
+
+[[command]]
+role = "type"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "compile"]
+
+[[command]]
+role = "test"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "test"]
+warn_seconds = 30
+
+[command.coverage]
+report = "coverage-summary.json"
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "coverage"]
+stages = ["commit", "ci"]
+environments = ["guix"]
+
+[command.coverage.ci]
+operating_systems = ["linux"]
+architectures = ["x64"]
+toolchain = false
+
+[[command]]
+role = "advisory"
+requires_setup = false
+online = true
+command = ["node", "{workbench}/bin/workbench.mjs", "advisories", "ocaml"]
+
+[[command]]
+role = "release"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "release"]
+stages = []
+
+[[command]]
+role = "release-verify"
+command = ["node", "scripts/release-verify.mjs"]
+stages = []
+
+[[command]]
+role = "build"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "build"]
+stages = []
+
+[[command]]
+role = "format-write"
+prepared_inputs = ["ocaml"]
+command = ["node", "{workbench}/bin/workbench.mjs", "ocaml-package-exec", "format-write"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "_build", "build", "dist", "coverage"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "_build", "build", "dist", "coverage"]
+stages = []

@@ -7,6 +7,7 @@ import { executeOwnedTool } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
 import { required } from "../runtime/invariants.js";
+import { copyFileDigest } from "../runtime/file-reads.js";
 import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -56,6 +57,7 @@ import {
   buildPhp,
   buildPerl,
   buildErlang,
+  installGhcBindist,
   buildRakudo,
   rakudoStarSource,
   buildLua,
@@ -76,10 +78,11 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl" | "rakudo" | "lua" | "erlang";
+  build?: "ruby" | "php" | "perl" | "rakudo" | "lua" | "erlang" | "ghc";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
+  runtimeLibraries?: readonly string[];
   signature?: ArtifactSignature;
   checksums?: SignedChecksums;
   authenticationUnavailable?: { reason: string; source: string; checked: string };
@@ -93,6 +96,23 @@ export interface ToolAsset extends ArtifactSource {
 
 export function toolDownloadPath(asset: Pick<ToolAsset, "sha256" | "url">, cache = userDirectory("cache")): string {
   return join(cache, "downloads", `${asset.sha256}-${basename(new URL(asset.url).pathname)}`);
+}
+
+/** Give the extractor a private copy of the exact verified package bytes and the correct decoder suffix. */
+export async function stageVerifiedPackageArchive(
+  source: string,
+  staging: string,
+  asset: { sha256: string; format: "tar" | "zip" },
+  limit: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const target = staging + (asset.format === "tar" ? ".tar.gz" : ".zip");
+  const { digest } = await copyFileDigest(source, target, limit, signal);
+  if (digest !== asset.sha256) {
+    rmSync(target);
+    throw new Error(`Package archive checksum mismatch before extraction: ${basename(staging)}`);
+  }
+  return target;
 }
 
 /** Redirects never downgrade transport. Content is verified before extraction or execution. */
@@ -430,6 +450,7 @@ async function installLockedAsset(
           perl: buildPerl,
           rakudo: buildRakudo,
           erlang: buildErlang,
+          ghc: installGhcBindist,
         }[asset.build];
         content = await build(
           content,

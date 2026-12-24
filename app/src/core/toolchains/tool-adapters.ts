@@ -106,6 +106,56 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  ghc: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      { ...probeFor(version)("ghc", "GHC"), args: ["--numeric-version"], match: "exact", stdoutOnly: true },
+    ],
+  },
+  cabal: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(version)("cabal", "Cabal"), args: ["--numeric-version"], match: "exact" }],
+  },
+  ormolu: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [probeFor(version)("ormolu", "Ormolu")],
+  },
+  hlint: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(`HLint v${version},`)("hlint", "HLint"), match: "prefix" }],
+  },
+  opam: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(version)("opam"), match: "exact" }],
+  },
+  nim: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [probeFor(version)("nim", "Nim")],
+  },
+  racket: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      {
+        ...probeFor(version)("racket", "Racket CS"),
+        args: ["-e", "(begin (unless (eq? 'chez-scheme (system-type 'vm)) (exit 1)) (display (version)))"],
+        match: "exact",
+      },
+    ],
+  },
   elixir: {
     installer: "artifact",
     environment: "artifact",

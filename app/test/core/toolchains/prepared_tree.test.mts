@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
+  preparedPackageDirectory,
   preparedReceipt,
   prepareDependencies,
   stagePreparedTree,
@@ -11,6 +12,21 @@ import {
   writePreparedTreeReceipt,
 } from "../../../src/core/toolchains/prepared-tree.ts";
 
+test("prepared containers retain the mounted package cache when build storage changes", () => {
+  const directory = mkdtempSync(join(tmpdir(), "workbench-prepared-mount-"));
+  try {
+    expect(
+      preparedPackageDirectory("racket", "verified", {
+        WORKBENCH_PREPARED: "1",
+        WORKBENCH_CACHE_HOME: join(directory, "cache"),
+        WORKBENCH_STORAGE_ROOT: join(directory, "outputs"),
+        WORKBENCH_PACKAGE_DEPENDENCIES_DIR: join(directory, "build-generation"),
+      }),
+    ).toBe(join(directory, "cache", "package-managers", "racket", "verified"));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 test("prepared dependencies distinguish metadata, missing files, and changed bytes", async () => {
   const directory = mkdtempSync(join(tmpdir(), "workbench-prepared-tree-"));
   try {

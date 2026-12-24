@@ -11,7 +11,7 @@ import { exactVersion, standaloneTools, quote } from "../toolchains.js";
 import type { ToolAsset } from "../tool-downloads.js";
 import { userDirectory } from "../../storage/storage.js";
 import { miriToolchain, miriToolchainFile } from "../miri.js";
-import { compilerPolicy, selectedCompiler, type CompilerSelection } from "../compilers.js";
+import { compilerPolicy, selectedCompiler, usesLLVMAnalysis, type CompilerSelection } from "../compilers.js";
 import { catalog, languageBuildDefinition } from "../../configuration/language-config.js";
 import { ownedPath } from "../../runtime/paths.js";
 import { acquisitionIdentity, filterIdentity, type ArchiveFilter } from "../acquisition/artifact-policy.js";
@@ -24,6 +24,7 @@ import { readLanguageRoots } from "../../projects/project-configuration.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { NativeToolUnavailable } from "../tool-probes.js";
 import { readBoundedFile } from "../../runtime/file-reads.js";
+import { haskellCheckToolBootstrap, haskellCheckToolRecipe } from "./haskell-check-tool-recipes.js";
 
 export interface Tool {
   name: string;
@@ -41,6 +42,11 @@ const files = {
   php: ".php-version",
   perl: ".perl-version",
 };
+const llvmRuntimePins = {
+  "llvm-runtime": "70.1-2",
+  "llvm-xml-runtime": "2.9.13+dfsg-1ubuntu0.14",
+} as const;
+type LlvmRuntime = keyof typeof llvmRuntimePins;
 export const nativeToolVersionFiles = [
   ...Object.values(files),
   ".tool-versions",
@@ -96,8 +102,15 @@ export function nativeTools(
     ]),
     () => {
       const tools: Tool[] = [];
+      const compiler = selectedCompiler(directory, selection, platform, architecture);
       for (const [name, file] of Object.entries(files)) {
         const path = join(directory, file);
+        if (
+          name === "llvm" &&
+          (selection.compilerUse === "none" ||
+            (compiler && compiler.family !== "clang" && !usesLLVMAnalysis(directory, selection)))
+        )
+          continue;
         if (existsSync(path))
           tools.push({
             name,
@@ -106,17 +119,18 @@ export function nativeTools(
           });
       }
       const llvm = tools.find((tool) => tool.name === "llvm");
-      const compiler = selectedCompiler(directory, selection, platform, architecture);
-      const clangVersion = compiler?.family === "clang" ? compiler.version : llvm?.version;
-      const needsXML = clangVersion !== undefined && /^(21|22)\./.test(clangVersion);
-      if (platform === "linux" && (llvm?.version.startsWith("23.") || needsXML))
-        tools.push({ name: "llvm-runtime", version: "70.1-2", source: "LLVM Linux runtime dependency" });
-      if (platform === "linux" && needsXML)
-        tools.push({
-          name: "llvm-xml-runtime",
-          version: "2.9.13+dfsg-1ubuntu0.14",
-          source: "LLVM 21/22 linker runtime dependency",
-        });
+      const clangVersion = compiler?.family === "clang" ? compiler.version : undefined;
+      if (platform === "linux" && (llvm || clangVersion)) {
+        const assets = llvmAssetCatalog(distribution ?? distributionRoot(directory));
+        const target = `linux-${architecture}`;
+        const runtimes = new Set(
+          [llvm?.version, clangVersion].flatMap((version) =>
+            version ? (assets[version]?.[target]?.runtimeLibraries ?? []) : [],
+          ),
+        );
+        for (const name of runtimes)
+          tools.push({ name, version: llvmRuntimePins[name], source: "LLVM Linux runtime dependency" });
+      }
       if (
         compiler &&
         (compiler.family !== "clang" || compiler.version !== tools.find((tool) => tool.name === "llvm")?.version)
@@ -154,7 +168,11 @@ export function nativeTools(
       const profile = selectedToolProfile(directory, selection.toolchain, platform, architecture);
       if (!profile) return tools;
       for (const name of Object.keys(profile.tools ?? {}))
-        if (!isCompilerFamily(name) && !tools.some((tool) => tool.name === name))
+        if (
+          !isCompilerFamily(name) &&
+          !tools.some((tool) => tool.name === name) &&
+          !(name === "llvm" && existsSync(join(directory, files.llvm)))
+        )
           throw new Error(`tool profile '${profile.name}': ${name} is not declared in ${directory}`);
       return tools.map((tool) => {
         const version = (profile.tools as Record<string, string> | undefined)?.[tool.name];
@@ -184,7 +202,14 @@ function llvmAssetCatalog(distribution: string) {
     string,
     Record<
       string,
-      { name: string; sha256: string; signers?: string[]; attestation?: string; zstdWindowLogMax?: number }
+      {
+        name: string;
+        sha256: string;
+        signers?: string[];
+        attestation?: string;
+        zstdWindowLogMax?: number;
+        runtimeLibraries?: LlvmRuntime[];
+      }
     >
   >;
 }
@@ -207,8 +232,14 @@ export function selectedNativeCatalogEntries(
 ) {
   const native = catalog === "native-assets" ? nativeAssetCatalog(distribution) : undefined;
   const llvm = catalog === "llvm-assets" ? llvmAssetCatalog(distribution) : undefined;
+  const bootstrap = native
+    ? tools.flatMap((tool) => {
+        const recipe = haskellCheckToolRecipe(tool, platform);
+        return recipe && !pinnedAsset(native, tool, platform) ? haskellCheckToolBootstrap(recipe) : [];
+      })
+    : [];
   return Object.fromEntries(
-    tools.flatMap((tool) => {
+    [...tools, ...bootstrap].flatMap((tool) => {
       const asset = native
         ? pinnedAsset(native, tool, platform)
         : llvmTools.has(tool.name)
@@ -258,6 +289,7 @@ export function assetFor(
           strip: 1,
           bin: "bin",
           filter,
+          ...(asset.runtimeLibraries === undefined ? {} : { runtimeLibraries: asset.runtimeLibraries }),
           ...(asset.zstdWindowLogMax === undefined ? {} : { zstdWindowLogMax: asset.zstdWindowLogMax }),
           ...(asset.signers
             ? {
@@ -311,7 +343,7 @@ export function assetFor(
   );
 }
 
-function sourceBuildHost(): string {
+export function sourceBuildHost(): string {
   if (process.platform !== "linux") return release();
   const osRelease = readText("/etc/os-release");
   // Prepared images look up the installation prefixes recorded when the image was built.

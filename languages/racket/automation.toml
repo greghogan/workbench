@@ -1,0 +1,48 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "prepare"]
+
+[[command]]
+role = "format"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "format"]
+
+[[command]]
+role = "lint"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "lint"]
+
+[[command]]
+role = "type"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "compile"]
+
+[[command]]
+role = "test"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "test"]
+
+[command.coverage]
+report = "coverage-summary.json"
+environments = ["native", "guix", "nix"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "coverage"]
+
+[[command]]
+role = "release"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "release"]
+stages = []
+
+[[command]]
+role = "build"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "release"]
+stages = []
+
+[[command]]
+role = "format-write"
+prepared_inputs = ["racket"]
+command = ["node", "{workbench}/bin/workbench.mjs", "racket-package-exec", "format-write"]
+stages = []

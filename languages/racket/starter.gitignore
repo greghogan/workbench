@@ -1,0 +1,7 @@
+/.direnv/
+/.envrc.local
+/build/
+/coverage/*
+!/coverage/coverage-summary.json
+/dist/
+compiled/

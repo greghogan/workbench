@@ -439,6 +439,9 @@ export function toolCacheGroup(tool: string): string {
   if (tool === "maven") return "java";
   if (tool === "rakudo" || tool === "raku") return "raku";
   if (tool === "elixir" || tool === "erlang") return "elixir";
+  if (["ghc", "cabal", "ormolu", "hlint"].includes(tool)) return "haskell";
+  if (tool === "opam") return "ocaml";
+  if (tool === "nim" || tool === "racket") return tool;
   if (tool === "composer" || tool === "xdebug") return "php";
   if (tool === "bundler") return "ruby";
   return ["ruby", "php", "perl", "go", "java"].includes(tool) ? tool : "build-tools";

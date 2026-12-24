@@ -197,3 +197,49 @@ path = "examples/languages/elixir"
 ci_compatibility = false
 language = "elixir"
 path = "examples/languages/elixir"
+
+[[project]]
+id = "workbench-racket"
+name = "racket"
+path = "examples/languages/racket"
+
+[[language_root]]
+ci_compatibility = false
+language = "racket"
+path = "examples/languages/racket"
+
+[[project]]
+id = "workbench-ocaml"
+name = "ocaml"
+path = "examples/languages/ocaml"
+
+[[language_root]]
+language = "ocaml"
+path = "examples/languages/ocaml"
+ci_compatibility = false
+
+[[project]]
+id = "workbench-nim"
+name = "nim"
+path = "examples/languages/nim"
+
+[[language_root]]
+language = "nim"
+path = "examples/languages/nim"
+ci_compatibility = false
+compiler = "clang"
+standard = "17"
+managed_compilers = { nix = "gcc", guix = "gcc" }
+compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
+compilers.gcc = { minimum = "16.2.0", ci_versions = ["16.2.0"], ci_architectures = ["x64", "arm64"] }
+compilers.msvc = { minimum = "14.44.35207", ci_versions = ["14.44.35207"] }
+
+[[project]]
+id = "workbench-haskell"
+name = "haskell"
+path = "examples/languages/haskell"
+
+[[language_root]]
+language = "haskell"
+path = "examples/languages/haskell"
+ci_compatibility = false

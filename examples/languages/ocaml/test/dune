@@ -1,0 +1,5 @@
+(test
+ (name test_count)
+ (libraries workbench_count unix)
+ (action
+  (run %{test} %{exe:../bin/main.exe})))

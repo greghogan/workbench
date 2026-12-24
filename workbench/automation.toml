@@ -98,6 +98,8 @@ paths = [
   "examples/languages/c/scripts",
   "examples/languages/cpp/scripts",
   "examples/languages/go/scripts",
+  "examples/languages/haskell/scripts/cabal-plan.mts",
+  "examples/languages/haskell/scripts/hackage-lock.mts",
   "examples/languages/java/scripts",
   "examples/languages/javascript/scripts",
   "examples/languages/php/scripts",
@@ -130,6 +132,10 @@ paths = [
   "examples/languages/c",
   "examples/languages/cpp",
   "examples/languages/elixir",
+  "examples/languages/racket",
+  "examples/languages/haskell",
+  "examples/languages/nim",
+  "examples/languages/ocaml",
   "examples/languages/go/.envrc",
   "examples/languages/go/.gitignore",
   "examples/languages/go/.go-version",
@@ -237,6 +243,57 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ruby]
 paths = ["examples/languages/ruby"]
+depends_on = ["example-shared"]
+
+[input_groups.example-ocaml]
+paths = ["examples/languages/ocaml"]
+depends_on = ["example-shared"]
+
+[input_groups.example-nim]
+paths = ["examples/languages/nim"]
+depends_on = ["example-shared"]
+
+[input_groups.example-nim-prepare]
+paths = [
+  "examples/languages/nim/.tool-versions",
+  "examples/languages/nim/.llvm-version",
+  "examples/languages/nim/.gcc-version",
+  "examples/languages/nim/.msvc-version",
+  "examples/languages/nim/.windows-sdk-version",
+  "examples/languages/nim/workbench_count.nimble",
+  "examples/languages/nim/nimble.lock",
+  "examples/languages/nim/managed-check-inputs.json",
+  "examples/languages/nim/managed-extra-inputs.json",
+  "examples/languages/nim/scripts/nimble-inputs.mts",
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-haskell]
+paths = ["examples/languages/haskell"]
+depends_on = ["example-shared"]
+
+[input_groups.example-haskell-prepare]
+paths = [
+  "examples/languages/haskell/.tool-versions",
+  "examples/languages/haskell/workbench-count.cabal",
+  "examples/languages/haskell/cabal.project",
+  "examples/languages/haskell/cabal.project.freeze",
+  "examples/languages/haskell/hackage-lock.json",
+  "examples/languages/haskell/managed-check-inputs.json",
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-racket]
+paths = ["examples/languages/racket"]
+depends_on = ["example-shared"]
+
+[input_groups.example-racket-prepare]
+paths = [
+  "examples/languages/racket/.tool-versions",
+  "examples/languages/racket/info.rkt",
+  "examples/languages/racket/racket.lock.json",
+  "examples/languages/racket/managed-check-inputs.json",
+]
 depends_on = ["example-shared"]
 
 [input_groups.example-elixir]
@@ -651,7 +708,6 @@ requires_setup = false
 online = true
 project = "workbench"
 command = [ "node", "bin/workbench.mjs", "advisories", "typescript" ]
-stages = [ "ci" ]
 
 [[check_suite]]
 language = "typescript"
@@ -733,6 +789,29 @@ input_groups = ["example-java"]
 language = "ruby"
 path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
+
+[[check_suite]]
+language = "ocaml"
+path = "examples/languages/ocaml"
+input_groups = ["example-ocaml"]
+
+[[check_suite]]
+language = "nim"
+path = "examples/languages/nim"
+input_groups = ["example-nim"]
+check_inputs.setup = ["example-nim-prepare"]
+
+[[check_suite]]
+language = "haskell"
+path = "examples/languages/haskell"
+input_groups = ["example-haskell"]
+check_inputs.setup = ["example-haskell-prepare"]
+
+[[check_suite]]
+language = "racket"
+path = "examples/languages/racket"
+input_groups = ["example-racket"]
+check_inputs.setup = ["example-racket-prepare"]
 
 [[check_suite]]
 language = "elixir"
@@ -897,6 +976,26 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/cpp"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/ocaml"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/nim"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/haskell"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/racket"
 after = "."
 phase = "setup"
 

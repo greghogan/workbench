@@ -832,6 +832,7 @@ test("Linux ARM64 C/C++ installation resolves every required artifact and select
       "23.1.3": {
         "linux-arm64": {
           name: "LLVM-23.1.3-linux-arm64.tar.xz",
+          runtimeLibraries: ["llvm-runtime"],
           sha256: fixtureToolAsset("llvm", "23.1.3", "linux-arm64").sha256,
           signers: ["A".repeat(40)],
         },
@@ -990,8 +991,16 @@ test("every native CI platform resolves the declared native tool pins", () => {
           name === "llvm"
             ? required(llvm[version], "Expected fixture value")[key]
             : required(required(assets[name], "Tool inventory")[version], "Version inventory")[key];
-        expect(pinned, `${target.path}: ${name} ${version} on ${key}`).toBeDefined();
-        expect(required(pinned, "Expected fixture value").sha256).toMatch(/^[a-f0-9]{64}$/);
+        if (pinned) expect(pinned.sha256).toMatch(/^[a-f0-9]{64}$/);
+        else {
+          const installation = resolveNativeTool(distribution, resolve(distribution, target.path), tool, key);
+          expect(installation.provider, `${target.path}: ${name} ${version} on ${key}`).toBe("hackage");
+          if (installation.provider === "hackage") {
+            expect(installation.build.root).toMatchObject({ name, version });
+            expect(installation.build.bootstrap.map(({ tool }) => tool.name)).toEqual(["ghc", "cabal"]);
+            expect(installation.build.bootstrap.every(({ asset }) => asset.checksums?.signature)).toBe(true);
+          }
+        }
       }
     }
     expect(log.mock.calls.flat().join("\n")).not.toContain("no bundled installer");

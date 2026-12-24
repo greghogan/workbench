@@ -38,6 +38,12 @@ import {
   rakuLockFile,
   readRakuLock,
 } from "../../../toolchains/raku-lock.mjs";
+import {
+  racketArchiveDestination,
+  racketInputs,
+  racketLockFile,
+  readRacketLock,
+} from "../../../toolchains/racket-lock.mjs";
 import { cpanInputFiles, cpanLockFile, readCpanLock } from "../../../toolchains/cpan-lock.mjs";
 import {
   luaArchiveDestination,
@@ -322,8 +328,13 @@ export function composerCheckInputs(root: string) {
   });
 }
 
+interface ManagedExtraInputOverride {
+  inventory: Buffer;
+  sourceBytes: ReadonlyMap<string, Buffer>;
+}
+
 /** A builder consumes these dependency identities; dependency resolution stays in the language's lock. */
-export function managedCheckInputs(root: string, registryBytes?: Buffer) {
+export function managedCheckInputs(root: string, registryBytes?: Buffer, proposedExtra?: ManagedExtraInputOverride) {
   const inputs: ManagedSource[] = [];
   const sourceHashes: Record<string, string> = {};
   for (const [file, generate, sources] of [
@@ -331,6 +342,21 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
       "pnpm-lock.yaml",
       npmCheckInputs,
       ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".npmrc"],
+    ],
+    [
+      racketLockFile,
+      (root: string) =>
+        readRacketLock(root)
+          .filter(({ platforms }) => !platforms || platforms.some((platform) => platform.startsWith("linux-")))
+          .map((entry) =>
+            artifact(
+              entry.url,
+              sri(entry.sha256),
+              racketArchiveDestination(entry),
+              entry.platforms?.filter((platform) => platform.startsWith("linux-")),
+            ),
+          ),
+      racketInputs,
     ],
     ["Cargo.lock", cargoCheckInputs, ["Cargo.toml", "Cargo.lock"]],
     ["uv.lock", pythonCheckInputs, ["pyproject.toml", "uv.lock"]],
@@ -391,9 +417,10 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         sourceHashes[source] = dependencyInputHash(source, readFileSync(join(root, source)));
   }
   const extraFile = join(root, "managed-extra-inputs.json");
-  if (existsSync(extraFile)) {
-    const extra = managedDeclaration(JSON.parse(readFileSync(extraFile, "utf8")));
-    sourceHashes["managed-extra-inputs.json"] = sha256(readFileSync(extraFile));
+  const extraBytes = proposedExtra?.inventory ?? (existsSync(extraFile) ? readFileSync(extraFile) : undefined);
+  if (extraBytes) {
+    const extra = managedDeclaration(JSON.parse(extraBytes.toString("utf8")));
+    sourceHashes["managed-extra-inputs.json"] = sha256(extraBytes);
     if (extra.schema_version !== 1) throw new Error("Unknown managed extra-input schema");
     for (const [file, expected] of Object.entries(extra.source_hashes)) {
       if (
@@ -403,8 +430,8 @@ export function managedCheckInputs(root: string, registryBytes?: Buffer) {
         file.split("/").some((part) => !part || part === ".." || part === ".")
       )
         throw new Error("Unsafe supplemental source path");
-      if (dependencyInputHash(file, readFileSync(join(root, file))) !== expected)
-        throw new Error(`${file}: refresh derived managed inputs`);
+      const source = proposedExtra?.sourceBytes.get(file) ?? readFileSync(join(root, file));
+      if (dependencyInputHash(file, source) !== expected) throw new Error(`${file}: refresh derived managed inputs`);
       sourceHashes[file] = expected;
     }
     inputs.push(...extra.inputs.map((entry) => artifact(entry.url, entry.hash, entry.destination, entry.platforms)));

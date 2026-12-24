@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { environmentValue } from "../execution/environments/host-environment.js";
 import { required } from "../runtime/invariants.js";
 import { processFailure } from "../runtime/process-outcome.mjs";
@@ -33,6 +33,18 @@ export function findTool(command: string, env = process.env, cwd = process.cwd()
       }
       return path;
     }
+  }
+  return undefined;
+}
+
+/** A selected environment can use an absolute executable or an absolute PATH entry. */
+export function findSelectedTool(command: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (isAbsolute(command)) return findTool(command, env);
+  if (/[\\/]/.test(command)) return undefined;
+  for (const directory of (environmentValue(env, "PATH") ?? "").split(delimiter)) {
+    if (!isAbsolute(directory)) continue;
+    const executable = findTool(join(directory, command), env);
+    if (executable) return executable;
   }
   return undefined;
 }

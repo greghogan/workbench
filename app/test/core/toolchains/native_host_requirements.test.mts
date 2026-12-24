@@ -3,9 +3,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
+  linuxImageSdkPackages,
   nativeHostLanguages,
   nativeHostRequirements,
-} from "../../../src/core/toolchains/native/native-host-requirements.mjs";
+} from "../../../src/core/toolchains/native/native-host-requirements.mts";
+
+test("Linux image SDKs include the focused language prerequisites without duplicates", () => {
+  for (const architecture of ["x64", "arm64"]) {
+    const image = linuxImageSdkPackages(architecture, true);
+    expect(image).toEqual(
+      expect.arrayContaining(
+        nativeHostRequirements(["haskell", "php", "ocaml", "browser"], "linux", architecture).packages,
+      ),
+    );
+    expect(new Set(image).size).toBe(image.length);
+    expect(linuxImageSdkPackages(architecture)).not.toContain("libnss3");
+  }
+});
 
 test("Windows Go checks retain the compiler provided by their host SDK preparation", () => {
   const windows = nativeHostRequirements(["go"], "win32");
@@ -60,6 +74,21 @@ test("only projects declaring browser checks require Linux browser libraries", (
     );
     for (const platform of ["darwin", "win32"] as const)
       expect(nativeHostRequirements(["browser"], platform).packages).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a standalone Cabal package receives the same host SDK as a Cabal project", () => {
+  const root = mkdtempSync(join(tmpdir(), "workbench-cabal-host-"));
+  try {
+    writeFileSync(join(root, "example.cabal"), "name: example\n");
+    expect(nativeHostLanguages([root])).toEqual(["haskell"]);
+    writeFileSync(join(root, "cabal.project"), "packages: .\n");
+    expect(nativeHostLanguages([root])).toEqual(["haskell"]);
+    expect(nativeHostRequirements(["haskell"], "linux").packages).toEqual(
+      expect.arrayContaining(["build-essential", "libgmp-dev", "libffi-dev", "libncurses-dev"]),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

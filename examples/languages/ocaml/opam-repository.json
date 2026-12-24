@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "commit": "0492914e1842a854cf6c89d430477613c500322d",
+    "url": "https://github.com/ocaml/opam-repository/archive/0492914e1842a854cf6c89d430477613c500322d.tar.gz",
+    "sha256": "19c6875b1b784109726b46baa848e8547b4d680fedeeb2586704f498f3478d5c"
+  },
+  "manifest": "workbench_count.opam",
+  "manifest_sha256": "f248db2533a1e40292a3f4f693942ebf3421a96aa98e8e9e6a2d632d0ef03c33",
+  "profiles": [
+    {
+      "compiler": "5.5.2",
+      "targets": [
+        "linux-x64",
+        "linux-arm64",
+        "darwin-arm64"
+      ],
+      "lock": "workbench_count.opam.locked"
+    },
+    {
+      "compiler": "5.5.2",
+      "targets": [
+        "win32-x64"
+      ],
+      "lock": "workbench_count.opam.locked.win32-x64"
+    },
+    {
+      "compiler": "4.14.5",
+      "targets": [
+        "linux-x64",
+        "linux-arm64",
+        "darwin-arm64"
+      ],
+      "lock": "workbench_count.opam.locked.4.14.5"
+    },
+    {
+      "compiler": "4.14.5",
+      "targets": [
+        "win32-x64"
+      ],
+      "lock": "workbench_count.opam.locked.4.14.5.win32-x64"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
-import { recordResultTools, selectedToolRequirements } from "../../toolchains/tool-references.js";
+import { recordResultToolBatch, selectedToolRequirements } from "../../toolchains/tool-references.js";
 import { policyExecutionEnvironment } from "../../collections/policy-compatibility.js";
 import { checkExecutionEnvironment } from "../environments/execution-resources.js";
 import { existsSync } from "node:fs";
@@ -140,6 +140,7 @@ export function prepareCheckCommand({
       : checked;
   const commandEnvironment = {
     ...budget,
+    WORKBENCH_CHECK_ENVIRONMENT: selected,
     ...offlineTools,
     ...(repositoryRoot && !outsideContainer ? { WORKBENCH_DISTRIBUTION_ROOT: distributionRoot(repositoryRoot) } : {}),
     ...(outputPaths ? buildEnvironment(outputPaths) : {}),
@@ -195,22 +196,32 @@ export function prepareCheckCommand({
           relative(repositoryRoot, directory).replaceAll("\\", "/") || ".",
           compilerSelection,
         );
-        for (const [directory, kind] of [
-          [localBuilds.directory, "builds"],
-          [localBuilds.dependencies, "dependencies"],
-        ] as const)
-          recordResultTools({
-            directory,
-            kind,
-            storageRoot: localBuilds.storageRoot,
-            identity: localBuilds.identity,
-            tools:
-              kind === "dependencies"
-                ? tools.filter((tool) =>
-                    ["node", "python", "ruby", "php", "perl", "rakudo", "java", "gcc", "llvm"].includes(tool.tool),
-                  )
-                : tools,
-          });
+        const { storageRoot, identity, directory: buildDirectory, dependencies, packageDependencies } = localBuilds;
+        const dependencyTools = tools.filter(({ tool }) =>
+          [
+            "node",
+            "python",
+            "ruby",
+            "php",
+            "perl",
+            "rakudo",
+            "java",
+            "gcc",
+            "llvm",
+            "racket",
+            "opam",
+            "nim",
+            "ghc",
+            "cabal",
+          ].includes(tool),
+        );
+        recordResultToolBatch([
+          { directory: buildDirectory, kind: "builds", storageRoot, identity, tools },
+          { directory: dependencies, kind: "dependencies", storageRoot, identity, tools: dependencyTools },
+          ...(packageDependencies && packageDependencies.directory !== dependencies
+            ? [{ ...packageDependencies, kind: "dependencies" as const, storageRoot, tools: dependencyTools }]
+            : []),
+        ]);
       }
     }
   };

@@ -1,0 +1,13 @@
+schema_version = 1
+id = "haskell"
+name = "Haskell"
+summary = "GHC and Cabal with locked Hackage sources and compiled CLI tests"
+reference = "examples/languages/haskell"
+manifests = ["cabal.project", "*.cabal"]
+native_tools = ["ghc", "cabal", "ormolu", "hlint"]
+starter = [
+  ".tool-versions", ".gitignore", "cabal.project", "cabal.project.freeze", "hackage-lock.json",
+  "workbench-count.cabal", "src/Workbench/Count.hs", "app/Main.hs", "test/Main.hs",
+  "scripts/coverage.mjs", "scripts/release-verify.mjs", "README.md", "LICENSE", "SPLIT-LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

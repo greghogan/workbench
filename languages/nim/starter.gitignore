@@ -1,0 +1,7 @@
+/.direnv/
+/.envrc.local
+/.nimble/
+/build/
+/coverage/
+/dist/
+/nimcache/

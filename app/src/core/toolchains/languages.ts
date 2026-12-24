@@ -4,8 +4,11 @@ import { ProjectHierarchy } from "../projects/project-hierarchy.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
+import { opamProjectManifests, readOpamProject } from "./ocaml-opam-metadata.js";
+import { readHackageLock, verifyCabalProject } from "./hackage-metadata.js";
+import { frozenNimbleInputs, nimbleManifest } from "../../../../examples/languages/nim/scripts/nimble-inputs.mts";
 import { required } from "../runtime/invariants.js";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse, type TomlTable } from "smol-toml";
 import { editToml } from "../configuration/toml-edit.js";
@@ -41,13 +44,38 @@ export function discoverLanguages(root: string, path: string): LanguageEvidence[
       invalidPom = true;
     }
   }
+  // Extension manifests select existing top-level project files, with no recursive traversal.
+  const files = languages.some(({ manifests }) => manifests.some((item) => item.startsWith("*.")))
+    ? lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()
+      ? readdirSync(directory, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map(({ name }) => name)
+          .sort()
+      : []
+    : [];
   return languages.flatMap<LanguageEvidence>((language) => {
-    const manifest = language.manifests.find((name) => existsSync(join(directory, name)));
+    const manifest = language.manifests
+      .map((name) =>
+        name.startsWith("*.")
+          ? files.find((file) => file.endsWith(name.slice(1)))
+          : existsSync(join(directory, name))
+            ? name
+            : undefined,
+      )
+      .find((name) => name !== undefined);
     if (language.id === "lua" && lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
       const rockspecs = luaRockspecs(directory);
       if (rockspecs.length > 1)
         return [["lua", "Multiple rockspecs are present. Choose a file with --adopt --rockspec."]];
       if (rockspecs[0]) return [["lua", `${rockspecs[0]} is present`]];
+    }
+    if (language.id === "ocaml") {
+      const manifests = opamProjectManifests(directory);
+      if (manifests.length > 1)
+        return [
+          ["ocaml", "Dune has multiple opam manifests. Select the package in opam-repository.json when adopting."],
+        ];
+      return manifests[0] ? [["ocaml", `dune-project and ${manifests[0]} are present`]] : [];
     }
     if (language.id === "kotlin") {
       const gradle = kotlinGradleEvidence(directory);
@@ -138,6 +166,20 @@ export function planLanguage(
   if (existsSync(directory) && !lstatSync(directory).isDirectory())
     throw new Error(`${normalized}: language root must be a real directory`);
   if (options.adopt && !existsSync(directory)) throw new Error(`${normalized}: existing language root is missing`);
+  if (options.adopt && languageId === "haskell" && existsSync(join(directory, "hackage-lock.json")))
+    verifyCabalProject(directory, readHackageLock(directory));
+  if (options.adopt && languageId === "nim") {
+    nimbleManifest(directory);
+    if (existsSync(join(directory, "nimble.lock")) && existsSync(join(directory, "managed-extra-inputs.json")))
+      frozenNimbleInputs(directory);
+  }
+  if (options.adopt && languageId === "ocaml") {
+    const manifests = opamProjectManifests(directory);
+    if (!manifests.length) throw new Error(`${normalized}: select a Dune root containing an opam manifest`);
+    if (manifests.length > 1 && !existsSync(join(directory, "opam-repository.json")))
+      throw new Error(`${normalized}: select one opam manifest in opam-repository.json before adopting`);
+    if (existsSync(join(directory, "opam-repository.json"))) readOpamProject(directory, true);
+  }
   const registryPath = projectPaths.projects;
   const registryText = required(edits.read(registryPath), "initialize the project before selecting a language");
   const registry = parse(registryText);
@@ -174,7 +216,7 @@ export function planLanguage(
     roots.push({
       language: languageId,
       path: normalized,
-      ...(!options.adopt || (languageId === "lua" && existsSync(join(directory, ".llvm-version")))
+      ...(!options.adopt || (["lua", "nim"].includes(languageId) && existsSync(join(directory, ".llvm-version")))
         ? language.starter_root
         : {}),
       ...(system ? { build_system: system } : {}),

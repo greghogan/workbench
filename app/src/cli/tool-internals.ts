@@ -1,9 +1,13 @@
 import { executeLuaCheck } from "../core/toolchains/lua-check.js";
+import { executeHaskellCabal } from "../core/toolchains/haskell-cabal.js";
+import { executeOcamlOpamRole } from "../core/toolchains/ocaml-opam.js";
+import { executeNimNimbleRole } from "../core/toolchains/nim-nimble.js";
+import { executeRacketPackageRole } from "../core/toolchains/racket-packages.js";
 import { executeElixirMix } from "../core/toolchains/elixir-mix.js";
 import { executeKotlinGradleCheck, verifyKotlinGradleArchive } from "../core/toolchains/kotlin-gradle.js";
 import { Argument, Command, Option } from "commander";
 import { readFileSync, writeFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { buildProjectImage, prepareVerifierImage } from "../core/artifacts/buildkit.js";
 import { buildPaths, prepareBuild } from "../core/artifacts/builds.js";
 import { executeDevcontainer } from "../core/artifacts/devcontainers.js";
@@ -29,16 +33,18 @@ import {
 } from "../core/toolchains/native/native-asset-maintenance.js";
 import {
   installContainerTools,
+  nativeArtifactDownloads,
   installNativeTools,
   type NativeToolSelection,
 } from "../core/toolchains/native/native-tools.js";
+import { inspectNativeElfAbi } from "../core/toolchains/native/native-elf-abi.js";
 import { executePhpCoverage } from "../core/toolchains/php-coverage.js";
 import { composerBootstrap, executeComposer } from "../core/toolchains/php-manager.js";
 import { executeBundler } from "../core/toolchains/ruby-manager.js";
 import { executeRakuCheck } from "../core/toolchains/raku-manager.js";
 import { cleanPerlEnvironment, executePerlCheck, perlAbi } from "../core/toolchains/perl-manager.js";
 import { withToolCacheUse } from "../core/toolchains/tool-cache-lock.js";
-import { execute } from "../core/toolchains/tool-execution.js";
+import { execute, findSelectedTool } from "../core/toolchains/tool-execution.js";
 import { recordResultTools, selectedToolRequirements } from "../core/toolchains/tool-references.js";
 import { guardToolchains } from "../core/toolchains/toolchains.js";
 import { prepareVcpkg } from "../core/toolchains/vcpkg.js";
@@ -173,6 +179,54 @@ export function registerToolInternals(program: Command, root: string): void {
   registerCommand(program, "lua-check-exec", { hidden: true })
     .argument("<role>")
     .action((role: string) => executeLuaCheck(root, process.cwd(), distributionRoot(root), role));
+  registerCommand(program, "haskell-cabal-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices([
+        "prepare",
+        "format",
+        "format-write",
+        "lint",
+        "compile",
+        "coverage",
+        "test",
+        "release",
+      ]),
+    )
+    .action((role: string) => executeHaskellCabal(process.cwd(), role));
+  registerCommand(program, "ocaml-package-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices([
+        "prepare",
+        "format",
+        "format-write",
+        "lint",
+        "compile",
+        "coverage",
+        "test",
+        "build",
+        "release",
+      ]),
+    )
+    .action((role: string) => executeOcamlOpamRole(process.cwd(), role));
+  registerCommand(program, "nim-package-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices(["prepare", "format", "format-write", "lint", "lock", "test", "build", "release"]),
+    )
+    .action((role: string) => executeNimNimbleRole(process.cwd(), role));
+  registerCommand(program, "racket-package-exec", { hidden: true })
+    .addArgument(
+      new Argument("<role>").choices([
+        "prepare",
+        "format",
+        "format-write",
+        "lint",
+        "compile",
+        "test",
+        "coverage",
+        "release",
+      ]),
+    )
+    .action((role: string) => executeRacketPackageRole(process.cwd(), role));
   registerCommand(program, "elixir-mix-exec", { hidden: true })
     .addArgument(
       new Argument("<role>").choices([
@@ -214,13 +268,28 @@ export function registerToolInternals(program: Command, root: string): void {
     .addArgument(new Argument("<builder>").choices(["native", "nix", "guix"]))
     .option("--path <path>", "Select registered language roots", collect, [])
     .option("--toolchain <name>")
+    .addOption(new Option("--compiler <family>").choices(compilerFamilies))
+    .option("--compiler-version <version>")
     .option("--selected-only")
+    .option("--inspect-abi", "Report Linux ELF library and symbol-version requirements for verified installations")
     .action(
-      (builder: "native" | "nix" | "guix", options: { path: string[]; toolchain?: string; selectedOnly?: boolean }) => {
+      (
+        builder: "native" | "nix" | "guix",
+        options: NativeToolSelection & { path: string[]; selectedOnly?: boolean; inspectAbi?: boolean },
+      ) => {
+        const readelf = options.inspectAbi
+          ? required(
+              builder === "native" && process.platform === "linux"
+                ? findSelectedTool("readelf", process.env)
+                : undefined,
+              "ABI inspection requires the native Linux builder and readelf (binutils)",
+            )
+          : undefined;
         const config = readConfig(root);
         const platform = `linux-${process.arch}`;
+        const installations = new Map<string, ReturnType<typeof nativeArtifactDownloads>[number]>();
         const profiles =
-          builder === "native" && !options.toolchain && !options.selectedOnly
+          builder === "native" && !options.toolchain && !options.compiler && !options.selectedOnly
             ? (config.toolchains?.profiles ?? [])
             : [];
         for (const path of imageRoots(root, options.path.length ? options.path : undefined)) {
@@ -230,7 +299,12 @@ export function registerToolInternals(program: Command, root: string): void {
               paths.includes(path) &&
               (!platforms || platforms.includes(platform)),
           );
-          for (const toolchain of [options.toolchain, ...alternate.map(({ name }) => name)])
+          for (const toolchain of [options.toolchain, ...alternate.map(({ name }) => name)]) {
+            const selection = {
+              ...(toolchain === undefined ? {} : { toolchain }),
+              ...(options.compiler === undefined ? {} : { compiler: options.compiler }),
+              ...(options.compilerVersion === undefined ? {} : { compilerVersion: options.compilerVersion }),
+            };
             runCommand(
               resolve(root, path),
               `verify tools for ${path}`,
@@ -240,10 +314,36 @@ export function registerToolInternals(program: Command, root: string): void {
               undefined,
               true,
               false,
-              { ...(toolchain ? { toolchain } : {}), verbose: true },
+              { ...selection, verbose: true },
               { toolProbesOnly: true },
             );
+            if (readelf)
+              for (const artifact of nativeArtifactDownloads(root, [path], selection))
+                installations.set(artifact.destination, artifact);
+          }
         }
+        if (readelf)
+          withToolCacheUse(() => {
+            for (const { tool, version, sha256, destination, asset } of installations.values()) {
+              const components = inspectNativeElfAbi(destination, readelf);
+              if (!components.length) continue;
+              console.log(
+                "Native ELF ABI " +
+                  JSON.stringify({
+                    platform,
+                    tool,
+                    version,
+                    sha256,
+                    installation: basename(destination),
+                    ...(asset.build ? { build: asset.build } : {}),
+                    ...(asset.runtimeLibraries === undefined ? {} : { runtimeLibraries: asset.runtimeLibraries }),
+                    components,
+                  }),
+              );
+              if ((tool === "llvm" || tool === "clang") && asset.runtimeLibraries === undefined)
+                throw new Error(`${tool} ${version} (${platform}): qualify runtimeLibraries for this archive`);
+            }
+          });
       },
     );
 

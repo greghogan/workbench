@@ -12,6 +12,9 @@ const roots = [
   "app/test/integration/consumers",
   "app/test/fixtures/publisher-signing.mts",
   ".githooks/verify-staged.mjs",
+  "examples/languages/haskell/scripts/cabal-plan.mts",
+  "examples/languages/haskell/scripts/hackage-lock.mts",
+  "examples/languages/nim/scripts/nimble-inputs.mts",
   "scripts",
   "bin",
 ];

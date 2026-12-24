@@ -15,8 +15,9 @@ prepared dependencies and compiled output in the configured project storage.
 
 Use `workbench check --role format-write` to format source. The reference checks
 enforce a 90% line coverage floor and write `coverage-summary.json`. The native
-release bundles its OTP runtime. It uses the system libraries of the build
-target and must be installed on a compatible OS and architecture.
+release bundles its OTP runtime. Use a compatible OS and architecture. On Linux,
+use a distribution compatible with the build host's glibc, OpenSSL, and terminal
+libraries. On Windows, the x64 release requires the Microsoft Visual C++ runtime.
 
 The managed release is intended for local command execution. Use
 `RELEASE_DISTRIBUTION=none RELEASE_COOKIE=workbench_reference bin/workbench_count eval

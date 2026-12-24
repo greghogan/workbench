@@ -211,8 +211,11 @@ for (const [index, root] of roots.entries()) {
         "--compiler-version",
         required(process.env.COMPILER_VERSION, "COMPILER_VERSION is required"),
       ];
-      if (mode === "compiler-install") cli("tools", "install", "--path", root, ...selection);
-      else {
+      if (mode === "compiler-install") {
+        cli("tools", "install", "--path", root, ...selection);
+        if (process.platform === "linux")
+          cli("image-tool-probe", "native", "--path", root, "--selected-only", "--inspect-abi", ...selection);
+      } else {
         const roles: unknown = JSON.parse(process.env.CHECK_ROLES ?? "[]");
         if (!isStringArray(roles) || !roles.length || roles.some((role) => !compilerCompatibilityRoles.includes(role)))
           throw new Error("CHECK_ROLES must list compiler compatibility roles");

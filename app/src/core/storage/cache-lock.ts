@@ -204,6 +204,21 @@ export function inspectCacheMetadataLock(directory: string) {
   }
 }
 
+/** Reclaim a proven-dead owner, tolerating a concurrent recovery or release. */
+export function recoverAbandonedCacheLock(directory: string, expected: string): void {
+  try {
+    recoverCacheMetadataLock(directory, { expected });
+  } catch (error) {
+    if (!(error instanceof CacheBusy) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const current = inspectCacheMetadataLock(directory);
+    if (
+      current.state === CacheLockState.Uncertain ||
+      (current.digest === expected && inspectCacheMetadataLock(`${directory}.recovery`).state !== CacheLockState.Active)
+    )
+      throw error;
+  }
+}
+
 function lockOwner(directory: string): Record<string, string | number> {
   try {
     const path = `${directory}.lock/owner.json`,
@@ -231,6 +246,7 @@ class LockWait {
   private readonly started = performance.now();
   private attempts = 0;
   private waiting = false;
+  private nextInspection = 0;
   private readonly directory: string;
   private readonly timeout: number;
   constructor(directory: string, timeout: number) {
@@ -239,6 +255,14 @@ class LockWait {
   }
   attempt(): void {
     this.attempts++;
+  }
+  recover(onAbandoned?: (digest: string) => void): boolean {
+    if (!onAbandoned || performance.now() < this.nextInspection) return false;
+    this.nextInspection = performance.now() + 1000;
+    const lock = inspectCacheMetadataLock(this.directory);
+    if (lock.state !== CacheLockState.Abandoned || !lock.digest) return false;
+    onAbandoned(lock.digest);
+    return true;
   }
   fields() {
     return {
@@ -281,7 +305,7 @@ class LockWait {
       diagnostic(LogLevel.Info, DiagnosticOperation.CacheLock, DiagnosticOutcome.Cancelled, this.fields(), error);
   }
 }
-/** Never steal an uncertain cache writer's lock; abandoned locks require explicit recovery. */
+/** Recover proven-dead owners only when the caller supplies a recovery policy. */
 export async function withCacheLock<T>(
   directory: string,
   action: () => Promise<T>,
@@ -290,7 +314,6 @@ export async function withCacheLock<T>(
   options: { mutable?: boolean; beforeRelease?: () => void; onAbandoned?: (digest: string) => void } = {},
 ): Promise<T> {
   const observation = new LockWait(directory, timeout);
-  let nextInspection = 0;
   for (;;) {
     observation.attempt();
     if (signal?.aborted) {
@@ -308,14 +331,7 @@ export async function withCacheLock<T>(
       }
       return releaseWhenSettled(result, release);
     }
-    if (options.onAbandoned && performance.now() >= nextInspection) {
-      nextInspection = performance.now() + 1000;
-      const lock = inspectCacheMetadataLock(directory);
-      if (lock.state === CacheLockState.Abandoned && lock.digest) {
-        options.onAbandoned(lock.digest);
-        continue;
-      }
-    }
+    if (observation.recover(options.onAbandoned)) continue;
     observation.blocked();
     try {
       await delay(100, undefined, { signal });
@@ -326,7 +342,12 @@ export async function withCacheLock<T>(
   }
 }
 
-export function withCacheLockSync<T>(directory: string, action: () => T, timeout = deadlineMilliseconds): T {
+export function withCacheLockSync<T>(
+  directory: string,
+  action: () => T,
+  timeout = deadlineMilliseconds,
+  onAbandoned?: (digest: string) => void,
+): T {
   const observation = new LockWait(directory, timeout);
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   for (;;) {
@@ -342,6 +363,7 @@ export function withCacheLockSync<T>(directory: string, action: () => T, timeout
       }
       return releaseWhenSettled(result, release);
     }
+    if (observation.recover(onAbandoned)) continue;
     observation.blocked();
     Atomics.wait(sleeper, 0, 0, 100);
   }

@@ -5,6 +5,7 @@ import { currentExecutionEnvironment } from "../../execution/environments/execut
 import { toolAdapter } from "../tool-adapters.js";
 import { MicrosoftSDKResolver, microsoftEnvironment, resolveMicrosoftSDK, type ResolvedMicrosoftSDK } from "../msvc.js";
 import { resolveNativeTool, type NativeInstallation } from "./native-installation.js";
+import { haskellCheckToolExecutable, installHaskellCheckTool } from "./haskell-check-tools.js";
 import { installContainerCLI } from "../../artifacts/container-tools.js";
 import { required } from "../../runtime/invariants.js";
 import { existsSync, realpathSync, readdirSync, statSync } from "node:fs";
@@ -56,6 +57,8 @@ export function nativeEnvironment(
   }
   delete env.WORKBENCH_CC;
   delete env.WORKBENCH_CXX;
+  for (const key of Object.keys(env))
+    if (/^WORKBENCH_(GHC|CABAL|ORMOLU|HLINT)$/i.test(key)) Reflect.deleteProperty(env, key);
   const paths: string[] = [];
   let rustBin: string | undefined;
   const tools = nativeTools(directory, distribution, selection).filter(
@@ -80,6 +83,13 @@ export function nativeEnvironment(
       if (tool.name === "rust") env.RUSTUP_TOOLCHAIN = tool.version;
     } else if (adapter.environment === "artifact") {
       const installation = resolveNativeTool(distribution, directory, tool);
+      if (installation.provider === "hackage") {
+        if (!provisioning || existsSync(join(installation.destination, ".workbench-artifact"))) {
+          env[`WORKBENCH_${tool.name.toUpperCase()}`] = haskellCheckToolExecutable(tool, installation.build);
+          paths.push(join(installation.destination, installation.build.bin));
+        }
+        continue;
+      }
       const asset = installation.provider === "artifact" ? installation.asset : undefined;
       if (!asset && !provisioning)
         throw new NativeToolUnavailable(
@@ -90,7 +100,13 @@ export function nativeEnvironment(
         const receipt = join(directory, ".workbench-artifact");
         if (existsSync(receipt) && readText(receipt).trim() === asset.sha256) {
           assertAssetHost(asset);
-          if (!provisioning) for (const probe of toolProbes(tool)) artifactExecutable(directory, asset, probe);
+          if (!provisioning) {
+            for (const probe of toolProbes(tool)) {
+              const executable = artifactExecutable(directory, asset, probe);
+              if (["ghc", "cabal", "ormolu", "hlint"].includes(tool.name))
+                env[`WORKBENCH_${tool.name.toUpperCase()}`] = executable;
+            }
+          }
           if (adapter.artifactEnvironment === "php" && process.platform === "win32") {
             env.PHPRC = directory;
             env.PHP_INI_SCAN_DIR = "";
@@ -118,6 +134,7 @@ export function nativeEnvironment(
             env.WORKBENCH_RAKU_NATIVE_ROOT = directory;
           }
           if (adapter.artifactEnvironment === "lua") env.WORKBENCH_LUA_NATIVE_ROOT = directory;
+          if (tool.name === "opam") env.WORKBENCH_OPAM_NATIVE_ROOT = directory;
           if (tool.name === "luarocks") env.WORKBENCH_LUAROCKS_NATIVE_ROOT = directory;
           if (tool.name === "ktlint") env.WORKBENCH_KTLINT_JAR = join(directory, asset.bin, "ktlint.jar");
           if (adapter.artifactEnvironment === "go") env.GOROOT = directory;
@@ -232,15 +249,15 @@ export function nativeInstallationPlan(root: string, selected?: string, selectio
 export function nativeArtifactDownloads(
   root: string,
   paths: readonly string[],
-  toolchain?: string,
+  selection: NativeToolSelection = {},
   linuxTarget?: string,
 ) {
   const architecture = linuxTarget?.match(/^linux-(x64|arm64)$/)?.[1];
   if (linuxTarget && !architecture) throw new Error(`Unsupported Linux artifact target: ${linuxTarget}`);
   const target = architecture ? { platform: "linux" as const, architecture } : undefined;
-  const selection: NativeToolSelection = target ? { toolchain: toolchain ?? false } : toolchain ? { toolchain } : {};
+  const artifactSelection = target ? { ...selection, toolchain: selection.toolchain ?? false } : selection;
   return paths.flatMap((path) =>
-    resolveNativeInstallation(root, path, selection, undefined, target).flatMap(({ tools }) =>
+    resolveNativeInstallation(root, path, artifactSelection, undefined, target).flatMap(({ tools }) =>
       tools.flatMap((installation) => {
         if (installation.provider !== "artifact") return [];
         const { tool, asset, destination } = installation;
@@ -269,7 +286,8 @@ export function nativePinDeclarations(root: string, selected?: string, selection
   );
 }
 
-function installationPlan(path: string, { tool, asset, destination, provider }: NativeInstallation) {
+function installationPlan(path: string, installation: NativeInstallation) {
+  const { tool, asset, destination, provider } = installation;
   return {
     root: path,
     tool: tool.name,
@@ -280,7 +298,9 @@ function installationPlan(path: string, { tool, asset, destination, provider }: 
           filtered: Boolean(asset.filter),
           policy: acquisitionIdentity(asset),
         }
-      : { manager: provider }),
+      : provider === "hackage"
+        ? { directory: destination, manager: provider, policy: installation.build.sha256 }
+        : { manager: provider }),
   };
 }
 
@@ -308,21 +328,23 @@ export function nativeToolInspection(root: string, selected?: string, selection:
         environment: "native" as const,
         ...(installation.asset
           ? describeArtifact(required(installation.destination, "artifact destination"), installation.asset)
-          : installation.provider === "unavailable"
-            ? {
-                state: "unavailable" as const,
-                metadataPath: nativeArtifactRecordPath(installation.tool),
-                binPaths: [],
-                executables: [],
-              }
-            : { state: "manager-owned" as const, binPaths: [], executables: [] }),
+          : installation.provider === "hackage"
+            ? describeArtifact(installation.destination, installation.build)
+            : installation.provider === "unavailable"
+              ? {
+                  state: "unavailable" as const,
+                  metadataPath: nativeArtifactRecordPath(installation.tool),
+                  binPaths: [],
+                  executables: [],
+                }
+              : { state: "manager-owned" as const, binPaths: [], executables: [] }),
       })),
     ),
   );
 }
 
 /** Inspect receipts and SDK contents without executing tools, provisioning, or taking a source build lock. */
-function describeArtifact(directory: string, asset: ToolAsset): NativeArtifactInspection {
+function describeArtifact(directory: string, asset: Pick<ToolAsset, "bin" | "sha256">): NativeArtifactInspection {
   const receipt = join(directory, ".workbench-artifact");
   const state = existsSync(receipt)
     ? readText(receipt).trim() === asset.sha256
@@ -365,7 +387,12 @@ export async function installNativeTools(
       throw new Error("compiler overrides require --path");
     const plan = resolveNativeInstallation(root, selected, selection, onlyTool);
     const tools = plan.flatMap((entry) =>
-      entry.tools.map(({ tool, destination }) => toolRequirement(tool, destination)),
+      entry.tools.flatMap((installation) => [
+        toolRequirement(installation.tool, installation.destination),
+        ...(installation.provider === "hackage"
+          ? installation.build.bootstrap.map(({ tool, destination }) => toolRequirement(tool, destination))
+          : []),
+      ]),
     );
     const cancellation = processCancellation();
     try {
@@ -409,6 +436,11 @@ async function installDeclaredTools(
       signal.throwIfAborted();
       if (installation.provider === "artifact" && installation.asset.build !== "lua")
         await installAsset(installation.destination, installation.asset, signal);
+    }
+    for (const installation of tools) {
+      if (installation.provider !== "hackage") continue;
+      await installHaskellCheckTool(installation.tool, installation.build, currentExecutionEnvironment(), signal);
+      installed.add(installation.destination);
     }
     let env = nativeEnvironment(
       directory,
@@ -479,8 +511,17 @@ async function installDeclaredTools(
       sdks.get(directory),
       true,
     );
-    for (const { tool, asset, destination } of tools) {
-      verifyInstalledTool(directory, tool, asset, destination, env);
+    for (const installation of tools) {
+      const { tool, asset, destination } = installation;
+      verifyInstalledTool(
+        directory,
+        tool,
+        asset,
+        destination,
+        env,
+        "development",
+        installation.provider === "hackage" ? haskellCheckToolExecutable(tool, installation.build) : undefined,
+      );
       if (asset && destination) {
         recordNativeArtifact(tool, asset);
         installed.add(destination);
@@ -534,6 +575,7 @@ export function verifyInstalledTool(
   destination: string | undefined,
   environment: NodeJS.ProcessEnv,
   purpose: "development" | "compatibility" = "development",
+  builtExecutable?: string,
 ): void {
   const env: NodeJS.ProcessEnv = {
     ...environment,
@@ -544,7 +586,9 @@ export function verifyInstalledTool(
   };
   for (const probe of toolProbes(tool, purpose)) {
     let executable: string;
-    if (asset) {
+    if (builtExecutable) {
+      executable = builtExecutable;
+    } else if (asset) {
       executable = artifactExecutable(required(destination, "artifact destination"), asset, probe);
     } else if (tool.name === "python") {
       executable = execute("uv", ["python", "find", "--managed-python", "--system", tool.version], {

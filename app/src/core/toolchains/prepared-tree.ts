@@ -4,12 +4,24 @@ import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { regularTree, InvalidInventoryEntry } from "../runtime/tree-inventory.js";
 import { createCacheScratch, type OwnedScratch } from "../runtime/owned-scratch.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
-import { cacheScratchRoot } from "../storage/storage.js";
+import { cacheScratchRoot, userDirectory } from "../storage/storage.js";
 import { stageOwnedCacheTree, withCacheWriter, type CachePublisher } from "../storage/cache-operations.js";
 import { dirname, join } from "node:path";
 import { hashFileAsync, readBoundedFile } from "../runtime/file-reads.js";
+import { ownedPath } from "../runtime/paths.js";
 
 export type Verification = "shape" | "content";
+
+/** Registered build generations own their prepared trees. Standalone preparation has a shared fallback. */
+export function preparedPackageDirectory(manager: string, identity: string, env: NodeJS.ProcessEnv) {
+  const cache = env.WORKBENCH_CACHE_HOME ?? userDirectory("cache");
+  // Prepared containers use the same package-cache mount for connected acquisition and offline execution.
+  const storage =
+    env.WORKBENCH_PREPARED === "1"
+      ? cache
+      : (env.WORKBENCH_PACKAGE_DEPENDENCIES_DIR ?? env.WORKBENCH_STORAGE_ROOT ?? cache);
+  return ownedPath(storage, `package-managers/${manager}/${identity}`);
+}
 
 async function inventory(directory: string, verification: Verification, signal?: AbortSignal) {
   const shape = createHash("sha256"),
