@@ -24,6 +24,7 @@ report their results separately for each configured package and format. See the 
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Lua](../examples/languages/lua/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Nim](../examples/languages/nim/README.md)               | ✅                | ✅                  | ✅                  | ✅                  | ✅             | ✅               | ✅              | ✅                |
 | [OCaml](../examples/languages/ocaml/README.md)           | ✅                | ✅                  | ✅                  | ✅                  | ✅             | ✅               | ✅              | ✅                |
 | [Perl](../examples/languages/perl/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [PHP](../examples/languages/php/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -47,6 +48,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - JavaScript: coverage on Native Linux x64.
 - Kotlin: no format; coverage on Native Linux x64.
 - Lua: no advisory; coverage on Native Linux x64.
+- Nim: no coverage; no advisory.
 - OCaml: coverage on Guix Linux x64.
 - Perl: coverage on Native Linux x64.
 - PHP: coverage on Native Linux x64.
@@ -59,8 +61,8 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 
 Perl uses Devel::Cover on native Linux x64. Its other targets run the behavioral and installed-command checks.
 
-The Racket example omits dependency advisory checks because Workbench has no configured feed that matches Racket catalog
-packages. Archive checksums verify the locked inputs but cannot identify known vulnerabilities.
+The Racket and Nim examples omit dependency advisory checks because Workbench has no configured feed that matches Racket
+catalog or Nimble packages. Archive checksums verify the locked inputs but cannot identify known vulnerabilities.
 
 The Kotlin row describes the Maven/JVM reference. Select the [Gradle Multiplatform starter](../examples/languages/kotlin/gradle/README.md)
 with `workbench init --language kotlin --build-system gradle`.

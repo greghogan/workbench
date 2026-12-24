@@ -1000,6 +1000,94 @@
       }
     }
   },
+  "llvm-runtime": {
+    "70.1-2": {
+      "linux-x64": {
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu70_70.1-2_amd64.deb",
+        "sha256": "58a154f6307289813da2276f900498ef536ae7c0522d2cf31a3c3c5cf62dfd9a",
+        "format": "deb",
+        "strip": 0,
+        "bin": "usr/lib/x86_64-linux-gnu",
+        "repository": {
+          "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/Release",
+          "signature": {
+            "url": "https://archive.ubuntu.com/ubuntu/dists/jammy/Release.gpg",
+            "keys": "scripts/keys/ubuntu.asc",
+            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
+          },
+          "index": "main/binary-amd64/Packages.xz",
+          "indexSha256": "37cb57f1554cbfa71c5a29ee9ffee18a9a8c1782bb0568e0874b7ff4ce8f9c11",
+          "package": "libicu70",
+          "version": "70.1-2",
+          "architecture": "amd64"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/libicu70_70.1-2_arm64.deb",
+        "sha256": "ac68372cf4a976e6a206858fd9b28c68e49d37d650b9b8653270038a6e7bc174",
+        "format": "deb",
+        "strip": 0,
+        "bin": "usr/lib/aarch64-linux-gnu",
+        "repository": {
+          "url": "https://ports.ubuntu.com/ubuntu-ports/dists/jammy/Release",
+          "signature": {
+            "url": "https://ports.ubuntu.com/ubuntu-ports/dists/jammy/Release.gpg",
+            "keys": "scripts/keys/ubuntu.asc",
+            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
+          },
+          "index": "main/binary-arm64/Packages.xz",
+          "indexSha256": "b80d1f097198f4a2d80f84db0252263d902051a695040acbc085f033048bc9bb",
+          "package": "libicu70",
+          "version": "70.1-2",
+          "architecture": "arm64"
+        }
+      }
+    }
+  },
+  "llvm-xml-runtime": {
+    "2.9.13+dfsg-1ubuntu0.14": {
+      "linux-x64": {
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1ubuntu0.14_amd64.deb",
+        "sha256": "16e395b2c52d6ab232053468febc69f0876956ec2fae357a941a2a8dab36574f",
+        "format": "deb",
+        "strip": 0,
+        "bin": "usr/lib/x86_64-linux-gnu",
+        "repository": {
+          "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release",
+          "signature": {
+            "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release.gpg",
+            "keys": "scripts/keys/ubuntu.asc",
+            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
+          },
+          "index": "main/binary-amd64/Packages.xz",
+          "indexSha256": "68d9f0d67fbc308f0e4c5d29913a6129f0cfd121e61924a255950f72d1a84b78",
+          "package": "libxml2",
+          "version": "2.9.13+dfsg-1ubuntu0.14",
+          "architecture": "amd64"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1ubuntu0.14_arm64.deb",
+        "sha256": "1e85b731baabd51331d70a6392c652bc39fa2c231ff784555bd6a61631009387",
+        "format": "deb",
+        "strip": 0,
+        "bin": "usr/lib/aarch64-linux-gnu",
+        "repository": {
+          "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release",
+          "signature": {
+            "url": "https://snapshot.ubuntu.com/ubuntu/20261010T000000Z/dists/jammy-updates/Release.gpg",
+            "keys": "scripts/keys/ubuntu.asc",
+            "signers": ["F6ECB3762474EDA9D21B7022871920D1991BC93C"]
+          },
+          "index": "main/binary-arm64/Packages.xz",
+          "indexSha256": "e0519f161211f45d16fc5e9bca32c4fe5a0b4adac4cf1d6324960e72ddedcc7e",
+          "package": "libxml2",
+          "version": "2.9.13+dfsg-1ubuntu0.14",
+          "architecture": "arm64"
+        }
+      }
+    }
+  },
   "java": {
     "25.0.5+8": {
       "linux-x64": {
@@ -2020,6 +2108,108 @@
           "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-windows.exe.sig",
           "keys": "scripts/keys/opam.asc",
           "signers": ["92C526AE50DF39470EB2911BED4CF1CA67CBAA92"]
+        }
+      }
+    }
+  },
+  "nim": {
+    "2.4.4": {
+      "linux-x64": {
+        "url": "https://nim-lang.org/download/nim-2.4.4-linux_x64.tar.xz",
+        "sha256": "8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://nim-lang.org/install.html",
+          "checked": "2026-12-21"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://nim-lang.org/download/nim-2.4.4-linux_arm64.tar.xz",
+        "sha256": "b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://nim-lang.org/install.html",
+          "checked": "2026-12-21"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://nim-lang.org/download/nim-2.4.4-macosx_arm64.tar.xz",
+        "sha256": "5b68349437c9fad75e567863e0f0a5932829fd17a1dd40241cf78ab884056890",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://nim-lang.org/install.html",
+          "checked": "2026-12-21"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9/nim-2.4.4-windows_x64.zip",
+        "sha256": "72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://nim-lang.org/install.html",
+          "checked": "2026-12-21"
+        }
+      }
+    },
+    "2.2.16": {
+      "linux-x64": {
+        "url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_x64.tar.xz",
+        "sha256": "6655571bbf2e5f89d8ca7ff5b0125ada7da8a87476f48df6070a26ea873b6ea1",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://github.com/nim-lang/nightlies/releases/tag/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380",
+          "checked": "2026-12-21"
+        }
+      },
+      "linux-arm64": {
+        "url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-linux_arm64.tar.xz",
+        "sha256": "c0926f756ebdee02254567d9467452a101b1d544f07022ab64d7f3c38c33ee95",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://github.com/nim-lang/nightlies/releases/tag/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380",
+          "checked": "2026-12-21"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-macosx_arm64.tar.xz",
+        "sha256": "cb4108d0ef533e9265b53ef26f1cca69d0e849134400be7b6dbcc1a6ebd66b83",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://github.com/nim-lang/nightlies/releases/tag/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380",
+          "checked": "2026-12-21"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/nim-lang/nightlies/releases/download/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380/nim-2.2.16-windows_x64.zip",
+        "sha256": "32ab86a561074a159ba74e4bc16a0ccfe7412927267c10177cbff8d3eb2b05ee",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "authenticationUnavailable": {
+          "reason": "The publisher provides a release checksum for this archive without a detached signature or attestation.",
+          "source": "https://github.com/nim-lang/nightlies/releases/tag/2026-12-14-version-2-2-67431dd864330c76f1e2de2c2539e2dc97ff4380",
+          "checked": "2026-12-21"
         }
       }
     }

@@ -35,7 +35,7 @@ export function compilerPolicy(directory: string) {
     root = parent;
   }
   const entries = readLanguageRoots(root).filter((entry) => resolve(root, entry.path) === directory);
-  const native = entries.filter((entry) => ["c", "cpp", "lua"].includes(entry.language));
+  const native = entries.filter((entry) => ["c", "cpp", "lua", "nim"].includes(entry.language));
   for (const entry of entries)
     if (
       !native.includes(entry) &&

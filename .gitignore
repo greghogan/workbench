@@ -181,6 +181,7 @@ __pycache__/
 /app/src/core/artifacts/github-release.mjs
 /app/src/core/toolchains/acquisition/metadata-http.mjs
 /app/src/core/toolchains/release-versions.mjs
+/app/src/core/toolchains/nimble-inputs.mjs
 /app/src/core/verification/document-fixtures.mjs
 /app/src/core/execution/checks/check-network.mjs
 /app/src/core/execution/ci/support/ci-image.mjs
@@ -214,3 +215,4 @@ __pycache__/
 /examples/languages/elixir/library/citations/
 /examples/languages/racket/library/citations/
 /examples/languages/ocaml/library/citations/
+/examples/languages/nim/library/citations/

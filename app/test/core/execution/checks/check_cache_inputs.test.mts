@@ -43,6 +43,14 @@ test("prepared package bindings participate in check evidence and require setup"
   expect(checkExecutionDescription({ ...check, ...checkPolicy(input) })).not.toEqual(checkExecutionDescription(check));
 });
 
+test("Nim formatting has no C toolchain requirement and mixed C checks retain LLVM analysis", () => {
+  const check = required(fixture().plan.sessions[0]?.checks[0], "fixture check");
+  const format = { ...check, role: "format", language: "nim" };
+  expect(checkCompilerUse([format], {})).toBe("none");
+  expect(checkCompilerUse([format, { ...format, role: "test" }], {})).toBe("compile");
+  expect(checkCompilerUse([format, { ...format, language: "c" }], {})).toBeUndefined();
+});
+
 test("an edited executable with the same size and restored modification time invalidates its saved digest", () => {
   const { base } = fixture();
   const file = join(base, "tool");
