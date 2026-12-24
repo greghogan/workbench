@@ -296,6 +296,18 @@ Decision map: [workbench-ocaml](examples/languages/ocaml/workbench/decision-map.
 
 Example OCaml application.
 
+## workbench-nim
+
+Applies to: `examples/languages/nim/` and descendants.
+
+Decision map: [workbench-nim](examples/languages/nim/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Nim application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

@@ -1,0 +1,23 @@
+schema_version = 1
+id = "nim"
+name = "Nim"
+summary = "Nim C backend with locked Nimble sources and native executables"
+reference = "examples/languages/nim"
+manifests = ["*.nimble"]
+native_tools = ["nim"]
+starter = [
+  "LICENSE", "README.md", ".gitignore", ".gitattributes",
+  ".tool-versions", ".llvm-version", ".gcc-version", ".msvc-version", ".windows-sdk-version",
+  "workbench_count.nimble", "nimble.lock", "managed-extra-inputs.json",
+  "src/workbench_count.nim", "src/workbench_count_cli.nim", "tests/count_test.nim",
+  "scripts/check.mjs", "scripts/release-verify.mjs",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]
+
+[starter_root]
+compiler = "clang"
+standard = "17"
+managed_compilers = { nix = "gcc", guix = "gcc" }
+compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
+compilers.gcc = { minimum = "16.2.0", ci_versions = ["16.2.0"], ci_architectures = ["x64", "arm64"] }
+compilers.msvc = { minimum = "14.44.35207", ci_versions = ["14.44.35207"] }
