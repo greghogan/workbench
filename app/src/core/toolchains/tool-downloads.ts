@@ -57,6 +57,7 @@ import {
   buildPhp,
   buildPerl,
   buildErlang,
+  installGhcBindist,
   buildRakudo,
   rakudoStarSource,
   buildLua,
@@ -77,7 +78,7 @@ export interface ToolAsset extends ArtifactSource {
   strip: number;
   bin: string;
   executable?: string;
-  build?: "ruby" | "php" | "perl" | "rakudo" | "lua" | "erlang";
+  build?: "ruby" | "php" | "perl" | "rakudo" | "lua" | "erlang" | "ghc";
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
@@ -443,6 +444,7 @@ async function installLockedAsset(
           perl: buildPerl,
           rakudo: buildRakudo,
           erlang: buildErlang,
+          ghc: installGhcBindist,
         }[asset.build];
         content = await build(
           content,

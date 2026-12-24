@@ -2,7 +2,10 @@ import { isMainScript } from "./script-entry.mjs";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { readHostedCIImage, type HostedCIImage } from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
+import {
+  readPublishedCIImage,
+  type PublishedCIImage,
+} from "../app/src/core/execution/ci/support/ci-image-contract.mjs";
 import { record, records, required } from "../app/src/core/runtime/values.mjs";
 import { matrixJobGroups, platformQualification, readHostedPlan } from "./ci-plan-contract.mts";
 
@@ -25,8 +28,8 @@ export function planCI(environment = process.env, root = process.cwd(), resolveI
       stdio: "inherit",
     });
     const images = record(JSON.parse(readFileSync(path, "utf8")), "Invalid CI image plan");
-    const selected = (platform: string): HostedCIImage[] =>
-      records(images[platform] ?? [], "Invalid CI platform images").map(readHostedCIImage);
+    const selected = (platform: string): PublishedCIImage[] =>
+      records(images[platform] ?? [], "Invalid CI platform images").map(readPublishedCIImage);
     for (const row of matrix.native.include) row.images = selected(`${row.os}-${row.architecture}`);
     for (const row of matrix.environments.include) row.images = selected(`linux-${row.architecture}`);
   }
