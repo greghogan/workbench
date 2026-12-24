@@ -23,6 +23,7 @@ import { writeAtomic } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
 import { createOwnedScratch, shortWindowsScratchParent } from "../runtime/owned-scratch.mjs";
+import { compactDigest } from "../runtime/compact-digest.js";
 import { required } from "../runtime/invariants.js";
 import { withCacheWriter } from "../storage/cache-operations.js";
 import { userDirectory } from "../storage/storage.js";
@@ -465,6 +466,17 @@ export async function refreshOcamlLock(
   }
 }
 
+/** opam embeds absolute switch paths. Use a stable short prefix on Windows, even for deep build generations. */
+export function opamSwitchDirectory(identity: string, env: NodeJS.ProcessEnv, platform = process.platform) {
+  const directory = preparedPackageDirectory("ocaml", identity, env);
+  if (platform !== "win32" || env.WORKBENCH_PREPARED === "1" || !env.WORKBENCH_STORAGE_ROOT) return directory;
+  // Preserve the generation boundary in the short name. The ownership proof still checks the complete identity.
+  return preparedPackageDirectory("ocaml", compactDigest(directory), {
+    ...env,
+    WORKBENCH_PACKAGE_DEPENDENCIES_DIR: env.WORKBENCH_STORAGE_ROOT,
+  });
+}
+
 async function nativeOcamlSelection(
   directory: string,
   base: NodeJS.ProcessEnv,
@@ -515,7 +527,7 @@ async function nativeOcamlSelection(
       ["CC", "CFLAGS", "CPPFLAGS", "LDFLAGS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"].map((name) => [name, base[name]]),
     ]),
   );
-  const cache = preparedPackageDirectory("ocaml", identity, base);
+  const cache = opamSwitchDirectory(identity, base);
   return { opam, env, identity, cache, lock };
 }
 

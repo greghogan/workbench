@@ -2,13 +2,35 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { initOpamArgs, ownedOcamlTool } from "../../../src/core/toolchains/ocaml-opam.ts";
+import { initOpamArgs, opamSwitchDirectory, ownedOcamlTool } from "../../../src/core/toolchains/ocaml-opam.ts";
 import {
   freezeOpamManifest,
   opamManifestPlan,
   opamProjectManifests,
   readOpamLock,
 } from "../../../src/core/toolchains/ocaml-opam-metadata.ts";
+
+test("Windows opam switches keep a short stable prefix per dependency generation", () => {
+  const root = mkdtempSync(join(tmpdir(), "opam cache-"));
+  try {
+    const env = {
+      WORKBENCH_STORAGE_ROOT: root,
+      WORKBENCH_PACKAGE_DEPENDENCIES_DIR: join(root, "dependencies", "a".repeat(110)),
+    };
+    const identity = "b".repeat(64);
+    const windows = opamSwitchDirectory(identity, env, "win32");
+    expect(windows).toBe(opamSwitchDirectory(identity, env, "win32"));
+    expect(windows.length).toBeLessThan(root.length + 50);
+    expect(
+      opamSwitchDirectory(identity, { ...env, WORKBENCH_PACKAGE_DEPENDENCIES_DIR: join(root, "other") }, "win32"),
+    ).not.toBe(windows);
+    expect(opamSwitchDirectory(identity, env, "linux")).toBe(
+      join(env.WORKBENCH_PACKAGE_DEPENDENCIES_DIR, "package-managers", "ocaml", identity),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("Windows opam init selects the existing MSYS2 installation providing GNU Make", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench msys2-")));
