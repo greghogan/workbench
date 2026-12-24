@@ -10,6 +10,7 @@ import { exactVersion } from "../toolchains.js";
 import { bundlerVersion } from "../ruby-manager.js";
 import { rubyMinimum, phpMinimum } from "../../configuration/script-language-config.js";
 import { javaSupport } from "../java-config.js";
+import { haskellCheckToolBootstrap, haskellCheckToolRecipes } from "./haskell-check-tool-recipes.js";
 
 /** Calculate a replacement without writing; callers may format it before atomic publication. */
 export function nativeAssetPruningPlan(root: string) {
@@ -91,6 +92,9 @@ export function nativeAssetPruningPlan(root: string) {
     for (const [name, version] of Object.entries(profile.tools ?? {})) retain(name, version);
   const bootstrap = JSON.parse(readText(join(root, "scripts/bootstrap-tools.json"))) as Record<string, string>;
   for (const [name, version] of Object.entries(bootstrap)) retain(name, exactVersion(version, "bootstrap-tools.json"));
+  for (const recipe of haskellCheckToolRecipes)
+    if (needed.get(recipe.name)?.has(recipe.version))
+      for (const { name, version } of haskellCheckToolBootstrap(recipe)) retain(name, version);
   const removed: string[] = [];
   for (const [name, versions] of Object.entries(inventory)) {
     if (!Object.keys(versions).length) removed.push(name);

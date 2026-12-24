@@ -24,3 +24,4 @@ No records.
 - [workbench-racket](../examples/languages/racket/workbench/environment-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/environment-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/environment-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/environment-map.md)

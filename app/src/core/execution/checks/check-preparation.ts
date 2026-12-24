@@ -241,6 +241,8 @@ export function prepareCheckCommand({
             "racket",
             "opam",
             "nim",
+            "ghc",
+            "cabal",
           ].includes(tool),
         );
         recordResultToolBatch([

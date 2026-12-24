@@ -12,6 +12,7 @@ import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
+import { scopedHaskellInstallation } from "../../toolchains/haskell-cabal.js";
 import { scopedNimInstallation } from "../../toolchains/nim-nimble.js";
 import { scopedOcamlInstallation } from "../../toolchains/ocaml-opam.js";
 import { scopedRacketInstallation } from "../../toolchains/racket-packages.js";
@@ -189,6 +190,9 @@ export function prepareCheckMounts(options: {
       throw new Error(`Prepared dependency storage overlaps captured check source: ${path}`);
     return source;
   };
+  // Offline commands may consume verified fixtures, never the entire checkout cache.
+  const fixtures = env.WORKBENCH_FIXTURES_DIR;
+  if (fixtures && existsSync(fixtures)) tools.push({ source: cacheSource(fixtures), destination: fixtures });
   const mavenRepository = env.WORKBENCH_MAVEN_REPOSITORY;
   if (
     mavenRepository &&
@@ -453,6 +457,7 @@ interface PreparedMount {
 }
 
 const preparedInputResolvers = {
+  haskell: scopedHaskellInstallation,
   mix: scopedMixInstallation,
   nim: scopedNimInstallation,
   ocaml: scopedOcamlInstallation,

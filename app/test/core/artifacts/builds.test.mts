@@ -118,11 +118,14 @@ test("disposable check cleanup preserves a neighboring unowned generation and ex
   expect(readFileSync(join(neighbor, "keep"), "utf8")).toBe("unknown ownership");
 });
 
-test("acquisition snapshots retain package generations under the checkout's ownership", async () => {
-  const { root, temporaryRoot } = fixture(["racket"]);
+test.each([
+  ["racket", "racket.lock.json"],
+  ["java", "pom.xml"],
+])("%s acquisition snapshots retain package generations under the checkout's ownership", async (language, lock) => {
+  const { root, temporaryRoot } = fixture([language]);
   vi.stubEnv("WORKBENCH_PREPARED", undefined);
   vi.stubEnv("WORKBENCH_DEVCONTAINER", undefined);
-  writeFileSync(join(root, "racket.lock.json"), "locked packages");
+  writeFileSync(join(root, lock), "locked packages");
   const working = buildPaths(root, root, "native");
   const snapshot = join(temporaryRoot, "snapshot");
   cpSync(root, snapshot, { recursive: true });
@@ -132,10 +135,13 @@ test("acquisition snapshots retain package generations under the checkout's owne
     );
   const acquired = captured();
 
+  expect(buildEnvironment(working).WORKBENCH_PACKAGE_DEPENDENCIES_DIR).toBe(working.dependencies);
   expect(acquired.directory).not.toBe(working.directory);
   expect(acquired.dependencies).not.toBe(working.dependencies);
   expect(acquired.packageDependencies).toEqual({ directory: working.dependencies, identity: working.identity });
   expect(buildEnvironment(acquired).WORKBENCH_PACKAGE_DEPENDENCIES_DIR).toBe(working.dependencies);
+  expect(buildEnvironment(acquired).WORKBENCH_FIXTURES_DIR).toBe(join(working.dependencies, "fixtures"));
+  expect(buildEnvironment(working).WORKBENCH_FIXTURES_DIR).toBe(buildEnvironment(acquired).WORKBENCH_FIXTURES_DIR);
 
   const disposable: CheckBuildGeneration[] = [];
   withBuildLock(acquired, () => {
@@ -155,7 +161,7 @@ test("acquisition snapshots retain package generations under the checkout's owne
     return Promise.resolve();
   });
 
-  writeFileSync(join(snapshot, "racket.lock.json"), "updated packages");
+  writeFileSync(join(snapshot, lock), "updated packages");
   expect(captured().packageDependencies?.directory).not.toBe(working.dependencies);
 });
 test("build use waits for a live cleanup and observes cancellation", async () => {

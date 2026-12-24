@@ -1,3 +1,5 @@
+import { packageManagerPin } from "./package-manager-pin.js";
+export { packageManagerPin } from "./package-manager-pin.js";
 import { required } from "../runtime/invariants.js";
 import { existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -17,17 +19,6 @@ export function exactVersion(value: unknown, source: string): string {
   if (typeof value !== "string" || !/^\d+\.\d+\.\d+$/.test(value))
     throw new Error(`${source}: expected an exact major.minor.patch tool version`);
   return value;
-}
-
-export function packageManagerPin(directory: string): { name: string; version: string } {
-  const path = join(directory, "package.json");
-  const metadata = JSON.parse(readText(path)) as { packageManager?: unknown };
-  const match =
-    typeof metadata.packageManager === "string"
-      ? /^(npm|pnpm|yarn)@(\d+\.\d+\.\d+)$/.exec(metadata.packageManager)
-      : null;
-  if (!match) throw new Error(`${path}: packageManager must pin npm, pnpm, or yarn to an exact version`);
-  return { name: required(match[1], "package-manager name"), version: required(match[2], "package-manager version") };
 }
 
 /** Resolve the package-manager pin from its native authority, not copied command strings. */
@@ -83,6 +74,10 @@ export function standaloneTools(directory: string): Map<string, string> {
     } else if (name === "cabal") {
       if (!version || !/^\d+\.\d+\.\d+\.\d+$/.test(version))
         throw new Error(`${path}: Cabal requires an exact four-component release`);
+      tools.set(name, version);
+    } else if (name === "ormolu" || name === "hlint") {
+      if (!version || !/^\d+\.\d+(?:\.\d+){0,2}$/.test(version))
+        throw new Error(`${path}: ${name} requires an exact two- to four-component release`);
       tools.set(name, version);
     } else if (name === "racket") {
       if (!version || !/^\d+\.\d+(?:\.\d+){0,2}$/.test(version))

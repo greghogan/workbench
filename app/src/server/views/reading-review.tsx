@@ -90,6 +90,35 @@ export function unchangedReview(document: ComponentChildren) {
 }
 
 export function readingReviewResponse(result: ReadingReviewResult) {
+  if (result.kind === "inspect")
+    return {
+      kind: result.kind,
+      editor: renderToString(
+        <fieldset>
+          <legend>Submitted comments</legend>
+          {result.comments.map(({ text, passage }, index) => (
+            <div>
+              {passage && <blockquote>{passage.quote}</blockquote>}
+              <label>
+                {passage ? "Passage" : "Whole document"} · Comment {index + 1}
+                <textarea name="note" rows={4} required maxLength={8192}>
+                  {text}
+                </textarea>
+              </label>
+            </div>
+          ))}
+          <p class="muted">Submitting changes replaces this review and copies a new instruction for the agent.</p>
+          <div class="actions">
+            <button type="reset" class="button secondary">
+              Cancel
+            </button>
+            <button type="submit" name="operation" value="revise">
+              Submit review
+            </button>
+          </div>
+        </fieldset>,
+      ),
+    };
   return result.kind === "draft"
     ? {
         kind: result.kind,
@@ -384,13 +413,37 @@ export function awaitingAgent(
               <button type="button" class="button secondary" data-reading-copy={agentInstruction(id, context.root)}>
                 Copy instruction
               </button>
+              <button
+                type="submit"
+                form={"edit-" + id}
+                class="button secondary"
+                name="operation"
+                value="inspect"
+                aria-expanded="false"
+                aria-controls={"edit-" + id}
+              >
+                Open review
+              </button>
               <form method="post" action={projectPath(Route.DocumentReview)} data-reading-form="">
                 <input type="hidden" name="csrf" value={context.csrf} />
                 <input type="hidden" name="draft" value={id} />
                 <input type="hidden" name="operation" value="close" />
-                {submitButton("Close review")}
+                {submitButton("Withdraw review")}
               </form>
             </div>
+            <output data-reading-status=""></output>
+            <form
+              id={"edit-" + id}
+              method="post"
+              action={projectPath(Route.DocumentReview)}
+              data-reading-form=""
+              data-submitted-review=""
+              hidden
+            >
+              <input type="hidden" name="csrf" value={context.csrf} />
+              <input type="hidden" name="draft" value={id} />
+              <div data-submitted-editor=""></div>
+            </form>
           </article>
         ))}
       </div>

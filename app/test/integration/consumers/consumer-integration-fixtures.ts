@@ -61,8 +61,23 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "(~> text (string-split whitespace) length)",
     after: "(~> text (string-split whitespace) length add1)",
   },
-  ocaml: { verifyRelocation: true, path: "lib/workbench_count.ml", before: "(count + 1, true)", after: "(count + 2, true)" },
-  nim: { verifyRelocation: true, path: "src/workbench_count.nim", before: "inc result.words", after: "inc result.words, 2" },
+  ocaml: {
+    verifyRelocation: true,
+    path: "lib/workbench_count.ml",
+    before: "(count + 1, true)",
+    after: "(count + 2, true)",
+  },
+  nim: {
+    verifyRelocation: true,
+    path: "src/workbench_count.nim",
+    before: "inc result.words",
+    after: "inc result.words, 2",
+  },
+  haskell: {
+    path: "src/Workbench/Count.hs",
+    before: "countWords = length . wordsBy isSpace",
+    after: "countWords = (+ 1) . length . wordsBy isSpace",
+  },
   elixir: {
     path: "lib/workbench_count.ex",
     before: "text |> String.split() |> length()",
