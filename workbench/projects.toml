@@ -207,3 +207,13 @@ path = "examples/languages/racket"
 ci_compatibility = false
 language = "racket"
 path = "examples/languages/racket"
+
+[[project]]
+id = "workbench-ocaml"
+name = "ocaml"
+path = "examples/languages/ocaml"
+
+[[language_root]]
+language = "ocaml"
+path = "examples/languages/ocaml"
+ci_compatibility = false

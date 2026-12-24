@@ -120,6 +120,7 @@ export function nativeEnvironment(
             env.WORKBENCH_RAKU_NATIVE_ROOT = directory;
           }
           if (adapter.artifactEnvironment === "lua") env.WORKBENCH_LUA_NATIVE_ROOT = directory;
+          if (tool.name === "opam") env.WORKBENCH_OPAM_NATIVE_ROOT = directory;
           if (tool.name === "luarocks") env.WORKBENCH_LUAROCKS_NATIVE_ROOT = directory;
           if (tool.name === "ktlint") env.WORKBENCH_KTLINT_JAR = join(directory, asset.bin, "ktlint.jar");
           if (adapter.artifactEnvironment === "go") env.GOROOT = directory;

@@ -4,6 +4,7 @@ import { ProjectHierarchy } from "../projects/project-hierarchy.js";
 import { readBoundedFile } from "../runtime/file-reads.js";
 import { kotlinBuildSystems, kotlinGradleEvidence, type JvmBuildSystem } from "./jvm-build-system.js";
 import { luaRockspecs, selectLuaRockspec } from "./lua-lock.mjs";
+import { opamProjectManifests, readOpamProject } from "./ocaml-opam-metadata.js";
 import { required } from "../runtime/invariants.js";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +66,14 @@ export function discoverLanguages(root: string, path: string): LanguageEvidence[
       if (rockspecs.length > 1)
         return [["lua", "Multiple rockspecs are present. Choose a file with --adopt --rockspec."]];
       if (rockspecs[0]) return [["lua", `${rockspecs[0]} is present`]];
+    }
+    if (language.id === "ocaml") {
+      const manifests = opamProjectManifests(directory);
+      if (manifests.length > 1)
+        return [
+          ["ocaml", "Dune has multiple opam manifests. Select the package in opam-repository.json when adopting."],
+        ];
+      return manifests[0] ? [["ocaml", `dune-project and ${manifests[0]} are present`]] : [];
     }
     if (language.id === "kotlin") {
       const gradle = kotlinGradleEvidence(directory);
@@ -155,6 +164,13 @@ export function planLanguage(
   if (existsSync(directory) && !lstatSync(directory).isDirectory())
     throw new Error(`${normalized}: language root must be a real directory`);
   if (options.adopt && !existsSync(directory)) throw new Error(`${normalized}: existing language root is missing`);
+  if (options.adopt && languageId === "ocaml") {
+    const manifests = opamProjectManifests(directory);
+    if (!manifests.length) throw new Error(`${normalized}: select a Dune root containing an opam manifest`);
+    if (manifests.length > 1 && !existsSync(join(directory, "opam-repository.json")))
+      throw new Error(`${normalized}: select one opam manifest in opam-repository.json before adopting`);
+    if (existsSync(join(directory, "opam-repository.json"))) readOpamProject(directory, true);
+  }
   const registryPath = projectPaths.projects;
   const registryText = required(edits.read(registryPath), "initialize the project before selecting a language");
   const registry = parse(registryText);

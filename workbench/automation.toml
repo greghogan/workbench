@@ -131,6 +131,7 @@ paths = [
   "examples/languages/cpp",
   "examples/languages/elixir",
   "examples/languages/racket",
+  "examples/languages/ocaml",
   "examples/languages/go/.envrc",
   "examples/languages/go/.gitignore",
   "examples/languages/go/.go-version",
@@ -238,6 +239,10 @@ depends_on = ["example-shared"]
 
 [input_groups.example-ruby]
 paths = ["examples/languages/ruby"]
+depends_on = ["example-shared"]
+
+[input_groups.example-ocaml]
+paths = ["examples/languages/ocaml"]
 depends_on = ["example-shared"]
 
 [input_groups.example-racket]
@@ -748,6 +753,11 @@ path = "examples/languages/ruby"
 input_groups = ["example-ruby"]
 
 [[check_suite]]
+language = "ocaml"
+path = "examples/languages/ocaml"
+input_groups = ["example-ocaml"]
+
+[[check_suite]]
 language = "racket"
 path = "examples/languages/racket"
 input_groups = ["example-racket"]
@@ -916,6 +926,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/cpp"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/ocaml"
 after = "."
 phase = "setup"
 
