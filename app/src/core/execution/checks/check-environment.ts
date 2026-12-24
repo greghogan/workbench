@@ -10,6 +10,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import {
   windowsGitExecutable,
   windowsGitDirectories,
+  windowsOcamlDirectories,
   normalizeWindowsPaths,
   normalizeWindowsGitConfiguration,
 } from "../../runtime/windows-host.js";
@@ -149,6 +150,7 @@ function hostEnvironment(
   extraCommands: string[],
   directories: string[],
   callerPath: string,
+  ocaml = false,
 ): { PATH: string; MSYSTEM?: string } {
   const paths = new Set<string>([dirname(realpathSync(process.execPath))]);
   const search = [...directories];
@@ -184,6 +186,15 @@ function hostEnvironment(
         msystem = basename(dirname(runtime[0])).toUpperCase();
       }
     }
+    if (ocaml) {
+      // Git Bash has a shell but lacks the MSYS2 package manager required by an external opam switch.
+      const runtime = windowsOcamlDirectories(directories);
+      if (runtime.length) {
+        search.unshift(...runtime);
+        for (const path of runtime) paths.add(realpathSync(path));
+        msystem = "MINGW64";
+      }
+    }
   }
   const pending = new Set([...hostCommands, ...extraCommands]);
   // Preserve the selected search order outside the selected Windows Git runtime, which hooks also require.
@@ -206,8 +217,13 @@ function hostEnvironment(
 /** Narrow an already prepared integration environment while retaining its explicitly selected host SDKs. */
 export function checkHostPath(env: NodeJS.ProcessEnv, languages: readonly string[] = []): string {
   const path = value(env, "PATH") ?? "";
-  return hostEnvironment(env, nativeHostRequirements(languages).commands, path.split(delimiter).filter(Boolean), path)
-    .PATH;
+  return hostEnvironment(
+    env,
+    nativeHostRequirements(languages).commands,
+    path.split(delimiter).filter(Boolean),
+    path,
+    languages.includes("ocaml"),
+  ).PATH;
 }
 
 export function checkLanguages(root: string, directory: string): string[] {
@@ -256,13 +272,20 @@ export function checkBaseEnvironment(
   for (const kind of ["config", "data", "cache", "state"] as const)
     env[`WORKBENCH_${kind.toUpperCase()}_HOME`] = userDirectory(kind);
   const callerPath = value(source, "PATH") ?? "";
+  const ocaml = selectedRoots.some(({ language }) => language === "ocaml");
   Object.assign(
     env,
     requested.includes("PATH")
       ? { PATH: callerPath }
-      : hostEnvironment(env, nativeHostRequirements(hostLanguages).commands, platformHostDirectories(env), callerPath),
+      : hostEnvironment(
+          env,
+          nativeHostRequirements(hostLanguages).commands,
+          platformHostDirectories(env),
+          callerPath,
+          ocaml,
+        ),
   );
-  if (selectedRoots.some(({ language }) => language === "ocaml")) {
+  if (ocaml) {
     // The opam switch retains its compiler paths. Resolve host aliases before preparation and scoped use.
     for (const name of ["CC", "LD", "AR", "AS", "RANLIB"]) {
       const tool = env[name];

@@ -100,11 +100,12 @@ export function nativeHostRequirements(
   architecture: string = process.arch,
 ) {
   const goCompiler = platform === "win32" && languages.includes("go");
+  const windowsOcaml = platform === "win32" && languages.includes("ocaml");
   const buildTools = languages.some((language) => language === "ruby" || language === "php") || goCompiler;
   return {
     commands: [
-      ...(goCompiler || (platform === "win32" && languages.includes("ocaml")) ? ["gcc"] : []),
-      ...(platform === "win32" && languages.includes("ocaml") ? ["make"] : []),
+      ...(goCompiler || windowsOcaml ? ["gcc"] : []),
+      ...(windowsOcaml ? ["make", "pacman"] : []),
       ...(platform === "linux" && languages.includes("haskell") ? ["cc", "ld", "make"] : []),
       ...(platform === "darwin" && buildTools ? ["brew"] : []),
     ],
@@ -121,7 +122,7 @@ export function nativeHostRequirements(
           ? ["build-essential", "libncurses-dev", "libssl-dev"]
           : []),
         ...(platform === "linux" && languages.includes("ocaml") ? ["build-essential"] : []),
-        ...(platform === "win32" && languages.includes("ocaml") ? packages.win32 : []),
+        ...(windowsOcaml ? ["mingw-w64-x86_64-gcc", "make", "patch", "diffutils"] : []),
         ...(platform === "linux" && languages.includes("haskell")
           ? ["build-essential", "libgmp-dev", "libffi-dev", "libncurses-dev"]
           : []),

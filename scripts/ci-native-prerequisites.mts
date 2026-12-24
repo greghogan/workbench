@@ -69,7 +69,8 @@ await runCIEntry("Host SDK prerequisites", async () => {
       ]);
       if (process.env.GITHUB_PATH) {
         const { appendFileSync } = await import("node:fs");
-        appendFileSync(process.env.GITHUB_PATH, `${msys}/ucrt64/bin\n${msys}/usr/bin\n`);
+        const runtime = packages.includes("mingw-w64-x86_64-gcc") ? "mingw64" : "ucrt64";
+        appendFileSync(process.env.GITHUB_PATH, `${msys}/${runtime}/bin\n${msys}/usr/bin\n`);
       }
     }
   } finally {

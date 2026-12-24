@@ -2439,7 +2439,7 @@
             "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
           }
         },
-        "archiveLimits": { "entries": 200000 }
+        "archiveLimits": { "entries": 200000, "retained": 4309781434 }
       }
     }
   },

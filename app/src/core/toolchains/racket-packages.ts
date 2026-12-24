@@ -25,6 +25,11 @@ const maximumArchive = 256 * 1024 ** 2;
 const catalogExpression =
   "(begin (require pkg/dirs-catalog) (define args (current-command-line-arguments)) " +
   "(create-dirs-catalog (vector-ref args 0) (list (vector-ref args 1))))";
+// The Windows raco launcher limits command lines to 1024 characters. Keep the whole install in one transaction.
+const installExpression = `(begin
+  (require json)
+  (parameterize ([current-command-line-arguments (list->vector (read-json))])
+    (dynamic-require 'raco/main #f)))`;
 const manifestExpression = `(begin
   (require net/url pkg/lib)
   (define args (vector->list (current-command-line-arguments)))
@@ -178,9 +183,11 @@ async function runRacketPackageRole(directory: string, role: string, signal: Abo
         const names = archives.map(({ entry }) => entry.name);
         await run(tools.racket, ["-e", catalogExpression, "--", catalog, packages], env);
         if (names.length) {
-          await run(
-            tools.raco,
-            [
+          await executeOwnedTool(tools.racket, ["-N", "raco", "-e", installExpression], {
+            cwd: directory,
+            env,
+            signal,
+            input: JSON.stringify([
               "pkg",
               "install",
               "--user",
@@ -193,9 +200,8 @@ async function runRacketPackageRole(directory: string, role: string, signal: Abo
               "--batch",
               "--no-setup",
               ...names,
-            ],
-            env,
-          );
+            ]),
+          });
         }
         // Use Racket's dependency rules for the project without adding its path to the published scope.
         await validateManifest(env, [catalogURL]);

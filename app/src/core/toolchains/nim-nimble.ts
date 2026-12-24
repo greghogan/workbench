@@ -22,7 +22,7 @@ import { download, extractArchive, stageVerifiedPackageArchive, toolDownloadPath
 import { execute, executeOwnedTool, findSelectedTool } from "./tool-execution.js";
 
 import { mapWork } from "../execution/checks/work-admission.mjs";
-import { createOwnedScratch } from "../runtime/owned-scratch.mjs";
+import { createOwnedScratch, createWindowsDirectoryAlias } from "../runtime/owned-scratch.mjs";
 import { publishCheckedFiles, type CheckedFile } from "../runtime/file-publication.mjs";
 import {
   frozenNimbleInputs,
@@ -43,6 +43,8 @@ import {
 
 const receipt = ".workbench-nimble";
 const packageTree = "packages";
+// Reserve space under MAX_PATH for archive roots and Nim's generated C and object filenames.
+const nimDirectoryBudget = 128;
 
 function selectedExecutable(name: string, env: NodeJS.ProcessEnv) {
   return required(findSelectedTool(name, env), `The Nim environment requires ${name}`);
@@ -286,7 +288,14 @@ export async function executeNimNimbleRole(
     const run = async () => {
       if (!lstatSync(script, { throwIfNoEntry: false })?.isFile())
         throw new Error("This Nim project needs a project-owned scripts/check.mjs check recipe");
-      await executeOwnedTool(process.execPath, [script, role], { cwd: root, env, signal });
+      const build = env.WORKBENCH_BUILD_DIR;
+      const alias = build && (await createWindowsDirectoryAlias(build, nimDirectoryBudget));
+      try {
+        if (alias) env.WORKBENCH_BUILD_DIR = alias.path;
+        await executeOwnedTool(process.execPath, [script, role], { cwd: root, env, signal });
+      } finally {
+        if (alias) alias.release();
+      }
     };
     if (role === "format" || role === "format-write") {
       // Resolve the pinned environment's formatter even when dependency preparation is unavailable.
@@ -341,10 +350,16 @@ export async function executeNimNimbleRole(
     const runPrepared = async () => {
       env.WORKBENCH_NIM = tools.nim;
       env.WORKBENCH_CC = tools.compiler;
-      env.WORKBENCH_NIM_PACKAGE_PATHS = JSON.stringify(
-        inputs.ordered.map((entry) => join(payload, entry.source.name, entry.archiveDir, entry.source.srcDir)),
-      );
-      await run();
+      const alias = await createWindowsDirectoryAlias(payload, nimDirectoryBudget);
+      try {
+        const packages = alias?.path ?? payload;
+        env.WORKBENCH_NIM_PACKAGE_PATHS = JSON.stringify(
+          inputs.ordered.map((entry) => join(packages, entry.source.name, entry.archiveDir, entry.source.srcDir)),
+        );
+        await run();
+      } finally {
+        alias?.release();
+      }
     };
     if (scoped) {
       await runPrepared();

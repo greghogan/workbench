@@ -154,20 +154,27 @@ async function unpackOpamRepository(
 }
 
 function localOpamEnvironment(environment: NodeJS.ProcessEnv, opamRoot: string) {
-  return { ...environment, OPAMROOT: opamRoot, OPAMFETCH: "false", OPAMREQUIRECHECKSUMS: "1", OPAMCOLOR: "never" };
+  return {
+    ...environment,
+    OPAMROOT: opamRoot,
+    OPAMFETCH: "false",
+    OPAMREQUIRECHECKSUMS: "1",
+    OPAMCOLOR: "never",
+    // Explicit local MSYS2 selection otherwise lets opam init install host packages with pacman.
+    ...(process.platform === "win32" ? { OPAMNODEPEXTS: "1" } : {}),
+  };
 }
 
-function initOpamArgs(repository: string): string[] {
-  return [
-    "init",
-    "--bare",
-    "--yes",
-    "--no-setup",
-    "--no-opamrc",
-    ...(process.platform === "win32" ? ["--no-cygwin-setup"] : []),
-    "workbench",
-    repository,
-  ];
+export function initOpamArgs(repository: string, env: NodeJS.ProcessEnv, platform = process.platform): string[] {
+  const windows: string[] = [];
+  if (platform === "win32") {
+    const make = tool(repository, env, "make.exe");
+    const root = resolve(dirname(make), "../..");
+    if (!existsSync(join(root, "usr", "bin", "pacman.exe")))
+      throw new Error(`Select GNU Make from an existing MSYS2 installation on PATH: ${make}`);
+    windows.push(`--cygwin-location=${root}`);
+  }
+  return ["init", "--bare", "--yes", "--no-setup", "--no-opamrc", ...windows, "workbench", repository];
 }
 
 async function prepareSwitch(
@@ -244,7 +251,7 @@ async function prepareSwitch(
         { capacity: 4, signal },
         async ([local, source]) => [local, await acquireSource(downloads, source, offline, signal)] as const,
       );
-      await opam(initOpamArgs(content));
+      await opam(initOpamArgs(content, env));
       for (const [local, file] of cached) {
         mkdirSync(dirname(local), { recursive: true, mode: 0o700 });
         copyFileSync(file, local);
@@ -378,7 +385,7 @@ export async function refreshOcamlLock(
         signal,
         (prefix, path) => path === `${prefix}repo` || (path.startsWith(`${prefix}packages/`) && path.endsWith("/opam")),
       );
-      await run(initOpamArgs(content));
+      await run(initOpamArgs(content, local));
       await run(["switch", "create", switchName, "--empty", "--yes", "--no-switch"]);
       await run([
         "switch",

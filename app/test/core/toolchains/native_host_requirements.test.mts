@@ -21,6 +21,13 @@ test("Linux image SDKs include the focused language prerequisites without duplic
   }
 });
 
+test("Windows OCaml uses the MinGW64 SDK selected by its system-mingw lock", () => {
+  const sdk = nativeHostRequirements(["ocaml"], "win32");
+  expect(sdk.commands).toEqual(["gcc", "make", "pacman"]);
+  expect(sdk.packages).toContain("mingw-w64-x86_64-gcc");
+  expect(sdk.packages).not.toContain("mingw-w64-ucrt-x86_64-gcc");
+});
+
 test("Windows Go checks retain the compiler provided by their host SDK preparation", () => {
   const windows = nativeHostRequirements(["go"], "win32");
   expect(windows.commands).toEqual(["gcc"]);

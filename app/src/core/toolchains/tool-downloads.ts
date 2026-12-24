@@ -36,7 +36,7 @@ import {
   extractVerifiedTar,
   verifyFilteredInstallation,
 } from "./filtered-artifacts.js";
-import type { ArchiveFilter } from "./acquisition/artifact-policy.js";
+import { toolArchiveLimits, type ArchiveFilter } from "./acquisition/artifact-policy.js";
 import {
   authenticateChecksums,
   signatureVerifier,
@@ -89,7 +89,7 @@ export interface ToolAsset extends ArtifactSource {
   repository?: AptRepository;
   attestation?: ArtifactAttestation;
   zstdWindowLogMax?: number;
-  archiveLimits?: { entries: number };
+  archiveLimits?: { entries: number; retained?: number };
   zipLinks?: Record<string, string>;
   tarReader?: "stream";
 }
@@ -192,7 +192,7 @@ export async function extractArchive(
   include?: (path: string) => boolean,
   signal?: AbortSignal,
 ): Promise<string> {
-  const limits = { ...artifactLimits, entries: asset.archiveLimits?.entries ?? artifactLimits.entries };
+  const limits = toolArchiveLimits(asset);
   const deadline = AbortSignal.timeout(limits.milliseconds);
   const operation = signal ? AbortSignal.any([signal, deadline]) : deadline;
   operation.throwIfAborted();
@@ -351,13 +351,7 @@ async function installLockedAsset(
     throw new Error(
       `a filtered Zstandard artifact requires a window limit between ${String(zstdWindowLogMinimum)} and ${String(zstdWindowLogLimit)} (at most ${formatByteCount(2 ** zstdWindowLogLimit)} bytes)`,
     );
-  if (
-    asset.archiveLimits &&
-    (!Number.isSafeInteger(asset.archiveLimits.entries) ||
-      asset.archiveLimits.entries < 1 ||
-      asset.archiveLimits.entries > 400_000)
-  )
-    throw new Error("artifact entry override must be between 1 and 400,000");
+  toolArchiveLimits(asset);
   const receipt = join(directory, ".workbench-artifact");
   if (existsSync(receipt)) {
     if (readFileSync(receipt, "utf8").trim() !== asset.sha256)

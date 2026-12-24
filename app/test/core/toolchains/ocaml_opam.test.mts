@@ -2,13 +2,30 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { ownedOcamlTool } from "../../../src/core/toolchains/ocaml-opam.ts";
+import { initOpamArgs, ownedOcamlTool } from "../../../src/core/toolchains/ocaml-opam.ts";
 import {
   freezeOpamManifest,
   opamManifestPlan,
   opamProjectManifests,
   readOpamLock,
 } from "../../../src/core/toolchains/ocaml-opam-metadata.ts";
+
+test("Windows opam init selects the existing MSYS2 installation providing GNU Make", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "workbench msys2-")));
+  try {
+    const bin = join(root, "usr", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "make.exe"), "", { mode: 0o755 });
+    const env = { PATH: bin };
+    expect(() => initOpamArgs("repo", env, "win32")).toThrow(/MSYS2/);
+    writeFileSync(join(bin, "pacman.exe"), "");
+    const flags = ["init", "--bare", "--yes", "--no-setup", "--no-opamrc"];
+    expect(initOpamArgs("repo", env, "linux")).toEqual([...flags, "workbench", "repo"]);
+    expect(initOpamArgs("repo", env, "win32")).toEqual([...flags, `--cygwin-location=${root}`, "workbench", "repo"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("OCaml discovery requires both Dune and opam metadata", () => {
   const root = mkdtempSync(join(tmpdir(), "workbench-ocaml-discovery-"));
