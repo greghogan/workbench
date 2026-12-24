@@ -319,6 +319,7 @@ const commandFields = {
   parallel: boolean,
   max_workers: integer,
   requires_setup: boolean,
+  prepared_inputs: array(text),
   requires_build: array(text),
   environment: text,
   warn_seconds: positive,
@@ -358,7 +359,7 @@ export const validateLanguageMetadata = table({
   starter_root: (value, location) => {
     mapping(value, location);
     for (const key of Object.keys(value as object))
-      if (!["standard", "compiler", "lto", "compilers"].includes(key))
+      if (!["standard", "compiler", "managed_compilers", "lto", "compilers"].includes(key))
         throw new InvalidInput(`${location}: unknown starter setting '${key}'`);
     validateRegistry({ language_root: [{ language: "starter", path: ".", ...(value as object) }] }, location);
   },
@@ -418,8 +419,15 @@ export const validateRegistry = table({
       path: text,
       build_system: choice("maven", "gradle"),
       rockspec: text,
+      checks: choice("custom"),
       ci_environments: array(text),
       ci_versions: array(text),
+      ci_managed_architectures: table({
+        guix: selection(["x64", "arm64"], true),
+        nix: selection(["x64", "arm64"], true),
+        "nix-docker": selection(["x64", "arm64"], true),
+        devcontainer: selection(["x64"], true),
+      }),
       ci_platforms: selection(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"], true),
       ci_compatibility: boolean,
       standard: text,

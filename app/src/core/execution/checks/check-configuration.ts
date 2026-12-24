@@ -9,7 +9,7 @@ import { type Project, type CheckDefinition } from "../../projects/project-model
 import { catalog, languageBuildDefinition } from "../../configuration/language-config.js";
 import { readCheckOrder } from "./check-order.js";
 import { checkEnvironment, type CheckEnvironment } from "../environments/environments.js";
-import { checkPolicy, commandArguments } from "./check-plan.js";
+import { checkPolicy, commandArguments, type PreparedCheckInput } from "./check-plan.js";
 import { checkInputGroups, type DeclaredCheckInputs } from "./check-input-scope.js";
 import {
   withConfigurationSnapshot,
@@ -33,6 +33,7 @@ export interface ConfiguredCheck {
   maxWorkers?: number;
   workerLimitSource?: "project" | "checkout" | "invocation";
   requiresSetup: boolean;
+  preparedInputs?: PreparedCheckInput[];
   requiresBuild?: string[];
   coverage: ReturnType<typeof checkPolicy>["coverage"];
   ciTargets?: import("./check-targets.js").CheckTargets;
@@ -45,6 +46,42 @@ const validRole = /^[a-z][a-z0-9-]*$/;
 
 export function readChecks(root: string): ConfiguredCheck[] {
   return withConfigurationSnapshot(() => configuredChecks(root));
+}
+
+/** Explain missing bundled coverage without changing which commands the project runs. */
+export function checkSuiteWarnings(root: string, checks: readonly ConfiguredCheck[] = readChecks(root)): string[] {
+  return withConfigurationSnapshot(() => {
+    const config = readConfig(root);
+    if (!config.check?.length) return [];
+    const suites = new Set((config.check_suite ?? []).map(({ language, path }) => `${language}@${path}`));
+    const candidates = readLanguageRoots(root).filter(
+      ({ language, path, checks: policy }) => policy !== "custom" && !suites.has(`${language}@${path}`),
+    );
+    if (!candidates.length) return [];
+    const languages = new Map(catalog(root).map((language) => [language.id, language]));
+    return candidates.flatMap(({ language, path, build_system }) => {
+      const definition = languages.get(language);
+      if (!definition) return [];
+      const directory = join(root, path);
+      const roles = new Set(
+        checks
+          .filter((check) => check.directory === directory)
+          .flatMap((check) => (check.coverage ? [check.role, "coverage"] : [check.role])),
+      );
+      const missing = new Set(
+        languageBuildDefinition(definition, build_system).command.flatMap((check) => {
+          const expected = check.coverage ? [check.role, "coverage"] : [check.role];
+          return expected.filter((role) => !roles.has(role));
+        }),
+      );
+      if (!missing.size) return [];
+      return [
+        `${language}@${path}: no [[check_suite]] selects the bundled checks. ` +
+          `Unconfigured roles: ${[...missing].sort().join(", ")}. ` +
+          `Add a suite in ${projectPaths.automation} or set checks = "custom" on this language root in ${projectPaths.projects}.`,
+      ];
+    });
+  });
 }
 
 function configuredChecks(root: string): ConfiguredCheck[] {
@@ -76,6 +113,8 @@ function configuredChecks(root: string): ConfiguredCheck[] {
   for (const suite of config.check_suite ?? []) {
     const registered = roots.find((entry) => entry.language === suite.language && entry.path === suite.path);
     if (!registered) throw new Error(`check_suite: register ${suite.language}@${suite.path} as a language root first`);
+    if (registered.checks === "custom")
+      throw new Error(`check_suite: ${suite.language}@${suite.path} declares checks = "custom"`);
     const definition = languages.find((entry) => entry.id === suite.language);
     if (!definition) throw new Error(`check_suite: unknown language '${suite.language}'`);
     const language = languageBuildDefinition(definition, registered.build_system);
@@ -121,6 +160,7 @@ function configuredChecks(root: string): ConfiguredCheck[] {
           "parallel",
           "max_workers",
           "requires_setup",
+          "prepared_inputs",
           "requires_build",
           "environment",
           "warn_seconds",
@@ -240,6 +280,7 @@ export function checkExecutionDescription(
     check.dockerImage,
     check.maxWorkers,
     check.requiresSetup,
+    ...(check.preparedInputs ? [{ preparedInputs: check.preparedInputs }] : []),
     check.requiresBuild,
     check.inputs,
     check.online,

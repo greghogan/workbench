@@ -9,7 +9,7 @@ import { withCheckCoordination } from "./check-coordination.js";
 import { checkStagedSourceUnchanged } from "./check-source-view.js";
 import { checkSecrets } from "../../runtime/secrets.js";
 import { withCachedChecks } from "./check-cache.js";
-import { selectedToolRequirements } from "../../toolchains/tool-references.js";
+import { checkToolRequirements } from "../../toolchains/tool-references.js";
 import { registrationRoot } from "../../projects/project-registration.js";
 import { finalizeChecks } from "./check-finalization.js";
 import { autoPrune } from "../../storage/auto-prune.js";
@@ -178,16 +178,7 @@ export async function runChecks(
               retainInputFingerprint(after.key);
             };
             if (!plan.cleanup && plan.sessions.some((session) => session.environment === "native"))
-              await withToolCacheUseAsync(
-                runVerified,
-                selectedToolRequirements(
-                  root,
-                  plan.sessions
-                    .filter((session) => session.environment === "native")
-                    .map((session) => relative(root, session.directory).replaceAll("\\", "/") || "."),
-                  options,
-                ),
-              );
+              await withToolCacheUseAsync(runVerified, checkToolRequirements(root, plan.sessions, options));
             else await runVerified();
             if (
               plan.stage &&

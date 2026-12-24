@@ -60,7 +60,7 @@ import { effectiveCheckWorkers } from "./check-resources.js";
 import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { checkBatches } from "./check-control.js";
 import { inSelectedShell, type CheckEnvironment } from "../environments/environments.js";
-import { coverageVariant, type CheckSelection } from "./check-plan.js";
+import { checkCompilerUse, coverageVariant, type CheckSelection } from "./check-plan.js";
 import { checkLanguageSession } from "./check-language-session.js";
 import { prepareCheckCommand } from "./check-preparation.js";
 import { linuxOfflineCommand, prepareIsolatedChecks, usesPreparedCheckModules } from "./check-isolation.js";
@@ -378,6 +378,7 @@ export async function runConfiguredChecks(
       scriptPath = join(scriptDirectory, "checks.sh");
       invocation = ["sh", "-eu", scriptPath.replaceAll("\\", "/")];
     } else invocation = ["sh", "-eu", "-c", script(checkBaseEnvironment(root, directory))];
+    const compilerSelection = { ...options, compilerUse: checkCompilerUse(group, options) };
     const execute = async () => {
       cancellation.checkpoint();
       const prepared = await measureCheckPhase(
@@ -392,7 +393,7 @@ export async function runConfiguredChecks(
             dockerImage: required(group[0], "expected group[0]").dockerImage,
             inspectTools: !cleanup,
             lockBuild: !cleanup && !credentialOnly,
-            compilerSelection: options,
+            compilerSelection,
           }),
         observe,
       );
@@ -529,7 +530,10 @@ export async function runConfiguredChecks(
             });
           if (prepared.builds?.external && !credentialOnly && environment === "native" && options.verifySession)
             try {
-              verifyBuildResults([prepared.builds.directory, prepared.builds.dependencies]);
+              const { directory, dependencies, packageDependencies } = prepared.builds;
+              verifyBuildResults([
+                ...new Set([directory, dependencies, packageDependencies?.directory ?? dependencies]),
+              ]);
             } catch (error) {
               diagnostic(
                 LogLevel.Warn,
@@ -551,7 +555,7 @@ export async function runConfiguredChecks(
     if (environment === "native" && !cleanup)
       await withToolCacheUseAsync(
         execute,
-        selectedToolRequirements(root, relative(root, directory).replaceAll("\\", "/") || ".", options),
+        selectedToolRequirements(root, relative(root, directory).replaceAll("\\", "/") || ".", compilerSelection),
       );
     else await execute();
     complete = true;

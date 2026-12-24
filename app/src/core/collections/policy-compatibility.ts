@@ -259,6 +259,19 @@ export function checkPolicyCompatibility(root: string, localRoot = root): void {
   );
 }
 
+export const acquisitionPolicyDirectory = (source: string): string => `${source}-policy`;
+
+/** A scoped acquisition and its CLI helpers share the policy captured beside their input tree. */
+export function checkExecutionPolicyCompatibility(root: string): void {
+  const acquisition = process.env.WORKBENCH_ACQUISITION_POLICY_SOURCE;
+  const owner = process.env.WORKBENCH_LOCAL_CONFIG_ROOT;
+  if (acquisition && owner && process.env.WORKBENCH_EPHEMERAL_CHECKOUT === "1" && realpathSync(root) === acquisition) {
+    const policy = acquisitionPolicyDirectory(acquisition);
+    if (!hasCollectionProject(policy)) throw new Error("Captured acquisition policy is unavailable");
+    checkPolicyCompatibility(policy, owner);
+  } else checkPolicyCompatibility(root);
+}
+
 /** Carry the performed host review across managed process boundaries, retaining exact project and local contents. */
 export function policyExecutionEnvironment(root: string): NodeJS.ProcessEnv {
   if (!resolveLocalCollections(root).length) return {};

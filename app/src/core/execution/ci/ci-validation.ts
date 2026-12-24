@@ -6,10 +6,12 @@ import { registryRequest } from "../../artifacts/registry-api.js";
 import { renderCIWorkflow, renderCIPipeline } from "./ci-workflows.js";
 import { record, strings } from "../../runtime/values.mjs";
 import { processCancellation } from "../../runtime/owned-child.mjs";
+import { checkSuiteWarnings } from "../checks/check-configuration.js";
 
 /** Explicit server-side schema validation does not create pipelines or execute any jobs. */
 export async function validateHostedCI(root: string, remote: string, live = false, signal?: AbortSignal) {
   const destination = ciDestination(root, remote);
+  const warnings = checkSuiteWarnings(root);
   const documents = [
     { name: "workflow", content: renderCIWorkflow(root, destination) },
     { name: "pipeline", content: renderCIPipeline(root, destination) },
@@ -23,6 +25,7 @@ export async function validateHostedCI(root: string, remote: string, live = fals
       provider: destination.provider,
       scope: "local" as const,
       valid: true,
+      warnings,
       documents: documents.map((document) => document.name),
     };
   if (destination.provider !== CIProvider.GitLab)
@@ -57,7 +60,7 @@ export async function validateHostedCI(root: string, remote: string, live = fals
         );
       results.push({ name: document.name, warnings });
     }
-    return { provider: destination.provider, scope: "server" as const, valid: true, documents: results };
+    return { provider: destination.provider, scope: "server" as const, valid: true, warnings, documents: results };
   } finally {
     owner?.close();
   }

@@ -209,6 +209,7 @@ export async function withScopedCheckGroups(
           outputs: source.inputScope.outputs ?? [],
           source: source.scopedSource,
           backend,
+          preparedInputs: [...new Set(fresh.flatMap(({ preparedInputs }) => preparedInputs ?? []))],
           luaTrees: fresh
             .flatMap(({ command }) => {
               const index = command.indexOf("lua-check-exec");

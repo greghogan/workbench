@@ -112,9 +112,10 @@ async function executeGate(
     (options.role?.length ?? 0) > 0 || (options.excludeRole?.length ?? 0) > 0 || options.checkName !== undefined;
   const prepared = options.offline ?? currentExecutionEnvironment().WORKBENCH_OFFLINE === "1";
   const combined = mode === "check" && !focused && !prepared && options.stage === undefined;
+  const publicationStage = mode === "pre-push" || options.stage === "pre-push";
   const linuxOffline =
     process.platform === "linux" &&
-    mode !== "pre-push" &&
+    !publicationStage &&
     options.network !== CheckNetwork.Online &&
     !options.extended &&
     !named?.online &&
@@ -122,7 +123,7 @@ async function executeGate(
     !options.role?.some((role) => connectedOperations.has(role));
   const offline = prepared || linuxOffline;
   if (offline) {
-    if (mode === "pre-push" || options.network === CheckNetwork.Online)
+    if (publicationStage || options.network === CheckNetwork.Online)
       throw new Error("Required online checks need a connected environment");
     if (process.platform === "win32") throw new Error("Offline check execution is unavailable on Windows");
     if (
@@ -136,7 +137,7 @@ async function executeGate(
     ...options,
     offline: false,
     network: CheckNetwork.Online,
-    stage: "ci",
+    stage: "pre-push",
     cache: false,
     afterCommit: combined,
   };
@@ -189,7 +190,7 @@ async function executeGate(
       await checkPushPublication(repository, ordinary, endpoint, process.env.WORKBENCH_PUSH_PREFLIGHT === "1");
     }
   }
-  const selected = mode === "pre-push" ? online : options;
+  const selected = publicationStage ? online : options;
   if (options.list) {
     if (combined && options.json) {
       console.log(

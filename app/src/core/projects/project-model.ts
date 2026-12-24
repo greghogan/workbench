@@ -17,9 +17,11 @@ export interface LanguageRoot {
   build_system?: "maven" | "gradle";
   rockspec?: string;
   path: string;
+  checks?: "custom";
   ci_environments?: string[];
   ci_versions?: string[];
   ci_platforms?: string[];
+  ci_managed_architectures?: Record<string, string[]>;
   ci_compatibility?: boolean;
   standard?: string;
   compiler?: CompilerFamily;
@@ -40,6 +42,7 @@ export interface CheckDefinition {
   parallel?: boolean;
   max_workers?: number;
   requires_setup?: boolean;
+  prepared_inputs?: string[];
   requires_build?: string[];
   environment?: string;
   warn_seconds?: number;

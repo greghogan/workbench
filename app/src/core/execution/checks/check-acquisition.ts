@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { buildStorageSettings } from "../../artifacts/builds.js";
 import { finishDependencyPreparation } from "../../artifacts/devcontainer-cache.js";
@@ -9,7 +9,7 @@ import { selfHostedCheckout, workbenchLauncherPath } from "../../distribution/la
 import { createOwnedScratch } from "../../runtime/owned-scratch.mjs";
 import { processCancellation, runOwnedChild } from "../../runtime/owned-child.mjs";
 import { processFailure } from "../../runtime/process-outcome.mjs";
-import { checkPolicyCompatibility } from "../../collections/policy-compatibility.js";
+import { checkExecutionPolicyCompatibility, checkPolicyCompatibility } from "../../collections/policy-compatibility.js";
 import { currentExecutionEnvironment, withExecutionEnvironment } from "../environments/execution-context.js";
 import { inspectChecks } from "./check-inspection.js";
 import { runChecks } from "./check-gate.js";
@@ -40,8 +40,8 @@ export async function acquireCheckInputs(root: string, { staged, ...selection }:
       const tree = staged ? stagedReviewTree(root) : workingReviewTree(root);
       const source = join(snapshot.directory, "source");
       mkdirSync(source);
-      materializeAcquisitionSource(root, tree, source, selection);
-      checkPolicyCompatibility(source, root);
+      const policy = materializeAcquisitionSource(root, tree, source, selection);
+      checkPolicyCompatibility(policy, root);
       const arguments_ = [
         join(distribution, workbenchLauncherPath),
         "prepare",
@@ -74,6 +74,7 @@ export async function acquireCheckInputs(root: string, { staged, ...selection }:
           WORKBENCH_PROJECT_ROOT: source,
           WORKBENCH_LOCAL_CONFIG_ROOT: root,
           WORKBENCH_EPHEMERAL_CHECKOUT: "1",
+          WORKBENCH_ACQUISITION_POLICY_SOURCE: policy !== source ? realpathSync(source) : undefined,
           WORKBENCH_SELF_HOSTED_SOURCE: selfHostedCheckout(root, distribution) ? source : undefined,
           ...(staged ? { WORKBENCH_REVIEW_TREE: tree } : {}),
         },
@@ -94,6 +95,7 @@ export async function acquireCheckInputs(root: string, { staged, ...selection }:
     return;
   }
   if (staged) throw new Error("Staged preparation needs a Git checkout");
+  checkExecutionPolicyCompatibility(root);
   const configuredRoles = new Set(readChecks(root).map(({ role }) => role));
   const role = acquisitionRoles.filter((name) => configuredRoles.has(name));
   const options = { ...selection, role, cache: false };

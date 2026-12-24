@@ -1147,9 +1147,11 @@ export async function writeCIPipeline(
   group?: string,
   resolveImages = false,
 ): Promise<void> {
-  const output = ownedPath(root, path);
+  const output = path === "-" ? undefined : ownedPath(root, path);
   const destination = ciDestination(root, remote);
   if (group && resolveImages) throw new Error("Resolve registry images for the complete CI pipeline");
   const prepared = resolveImages ? await preparePipeline(root, renderContext(root), destination) : undefined;
-  writeAtomic(output, renderCIPipeline(root, destination, group, prepared));
+  const pipeline = renderCIPipeline(root, destination, group, prepared);
+  if (output === undefined) process.stdout.write(pipeline);
+  else writeAtomic(output, pipeline);
 }

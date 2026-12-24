@@ -29,7 +29,7 @@ import { withCacheLocksSync, withCacheLockSync } from "../../storage/cache-lock.
 import type { CheckSelection, planChecks } from "./check-plan.js";
 import {
   recordResultToolBatch,
-  selectedToolRequirements,
+  checkToolRequirements,
   type ResultToolReference,
 } from "../../toolchains/tool-references.js";
 import { withToolCacheAdmission } from "../../toolchains/tool-cache-lock.js";
@@ -171,16 +171,13 @@ export function openCheckReceipt(
     if (!validDirectory) return;
     const detailed = JSON.stringify(report);
     if (Buffer.byteLength(detailed) > maximumReportBytes) throw new Error("check report exceeds cache size limit");
-    const paths = [
-      ...new Set(plan.sessions.map((session) => relative(root, session.directory).split(sep).join("/") || ".")),
-    ];
     return {
       reference: {
         directory,
         storageRoot,
         identity,
         kind: "checks",
-        tools: selectedToolRequirements(root, paths, options),
+        tools: checkToolRequirements(root, plan.sessions, options),
       },
       latest: ownedPath(join(directory, ".."), latestCheckResult),
       detailed,
