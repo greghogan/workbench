@@ -21,6 +21,7 @@ import {
 import { download, extractArchive, stageVerifiedPackageArchive, toolDownloadPath } from "./tool-downloads.js";
 import { execute, executeOwnedTool, findSelectedTool } from "./tool-execution.js";
 
+import { macosSDK } from "../execution/checks/check-macos-isolation.js";
 import { mapWork } from "../execution/checks/work-admission.mjs";
 import { createOwnedScratch, createWindowsDirectoryAlias } from "../runtime/owned-scratch.mjs";
 import { publishCheckedFiles, type CheckedFile } from "../runtime/file-publication.mjs";
@@ -88,6 +89,9 @@ function toolIdentity(root: string, tools: ReturnType<typeof selectedNimTools>, 
 }
 
 function installation(root: string, env: NodeJS.ProcessEnv) {
+  // The pinned Clang runs directly, bypassing Apple's compiler shim. Use the same SDK for the cache key and build.
+  if (process.platform === "darwin" && !env.SDKROOT)
+    env.SDKROOT = required(macosSDK(env), "Select an installed macOS SDK with xcode-select");
   const tools = selectedNimTools(env);
   const inputs = frozenNimbleInputs(root);
   const identity = createHash("sha256")
@@ -100,7 +104,7 @@ function installation(root: string, env: NodeJS.ProcessEnv) {
 }
 
 export async function scopedNimInstallation(root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-  const { identity, destination } = installation(root, env);
+  const { identity, destination } = installation(root, { ...env });
   if (
     !(await preparedTreeReady(join(destination, receipt), join(destination, packageTree), identity, "content", signal))
   )
