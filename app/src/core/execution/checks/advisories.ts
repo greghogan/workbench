@@ -1,3 +1,5 @@
+import { readHackageLock } from "../../toolchains/hackage-metadata.js";
+import { ocamlLockedPackages } from "../../toolchains/ocaml-opam-metadata.js";
 import { usesMaven, type JvmBuildSystem } from "../../toolchains/jvm-build-system.js";
 import { mavenChecksums } from "../../toolchains/maven/maven-lock.mjs";
 import {
@@ -44,6 +46,16 @@ function validResult(value: unknown): value is Result {
 
 /** Query exact locked packages, including tools; advisory absence is not a reachability claim. */
 export function lockedQueries(directory: string, language: string, buildSystem?: JvmBuildSystem): Query[] {
+  if (language === "haskell")
+    return readHackageLock(directory).packages.map(({ name, version }) => ({
+      package: { name, ecosystem: "Hackage" },
+      version,
+    }));
+  if (language === "ocaml")
+    return ocamlLockedPackages(directory).map(({ name, version }) => ({
+      package: { name, ecosystem: "opam" },
+      version,
+    }));
   if (language === "php") {
     const packages = new Map<string, Query>();
     for (const root of [".", "tools", "tools/compat"]) {

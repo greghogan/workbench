@@ -20,6 +20,7 @@ report their results separately for each configured package and format. See the 
 | [C++](../examples/languages/cpp/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Elixir](../examples/languages/elixir/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Go](../examples/languages/go/README.md)                 | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Haskell](../examples/languages/haskell/README.md)       | ✅                | ✅                  | ✅                  | ✅                  | ✅             | ✅               | ✅              | ✅                |
 | [Java](../examples/languages/java/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [JavaScript](../examples/languages/javascript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Kotlin](../examples/languages/kotlin/README.md)         | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
@@ -44,6 +45,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - C++: no advisory; coverage on Native Linux x64.
 - Elixir: coverage on Native Linux x64.
 - Go: coverage on Native Linux x64.
+- Haskell: coverage on Native Linux x64, Nix Linux x64, Guix Linux x64.
 - Java: coverage on Native Linux x64.
 - JavaScript: coverage on Native Linux x64.
 - Kotlin: no format; coverage on Native Linux x64.

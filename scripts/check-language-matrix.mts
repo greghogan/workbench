@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { nativeHostLanguages } from "../app/src/core/toolchains/native/native-host-requirements.mts";
+import { nativeHostLanguages, requiresHostSDK } from "../app/src/core/toolchains/native/native-host-requirements.mts";
 import { referenceLanguages } from "./reference-languages.mts";
 import { readCITargets } from "../app/src/core/execution/ci/support/ci-contract.mjs";
 
@@ -24,24 +24,35 @@ const targets = readCITargets(
   ),
 );
 const rows = referenceLanguages(process.cwd())
-  .map(({ id, name, reference }) => {
+  .map(({ id, name, reference, omitted, roles }) => {
     // Adding a root must keep runner discovery and the installed starter exercise in sync.
-    if (["nim", "ocaml"].includes(id) && !nativeHostLanguages([reference]).includes(id))
+    if (requiresHostSDK(id) && !nativeHostLanguages([reference]).includes(id))
       throw new Error(reference + ": host prerequisites cannot identify the language root");
-    const supported = platforms.map(([, environment, os, architecture]) =>
-      targets.some(
-        (target) =>
-          target.path === reference &&
-          target.environment === environment &&
-          target.os === os &&
-          target.architecture === architecture &&
-          (target.kind === "environment" || (target.kind === "native" && !target.toolchain)) &&
-          target.checks.some((check) => ["test", "coverage"].includes(check.role)),
-      )
-        ? "✅"
-        : "❌",
-    );
-    return { name, row: [`[${name}](../${reference}/README.md)`, ...supported] };
+    const actualRoles = new Set<string>();
+    const coverageHosts: string[] = [];
+    const supported = platforms.map(([label, environment, os, architecture]) => {
+      const checks = targets
+        .filter(
+          (target) =>
+            target.path === reference &&
+            target.environment === environment &&
+            target.os === os &&
+            target.architecture === architecture &&
+            (target.kind === "environment" || (target.kind === "native" && !target.toolchain)),
+        )
+        .flatMap((target) => target.checks);
+      for (const check of checks) actualRoles.add(check.role);
+      if (checks.some((check) => check.role === "coverage")) coverageHosts.push(label);
+      return checks.some((check) => check.role === "test" || check.role === "coverage") ? "✅" : "❌";
+    });
+    for (const role of ["format", "advisory", "coverage"])
+      if (roles.has(role) && !actualRoles.has(role))
+        throw new Error(name + ": starter declares " + role + " but the reference has no target that exercises it");
+    const absent = omitted.filter((role) => !actualRoles.has(role));
+    const differences = omitted.filter((role) => actualRoles.has(role));
+    if (differences.length)
+      console.log(name + ": reference project supplies additional " + differences.join(", ") + " checks.");
+    return { name, omitted: absent, coverageHosts, row: [`[${name}](../${reference}/README.md)`, ...supported] };
   })
   .sort((left, right) => left.name.localeCompare(right.name, "en"));
 const expected = [["Language", ...platforms.map(([name]) => name)], ...rows.map(({ row }) => row)];
@@ -63,3 +74,19 @@ for (let row = 0; row < Math.max(actual.length, expected.length); row++) {
   if (JSON.stringify(actual[row]) !== JSON.stringify(cells))
     throw new Error(`docs/languages.md: expected support matrix row ${cells?.join(" | ") ?? "to be removed"}`);
 }
+
+// A green platform cell can mean a behavioral check alone. Keep missing roles
+// and narrower coverage targets visible without weakening that support claim.
+const exceptions = rows.flatMap(({ name, omitted, coverageHosts }) => {
+  const notes = omitted.map((role) => "no " + role);
+  if (coverageHosts.length && coverageHosts.length !== platforms.length)
+    notes.push("coverage on " + coverageHosts.join(", "));
+  if (!coverageHosts.length && !omitted.includes("coverage"))
+    throw new Error(name + ": declared coverage has no configured target");
+  return notes.length ? ["- " + name + ": " + notes.join("; ") + "."] : [];
+});
+const actualExceptions = section.split("### Check availability")[1]?.match(/^- .+$/gm) ?? [];
+if (exceptions.join("\n") !== actualExceptions.join("\n"))
+  throw new Error(
+    "Update docs/languages.md under Check availability to match the reference checks:\n" + exceptions.join("\n"),
+  );

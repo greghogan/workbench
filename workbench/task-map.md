@@ -24,3 +24,4 @@ No unfinished tasks.
 - [workbench-racket](../examples/languages/racket/workbench/task-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/task-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/task-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/task-map.md)

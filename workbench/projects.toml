@@ -233,3 +233,13 @@ managed_compilers = { nix = "gcc", guix = "gcc" }
 compilers.clang = { minimum = "23.1.4", ci_versions = ["23.1.4"], ci_architectures = ["x64", "arm64"] }
 compilers.gcc = { minimum = "16.2.0", ci_versions = ["16.2.0"], ci_architectures = ["x64", "arm64"] }
 compilers.msvc = { minimum = "14.44.35207", ci_versions = ["14.44.35207"] }
+
+[[project]]
+id = "workbench-haskell"
+name = "haskell"
+path = "examples/languages/haskell"
+
+[[language_root]]
+language = "haskell"
+path = "examples/languages/haskell"
+ci_compatibility = false

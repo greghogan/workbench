@@ -1,3 +1,4 @@
+import type { ToolAdmission } from "../toolchains/tool-cache-lock.js";
 import { registeredSwitches } from "./short-opam.js";
 import { groupByOwner } from "./cache-groups.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
@@ -300,7 +301,7 @@ export interface BuildPruneRequest {
   report: CacheReport;
   dependencies?: boolean | undefined;
   apply?: boolean;
-  admissionHeld?: boolean;
+  lease?: ToolAdmission;
   independentOwners?: boolean;
   progress?: CachePruneObserver | undefined;
   validate?: ((entries: readonly CacheEntry[]) => void) | undefined;
@@ -311,7 +312,7 @@ export function pruneBuildCache({
   report,
   dependencies = false,
   apply = false,
-  admissionHeld = false,
+  lease,
   independentOwners = false,
   progress,
   validate,
@@ -325,7 +326,7 @@ export function pruneBuildCache({
     async function locked(index: number): Promise<void> {
       const identity = owners[index];
       if (identity) {
-        await withBuildLock({ identity }, () => locked(index + 1), admissionHeld);
+        await withBuildLock({ identity }, () => locked(index + 1), lease);
         return;
       }
       await withCacheLocksSync(
@@ -404,7 +405,7 @@ export function pruneBuildCache({
     // acquired a lease since inspection.
     const errors: Error[] = [];
     let completed = 0;
-    if (independentOwners && !validate && !admissionHeld) {
+    if (independentOwners && !validate && !lease) {
       const groups = groupByOwner(selected, (e) => buildOwnerKey(e.identity));
       for (const group of groups.values()) {
         const first = group[0];
@@ -623,12 +624,12 @@ export async function pruneCache({
         true,
         {
           directories: entries.map((entry) => entry.directory),
-          remove: async () => {
+          remove: async (lease) => {
             await pruneBuildCache({
               report: { ...report, entries },
               dependencies: dependencies,
               apply: true,
-              admissionHeld: true,
+              lease,
               progress: progress,
             });
           },

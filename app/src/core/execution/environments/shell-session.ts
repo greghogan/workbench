@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
+import { declaredPackageManager } from "../../toolchains/package-manager-pin.js";
 import { quote } from "../../toolchains/toolchains.js";
 import { developmentEnvironment, type DevelopmentEnvironment } from "./environments.js";
 import { packageManagerEnvironment } from "../../artifacts/package-manager.js";
@@ -136,12 +137,9 @@ export async function shellSession(
   context: ShellContext,
   command: string[],
 ): Promise<number> {
-  const manifest = join(resolve(root, context.path), "package.json");
-  const metadata: unknown = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) : undefined;
+  const directory = resolve(root, context.path);
   const manager =
-    metadata && typeof metadata === "object" && "packageManager" in metadata
-      ? await packageManagerEnvironment(resolve(root, context.path), distribution)
-      : {};
+    declaredPackageManager(directory) === undefined ? {} : await packageManagerEnvironment(directory, distribution);
   const temporary = mkdtempSync(join(tmpdir(), "workbench-shell-"));
   try {
     const bin = join(temporary, "bin");

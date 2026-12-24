@@ -2213,5 +2213,302 @@
         }
       }
     }
+  },
+  "ormolu": {
+    "0.8.1.1": {
+      "linux-x64": {
+        "url": "https://github.com/tweag/ormolu/releases/download/0.8.1.1/ormolu-x86_64-linux.zip",
+        "sha256": "fde2caaf946c1d3507aebfbf848258c7fb19a0794c0b47ac549f83e556195cf2",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The GitHub release records artifact digests without a publisher signature or attestation for these assets.",
+          "source": "https://github.com/tweag/ormolu/releases/tag/0.8.1.1",
+          "checked": "2026-12-23"
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://github.com/tweag/ormolu/releases/download/0.8.1.1/ormolu-aarch64-darwin.zip",
+        "sha256": "532cb006ad4774efb4368b547d95984199741b3d37c01e0056bfb2471f049e99",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The GitHub release records artifact digests without a publisher signature or attestation for these assets.",
+          "source": "https://github.com/tweag/ormolu/releases/tag/0.8.1.1",
+          "checked": "2026-12-23"
+        }
+      },
+      "darwin-x64": {
+        "url": "https://github.com/tweag/ormolu/releases/download/0.8.1.1/ormolu-x86_64-darwin.zip",
+        "sha256": "1fce2c628c2b3bfe35b3c9a78428a4ec2da266a3d070d33d933ff8845e8cb206",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The GitHub release records artifact digests without a publisher signature or attestation for these assets.",
+          "source": "https://github.com/tweag/ormolu/releases/tag/0.8.1.1",
+          "checked": "2026-12-23"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/tweag/ormolu/releases/download/0.8.1.1/ormolu-x86_64-windows.zip",
+        "sha256": "4a7cf83099a18b850143046ff61ba56ba30090918a1a48e7d5bb1cf3eac1a73f",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The GitHub release records artifact digests without a publisher signature or attestation for these assets.",
+          "source": "https://github.com/tweag/ormolu/releases/tag/0.8.1.1",
+          "checked": "2026-12-23"
+        }
+      }
+    }
+  },
+  "hlint": {
+    "3.10": {
+      "linux-x64": {
+        "url": "https://github.com/ndmitchell/hlint/releases/download/v3.10/hlint-3.10-x86_64-linux.tar.gz",
+        "sha256": "ccabc8802a58154699a3583b8dddc5ea2e6d65753a62c45c0e80088ebb16b42b",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The publisher release assets lack signatures and attestations. GHCup's third-party catalog records their digests.",
+          "source": "https://github.com/haskell/ghcup-metadata/blob/develop/ghcup-3rdparty-0.1.0.yaml",
+          "checked": "2026-12-23"
+        }
+      },
+      "darwin-x64": {
+        "url": "https://github.com/ndmitchell/hlint/releases/download/v3.10/hlint-3.10-x86_64-osx.tar.gz",
+        "sha256": "7a3d208fb117999336b35a32a68c476f95e22e232357fea5862250f14493cae5",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The publisher release assets lack signatures and attestations. GHCup's third-party catalog records their digests.",
+          "source": "https://github.com/haskell/ghcup-metadata/blob/develop/ghcup-3rdparty-0.1.0.yaml",
+          "checked": "2026-12-23"
+        }
+      },
+      "win32-x64": {
+        "url": "https://github.com/ndmitchell/hlint/releases/download/v3.10/hlint-3.10-x86_64-windows.zip",
+        "sha256": "9dc50b66771920464910472c5ae2b8eb83d33d4eadebe6d99bf512452ca22a20",
+        "format": "zip",
+        "strip": 1,
+        "bin": ".",
+        "authenticationUnavailable": {
+          "reason": "The publisher release assets lack signatures and attestations. GHCup's third-party catalog records their digests.",
+          "source": "https://github.com/haskell/ghcup-metadata/blob/develop/ghcup-3rdparty-0.1.0.yaml",
+          "checked": "2026-12-23"
+        }
+      }
+    }
+  },
+  "ghc": {
+    "9.12.4": {
+      "linux-x64": {
+        "url": "https://downloads.haskell.org/ghc/9.12.4/ghc-9.12.4-x86_64-deb12-linux.tar.xz",
+        "sha256": "cdc60a66f1c89604975c896b3c7577b079b602d8fb093af0f4b2b0912fa47bd1",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS",
+          "subject": "./ghc-9.12.4-x86_64-deb12-linux.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      },
+      "linux-arm64": {
+        "url": "https://downloads.haskell.org/ghc/9.12.4/ghc-9.12.4-aarch64-deb12-linux.tar.xz",
+        "sha256": "8d093562f4d54b69fc57f94c021138d8595554407bc2828962cf6bdd394a6c97",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS",
+          "subject": "./ghc-9.12.4-aarch64-deb12-linux.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      },
+      "darwin-arm64": {
+        "url": "https://downloads.haskell.org/ghc/9.12.4/ghc-9.12.4-aarch64-apple-darwin.tar.xz",
+        "sha256": "112ef68c250a98638325bf189fb302ec80095934418b0f8a70a7f23718010713",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS",
+          "subject": "./ghc-9.12.4-aarch64-apple-darwin.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.12.4/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      }
+    },
+    "9.14.2": {
+      "linux-x64": {
+        "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-x86_64-deb12-linux.tar.xz",
+        "sha256": "af49b76128d1745c9c279fb2f1bbc8ee09aed4750713f7614a3e228171b9eda7",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS",
+          "subject": "./ghc-9.14.2-x86_64-deb12-linux.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      },
+      "linux-arm64": {
+        "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-aarch64-deb12-linux.tar.xz",
+        "sha256": "3560380ba4fc300ecdbf7b8dfc3b7eac8db9c46bd327e939779b72fdc87efdcb",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS",
+          "subject": "./ghc-9.14.2-aarch64-deb12-linux.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      },
+      "darwin-arm64": {
+        "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-aarch64-apple-darwin.tar.xz",
+        "sha256": "20bcfa20fe2888cd65e0f077813b6f3e0eb692137a71c5ff47785ceb9c050c0d",
+        "format": "tar",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS",
+          "subject": "./ghc-9.14.2-aarch64-apple-darwin.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "build": "ghc",
+        "tarReader": "stream",
+        "archiveLimits": { "entries": 200000 }
+      },
+      "win32-x64": {
+        "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-x86_64-unknown-mingw32.zip",
+        "sha256": "f7269d20f130e5311a02b39d312262496b8ccd9b70759931a89a78307e4ded01",
+        "format": "zip",
+        "strip": 1,
+        "bin": "bin",
+        "checksums": {
+          "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS",
+          "subject": "./ghc-9.14.2-x86_64-unknown-mingw32.zip",
+          "signature": {
+            "url": "https://downloads.haskell.org/ghc/9.14.2/SHA256SUMS.sig",
+            "keys": "scripts/keys/ghc.asc",
+            "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
+          }
+        },
+        "archiveLimits": { "entries": 200000, "retained": 4309781434 }
+      }
+    }
+  },
+  "cabal": {
+    "3.16.1.0": {
+      "linux-x64": {
+        "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-x86_64-linux-deb12.tar.xz",
+        "sha256": "209987f6abdd1119f6b2674a0d1012857a783464774708cb4f3fd9e156ea7bea",
+        "format": "tar",
+        "strip": 0,
+        "bin": ".",
+        "checksums": {
+          "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS",
+          "subject": "cabal-install-3.16.1.0-x86_64-linux-deb12.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS.sig",
+            "keys": "scripts/keys/cabal.asc",
+            "signers": ["1E07C9A1A3088BAD47F74A3E227EE1942B0BDB95"]
+          }
+        }
+      },
+      "linux-arm64": {
+        "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-aarch64-linux-deb12.tar.xz",
+        "sha256": "41d8fc43de1c652c00d85799d0273f8b6600bc71603126bc651ca4e3917a1b84",
+        "format": "tar",
+        "strip": 0,
+        "bin": ".",
+        "checksums": {
+          "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS",
+          "subject": "cabal-install-3.16.1.0-aarch64-linux-deb12.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS.sig",
+            "keys": "scripts/keys/cabal.asc",
+            "signers": ["1E07C9A1A3088BAD47F74A3E227EE1942B0BDB95"]
+          }
+        }
+      },
+      "darwin-arm64": {
+        "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-aarch64-darwin.tar.xz",
+        "sha256": "e02f4561fbce72b198a3c6c81b9f211f9c7cbf40c073f8f2ee59f835dd1dd502",
+        "format": "tar",
+        "strip": 0,
+        "bin": ".",
+        "checksums": {
+          "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS",
+          "subject": "cabal-install-3.16.1.0-aarch64-darwin.tar.xz",
+          "signature": {
+            "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS.sig",
+            "keys": "scripts/keys/cabal.asc",
+            "signers": ["1E07C9A1A3088BAD47F74A3E227EE1942B0BDB95"]
+          }
+        }
+      },
+      "win32-x64": {
+        "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-x86_64-windows.zip",
+        "sha256": "7f760fd4afde9bf3f592d71055c1ad6068d297c45244a3f71a5d7cad484d5afd",
+        "format": "zip",
+        "strip": 0,
+        "bin": ".",
+        "checksums": {
+          "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS",
+          "subject": "cabal-install-3.16.1.0-x86_64-windows.zip",
+          "signature": {
+            "url": "https://downloads.haskell.org/cabal/cabal-install-3.16.1.0/SHA256SUMS.sig",
+            "keys": "scripts/keys/cabal.asc",
+            "signers": ["1E07C9A1A3088BAD47F74A3E227EE1942B0BDB95"]
+          }
+        }
+      }
+    }
   }
 }

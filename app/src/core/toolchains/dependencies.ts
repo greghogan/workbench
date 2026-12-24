@@ -1,3 +1,4 @@
+import { declaredPackageManager } from "./package-manager-pin.js";
 import {
   existsSync,
   lstatSync,
@@ -100,12 +101,13 @@ export function dependencySetup(command: string[]): void {
   if (external && node) {
     if (!process.env.PNPM_CONFIG_STORE_DIR || !process.env.PNPM_CONFIG_VIRTUAL_STORE_DIR)
       throw new Error("external Node setup requires PNPM_CONFIG_STORE_DIR and PNPM_CONFIG_VIRTUAL_STORE_DIR");
-    const metadata = JSON.parse(readFileSync("package.json", "utf8")) as { packageManager?: string };
+    const manager = declaredPackageManager(process.cwd());
     const settings = existsSync("pnpm-workspace.yaml")
       ? ((parse(readFileSync("pnpm-workspace.yaml", "utf8")) as { nodeLinker?: string } | null) ?? {})
       : {};
     if (
-      !metadata.packageManager?.startsWith("pnpm@") ||
+      typeof manager !== "string" ||
+      !manager.startsWith("pnpm@") ||
       (settings.nodeLinker !== undefined && settings.nodeLinker !== "isolated")
     )
       throw new Error("external Node dependency storage requires pinned pnpm with its isolated linker");

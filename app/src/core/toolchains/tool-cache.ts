@@ -8,7 +8,7 @@ import { userDirectory } from "../storage/storage.js";
 import { ownedPath } from "../runtime/paths.js";
 import { cacheAmount, withCacheMeasurementLocks } from "../storage/cache-size.js";
 import { withCacheLocksSync } from "../storage/cache-lock.js";
-import { withToolCacheMaintenance, inspectToolCacheActivity } from "./tool-cache-lock.js";
+import { type ToolAdmission, withToolCacheMaintenance, inspectToolCacheActivity } from "./tool-cache-lock.js";
 import { nativeInstallationPlan, nativeEnvironment } from "./native/native-tools.js";
 import { distributionRoot } from "../projects/project-context.js";
 import { inspectToolReferences, type ToolReferences } from "./tool-references.js";
@@ -344,21 +344,21 @@ export function pruneToolCache(
   report: ToolCacheReport,
   root: string | undefined,
   apply: true,
-  results?: { directories: string[]; remove: () => Promise<void> },
+  results?: { directories: string[]; remove: (lease: ToolAdmission) => Promise<void> },
   progress?: CachePruneObserver,
 ): Promise<ToolCacheEntry[]>;
 export function pruneToolCache(
   report: ToolCacheReport,
   root?: string,
   apply = false,
-  results?: { directories: string[]; remove: () => Promise<void> },
+  results?: { directories: string[]; remove: (lease: ToolAdmission) => Promise<void> },
   progress?: CachePruneObserver,
 ): ToolCacheEntry[] | Promise<ToolCacheEntry[]> {
   const entries = prunableTools(report);
   if (!apply) return entries;
   if (!entries.length) return Promise.resolve(entries);
   return Promise.resolve().then(() =>
-    withToolCacheMaintenance(() =>
+    withToolCacheMaintenance((lease) =>
       withCacheLocksSync(
         entries.filter((entry) => entry.provider === "workbench").map((entry) => entry.directory),
         () =>
@@ -380,7 +380,7 @@ export function pruneToolCache(
                 )
                   throw new Error(`${entry.id}: installation or protection changed; inspect again`);
               }
-              await results?.remove();
+              await results?.remove(lease);
               if (results) {
                 const remaining = new Set(prunableTools(inspectToolCache(root, held)).map((entry) => entry.id));
                 for (const entry of entries)
@@ -439,6 +439,7 @@ export function toolCacheGroup(tool: string): string {
   if (tool === "maven") return "java";
   if (tool === "rakudo" || tool === "raku") return "raku";
   if (tool === "elixir" || tool === "erlang") return "elixir";
+  if (["ghc", "cabal", "ormolu", "hlint"].includes(tool)) return "haskell";
   if (tool === "opam") return "ocaml";
   if (tool === "nim" || tool === "racket") return tool;
   if (tool === "composer" || tool === "xdebug") return "php";

@@ -106,6 +106,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   releases.
 - [workbench:ADR-1H: Nim](decisions/ADR-1H.md) — Pinned Nim and C toolchains, frozen Nimble sources, and native
   releases.
+- [workbench:ADR-1I: Haskell](decisions/ADR-1I.md) — Signed GHC and Cabal tools, frozen Hackage inputs, and compiled
+  releases.
 
 ## Subproject decisions maps
 
@@ -129,3 +131,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-racket](../examples/languages/racket/workbench/decision-map.md)
 - [workbench-ocaml](../examples/languages/ocaml/workbench/decision-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/decision-map.md)
+- [workbench-haskell](../examples/languages/haskell/workbench/decision-map.md)

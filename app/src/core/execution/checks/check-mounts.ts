@@ -12,6 +12,7 @@ import { bundlerInstallation, rubyCheckInstallation, stageBundlerArchives } from
 import { rakuLockFile } from "../../toolchains/raku-lock.mjs";
 import { scopedLuaTree, type LuaTreeRole } from "../../toolchains/lua-check.js";
 import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
+import { scopedHaskellInstallation } from "../../toolchains/haskell-cabal.js";
 import { scopedNimInstallation } from "../../toolchains/nim-nimble.js";
 import { scopedOcamlInstallation } from "../../toolchains/ocaml-opam.js";
 import { scopedRacketInstallation } from "../../toolchains/racket-packages.js";
@@ -453,6 +454,7 @@ interface PreparedMount {
 }
 
 const preparedInputResolvers = {
+  haskell: scopedHaskellInstallation,
   mix: scopedMixInstallation,
   nim: scopedNimInstallation,
   ocaml: scopedOcamlInstallation,

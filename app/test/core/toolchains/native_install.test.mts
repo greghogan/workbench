@@ -949,3 +949,64 @@ test("Linux ARM64 C/C++ installation resolves every required artifact and select
     Object.defineProperty(process, "arch", required(arch, "Expected fixture value"));
   }
 });
+
+test("every native CI platform resolves the declared native tool pins", () => {
+  const readText = core.readText;
+  vi.spyOn(core, "readText").mockImplementation((path) =>
+    path === "/etc/os-release" ? "ID=fixture\n" : readText(path),
+  );
+  const distribution = resolve(import.meta.dirname, "../../../..");
+  const assets = JSON.parse(readFileSync(join(distribution, "scripts/native-assets.json"), "utf8")) as Record<
+    string,
+    Record<string, Record<string, ToolAsset>>
+  >;
+  const llvm = JSON.parse(readFileSync(join(distribution, "scripts/llvm-assets.json"), "utf8")) as Record<
+    string,
+    Record<string, ToolAsset>
+  >;
+  const bootstrap = JSON.parse(readFileSync(join(distribution, "scripts/bootstrap-tools.json"), "utf8")) as Record<
+    string,
+    string
+  >;
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  const arch = Object.getOwnPropertyDescriptor(process, "arch");
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    for (const target of ciMatrix(distribution).native.include) {
+      const os = { linux: "linux", macos: "darwin", windows: "win32" }[target.os];
+      Object.defineProperty(process, "platform", { ...platform, value: os });
+      Object.defineProperty(process, "arch", { ...arch, value: target.architecture });
+      listNativeTools(distribution, target.path);
+      const key = `${String(os)}-${target.architecture}`;
+      for (const tool of nativeTools(resolve(distribution, target.path), distribution)) {
+        if (tool.name === "python" || tool.name === "miri") continue;
+        if (tool.name === "msvc") {
+          expect(os).toBe("win32");
+          expect(tool.version).toBe(readFileSync(join(distribution, target.path, ".msvc-version"), "utf8").trim());
+          continue; // Installed Microsoft SDKs are selected by pin rather than downloaded as archives.
+        }
+        const name = tool.name === "rust" ? "rustup-init" : tool.name;
+        const version = tool.name === "rust" ? required(bootstrap[name], "Bootstrap version") : tool.version;
+        const pinned =
+          name === "llvm"
+            ? required(llvm[version], "Expected fixture value")[key]
+            : required(required(assets[name], "Tool inventory")[version], "Version inventory")[key];
+        if (pinned) expect(pinned.sha256).toMatch(/^[a-f0-9]{64}$/);
+        else {
+          const installation = resolveNativeTool(distribution, resolve(distribution, target.path), tool, key);
+          expect(installation.provider, `${target.path}: ${name} ${version} on ${key}`).toBe("hackage");
+          if (installation.provider === "hackage") {
+            expect(installation.build.root).toMatchObject({ name, version });
+            expect(installation.build.bootstrap.map(({ tool }) => tool.name)).toEqual(["ghc", "cabal"]);
+            expect(installation.build.bootstrap.every(({ asset }) => asset.checksums?.signature)).toBe(true);
+          }
+        }
+      }
+    }
+    expect(log.mock.calls.flat().join("\n")).not.toContain("no bundled installer");
+  } finally {
+    log.mockRestore();
+    Object.defineProperty(process, "platform", required(platform, "Expected fixture value"));
+    Object.defineProperty(process, "arch", required(arch, "Expected fixture value"));
+  }
+});

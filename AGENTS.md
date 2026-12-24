@@ -308,6 +308,18 @@ Decision map: [workbench-nim](examples/languages/nim/workbench/decision-map.md).
 
 Example Nim application.
 
+## workbench-haskell
+
+Applies to: `examples/languages/haskell/` and descendants.
+
+Decision map: [workbench-haskell](examples/languages/haskell/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Haskell application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

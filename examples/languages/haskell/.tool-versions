@@ -1,0 +1,4 @@
+ghc 9.14.2
+cabal 3.16.1.0
+ormolu 0.8.1.1
+hlint 3.10

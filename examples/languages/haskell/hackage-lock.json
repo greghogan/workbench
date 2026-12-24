@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "index_state": "2026-02-01T00:00:00Z",
+  "packages": [
+    {
+      "name": "split",
+      "version": "0.2.5",
+      "revision": 0,
+      "archive_sha256": "52da404e8397c1ab238354c8d4fd9a7e9c5cac8849cc2ce2e45facc85e74a913",
+      "cabal_sha256": "5bc1ae848bfded3087ea3e568908f1b75f56ecde6f02df3fad1a138dd5c783d5"
+    }
+  ]
+}

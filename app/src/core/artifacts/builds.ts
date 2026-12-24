@@ -1,3 +1,21 @@
+export { buildStorageRoots } from "./build-identity.js";
+import {
+  buildStorageRoots,
+  buildOwnerKey,
+  buildReceipt as marker,
+  buildReceipts as markers,
+  ownerScope,
+  readBuildIdentity,
+  type BuildIdentity,
+  type BuildCacheKind,
+} from "./build-identity.js";
+export {
+  buildOwnerKey,
+  latestCheckResult,
+  type BuildIdentity,
+  type BuildCacheKind,
+  readBuildIdentity,
+} from "./build-identity.js";
 import { registeredSwitches } from "../storage/short-opam.js";
 import { luaInputFiles } from "../toolchains/lua-lock.mjs";
 import { opamBuildInputs } from "../toolchains/ocaml-opam-metadata.js";
@@ -23,7 +41,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { distributionRoot } from "../projects/project-context.js";
@@ -36,22 +54,21 @@ import {
   localConfiguration,
   selectedDevelopmentProfile,
 } from "../execution/environments/environments.js";
-import { ownedPath, relativePath } from "../runtime/paths.js";
+import { ownedPath } from "../runtime/paths.js";
 import { storageSettings } from "../configuration/user-config.js";
 import { userDirectory } from "../storage/storage.js";
 import { selectedCompiler, type CompilerSelection } from "../toolchains/compilers.js";
 import { nativeTools, assetFor, toolDirectory } from "../toolchains/native/native-assets.js";
 import { acquisitionIdentity } from "../toolchains/acquisition/artifact-policy.js";
-import { withToolCacheAdmission } from "../toolchains/tool-cache-lock.js";
+import { type ToolAdmission, withToolCacheAdmission } from "../toolchains/tool-cache-lock.js";
 import { guixProfileRegistrations, releaseGuixProfiles } from "./managed-profiles.js";
-import { CacheBusy, withCacheLocksSync, releaseAfterFailure } from "../storage/cache-lock.js";
+import { withOwnedLock, CacheBusy, withCacheLocksSync, releaseAfterFailure } from "../storage/cache-lock.js";
 import { acquireProcessLock, inspectProcessLock, processGone, type ProcessLock } from "../storage/process-lock.js";
 import { declaredCheckEnvironment } from "../configuration/language-config.js";
 import { invalidateCacheSize, withCacheMeasurementLocks } from "../storage/cache-size.js";
 import { recoverCacheDestinationSync, removeOwnedCacheSync } from "../storage/cache-operations.js";
 import { compactDigest } from "../runtime/compact-digest.js";
 
-const marker = ".workbench-build.json";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 24);
 const nodeInputs = [".node-version", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"];
 const compilerInputs = [
@@ -86,6 +103,7 @@ const languageInputs: Record<string, string[]> = {
   raku: [".tool-versions", ...rakuInputFiles],
   racket: racketInputs,
   nim: [nimbleLockFile, nimbleSourcesFile],
+  haskell: ["cabal.project", "cabal.project.freeze", "hackage-lock.json"],
   perl: [".perl-version", ...cpanInputFiles],
   lua: [".tool-versions", ...luaInputFiles],
   php: [
@@ -105,29 +123,6 @@ const languageInputs: Record<string, string[]> = {
     "tools/compat/.composer/checksums.json",
   ],
 };
-
-export interface BuildIdentity {
-  checkout: string;
-  root: string;
-  environment: CheckEnvironment;
-  fingerprint: string;
-  localCI?: { image: string; target: string };
-}
-
-export type BuildCacheKind = "builds" | "dependencies" | "checks" | "logs";
-export const latestCheckResult = "latest-result";
-const markers: Record<BuildCacheKind, string> = {
-  builds: marker,
-  dependencies: ".workbench-dependencies.json",
-  checks: ".workbench-check-result.json",
-  logs: ".workbench-check-logs.json",
-};
-const ownerScope = (identity: BuildIdentity) =>
-  [identity.root, identity.localCI?.image ?? null, identity.localCI?.target ?? null] as const;
-
-/** All environments and generations of one owner use the same build lock. */
-export const buildOwnerKey = (identity: BuildIdentity): string =>
-  JSON.stringify([identity.checkout, ...ownerScope(identity)]);
 
 export interface BuildPaths {
   microsoftSDK?: ResolvedMicrosoftSDK;
@@ -163,15 +158,6 @@ export function buildStorageSettings(root?: string): { external: boolean; root: 
 /** Container mounts and local CI retain their host checkout's cache/lock identity. */
 export function buildCheckout(root: string): string {
   return currentExecutionEnvironment().WORKBENCH_CONTAINER_CHECKOUT ?? root;
-}
-
-export function buildStorageRoots(storageRoot: string, identity: Pick<BuildIdentity, "checkout" | "root">) {
-  const suffix = `${compactDigest(identity.checkout)}/${compactDigest(identity.root)}`;
-  return {
-    roots: ownedPath(join(storageRoot, "builds"), suffix),
-    dependencyRoots: ownedPath(join(storageRoot, "dependencies"), suffix),
-    checkRoots: ownedPath(join(storageRoot, "check-results"), suffix),
-  };
 }
 
 /** Remove only empty grouping directories; concurrent writers and unknown contents remain intact. */
@@ -241,38 +227,6 @@ export function prepareCheckLogs(storageRoot: string, checkout: string, root: st
   } else writeAtomic(receipt, JSON.stringify(identity), 0o600);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   return directory;
-}
-
-/** Receipts are untrusted cache input; validate before using them to select cleanup paths or locks. */
-export function readBuildIdentity(directory: string, filename: string): BuildIdentity {
-  const receipt = ownedPath(directory, filename);
-  if (!existsSync(receipt) || !lstatSync(receipt).isFile()) throw new Error(`${directory}: unowned build directory`);
-  const value = JSON.parse(readText(receipt)) as BuildIdentity | null;
-  if (
-    !value ||
-    typeof value.checkout !== "string" ||
-    !(isAbsolute(value.checkout) || win32.isAbsolute(value.checkout)) ||
-    typeof value.root !== "string" ||
-    !["native", "guix", "nix", "nix-docker", "devcontainer"].includes(value.environment) ||
-    typeof value.fingerprint !== "string" ||
-    !/^[a-f0-9]{24}$/.test(value.fingerprint)
-  )
-    throw new Error(`${receipt}: invalid build ownership`);
-  relativePath(value.root.split(sep).join("/"), receipt, true);
-  const localCI: unknown = value.localCI;
-  if (
-    localCI !== undefined &&
-    (typeof localCI !== "object" ||
-      localCI === null ||
-      !("image" in localCI) ||
-      typeof localCI.image !== "string" ||
-      !localCI.image.length ||
-      !("target" in localCI) ||
-      typeof localCI.target !== "string" ||
-      !localCI.target.length)
-  )
-    throw new Error(`${receipt}: invalid local CI ownership`);
-  return value;
 }
 
 /** Shared inspection and deletion preflight for an externally stored, owned generation. */
@@ -367,6 +321,7 @@ export function buildPaths(
       ...readdirSync(directory).filter(
         (file) =>
           (languages.includes("nim") && file.endsWith(".nimble")) ||
+          (languages.includes("haskell") && file.endsWith(".cabal")) ||
           (environment === "guix" && file !== "channels.scm" && file.endsWith(".scm")) ||
           ((environment === "nix" || environment === "nix-docker") && file.endsWith(".nix")),
       ),
@@ -471,7 +426,7 @@ export function buildPaths(
     compilerSelection.compilerUse !== "none" &&
     execution.WORKBENCH_PREPARED !== "1" &&
     execution.WORKBENCH_DEVCONTAINER !== "1" &&
-    languages.some((language) => ["nim", "ocaml", "racket"].includes(language))
+    languages.some((language) => ["haskell", "nim", "ocaml", "racket"].includes(language))
   ) {
     const owner = execution.WORKBENCH_LOCAL_CONFIG_ROOT;
     const packageCheckout = !execution.WORKBENCH_CONTAINER_CHECKOUT && owner ? realpathSync(owner) : checkout;
@@ -758,17 +713,17 @@ function packageDependencyOwner({ identity, packageDependencies }: BuildOwnershi
   return undefined;
 }
 
-export function withBuildLock<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, admissionHeld = false): T {
+export function withBuildLock<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, lease?: ToolAdmission): T {
   const packageOwner = packageDependencyOwner(paths);
-  const lock = () => lockBuild(paths, action, admissionHeld);
-  return packageOwner ? lockBuild(packageOwner, lock, admissionHeld) : lock();
+  const lock = () => lockBuild(paths, action, lease);
+  return packageOwner ? lockBuild(packageOwner, lock, lease) : lock();
 }
 
-function lockBuild<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, admissionHeld: boolean): T {
+function lockBuild<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, lease: ToolAdmission | undefined): T {
   // One lock spans local/external selections and storage-root changes without requiring the external disk in local mode.
   const lock = buildLockDirectory(paths.identity);
   const acquire = () => acquireProcessLock(lock);
-  const owner = admissionHeld ? acquire() : withToolCacheAdmission(acquire);
+  const owner = lease ? acquire() : withToolCacheAdmission(acquire);
   if (!owner)
     throw new CacheBusy(`${lock}: another build or cleanup may be active; inspect before removing a stale lock`);
   const invalidate = () => {
@@ -781,36 +736,14 @@ function lockBuild<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, 
       owner.release();
     }
   };
-  let result: T;
-  try {
-    invalidate();
-    result = action(owner);
-  } catch (failure) {
-    releaseAfterFailure(
-      () => {
-        release();
-      },
-      failure,
-      "Build and ownership release both failed",
-    );
-  }
-  if (result instanceof Promise)
-    return result.then(
-      (value: unknown) => {
-        release();
-        return value;
-      },
-      (failure: unknown) =>
-        releaseAfterFailure(
-          () => {
-            release();
-          },
-          failure,
-          "Build and ownership release both failed",
-        ),
-    ) as T;
-  release();
-  return result;
+  return withOwnedLock(
+    () => {
+      invalidate();
+      return action(owner);
+    },
+    release,
+    "Build and ownership release both failed",
+  );
 }
 
 export function buildReceiptStamp({ directory, kind }: CheckBuildGeneration) {

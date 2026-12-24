@@ -247,7 +247,7 @@ export async function revalidateCheckResults<T>(
 export function saveCheckReceipts(receipts: readonly PreparedCheckReceipt[]): void {
   if (!receipts.length) return;
   const locks = [...new Set(receipts.flatMap(({ reference, latest }) => [reference.directory, latest]))].sort();
-  withToolCacheAdmission(() => {
+  withToolCacheAdmission((lease) => {
     withCacheLocksSync(locks, () => {
       for (const {
         reference: { directory, storageRoot, identity },
@@ -259,7 +259,7 @@ export function saveCheckReceipts(receipts: readonly PreparedCheckReceipt[]): vo
       }
       recordResultToolBatch(
         receipts.map(({ reference }) => reference),
-        true,
+        lease,
       );
       for (const {
         reference: { directory },
