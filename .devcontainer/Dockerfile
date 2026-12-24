@@ -2,13 +2,14 @@ FROM node:24-trixie@sha256:6e5d4c38403930b420404f190be8563396dca2bd156a6cb472270
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 COPY --from=node-bootstrap /usr/local /usr/local
 COPY --from=node-bootstrap /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN printf 'Acquire::Retries "3";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80workbench-retries \
+RUN --mount=type=bind,source=app/src/core/toolchains/native/linux-sdk.mts,target=/tmp/sdk.mts \
+    printf 'Acquire::Retries "3";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80workbench-retries \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt update \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt upgrade --no-install-recommends -y \
-    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt install --no-install-recommends -y ca-certificates curl git gnupg python3 gcc g++ make musl-tools bubblewrap \
-       bzip2 zip unzip xz-utils zstd pkg-config binutils libzstd1 libedit2 libncurses6 zlib1g liblzma5 libssl-dev libyaml-dev libffi-dev libxml2-dev libonig-dev zlib1g-dev libcurl4-openssl-dev autoconf \
-       libglib2.0-0t64 libnspr4 libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libdbus-1-3 \
-       libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libexpat1 libxcb1 libxkbcommon0 libudev1 libasound2t64 libatspi2.0-0t64 fonts-liberation \
+    && node --input-type=module -e 'import { linuxImageSdkPackages } from "/tmp/sdk.mts"; console.log(linuxImageSdkPackages(process.arch, true).join("\n"))' > /tmp/sdk-packages \
+    && xargs -a /tmp/sdk-packages apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt install --no-install-recommends -y \
+       ca-certificates curl git gnupg python3 perl musl-tools bubblewrap bzip2 zip unzip xz-utils zstd libzstd1 libedit2 liblzma5 \
+    && rm /tmp/sdk-packages \
     && mkdir -p /usr/local/share/workbench \
     && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > /usr/local/share/workbench/os-packages.tsv \
     && rm -rf /var/lib/apt/lists/*

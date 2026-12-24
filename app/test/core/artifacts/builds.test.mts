@@ -1,6 +1,7 @@
 import { ownDisposableBuild, recoverDisposableBuilds } from "../../../src/core/storage/disposable-builds.ts";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   readdirSync,
   existsSync,
   mkdirSync,
@@ -28,9 +29,11 @@ import {
   prepareBuild,
   waitForBuildUse,
   withBuildLock,
+  withBuildUse,
 } from "../../../src/core/artifacts/builds.ts";
 import { acquireProcessLock } from "../../../src/core/storage/process-lock.ts";
 import { required } from "../../../src/core/runtime/values.mjs";
+import { withExecutionEnvironment } from "../../../src/core/execution/environments/execution-context.ts";
 
 const temporary: string[] = [];
 test("default Windows storage leaves room for MSVC compiler-generated object paths", () => {
@@ -115,6 +118,46 @@ test("disposable check cleanup preserves a neighboring unowned generation and ex
   expect(readFileSync(join(neighbor, "keep"), "utf8")).toBe("unknown ownership");
 });
 
+test("acquisition snapshots retain package generations under the checkout's ownership", async () => {
+  const { root, temporaryRoot } = fixture(["racket"]);
+  vi.stubEnv("WORKBENCH_PREPARED", undefined);
+  vi.stubEnv("WORKBENCH_DEVCONTAINER", undefined);
+  writeFileSync(join(root, "racket.lock.json"), "locked packages");
+  const working = buildPaths(root, root, "native");
+  const snapshot = join(temporaryRoot, "snapshot");
+  cpSync(root, snapshot, { recursive: true });
+  const captured = () =>
+    withExecutionEnvironment({ ...process.env, WORKBENCH_LOCAL_CONFIG_ROOT: root }, () =>
+      buildPaths(snapshot, snapshot, "native"),
+    );
+  const acquired = captured();
+
+  expect(acquired.directory).not.toBe(working.directory);
+  expect(acquired.dependencies).not.toBe(working.dependencies);
+  expect(acquired.packageDependencies).toEqual({ directory: working.dependencies, identity: working.identity });
+  expect(buildEnvironment(acquired).WORKBENCH_PACKAGE_DEPENDENCIES_DIR).toBe(working.dependencies);
+
+  const disposable: CheckBuildGeneration[] = [];
+  withBuildLock(acquired, () => {
+    expect(existsSync(buildLockDirectory(working.identity))).toBe(true);
+    prepareBuild(acquired, (generation) => {
+      if (generation.identity.checkout === snapshot) disposable.push(generation);
+    });
+    writeFileSync(join(working.dependencies, "prepared"), "package data");
+  });
+  for (const generation of disposable) expect(cleanCheckBuild(generation)).toBe(true);
+  expect(existsSync(acquired.dependencies)).toBe(false);
+  expect(readFileSync(join(working.dependencies, "prepared"), "utf8")).toBe("package data");
+  await withBuildUse(acquired, () => {
+    expect(() => {
+      cleanBuilds(working, true);
+    }).toThrow(/development session or unresolved build user is active/);
+    return Promise.resolve();
+  });
+
+  writeFileSync(join(snapshot, "racket.lock.json"), "updated packages");
+  expect(captured().packageDependencies?.directory).not.toBe(working.dependencies);
+});
 test("build use waits for a live cleanup and observes cancellation", async () => {
   const { paths } = fixture();
   const directory = buildLockDirectory(paths.identity);

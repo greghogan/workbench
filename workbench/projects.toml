@@ -197,3 +197,13 @@ path = "examples/languages/elixir"
 ci_compatibility = false
 language = "elixir"
 path = "examples/languages/elixir"
+
+[[project]]
+id = "workbench-racket"
+name = "racket"
+path = "examples/languages/racket"
+
+[[language_root]]
+ci_compatibility = false
+language = "racket"
+path = "examples/languages/racket"

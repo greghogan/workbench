@@ -106,6 +106,18 @@ const adapters: Record<string, ToolAdapter> = {
       },
     ],
   },
+  racket: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [
+      {
+        ...probeFor(version)("racket", "Racket CS"),
+        args: ["-e", "(begin (unless (eq? 'chez-scheme (system-type 'vm)) (exit 1)) (display (version)))"],
+        match: "exact",
+      },
+    ],
+  },
   elixir: {
     installer: "artifact",
     environment: "artifact",

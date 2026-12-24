@@ -41,11 +41,12 @@ class FailureCollector {
     if (this.head.length < 4) this.head.push(line);
     this.tail.push(line);
     if (this.tail.length > 10) this.tail.shift();
-    const source = /(?:\.(?:java|[cm]?[jt]sx?|[ch](?:pp|xx)?|rs|go|py|rb|php):(?:\d|\[\d)|^\s*-->\s*\S+:\d+)/i.test(
-      line.text,
-    );
+    const source =
+      /(?:\.(?:java|[cm]?[jt]sx?|[ch](?:pp|xx)?|rs|go|py|rb|php|rkt|hs|ml[i]?|nim|exs?|kt|lua|pl|raku|rakumod):(?:\d|\[\d)|^\s*-->\s*\S+:\d+|\.nim\(\d+,\s*\d+\)|File "[^"]+\.mli?", line \d+)/i.test(
+        line.text,
+      );
     const diagnostic =
-      /(?:\b(?:warning|error|fatal)(?:\[[^\]]+\])?:|\[(?:WARNING|ERROR)\]|^\s*(?:Caused by:|AssertionError|Error:))/i.test(
+      /(?:\b(?:warning|error|fatal)(?:\[[^\]]+\])?:|\[(?:WARNING|ERROR)\]|^\s*(?:Caused by:|AssertionError|Error:|#=+ ERROR\b|OpamSolution\.Fetch_fail\b|cabal: failed to))/i.test(
         line.text,
       ) && !/warnings found and -Werror|BUILD FAILURE|compilation failure/i.test(line.text);
     // Source locations have their own budget so a warning flood cannot hide the compiler's cause.

@@ -12,6 +12,8 @@ import {
 import { inspectBuildCache } from "../../../../src/core/storage/build-cache.ts";
 import { configFromData } from "../../../../src/core/projects/project-configuration.ts";
 import { checkCacheFixtures } from "../../../fixtures/check-cache.mjs";
+import { checkCompilerUse, checkPolicy } from "../../../../src/core/execution/checks/check-plan.ts";
+import { checkExecutionDescription } from "../../../../src/core/execution/checks/check-configuration.ts";
 
 vi.mock("node:os", async (original) => ({
   ...(await original<typeof import("node:os")>()),
@@ -31,6 +33,15 @@ vi.mock("node:child_process", async (original) => {
 });
 
 const fixture = checkCacheFixtures();
+
+test("prepared package bindings participate in check evidence and require setup", () => {
+  const check = required(fixture().plan.sessions[0]?.checks[0], "fixture check");
+  const input = { name: "Run application", role: "test", command: ["test"], prepared_inputs: ["racket"] };
+  expect(checkPolicy(input).preparedInputs).toEqual(["racket"]);
+  expect(() => checkPolicy({ ...input, requires_setup: false })).toThrow(/requires a check that depends on setup/);
+  expect(() => checkPolicy({ ...input, prepared_inputs: ["unknown"] })).toThrow(/expected a list drawn from/);
+  expect(checkExecutionDescription({ ...check, ...checkPolicy(input) })).not.toEqual(checkExecutionDescription(check));
+});
 
 test("an edited executable with the same size and restored modification time invalidates its saved digest", () => {
   const { base } = fixture();

@@ -37,8 +37,8 @@ uses its latest patch, and support-boundary changes receive review under ADR-12.
 selected. LLVM is always required, including for GCC development. Managed environments retain their own compiler pins
 and must include GCC if selecting it.
 
-On native Linux, Workbench installs LLVM 23's required ICU 70 runtime privately in its toolchain cache, authenticating
-Ubuntu's signed package metadata and the pinned package. The host's system ICU and SDK remain selected normally. GnuPG,
+On native Linux, Workbench uses system libraries for the retained LLVM 23.1.4 tools. Older Clang compatibility
+archives use the private runtime libraries declared in the verified LLVM catalog. GnuPG,
 binutils, and XZ utilities are installation prerequisites. Filtered LLVM caches retain the required tools and runtime;
 cache deletion requires explicit tool installation again. Each language owns its LLVM inclusion filter under the
 Workbench language definitions. Filters omit LLVM static development libraries and Fortran resources, retaining C/C++

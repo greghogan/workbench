@@ -2,6 +2,7 @@ import { luaInputFiles } from "../toolchains/lua-lock.mjs";
 import { kotlinGradleInputs, usesMaven } from "../toolchains/jvm-build-system.js";
 import { inputStamp } from "../runtime/file-identity.js";
 import { rakuInputFiles } from "../toolchains/raku-lock.mjs";
+import { racketInputs } from "../toolchains/racket-lock.mjs";
 import { cpanInputFiles } from "../toolchains/cpan-lock.mjs";
 import { projectPaths } from "../projects/project-paths.js";
 import { currentExecutionEnvironment } from "../execution/environments/execution-context.js";
@@ -80,6 +81,7 @@ const languageInputs: Record<string, string[]> = {
   go: [".go-version", "go.mod", "go.sum"],
   ruby: [".ruby-version", "Gemfile", "Gemfile.lock"],
   raku: [".tool-versions", ...rakuInputFiles],
+  racket: racketInputs,
   perl: [".perl-version", ...cpanInputFiles],
   lua: [".tool-versions", ...luaInputFiles],
   php: [
@@ -135,6 +137,7 @@ export interface BuildPaths {
   directory: string;
   dependencyRoots: string;
   dependencies: string;
+  packageDependencies?: { identity: BuildIdentity; directory: string };
   pnpmStore: string;
   inputs: string[];
   identity: BuildIdentity;
@@ -326,8 +329,9 @@ export function buildPaths(
   if (storage.external && (!inside || (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${sep}`))))
     throw new Error("build storage must be outside the project checkout");
   const checkout = buildCheckout(root);
-  const image = currentExecutionEnvironment().WORKBENCH_LOCAL_CI_IMAGE;
-  const target = currentExecutionEnvironment().WORKBENCH_CI_TARGET;
+  const execution = currentExecutionEnvironment();
+  const image = execution.WORKBENCH_LOCAL_CI_IMAGE;
+  const target = execution.WORKBENCH_CI_TARGET;
   if (image !== undefined && (!image || !target)) throw new Error("local CI requires an image and target");
   const localCI = image && target ? { image, target } : undefined;
   const compiler = inspectTools ? selectedCompiler(directory, { ...compilerSelection, environment }) : undefined;
@@ -449,6 +453,28 @@ export function buildPaths(
     ...(localCI ? { localCI } : {}),
   };
   const { roots, dependencyRoots } = buildStorageRoots(storageRoot, identity);
+  const dependencies = ownedPath(dependencyRoots, `${environment}-${fingerprint}`);
+  // Package trees survive an acquisition snapshot; its mutable outputs still belong to the snapshot.
+  let packageDependencies: BuildPaths["packageDependencies"];
+  if (
+    storage.external &&
+    environment === "native" &&
+    compilerSelection.compilerUse !== "none" &&
+    execution.WORKBENCH_PREPARED !== "1" &&
+    execution.WORKBENCH_DEVCONTAINER !== "1" &&
+    languages.some((language) => ["racket"].includes(language))
+  ) {
+    const owner = execution.WORKBENCH_LOCAL_CONFIG_ROOT;
+    const packageCheckout = !execution.WORKBENCH_CONTAINER_CHECKOUT && owner ? realpathSync(owner) : checkout;
+    const packageIdentity = { ...identity, checkout: packageCheckout };
+    packageDependencies = {
+      identity: packageIdentity,
+      directory:
+        packageCheckout === checkout
+          ? dependencies
+          : ownedPath(buildStorageRoots(storageRoot, packageIdentity).dependencyRoots, `${environment}-${fingerprint}`),
+    };
+  }
   return {
     ...(microsoftSDK ? { microsoftSDK } : {}),
     external: storage.external,
@@ -464,7 +490,8 @@ export function buildPaths(
         ? join(directory, "build", `${environment}-${fingerprint}`)
         : join(directory, "build"),
     dependencyRoots,
-    dependencies: ownedPath(dependencyRoots, `${environment}-${fingerprint}`),
+    dependencies,
+    ...(packageDependencies ? { packageDependencies } : {}),
     pnpmStore: ownedPath(storageRoot, "downloads/pnpm"),
     inputs: [...inputs.map((file) => join(directory, file)), ...containerInputs.map((file) => join(root, file))],
     identity,
@@ -485,11 +512,16 @@ export function prepareBuild(paths: BuildPaths, created?: (generation: CheckBuil
       prepareOwnedDirectory(join(paths.projectDirectory, "build"), paths.directory, marker, paths.identity);
     return;
   }
-  const { identity, storageRoot, directory, dependencies } = paths;
+  const { identity, storageRoot, directory, dependencies, packageDependencies } = paths;
   if (prepareOwnedDirectory(paths.base, directory, marker, identity))
     created?.({ directory, kind: "builds", identity, storageRoot });
   if (prepareBuildDependencies(paths))
     created?.({ directory: dependencies, kind: "dependencies", identity, storageRoot });
+  if (packageDependencies && packageDependencies.directory !== dependencies) {
+    const { identity, directory } = packageDependencies;
+    if (prepareBuildDependencies({ storageRoot, identity, dependencies: directory }))
+      created?.({ directory, kind: "dependencies", identity, storageRoot });
+  }
   ownedPath(paths.storageRoot, "downloads/pnpm");
   mkdirSync(paths.pnpmStore, { recursive: true, mode: 0o700 });
 }
@@ -553,6 +585,7 @@ export function buildEnvironment(
     WORKBENCH_STORAGE_EXTERNAL: String(paths.external),
     WORKBENCH_STORAGE_ROOT: paths.storageRoot,
     WORKBENCH_STORAGE_PROJECT: paths.projectDirectory,
+    ...(paths.packageDependencies ? { WORKBENCH_PACKAGE_DEPENDENCIES_DIR: paths.packageDependencies.directory } : {}),
     ...(paths.maven ? { WORKBENCH_MAVEN_REPOSITORY: ownedPath(paths.storageRoot, "downloads/maven") } : {}),
     ...(paths.languages.includes("php")
       ? { WORKBENCH_COMPOSER_CACHE: ownedPath(paths.storageRoot, "downloads/composer") }
@@ -683,10 +716,13 @@ export async function waitForBuildUse(
 
 /** Register before launch. The caller records and drains children before releasing use. */
 export async function withBuildUse<T>(
-  paths: Pick<BuildPaths, "identity">,
+  paths: BuildOwnership,
   action: (owner: ProcessLock) => Promise<T>,
   wait?: Parameters<typeof waitForBuildUse>[1],
 ): Promise<T> {
+  const packageOwner = packageDependencyOwner(paths);
+  if (packageOwner)
+    return withBuildUse(packageOwner, () => withBuildUse({ identity: paths.identity }, action, wait), wait);
   const owner = await waitForBuildUse(paths, wait);
   let result: T;
   try {
@@ -704,11 +740,22 @@ export async function withBuildUse<T>(
   return result;
 }
 
-export function withBuildLock<T>(
-  paths: Pick<BuildPaths, "identity"> & Partial<Pick<BuildPaths, "directory" | "dependencies">>,
-  action: (owner: ProcessLock) => T,
-  admissionHeld = false,
-): T {
+type BuildOwnership = Pick<BuildPaths, "identity"> &
+  Partial<Pick<BuildPaths, "directory" | "dependencies" | "packageDependencies">>;
+
+function packageDependencyOwner({ identity, packageDependencies }: BuildOwnership): BuildOwnership | undefined {
+  if (packageDependencies && packageDependencies.identity.checkout !== identity.checkout)
+    return { identity: packageDependencies.identity, dependencies: packageDependencies.directory };
+  return undefined;
+}
+
+export function withBuildLock<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, admissionHeld = false): T {
+  const packageOwner = packageDependencyOwner(paths);
+  const lock = () => lockBuild(paths, action, admissionHeld);
+  return packageOwner ? lockBuild(packageOwner, lock, admissionHeld) : lock();
+}
+
+function lockBuild<T>(paths: BuildOwnership, action: (owner: ProcessLock) => T, admissionHeld: boolean): T {
   // One lock spans local/external selections and storage-root changes without requiring the external disk in local mode.
   const lock = buildLockDirectory(paths.identity);
   const acquire = () => acquireProcessLock(lock);
@@ -768,7 +815,7 @@ export function cleanCheckBuild(generation: CheckBuildGeneration, stillOwned: ()
     if (!existsSync(directory)) return true;
     if (buildUseBlocker(identity)) return false;
     withCacheLocksSync(
-      kind === "dependencies" ? [directory] : [],
+      kind === "dependencies" ? [directory, ...[]].sort() : [],
       () => {
         withCacheMeasurementLocks([directory], () => {
           if (!stillOwned()) return;
@@ -776,6 +823,7 @@ export function cleanCheckBuild(generation: CheckBuildGeneration, stillOwned: ()
           if (kind === "dependencies") {
             guixProfileRegistrations(directory);
             releaseGuixProfiles(directory);
+            for (const prefix of []) removeOwnedCacheSync(prefix);
           }
           removeOwnedCacheSync(directory);
         });
@@ -806,6 +854,8 @@ export function cleanBuilds(paths: BuildPaths, dependencies = false): void {
         const owner = readBuildGeneration(paths.storageRoot, directory, kind);
         if (buildOwnerKey(owner) === buildOwnerKey(paths.identity)) {
           directories.push(directory);
+          if (kind === "dependencies")
+            for (const prefix of []) registrations.add(prefix);
           if (owner.environment === "guix" || owner.environment === "nix")
             registrations.add(join(paths.dependencyRoots, `${owner.environment}-${owner.fingerprint}`));
         }
@@ -815,7 +865,10 @@ export function cleanBuilds(paths: BuildPaths, dependencies = false): void {
       withCacheMeasurementLocks(directories, () => {
         if (dependencies) for (const directory of directories) guixProfileRegistrations(directory);
         for (const directory of directories) {
-          if (dependencies) releaseGuixProfiles(directory);
+          if (dependencies) {
+            releaseGuixProfiles(directory);
+            for (const prefix of []) removeOwnedCacheSync(prefix);
+          }
           removeOwnedCacheSync(directory);
         }
       });

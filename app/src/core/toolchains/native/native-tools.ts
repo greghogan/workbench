@@ -56,6 +56,8 @@ export function nativeEnvironment(
   }
   delete env.WORKBENCH_CC;
   delete env.WORKBENCH_CXX;
+  for (const key of Object.keys(env))
+    if (/^WORKBENCH_(GHC|CABAL|ORMOLU|HLINT)$/i.test(key)) Reflect.deleteProperty(env, key);
   const paths: string[] = [];
   let rustBin: string | undefined;
   const tools = nativeTools(directory, distribution, selection).filter(
@@ -232,15 +234,15 @@ export function nativeInstallationPlan(root: string, selected?: string, selectio
 export function nativeArtifactDownloads(
   root: string,
   paths: readonly string[],
-  toolchain?: string,
+  selection: NativeToolSelection = {},
   linuxTarget?: string,
 ) {
   const architecture = linuxTarget?.match(/^linux-(x64|arm64)$/)?.[1];
   if (linuxTarget && !architecture) throw new Error(`Unsupported Linux artifact target: ${linuxTarget}`);
   const target = architecture ? { platform: "linux" as const, architecture } : undefined;
-  const selection: NativeToolSelection = target ? { toolchain: toolchain ?? false } : toolchain ? { toolchain } : {};
+  const artifactSelection = target ? { ...selection, toolchain: selection.toolchain ?? false } : selection;
   return paths.flatMap((path) =>
-    resolveNativeInstallation(root, path, selection, undefined, target).flatMap(({ tools }) =>
+    resolveNativeInstallation(root, path, artifactSelection, undefined, target).flatMap(({ tools }) =>
       tools.flatMap((installation) => {
         if (installation.provider !== "artifact") return [];
         const { tool, asset, destination } = installation;
@@ -269,7 +271,8 @@ export function nativePinDeclarations(root: string, selected?: string, selection
   );
 }
 
-function installationPlan(path: string, { tool, asset, destination, provider }: NativeInstallation) {
+function installationPlan(path: string, installation: NativeInstallation) {
+  const { tool, asset, destination, provider } = installation;
   return {
     root: path,
     tool: tool.name,
@@ -322,7 +325,7 @@ export function nativeToolInspection(root: string, selected?: string, selection:
 }
 
 /** Inspect receipts and SDK contents without executing tools, provisioning, or taking a source build lock. */
-function describeArtifact(directory: string, asset: ToolAsset): NativeArtifactInspection {
+function describeArtifact(directory: string, asset: Pick<ToolAsset, "bin" | "sha256">): NativeArtifactInspection {
   const receipt = join(directory, ".workbench-artifact");
   const state = existsSync(receipt)
     ? readText(receipt).trim() === asset.sha256
@@ -534,6 +537,7 @@ export function verifyInstalledTool(
   destination: string | undefined,
   environment: NodeJS.ProcessEnv,
   purpose: "development" | "compatibility" = "development",
+  builtExecutable?: string,
 ): void {
   const env: NodeJS.ProcessEnv = {
     ...environment,
@@ -544,7 +548,9 @@ export function verifyInstalledTool(
   };
   for (const probe of toolProbes(tool, purpose)) {
     let executable: string;
-    if (asset) {
+    if (builtExecutable) {
+      executable = builtExecutable;
+    } else if (asset) {
       executable = artifactExecutable(required(destination, "artifact destination"), asset, probe);
     } else if (tool.name === "python") {
       executable = execute("uv", ["python", "find", "--managed-python", "--system", tool.version], {

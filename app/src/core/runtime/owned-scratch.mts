@@ -203,3 +203,22 @@ export async function createWindowsDirectoryAlias(target: string, pathBudget: nu
     throw error;
   }
 }
+
+/** Only temporary, relocatable tool paths may use a junction. A persistent prefix must stay physical. */
+export async function withWindowsToolDirectory<T>(
+  target: string,
+  budget: number,
+  run: (directory: string) => Promise<T>,
+) {
+  const alias = await createWindowsDirectoryAlias(target, budget);
+  if (!alias) return run(target);
+  let failure: unknown;
+  try {
+    return await run(alias.path);
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await settleCleanup([alias.release], failure);
+  }
+}

@@ -4,6 +4,7 @@ export const languageLabels: Record<string, string> = {
   go: "Go",
   java: "Java",
   javascript: "JavaScript",
+  racket: "Racket",
   php: "PHP",
   perl: "Perl",
   python: "Python",

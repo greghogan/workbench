@@ -7,6 +7,7 @@ import { executeOwnedTool } from "./tool-execution.js";
 import { archivePath, unsafeArchiveText } from "./acquisition/archive-paths.js";
 import { boundTarArchive, extractZipArchive } from "./acquisition/archive-extraction.js";
 import { required } from "../runtime/invariants.js";
+import { copyFileDigest } from "../runtime/file-reads.js";
 import { formatByteCount } from "../runtime/byte-size.js";
 import { redact } from "../diagnostics/diagnostics.mjs";
 import { settleCleanup } from "../diagnostics/diagnostic-errors.mjs";
@@ -35,7 +36,7 @@ import {
   extractVerifiedTar,
   verifyFilteredInstallation,
 } from "./filtered-artifacts.js";
-import type { ArchiveFilter } from "./acquisition/artifact-policy.js";
+import { toolArchiveLimits, type ArchiveFilter } from "./acquisition/artifact-policy.js";
 import {
   authenticateChecksums,
   signatureVerifier,
@@ -80,19 +81,37 @@ export interface ToolAsset extends ArtifactSource {
   phpExtensions?: string[];
   glibcMinimum?: string;
   filter?: ArchiveFilter;
+  runtimeLibraries?: readonly string[];
   signature?: ArtifactSignature;
   checksums?: SignedChecksums;
   authenticationUnavailable?: { reason: string; source: string; checked: string };
   repository?: AptRepository;
   attestation?: ArtifactAttestation;
   zstdWindowLogMax?: number;
-  archiveLimits?: { entries: number };
+  archiveLimits?: { entries: number; retained?: number };
   zipLinks?: Record<string, string>;
   tarReader?: "stream";
 }
 
 export function toolDownloadPath(asset: Pick<ToolAsset, "sha256" | "url">, cache = userDirectory("cache")): string {
   return join(cache, "downloads", `${asset.sha256}-${basename(new URL(asset.url).pathname)}`);
+}
+
+/** Give the extractor a private copy of the exact verified package bytes and the correct decoder suffix. */
+export async function stageVerifiedPackageArchive(
+  source: string,
+  staging: string,
+  asset: { sha256: string; format: "tar" | "zip" },
+  limit: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const target = staging + (asset.format === "tar" ? ".tar.gz" : ".zip");
+  const { digest } = await copyFileDigest(source, target, limit, signal);
+  if (digest !== asset.sha256) {
+    rmSync(target);
+    throw new Error(`Package archive checksum mismatch before extraction: ${basename(staging)}`);
+  }
+  return target;
 }
 
 /** Redirects never downgrade transport. Content is verified before extraction or execution. */
@@ -172,7 +191,7 @@ export async function extractArchive(
   include?: (path: string) => boolean,
   signal?: AbortSignal,
 ): Promise<string> {
-  const limits = { ...artifactLimits, entries: asset.archiveLimits?.entries ?? artifactLimits.entries };
+  const limits = toolArchiveLimits(asset);
   const deadline = AbortSignal.timeout(limits.milliseconds);
   const operation = signal ? AbortSignal.any([signal, deadline]) : deadline;
   operation.throwIfAborted();
@@ -331,13 +350,7 @@ async function installLockedAsset(
     throw new Error(
       `a filtered Zstandard artifact requires a window limit between ${String(zstdWindowLogMinimum)} and ${String(zstdWindowLogLimit)} (at most ${formatByteCount(2 ** zstdWindowLogLimit)} bytes)`,
     );
-  if (
-    asset.archiveLimits &&
-    (!Number.isSafeInteger(asset.archiveLimits.entries) ||
-      asset.archiveLimits.entries < 1 ||
-      asset.archiveLimits.entries > 400_000)
-  )
-    throw new Error("artifact entry override must be between 1 and 400,000");
+  toolArchiveLimits(asset);
   const receipt = join(directory, ".workbench-artifact");
   if (existsSync(receipt)) {
     if (readFileSync(receipt, "utf8").trim() !== asset.sha256)
