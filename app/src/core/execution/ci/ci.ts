@@ -1,4 +1,4 @@
-import { ciArchitectures, ciCoverage } from "./ci-coverage.js";
+import { ciCoverage } from "./ci-coverage.js";
 import { compilerCatalog, isCompilerFamily, type CompilerFamily } from "../../toolchains/compiler-catalog.mjs";
 import { guixChannelFile } from "../environments/managed/managed-contract.mjs";
 import { existsSync } from "node:fs";
@@ -181,8 +181,7 @@ export function ciMatrix(root: string) {
         if (!existsSync(join(directory, file))) throw new Error(`${entry.path}: ${environment} needs ${file}`);
       if (environment === "nix-docker" && !config.checks?.nix_docker_image)
         throw new Error("ci.environments: nix-docker needs checks.nix_docker_image");
-      const architectures = environment === "devcontainer" ? ["x64"] : ciArchitectures(config, "linux");
-      for (const architecture of architectures)
+      for (const architecture of entry.managedArchitectures[environment] ?? [])
         managed.push({
           path: entry.path,
           environment,
