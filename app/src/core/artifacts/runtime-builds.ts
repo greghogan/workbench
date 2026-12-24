@@ -3,7 +3,7 @@ import {
   platformEnvironmentNames,
   platformHostDirectories,
 } from "../execution/environments/host-environment.js";
-import { nativeHostRequirements } from "../toolchains/native/native-host-requirements.mjs";
+import { nativeHostRequirements } from "../toolchains/native/native-host-requirements.mts";
 import { delimiter, isAbsolute, join } from "node:path";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpuBudget } from "../execution/checks/cpu-budget.mjs";
@@ -66,6 +66,32 @@ export async function buildErlang(
   reportImageTool("erlang", "install");
   await run("make", ["install", `DESTDIR=${image}`], options);
   reportImageTool("erlang", "complete");
+  return join(image, destination);
+}
+
+/** Install a verified GHC bindist at its final prefix without publishing it early. */
+export async function installGhcBindist(
+  source: string,
+  staging: string,
+  destination: string,
+  { query, run }: RuntimeBuildCommands,
+): Promise<string> {
+  const env = runtimeBuildEnvironment(query, process.env, process.platform, ["haskell"]);
+  const sdk = nativeHostRequirements(["haskell"]);
+  const missing = sdk.commands.filter((command) => !findTool(command, env));
+  if (missing.length)
+    throw new Error(
+      `The GHC bindist requires host commands ${missing.join(", ")}. Install the host SDK (${sdk.packages.join(", ")}).`,
+    );
+  const options = { cwd: source, env };
+  const image = join(staging, "image");
+  reportImageTool("ghc", "configure");
+  // Use the Linux C driver's linker so incidental host installations do not become bindist requirements.
+  const linker = process.platform === "linux" ? ["--disable-ld-override"] : [];
+  await run("sh", ["./configure", `--prefix=${destination}`, ...linker], options);
+  reportImageTool("ghc", "install");
+  await run("make", ["install", `DESTDIR=${image}`], options);
+  reportImageTool("ghc", "complete");
   return join(image, destination);
 }
 
