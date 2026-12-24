@@ -1,7 +1,7 @@
 import {
   nativeHostLanguages,
   nativeHostRequirements,
-} from "../app/src/core/toolchains/native/native-host-requirements.mjs";
+} from "../app/src/core/toolchains/native/native-host-requirements.mts";
 import { strings } from "../app/src/core/runtime/values.mjs";
 import { acquireCommand } from "../app/src/core/toolchains/acquisition/network-command.mts";
 import { runCIEntry } from "./ci-errors.mts";

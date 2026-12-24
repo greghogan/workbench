@@ -7,6 +7,11 @@ export function readText(path: string): string {
 export function readToml(path: string): unknown {
   return parse(readText(path));
 }
+/** Serialize a filesystem-relative name using the registry separator on every host. */
+export function projectRelative(base: string, path: string) {
+  return safeRelative(base, path).split(sep).join("/");
+}
+
 export function safeRelative(base: string, path: string): string {
   const value = relative(base, path);
   if (value === ".." || value.startsWith(`..${sep}`) || isAbsolute(value)) throw new Error(`${path}: outside ${base}`);

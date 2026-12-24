@@ -25,7 +25,8 @@ import { resolveCheckCommand } from "../../toolchains/toolchains.js";
 import { checkExecution, effectiveCheckWorkers } from "./check-resources.js";
 import { buildCheckout, buildPaths, buildStorageSettings } from "../../artifacts/builds.js";
 import { localConfiguration } from "../environments/environments.js";
-import type { CheckPlan, CheckSelection } from "./check-plan.js";
+import { checkCompilerUse, type CheckPlan, type CheckSelection } from "./check-plan.js";
+import type { CompilerSelection } from "../../toolchains/compilers.js";
 import { checkSourcePolicy } from "./check-source-policy.js";
 import { ownedPath } from "../../runtime/paths.js";
 import { withConfigurationSnapshot } from "../../configuration/configuration-snapshot.js";
@@ -433,10 +434,12 @@ export function changedCheckInputs(before: CheckFingerprint, after: CheckFingerp
   );
 }
 
-export function changedRunInputs(before: CheckFingerprint, after: CheckFingerprint): string[] {
+/** A receipt can omit inputs which are still mandatory for a freshly run security check. */
+export function changedRunInputs(before: CheckFingerprint, after: CheckFingerprint): string[] | undefined {
+  if (before.key === after.key && before.freshSource === after.freshSource) return;
   const changed = changedCheckInputs(before, after);
   if (before.freshSource !== after.freshSource && !changed.includes("source")) changed.unshift("source");
-  return changed;
+  return changed.length ? changed : ["input scope"];
 }
 
 /** Only identified native environments are reusable; mutable managed shells run fresh. */
@@ -530,20 +533,23 @@ function checkInputObservation(
     return paths.map((path) => [path, known.get(path) ?? null]);
   };
   const pathDigest = memoize((path: string) => (existsSync(path) ? digest(path) : null));
-  const directory = memoize((directory: string) => {
-    const paths = buildPaths(root, directory, "native", options);
-    return {
-      paths,
-      environment: memoize((cpuLimit: number | null) => {
-        const env = nativeCheckEnvironment(root, directory, options, cpuLimit, paths);
-        const configuration = checkConfigurationFiles(root, directory, env).map((path): [string, string | null] => [
-          path,
-          pathDigest(path),
-        ]);
-        return { env, configuration, tools: nativeTools(directory, distribution, options) };
-      }),
-    };
-  });
+  const directory = memoize((directory: string) =>
+    memoize((compilerUse: CompilerSelection["compilerUse"]) => {
+      const selection = { ...options, compilerUse };
+      const paths = buildPaths(root, directory, "native", selection);
+      return {
+        paths,
+        environment: memoize((cpuLimit: number | null) => {
+          const env = nativeCheckEnvironment(root, directory, selection, cpuLimit, paths);
+          const configuration = checkConfigurationFiles(root, directory, env).map((path): [string, string | null] => [
+            path,
+            pathDigest(path),
+          ]);
+          return { env, configuration, tools: nativeTools(directory, distribution, selection) };
+        }),
+      };
+    }),
+  );
   const resolveTool = memoize((key: string) => {
     const [name, cwd, PATH, PATHEXT] = JSON.parse(key) as [string, string, string | null, string | null];
     return executable(name, cwd, { PATH: PATH ?? undefined, PATHEXT: PATHEXT ?? undefined });
@@ -551,7 +557,8 @@ function checkInputObservation(
   return {
     owner,
     base: () => base(root),
-    directory,
+    directory: (session: CheckPlan["sessions"][number]) =>
+      directory(session.directory)(checkCompilerUse(session.checks, options)),
     coverageBaselines: baselines,
     source: sourceReader(root, sourceOwner, staged, observedDigest, frozen, metadataFor),
     confirm: sourceReader(root, sourceOwner, staged, memoize(sourceDigest), frozen),
@@ -608,7 +615,7 @@ async function observeCheckInputs(
   if (plan.sessions.some((session) => session.environment !== "native"))
     throw new Error("managed environments require fresh checks");
   const { owner } = batch;
-  const paths = plan.sessions.map((session) => batch.directory(session.directory).paths);
+  const paths = plan.sessions.map((session) => batch.directory(session).paths);
   const normalize = (value: string) => {
     // Snapshot outputs stay isolated; their generated locations are not different check inputs.
     for (const path of paths) {
@@ -660,7 +667,7 @@ async function observeCheckInputs(
   const variableInputs = new Map<string, [string, string][]>();
   const configurationInputs = new Map<string, string>();
   const sessions = plan.sessions.map((session) => {
-    const { env, configuration: files, tools } = batch.directory(session.directory).environment(allocation.cpuLimit);
+    const { env, configuration: files, tools } = batch.directory(session).environment(allocation.cpuLimit);
     const configuration = files
       .map(([path, hash]): [string, string | null] => [normalize(path), hash])
       .sort(([a], [b]) => compareOrdinal(a, b));
@@ -674,6 +681,7 @@ async function observeCheckInputs(
             "WORKBENCH_EPHEMERAL_CHECKOUT",
             "WORKBENCH_PROJECT_ROOT",
             "WORKBENCH_POLICY_REVIEW",
+            "WORKBENCH_ACQUISITION_POLICY_SOURCE",
           ].includes(name),
       )
       .sort(([a], [b]) => compareOrdinal(a, b))

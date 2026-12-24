@@ -24,7 +24,7 @@ import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { withCacheWriter } from "../storage/cache-operations.js";
 import { createHash } from "node:crypto";
-import { processCancellation } from "../runtime/owned-child.mjs";
+import { withProcessCancellation } from "../runtime/owned-child.mjs";
 import {
   hasPublisherSigningPolicy,
   publisherSigningPolicy,
@@ -119,58 +119,54 @@ export async function exportSignedNativeArchive(
   const identity = nativeArchiveIdentity(row, recipe, kind, artifact.manifest.inputs);
   const policy = publisherSigningPolicy(root);
   const scratch = nativeArchiveScratch(root, "inputs");
-  const cancellation = processCancellation();
-  try {
-    const archive = join(scratch.directory, artifact.manifest.file);
-    const cache = join(scratch.directory, "cache");
-    const signer = await withCacheLock(
-      artifact.directory,
-      async () => {
-        const source = validatePayload(artifact.directory, artifact.manifest);
-        if (existsSync(source + ".sig")) {
-          await verifyPublisherFiles(
-            policy,
-            "release",
-            [{ file: source, signature: source + ".sig" }],
-            cancellation.signal,
-          );
-          return;
-        }
-        const signer = await checkPublisherKeys(policy, ["toolchain", "release"], cancellation.signal);
-        await restoreNativeArchive(source, cache, identity, artifact.manifest.sha256, undefined, cancellation.signal);
-        return signer;
-      },
-      undefined,
-      cancellation.signal,
-      { mutable: false },
-    );
-    let verified = artifact;
-    if (signer) {
-      // The expanded cache and signed replacement coexist until verification.
-      checkTransferSpace(scratch.directory, artifact.manifest.bytes, "Repackaging the native archive");
-      const paths = profile.offline.paths ?? readLanguageRoots(root).map(({ path }) => path);
-      await writeNativeArchive(
-        cache,
-        archive,
-        identity,
-        {
-          signer,
-          revision: artifact.manifest.revision,
-          downloads: nativeArtifactDownloads(root, paths, toolchain ?? profile.toolchain),
+  return withProcessCancellation(async (signal) => {
+    try {
+      const archive = join(scratch.directory, artifact.manifest.file);
+      const cache = join(scratch.directory, "cache");
+      const signer = await withCacheLock(
+        artifact.directory,
+        async () => {
+          const source = validatePayload(artifact.directory, artifact.manifest);
+          if (existsSync(source + ".sig")) {
+            await verifyPublisherFiles(policy, "release", [{ file: source, signature: source + ".sig" }], signal);
+            return;
+          }
+          const signer = await checkPublisherKeys(policy, ["toolchain", "release"], signal);
+          await restoreNativeArchive(source, cache, identity, artifact.manifest.sha256, undefined, signal);
+          return signer;
         },
-        cancellation.signal,
+        undefined,
+        signal,
+        { mutable: false },
       );
-      await signer.sign("release", archive, archive + ".sig", cancellation.signal);
-      verified = await importFileArtifact(root, row, archive, undefined, toolchain ? { toolchain } : {});
+      let verified = artifact;
+      if (signer) {
+        // The expanded cache and signed replacement coexist until verification.
+        checkTransferSpace(scratch.directory, artifact.manifest.bytes, "Repackaging the native archive");
+        const paths = profile.offline.paths ?? readLanguageRoots(root).map(({ path }) => path);
+        const selectedToolchain = toolchain ?? profile.toolchain;
+        await writeNativeArchive(
+          cache,
+          archive,
+          identity,
+          {
+            signer,
+            revision: artifact.manifest.revision,
+            downloads: nativeArtifactDownloads(root, paths, selectedToolchain ? { toolchain: selectedToolchain } : {}),
+          },
+          signal,
+        );
+        await signer.sign("release", archive, archive + ".sig", signal);
+        verified = await importFileArtifact(root, row, archive, undefined, toolchain ? { toolchain } : {});
+      }
+      const delivery = await exportFileArtifact(verified, destination);
+      const file = ownedPath(delivery.directory, verified.manifest.file);
+      await verifyPublisherFiles(policy, "release", [{ file, signature: file + ".sig" }], signal);
+      return delivery;
+    } finally {
+      scratch.release();
     }
-    const delivery = await exportFileArtifact(verified, destination);
-    const file = ownedPath(delivery.directory, verified.manifest.file);
-    await verifyPublisherFiles(policy, "release", [{ file, signature: file + ".sig" }], cancellation.signal);
-    return delivery;
-  } finally {
-    scratch.release();
-    cancellation.close();
-  }
+  });
 }
 
 export async function importFileArtifact(
@@ -230,20 +226,20 @@ export async function importFileArtifact(
   const retainVerification = async (directory: string, candidate: FileArtifactManifest) => {
     if (signing) {
       const file = validatePayload(directory, candidate);
-      const cancellation = processCancellation();
-      const temporary = nativeArchiveScratch(root, "verify");
-      try {
-        const signature = join(temporary.directory, "archive.sig");
-        const proof = readBoundedFile(signaturePath, 64 * 1024, "artifact signature");
-        writeAtomic(signature, proof);
-        await verifyPublisherFiles(signing, "release", [{ file, signature }], cancellation.signal);
-        const verified = await verifyPayload(root, row, directory, candidate, toolchain, signing);
-        writeAtomic(file + ".sig", proof);
-        return verified;
-      } finally {
-        temporary.release();
-        cancellation.close();
-      }
+      return withProcessCancellation(async (signal) => {
+        const temporary = nativeArchiveScratch(root, "verify");
+        try {
+          const signature = join(temporary.directory, "archive.sig");
+          const proof = readBoundedFile(signaturePath, 64 * 1024, "artifact signature");
+          writeAtomic(signature, proof);
+          await verifyPublisherFiles(signing, "release", [{ file, signature }], signal);
+          const verified = await verifyPayload(root, row, directory, candidate, toolchain, signing);
+          writeAtomic(file + ".sig", proof);
+          return verified;
+        } finally {
+          temporary.release();
+        }
+      });
     }
     if (!verifiedOnTarget || !proof) return verifyPayload(root, row, directory, candidate, toolchain);
     validatePayload(directory, candidate);

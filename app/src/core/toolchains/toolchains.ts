@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { distributionRoot } from "../projects/project-context.js";
 import { readText, readToml } from "../runtime/files.js";
-import { compilerPolicy, selectedCompiler, type CompilerSelection } from "./compilers.js";
+import { selectedCompiler, usesLLVMAnalysis, type CompilerSelection } from "./compilers.js";
 import { probePrelude, probeScript, toolProbes } from "./tool-probes.js";
 import { exactJavaVersion } from "./java-config.js";
 import { selectedToolProfile } from "./tool-profiles.js";
@@ -80,6 +80,10 @@ export function standaloneTools(directory: string): Map<string, string> {
       if (!version || !/^\d+(?:\.\d+){1,4}$/.test(version))
         throw new Error(`${path}: erlang requires an exact Erlang/OTP release`);
       tools.set(name, version);
+    } else if (name === "racket") {
+      if (!version || !/^\d+\.\d+(?:\.\d+){0,2}$/.test(version))
+        throw new Error(`${path}: racket requires an exact Racket release`);
+      tools.set(name, version);
     } else tools.set(name, exactVersion(version, path));
   }
   return tools;
@@ -119,16 +123,14 @@ export function guardToolchains(
   if (existsSync(perlFile)) add("perl", exactVersion(readText(perlFile).trim(), perlFile), ".perl-version");
   const llvmFile = join(directory, ".llvm-version");
   const compiler = selectedCompiler(directory, selection);
-  // Lua uses StyLua and Luacheck. Its GCC-based managed profiles do not
-  // need the LLVM analysis tools required by the C and C++ suites.
-  const needsLLVM = !(managed && compiler?.family === "gcc" && compilerPolicy(directory)?.language === "lua");
-  if (existsSync(llvmFile) && needsLLVM) {
-    if (!managed)
-      lines.push(
-        'for tool_path in "${CPATH-}" "${C_INCLUDE_PATH-}" "${CPLUS_INCLUDE_PATH-}" "${LIBRARY_PATH-}"; do',
-        'case "$tool_path" in */gnu/store/*|*/.guix-profile/*|*/nix/store/*)',
-        "printf '%s\\n' 'workbench: native C/C++ checks inherited managed header/library paths; load the native environment (for example direnv exec .), or select guix/nix explicitly' >&2; exit 1;; esac; done",
-      );
+  const needsLLVM = existsSync(llvmFile) && usesLLVMAnalysis(directory, selection);
+  if (!managed && (compiler || needsLLVM))
+    lines.push(
+      'for tool_path in "${CPATH-}" "${C_INCLUDE_PATH-}" "${CPLUS_INCLUDE_PATH-}" "${LIBRARY_PATH-}"; do',
+      'case "$tool_path" in */gnu/store/*|*/.guix-profile/*|*/nix/store/*)',
+      "printf '%s\\n' 'workbench: native compiler checks inherited managed header/library paths; load the native environment (for example direnv exec .), or select guix/nix explicitly' >&2; exit 1;; esac; done",
+    );
+  if (needsLLVM) {
     const version = exactVersion(readText(llvmFile).trim(), llvmFile);
     add("llvm", version, `.llvm-version ${version}`);
   }

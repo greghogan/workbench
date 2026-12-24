@@ -42,6 +42,7 @@ export interface CheckDefinition {
   parallel?: boolean;
   max_workers?: number;
   requires_setup?: boolean;
+  prepared_inputs?: string[];
   requires_build?: string[];
   environment?: string;
   warn_seconds?: number;

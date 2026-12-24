@@ -8,7 +8,7 @@ import { readTarEntries, writeArchiveEntry } from "./tar-entries.js";
 import { ByteLimit, type ArtifactLimits } from "./artifact-streams.js";
 import { archivePath, unsafeArchiveText } from "./archive-paths.js";
 
-function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefined> {
+export function nextZipEntry(zip: ZipFile, signal: AbortSignal): Promise<Entry | undefined> {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       zip.removeListener("entry", entry);
