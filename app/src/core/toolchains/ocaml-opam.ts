@@ -22,7 +22,11 @@ import { copyFileDigest, hashFileAsync } from "../runtime/file-reads.js";
 import { writeAtomic } from "../runtime/file-publication.mjs";
 import { ownedPath } from "../runtime/paths.js";
 import { processCancellation } from "../runtime/owned-child.mjs";
-import { createOwnedScratch, shortWindowsScratchParent } from "../runtime/owned-scratch.mjs";
+import {
+  createOwnedScratch,
+  createWindowsDirectoryAlias,
+  shortWindowsScratchParent,
+} from "../runtime/owned-scratch.mjs";
 import { compactDigest } from "../runtime/compact-digest.js";
 import { required } from "../runtime/invariants.js";
 import { withCacheWriter } from "../storage/cache-operations.js";
@@ -638,7 +642,13 @@ export async function executeOcamlOpamRole(
         await packageOutputAsync(directory, output, async (candidate) => {
           const release = [...duneOptions, "--build-dir", join(build, "dune-release"), "--profile", "release"];
           await execute("dune", ["build", ...release, "@install"]);
-          await execute("dune", ["install", ...release, "--prefix", candidate]);
+          // Dune adds a temporary filename under lib/<package> before publishing each file.
+          const alias = await createWindowsDirectoryAlias(candidate, 120);
+          try {
+            await execute("dune", ["install", ...release, "--prefix", alias?.path ?? candidate]);
+          } finally {
+            alias?.release();
+          }
         });
         return;
       }
