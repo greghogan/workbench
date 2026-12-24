@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateCabalPlan } from "../../../../examples/languages/haskell/scripts/cabal-plan.mts";
 import {
   hackageArchiveLimit,
@@ -323,7 +323,7 @@ async function packageHaskellRelease(
     mkdirSync(bin);
     chmodSync(bin, 0o755);
     for (const { file } of executables) {
-      const builtFile = ownedPath(buildRoot, relative(buildRoot, realpathSync(file)));
+      const builtFile = ownedPath(buildRoot, relative(buildRoot, realpathSync(file)).split(sep).join("/"));
       const target = ownedPath(bin, basename(file));
       if (existsSync(target)) throw new Error(`Duplicate Haskell release executable: ${basename(file)}`);
       copyFileSync(builtFile, target);

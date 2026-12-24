@@ -79,7 +79,7 @@ test("Racket validates manifests on cold and warm preparation without changing a
 test("Racket installs long package lists in one invocation through stdin", async () => {
   const { root, execute, racket } = racketFixture();
   try {
-    const names = Array.from({ length: 80 }, (_, index) => `locked-package-${index}`);
+    const names = Array.from({ length: 80 }, (_, index) => `locked-package-${String(index)}`);
     const packages = names.map((name) => ({
       name,
       url: `https://example.org/${name}.zip`,
@@ -94,7 +94,7 @@ test("Racket installs long package lists in one invocation through stdin", async
     vi.stubEnv("WORKBENCH_CHECK_ENVIRONMENT", "native");
     vi.spyOn(downloads, "download").mockResolvedValue("archive");
     vi.spyOn(downloads, "stageVerifiedPackageArchive").mockResolvedValue("verified");
-    vi.spyOn(downloads, "extractArchive").mockImplementation(async (_archive, destination) => destination);
+    vi.spyOn(downloads, "extractArchive").mockImplementation((_archive, destination) => Promise.resolve(destination));
 
     await executeRacketPackageRole(root, "prepare");
 
