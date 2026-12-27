@@ -243,3 +243,14 @@ path = "examples/languages/haskell"
 language = "haskell"
 path = "examples/languages/haskell"
 ci_compatibility = false
+
+[[project]]
+id = "workbench-zig"
+name = "zig"
+path = "examples/languages/zig"
+
+[[language_root]]
+language = "zig"
+ci_environments = []
+path = "examples/languages/zig"
+ci_compatibility = false

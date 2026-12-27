@@ -25,3 +25,4 @@ No records.
 - [workbench-ocaml](../examples/languages/ocaml/workbench/environment-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/environment-map.md)
 - [workbench-haskell](../examples/languages/haskell/workbench/environment-map.md)
+- [workbench-zig](../examples/languages/zig/workbench/environment-map.md)

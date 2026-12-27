@@ -35,6 +35,7 @@ report their results separately for each configured package and format. See the 
 | [Ruby](../examples/languages/ruby/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [Rust](../examples/languages/rust/README.md)             | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
 | [TypeScript](../examples/languages/typescript/README.md) | ✅               | ✅                 | ✅                 | ✅                 | ✅            | ✅              | ✅             | ✅               |
+| [Zig](../examples/languages/zig/README.md)               | ✅               | ✅                 | ✅                 | ✅                 | ❌            | ❌              | ❌             | ❌               |
 
 ### Check availability
 
@@ -60,6 +61,7 @@ A coverage entry names the targets with an instrumented check. Missing coverage 
 - Ruby: coverage on Native Linux x64.
 - Rust: coverage on Native Linux x64.
 - TypeScript: coverage on Native Linux x64.
+- Zig: no coverage; no advisory.
 
 Perl uses Devel::Cover on native Linux x64. Its other targets run the behavioral and installed-command checks.
 

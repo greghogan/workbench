@@ -25,3 +25,4 @@ No records.
 - [workbench-ocaml](../examples/languages/ocaml/workbench/experiment-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/experiment-map.md)
 - [workbench-haskell](../examples/languages/haskell/workbench/experiment-map.md)
+- [workbench-zig](../examples/languages/zig/workbench/experiment-map.md)

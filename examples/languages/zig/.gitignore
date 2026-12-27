@@ -1,0 +1,9 @@
+/.direnv/
+/.envrc.local
+/.zig-cache/
+/zig-out/
+/zig-pkg/
+/build/
+/dist/
+/coverage/*
+!/coverage/coverage-summary.json
