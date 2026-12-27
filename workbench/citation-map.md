@@ -30,3 +30,4 @@
 - [workbench-ocaml](../examples/languages/ocaml/workbench/citation-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/citation-map.md)
 - [workbench-haskell](../examples/languages/haskell/workbench/citation-map.md)
+- [workbench-zig](../examples/languages/zig/workbench/citation-map.md)

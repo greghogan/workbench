@@ -15,4 +15,5 @@ export const languageLabels: Record<string, string> = {
   ruby: "Ruby",
   rust: "Rust",
   typescript: "TypeScript",
+  zig: "Zig",
 };
