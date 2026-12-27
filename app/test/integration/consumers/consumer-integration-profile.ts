@@ -1,3 +1,4 @@
+import { qualifyInstalledZig } from "./zig-offline.js";
 import { mixedConsumerLanguages } from "../../../src/core/execution/ci/support/ci-operations.mjs";
 import { verificationCharterPath } from "../../../src/core/distribution/verification-resources.js";
 import assert from "node:assert/strict";
@@ -237,6 +238,8 @@ export async function exerciseConsumerProfile(
               false,
               env,
             );
+          if (language === "zig")
+            await qualifyInstalledZig(installed, project, application, sharedCache, commands, env);
           const tracked = (await git(`${language}-tracked`, project, ["ls-files", "-z"])).split("\0").filter(Boolean);
           const before = consumerSnapshot(project, tracked);
           const rejected = await cli(

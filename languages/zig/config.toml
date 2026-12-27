@@ -1,0 +1,11 @@
+schema_version = 1
+id = "zig"
+name = "Zig"
+summary = "Zig build system with verified package sources and offline tests"
+reference = "examples/languages/zig"
+manifests = ["build.zig", "build.zig.zon"]
+native_tools = ["zig"]
+starter = [
+  ".tool-versions", ".gitignore", "build.zig", "build.zig.zon", "src/main.zig", "src/root.zig", "scripts/release-verify.mjs", "README.md", "LICENSE",
+]
+starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

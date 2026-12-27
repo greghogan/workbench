@@ -262,6 +262,7 @@ const bundledSources = new Set<string>([
   "app/src/core/toolchains/native/native-host-requirements.mts",
   "examples/languages/nim/scripts/release-verify.mts",
   "examples/languages/ocaml/scripts/release-verify.mts",
+  "examples/languages/zig/scripts/release-verify.mts",
   "examples/languages/haskell/scripts/release-verify.mts",
   "examples/languages/nim/scripts/managed-release.mts",
   "examples/languages/haskell/scripts/managed-release.mts",

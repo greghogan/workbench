@@ -2561,5 +2561,41 @@
         }
       }
     }
+  },
+  "zig": {
+    "0.17.1": {
+      "linux-x64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+        "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2R8ojCoURkRiXJxI84Hv4ISwRsDzdh61qdlHzveXv/ZMCk8rS0Gy4HOBoktvgvfbACTooKMQfpBFnWuTrhKkHgc="
+      },
+      "linux-arm64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
+        "sha256": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2WSP+xjM5PUW+UJvO2s94hSYfwrcWiXPyMO+afRLFtt+dReUErX2PdQZwzNFk7D6ROasELMYJMDKNUzeTPTFJgQ="
+      },
+      "darwin-arm64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+        "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2UM5mqM4soeRIut981fD1CCtqdQWfbgz6vSIcup9qqUtnSA6zuPP9IT2fWDmWHjjRZFm5vpIFJ0ka55ShmcIBgM="
+      },
+      "win32-x64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+        "sha256": "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+        "format": "zip",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2cO1iEePGE47+iW3xR3YwVZwtrIxgSD8/NWveESsEUeY7ZoUjovFnWx2UTkc0e3x+pNJ5cDmluSg6kY7WyckfAc="
+      }
+    }
   }
 }
