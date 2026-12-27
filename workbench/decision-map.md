@@ -108,6 +108,8 @@ Scope charter: [CHARTER.md](CHARTER.md).
   releases.
 - [workbench:ADR-1I: Haskell](decisions/ADR-1I.md) — Signed GHC and Cabal tools, frozen Hackage inputs, and compiled
   releases.
+- [workbench:ADR-1J: Zig](decisions/ADR-1J.md) — Signed Zig distributions, offline package trees, and safety-checked
+  installed commands.
 
 ## Subproject decisions maps
 

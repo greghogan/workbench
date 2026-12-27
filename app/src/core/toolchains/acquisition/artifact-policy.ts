@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { zigPublisherDigest } from "./zig-signature.js";
 import { artifactLimits } from "./artifact-streams.js";
 import type { ToolAsset } from "../tool-downloads.js";
 
@@ -53,6 +54,7 @@ export function acquisitionProvenance(asset: ToolAsset) {
       windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog,
     },
     evidence: {
+      ...(asset.minisign ? { minisign: asset.minisign, publisherSha256: zigPublisherDigest } : {}),
       ...(signature
         ? {
             signature: {

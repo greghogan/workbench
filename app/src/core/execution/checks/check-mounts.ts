@@ -15,6 +15,7 @@ import { scopedKotlinNative } from "../../toolchains/kotlin-native.js";
 import { scopedHaskellInstallation } from "../../toolchains/haskell-cabal.js";
 import { scopedNimInstallation } from "../../toolchains/nim-nimble.js";
 import { scopedOcamlInstallation } from "../../toolchains/ocaml-opam.js";
+import { scopedZigInstallation } from "../../toolchains/zig-packages.js";
 import { scopedRacketInstallation } from "../../toolchains/racket-packages.js";
 import type { PreparedCheckInput } from "./check-plan.js";
 import { scopedMixInstallation } from "../../toolchains/elixir-mix.js";
@@ -462,6 +463,7 @@ const preparedInputResolvers = {
   nim: scopedNimInstallation,
   ocaml: scopedOcamlInstallation,
   racket: scopedRacketInstallation,
+  zig: scopedZigInstallation,
 } satisfies Record<PreparedCheckInput, typeof scopedRacketInstallation>;
 
 // Validate each tree once at the mount boundary. The producer verified its bytes

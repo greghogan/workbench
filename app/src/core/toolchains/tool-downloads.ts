@@ -66,6 +66,7 @@ import {
 import { reportImageTool } from "../artifacts/image-tool-progress.mjs";
 import { extractSevenZip } from "./seven-zip.js";
 import { authenticateRepository, type AptRepository } from "./acquisition/artifact-repositories.js";
+import { createZigVerifier } from "./acquisition/zig-signature.js";
 import { assertAssetHost } from "./tool-host.js";
 import { withCacheWriter, type CachePublisher } from "../storage/cache-operations.js";
 
@@ -83,6 +84,7 @@ export interface ToolAsset extends ArtifactSource {
   glibcMinimum?: string;
   filter?: ArchiveFilter;
   runtimeLibraries?: readonly string[];
+  minisign?: string;
   signature?: ArtifactSignature;
   checksums?: SignedChecksums;
   authenticationUnavailable?: { reason: string; source: string; checked: string };
@@ -117,7 +119,10 @@ export async function stageVerifiedPackageArchive(
 
 /** Redirects never downgrade transport. Content is verified before extraction or execution. */
 export async function download(
-  asset: Pick<ToolAsset, "url" | "backupUrls" | "sha256" | "attestation" | "signature" | "checksums" | "repository">,
+  asset: Pick<
+    ToolAsset,
+    "url" | "backupUrls" | "sha256" | "attestation" | "minisign" | "signature" | "checksums" | "repository"
+  >,
   options: { signal?: AbortSignal; compressed?: number } = {},
 ): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(asset.sha256)) throw new Error("tool artifact requires a recorded SHA-256 digest");
@@ -153,6 +158,7 @@ export async function download(
             source.off("error", failed);
           }
         }
+        const zig = asset.minisign !== undefined ? createZigVerifier(asset.minisign) : undefined;
         const incoming = new DigestStream(options.compressed ?? artifactLimits.compressed, "tool download");
         const output = cached
           ? new Writable({
@@ -161,11 +167,16 @@ export async function download(
               },
             })
           : createWriteStream(temporary, { flags: "wx", mode: 0o600 });
+        if (zig)
+          incoming.on("data", (chunk: Buffer) => {
+            zig.update(chunk);
+          });
         await pipeline([source, incoming, ...(signature ? [signature.relay] : []), output], { signal });
         if (incoming.hash.digest("hex") !== asset.sha256) {
           if (cached) throw new Error(`${target}: cached artifact checksum mismatch; remove it and retry installation`);
           throw new Error(`tool artifact checksum mismatch: ${redact(asset.url)}`);
         }
+        zig?.verify();
         await signature?.finish();
         if (asset.attestation?.format === "message-signature")
           await authenticateAttestation(asset.attestation, asset.sha256, signal, cached ? target : temporary);
