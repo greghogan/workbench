@@ -1,42 +1,12 @@
 name: Zig release checks
 on:
   push:
-    branches: [ci/zig-offline-recheck]
+    branches: [ci/zig-guix-recheck]
   workflow_dispatch:
 permissions:
   contents: read
   packages: read
 jobs:
-  native:
-    name: Native ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-26.04-arm, windows-2025, macos-15]
-    defaults:
-      run:
-        shell: bash
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/prepare-workbench-source
-      - name: Run setup, formatting, and tests in the project gate
-        run: |
-          set -eu
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            CHECK_ROOTS='["examples/languages/zig"]' node scripts/ci-native-prerequisites.mts
-          fi
-          node bin/workbench.mjs project add .
-          node bin/workbench.mjs tools install --path examples/languages/zig
-          node bin/workbench.mjs prepare --path examples/languages/zig
-          node bin/workbench.mjs check --path examples/languages/zig --stage ci --no-cache
-          node bin/workbench.mjs check --path examples/languages/zig --role release --role release-verify --no-cache
   managed:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -44,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-26.04, ubuntu-26.04-arm]
-        environment: [guix, nix]
+        environment: [guix]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -64,7 +34,7 @@ jobs:
           esac
           docker pull "$image"
           docker logout ghcr.io
-          docker run -d --name builder --mount "type=bind,src=$PWD/examples/languages/zig,dst=/reference,readonly" "$image"
+          docker run -d --entrypoint /bin/bash --name builder --mount "type=bind,src=$PWD/examples/languages/zig,dst=/reference,readonly" "$image" -ec 'for key in /opt/workbench-guix/share/guix/*.pub; do /opt/workbench-guix/bin/guix archive --authorize < "$key"; done; exec /opt/workbench-guix/bin/guix-daemon --disable-chroot --allow-aslr --build-users-group=guixbuild'
           trap 'docker logs --tail 40 builder; docker rm -f builder' EXIT
           docker exec -i -w /reference builder /bin/bash -es "$KIND" <<'SCRIPT'
           set -eu
@@ -77,6 +47,12 @@ jobs:
               ;;
             guix)
               export PATH=/opt/workbench-guix/bin:$PATH
+              for attempt in {1..45}; do
+                guix gc --list-roots >/dev/null 2>&1 && break
+                sleep 1
+              done
+              guix gc --list-roots > /dev/null
+              guix show zig | sed -n "1,10p"
               out=$(guix build --no-grafts --max-jobs=1 --cores=4 -f /reference/package.scm)
               ;;
           esac
