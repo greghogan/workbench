@@ -2,6 +2,7 @@ import { executeLuaCheck } from "../core/toolchains/lua-check.js";
 import { executeHaskellCabal } from "../core/toolchains/haskell-cabal.js";
 import { executeOcamlOpamRole } from "../core/toolchains/ocaml-opam.js";
 import { executeNimNimbleRole } from "../core/toolchains/nim-nimble.js";
+import { executeZigRole, zigRoles } from "../core/toolchains/zig-packages.js";
 import { executeRacketPackageRole } from "../core/toolchains/racket-packages.js";
 import { executeElixirMix } from "../core/toolchains/elixir-mix.js";
 import { executeKotlinGradleCheck, verifyKotlinGradleArchive } from "../core/toolchains/kotlin-gradle.js";
@@ -213,6 +214,9 @@ export function registerToolInternals(program: Command, root: string): void {
       ]),
     )
     .action((role: string) => executeOcamlOpamRole(process.cwd(), role));
+  registerCommand(program, "zig-build-exec", { hidden: true })
+    .addArgument(new Argument("<role>").choices([...zigRoles]))
+    .action((role: (typeof zigRoles)[number]) => executeZigRole(process.cwd(), role));
   registerCommand(program, "nim-package-exec", { hidden: true })
     .addArgument(
       new Argument("<role>").choices(["prepare", "format", "format-write", "lint", "lock", "test", "build", "release"]),
