@@ -484,7 +484,7 @@
           "signer": "https://dotcom.releases.github.com",
           "subject": "shfmt_v3.15.0_linux_amd64",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "mvdan/sh", "tag": "v3.15.0"}
+          "release": { "repository": "mvdan/sh", "tag": "v3.15.0" }
         }
       },
       "darwin-arm64": {
@@ -499,7 +499,7 @@
           "signer": "https://dotcom.releases.github.com",
           "subject": "shfmt_v3.15.0_darwin_arm64",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "mvdan/sh", "tag": "v3.15.0"}
+          "release": { "repository": "mvdan/sh", "tag": "v3.15.0" }
         }
       },
       "win32-x64": {
@@ -514,7 +514,7 @@
           "signer": "https://dotcom.releases.github.com",
           "subject": "shfmt_v3.15.0_windows_amd64.exe",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "mvdan/sh", "tag": "v3.15.0"}
+          "release": { "repository": "mvdan/sh", "tag": "v3.15.0" }
         }
       },
       "linux-arm64": {
@@ -529,7 +529,7 @@
           "signer": "https://dotcom.releases.github.com",
           "subject": "shfmt_v3.15.0_linux_arm64",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "mvdan/sh", "tag": "v3.15.0"}
+          "release": { "repository": "mvdan/sh", "tag": "v3.15.0" }
         }
       }
     }
@@ -655,7 +655,7 @@
           "subject": "cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154"}
+          "release": { "repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154" }
         }
       },
       "darwin-arm64": {
@@ -669,7 +669,7 @@
           "subject": "cargo-nextest-0.9.154-universal-apple-darwin.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154"}
+          "release": { "repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154" }
         }
       },
       "win32-x64": {
@@ -683,7 +683,7 @@
           "subject": "cargo-nextest-0.9.154-x86_64-pc-windows-msvc.zip",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154"}
+          "release": { "repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154" }
         }
       },
       "linux-arm64": {
@@ -697,7 +697,7 @@
           "subject": "cargo-nextest-0.9.154-aarch64-unknown-linux-musl.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154"}
+          "release": { "repository": "nextest-rs/nextest", "tag": "cargo-nextest-0.9.154" }
         }
       }
     }
@@ -715,7 +715,7 @@
           "subject": "cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4"}
+          "release": { "repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4" }
         }
       },
       "darwin-arm64": {
@@ -729,7 +729,7 @@
           "subject": "cargo-llvm-cov-aarch64-apple-darwin.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4"}
+          "release": { "repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4" }
         }
       },
       "win32-x64": {
@@ -743,7 +743,7 @@
           "subject": "cargo-llvm-cov-x86_64-pc-windows-msvc.zip",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4"}
+          "release": { "repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4" }
         }
       },
       "linux-arm64": {
@@ -757,7 +757,7 @@
           "subject": "cargo-llvm-cov-aarch64-unknown-linux-musl.tar.gz",
           "signer": "https://dotcom.releases.github.com",
           "roots": "scripts/keys/sigstore-trusted-root.jsonl",
-          "release": {"repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4"}
+          "release": { "repository": "taiki-e/cargo-llvm-cov", "tag": "v0.9.4" }
         }
       }
     }
@@ -2325,7 +2325,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       },
       "linux-arm64": {
         "url": "https://downloads.haskell.org/ghc/9.12.4/ghc-9.12.4-aarch64-deb12-linux.tar.xz",
@@ -2344,7 +2344,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       },
       "darwin-arm64": {
         "url": "https://downloads.haskell.org/ghc/9.12.4/ghc-9.12.4-aarch64-apple-darwin.tar.xz",
@@ -2363,7 +2363,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       }
     },
     "9.14.2": {
@@ -2384,7 +2384,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       },
       "linux-arm64": {
         "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-aarch64-deb12-linux.tar.xz",
@@ -2403,7 +2403,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       },
       "darwin-arm64": {
         "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-aarch64-apple-darwin.tar.xz",
@@ -2422,7 +2422,7 @@
         },
         "build": "ghc",
         "tarReader": "stream",
-        "archiveLimits": {"entries": 200000}
+        "archiveLimits": { "entries": 200000 }
       },
       "win32-x64": {
         "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-x86_64-unknown-mingw32.zip",
@@ -2439,7 +2439,7 @@
             "signers": ["88B57FCF7DB53B4DB3BFA4B1588764FBE22D19C4"]
           }
         },
-        "archiveLimits": {"entries": 200000, "retained": 4309781434}
+        "archiveLimits": { "entries": 200000, "retained": 4309781434 }
       }
     }
   },
@@ -2508,6 +2508,42 @@
             "signers": ["1E07C9A1A3088BAD47F74A3E227EE1942B0BDB95"]
           }
         }
+      }
+    }
+  },
+  "zig": {
+    "0.17.1": {
+      "linux-x64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+        "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2R8ojCoURkRiXJxI84Hv4ISwRsDzdh61qdlHzveXv/ZMCk8rS0Gy4HOBoktvgvfbACTooKMQfpBFnWuTrhKkHgc="
+      },
+      "linux-arm64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
+        "sha256": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2WSP+xjM5PUW+UJvO2s94hSYfwrcWiXPyMO+afRLFtt+dReUErX2PdQZwzNFk7D6ROasELMYJMDKNUzeTPTFJgQ="
+      },
+      "darwin-arm64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+        "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+        "format": "tar",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2UM5mqM4soeRIut981fD1CCtqdQWfbgz6vSIcup9qqUtnSA6zuPP9IT2fWDmWHjjRZFm5vpIFJ0ka55ShmcIBgM="
+      },
+      "win32-x64": {
+        "url": "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+        "sha256": "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+        "format": "zip",
+        "strip": 1,
+        "bin": ".",
+        "minisign": "RUSGOq2NVecA2cO1iEePGE47+iW3xR3YwVZwtrIxgSD8/NWveESsEUeY7ZoUjovFnWx2UTkc0e3x+pNJ5cDmluSg6kY7WyckfAc="
       }
     }
   }

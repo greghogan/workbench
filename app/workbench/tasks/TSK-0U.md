@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-U: Add Zig language support
@@ -29,7 +29,7 @@ alone cannot establish that a developer can build and run tests on that host.
 ## Delivery checklist
 
 - [x] Prepare verified Zig distributions and frozen package inputs for native and managed builds.
-- [ ] Ship the Zig example, starter, adoption defaults, checks, release packaging, documentation, and platform evidence.
+- [x] Ship the Zig example, starter, adoption defaults, checks, release packaging, documentation, and platform evidence.
 
 ## Implementing-agent detail
 
@@ -62,7 +62,19 @@ The native installer verifies the Zig 0.17.1 distribution and selects its bundle
 and Guix supplies 0.16.0. Both build the same example. Workbench checks that the compiler and manifest are unchanged
 before publishing the fetched tree, then uses Zig's system mode with private caches. The starter has no dependencies.
 
+The relocated safety-optimized command and the native Linux x64 tests passed. Workbench selected the pinned compiler and
+standard library with Guix's compiler first on the search path. Initialization and nested adoption preserved a renamed
+command. Formatting, compilation, and behavior checks rejected their respective faults. An uncalled function had no
+entry in the executable line table, so the example reports test results without a coverage percentage.
+
 After the fixture's source server stopped, Zig 0.16.0 and 0.17.1 built it offline using only the prepared packages.
 Removing a transitive dependency made the build fail even with a warm developer cache. This catches incomplete
 preparation before another developer encounters it on a clean machine. Separate checks rejected a bad package hash, a
 damaged archive, and a modified cache entry.
+
+Nix and Guix built the example and ran its tests on local Linux x64 and hosted Linux ARM64. Each installed command
+handled valid and invalid calls from a separate directory. The native gate passed setup, formatting, and offline tests
+on both architectures. The hosted ARM64 run used the project's Ubuntu 26.04 runner and standard Linux prerequisites.
+
+Hosted macOS ARM64 and Windows x64 passed setup, formatting, and tests. Workbench built, unpacked, and ran the native
+archives for Linux x64, Linux ARM64, macOS ARM64, and Windows x64.
