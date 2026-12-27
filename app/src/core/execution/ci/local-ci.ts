@@ -6,6 +6,7 @@ import {
   runFailures,
   writeRunReport,
   runSucceeded,
+  ciBottlenecks,
   runSummary,
   errorMessage,
   type TargetResult,
@@ -844,6 +845,8 @@ async function rehearse(
     save();
   }
   console.log(runSummary(run, resources.reports));
+  const slowest = ciBottlenecks(run.timings ?? []);
+  if (slowest.length) console.log("Longest observed CI phases (overlap possible): " + slowest.join(", "));
   for (const message of runFailures(run)) writeDiagnosticText(message);
   if (!runSucceeded(run)) throw new Error(`Local CI failed; inspect ${resultsPath}`);
 }

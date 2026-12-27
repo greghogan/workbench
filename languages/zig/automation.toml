@@ -1,0 +1,48 @@
+schema_version = 1
+
+[[command]]
+role = "setup"
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "prepare"]
+
+[[command]]
+role = "format"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "format"]
+
+[[command]]
+role = "test"
+prepared_inputs = ["zig"]
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "test"]
+
+[[command]]
+role = "build"
+prepared_inputs = ["zig"]
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "build"]
+stages = []
+
+[[command]]
+role = "release"
+prepared_inputs = ["zig"]
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "release"]
+stages = []
+
+[[command]]
+role = "format-write"
+requires_setup = false
+command = ["node", "{workbench}/bin/workbench.mjs", "zig-build-exec", "format-write"]
+stages = []
+
+[[command]]
+role = "release-verify"
+command = ["node", "scripts/release-verify.mjs"]
+stages = []
+
+[[command]]
+role = "clean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist"]
+stages = []
+
+[[command]]
+role = "distclean"
+command = ["node", "{workbench}/scripts/clean.mjs", "build", "dist", ".zig-cache", "zig-out"]
+stages = []

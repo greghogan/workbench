@@ -134,3 +134,4 @@ Scope charter: [CHARTER.md](CHARTER.md).
 - [workbench-ocaml](../examples/languages/ocaml/workbench/decision-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/decision-map.md)
 - [workbench-haskell](../examples/languages/haskell/workbench/decision-map.md)
+- [workbench-zig](../examples/languages/zig/workbench/decision-map.md)

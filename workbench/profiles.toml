@@ -1711,3 +1711,51 @@ variants = [
   { target = "linux-x64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
   { target = "linux-arm64", kind = "release", recipe = "haskell-guix-portable", formats = ["archive"] },
 ]
+
+[recipes.zig-native]
+owner = "workbench-zig"
+inputs = ["LICENSE", "examples/languages/zig"]
+package = {}
+build = ["{node}", "{workbench}/bin/workbench.mjs", "zig-build-exec", "release"]
+verify = ["{node}", "{source}/scripts/release-verify.mjs", "{artifact}"]
+verify_inputs = ["examples/languages/zig/scripts/release-verify.mjs"]
+
+[profiles.zig-native]
+builder = "native"
+projects = ["workbench-zig"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "zig-native", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "zig-native", formats = ["archive"] },
+  { target = "macos-arm64", kind = "release", recipe = "zig-native", formats = ["archive"] },
+  { target = "windows-x64", kind = "release", recipe = "zig-native", formats = ["archive"] },
+]
+
+[recipes.zig-nix-closure]
+owner = "workbench-zig"
+inputs = ["LICENSE", "examples/languages/zig", "scripts/package-managed.mjs", "scripts/verify-managed.mjs"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "nix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "nix"]
+
+[profiles.zig-nix-closure]
+builder = "nix"
+projects = ["workbench-zig"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "zig-nix-closure", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "zig-nix-closure", formats = ["archive"] },
+]
+
+[recipes.zig-guix-portable]
+owner = "workbench-zig"
+inputs = ["LICENSE", "examples/languages/zig", "scripts/package-managed.mjs", "scripts/verify-managed.mjs", "channels.scm"]
+package = {}
+build = ["{node}", "{workbench}/scripts/package-managed.mjs", "guix"]
+verify = ["{node}", "{workbench}/scripts/verify-managed.mjs", "{artifact}", "{source}", "{nix_image}", "guix"]
+
+[profiles.zig-guix-portable]
+builder = "guix"
+projects = ["workbench-zig"]
+variants = [
+  { target = "linux-x64", kind = "release", recipe = "zig-guix-portable", formats = ["archive"] },
+  { target = "linux-arm64", kind = "release", recipe = "zig-guix-portable", formats = ["archive"] },
+]

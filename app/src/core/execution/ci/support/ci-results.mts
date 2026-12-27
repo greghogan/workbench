@@ -137,6 +137,40 @@ export function requireConsumerEvidence(run: RunReport, selection?: ConsumerSele
   if (!run.consumer) run.errors.push({ phase: "consumer", message: "Missing consumer phase result" });
 }
 
+// Timings are nested: the worker span includes setup and execution, while
+// concurrent consumers can overlap. Show the longest waits independently.
+export function ciBottlenecks(timings: readonly CIPhaseTiming[]) {
+  const longest = new Map<string, CIPhaseTiming>();
+  for (const item of timings) {
+    // An image reference and a route can themselves contain slash characters.
+    const phase =
+      item.phase.startsWith("image:") || item.phase.startsWith("wait for ")
+        ? item.phase
+        : item.phase.slice(item.phase.lastIndexOf("/") + 1);
+    const category =
+      phase.startsWith("wait for ") || phase === "worker admission"
+        ? "wait"
+        : phase === "job checkout" || phase === "worker setup" || phase === "activate candidate bundles"
+          ? "setup"
+          : phase === "worker elapsed"
+            ? "execution"
+            : phase === "cleanup"
+              ? "cleanup"
+              : phase.startsWith("image:")
+                ? "image"
+                : undefined;
+    if (category && item.milliseconds > (longest.get(category)?.milliseconds ?? 0)) longest.set(category, item);
+  }
+  return [...longest].map(
+    ([category, item]) =>
+      category +
+      " " +
+      item.phase.replace(/[^a-zA-Z0-9_ .+:/-]/g, "_") +
+      " " +
+      (item.milliseconds / 1000).toFixed(1) +
+      " s",
+  );
+}
 export function timingSummary(timings: readonly CIPhaseTiming[]) {
   const totals = new Map<string, number>();
   for (const { phase, milliseconds } of timings) totals.set(phase, (totals.get(phase) ?? 0) + milliseconds);
