@@ -132,6 +132,7 @@ paths = [
   "examples/languages/elixir",
   "examples/languages/racket",
   "examples/languages/haskell",
+  "examples/languages/zig",
   "examples/languages/nim",
   "examples/languages/ocaml",
   "examples/languages/go/.envrc",
@@ -263,6 +264,18 @@ paths = [
   "examples/languages/nim/managed-check-inputs.json",
   "examples/languages/nim/managed-extra-inputs.json",
 
+]
+depends_on = ["example-shared"]
+
+[input_groups.example-zig]
+paths = ["examples/languages/zig"]
+depends_on = ["example-shared"]
+
+[input_groups.example-zig-prepare]
+paths = [
+  "examples/languages/zig/.tool-versions",
+  "examples/languages/zig/build.zig",
+  "examples/languages/zig/build.zig.zon",
 ]
 depends_on = ["example-shared"]
 
@@ -800,6 +813,12 @@ input_groups = ["example-nim"]
 check_inputs.setup = ["example-nim-prepare"]
 
 [[check_suite]]
+language = "zig"
+path = "examples/languages/zig"
+input_groups = ["example-zig"]
+check_inputs.setup = ["example-zig-prepare"]
+
+[[check_suite]]
 language = "haskell"
 path = "examples/languages/haskell"
 input_groups = ["example-haskell"]
@@ -984,6 +1003,11 @@ phase = "setup"
 
 [[check_order]]
 root = "examples/languages/nim"
+after = "."
+phase = "setup"
+
+[[check_order]]
+root = "examples/languages/zig"
 after = "."
 phase = "setup"
 

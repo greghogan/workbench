@@ -25,3 +25,4 @@ No records.
 - [workbench-ocaml](../examples/languages/ocaml/workbench/release-map.md)
 - [workbench-nim](../examples/languages/nim/workbench/release-map.md)
 - [workbench-haskell](../examples/languages/haskell/workbench/release-map.md)
+- [workbench-zig](../examples/languages/zig/workbench/release-map.md)

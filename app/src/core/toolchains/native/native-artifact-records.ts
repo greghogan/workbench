@@ -49,7 +49,8 @@ function store(tool: Tool) {
         Number(asset.strip) < 0 ||
         typeof asset.bin !== "string" ||
         /(?:^|[\\/])\.\.(?:[\\/]|$)|^[\\/]/.test(asset.bin) ||
-        (!asset.signature &&
+        (!asset.minisign &&
+          !asset.signature &&
           !asset.checksums &&
           !asset.attestation &&
           !asset.repository &&
