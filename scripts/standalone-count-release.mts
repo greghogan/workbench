@@ -4,7 +4,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, r
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-type Language = "nim" | "ocaml" | "haskell";
+type Language = "nim" | "ocaml" | "haskell" | "zig";
 type Case = [string[], number, string, string];
 
 function usage(language: Language): Case[] {

@@ -1,3 +1,5 @@
+import { toolProbes } from "../../../src/core/toolchains/tool-probes.ts";
+import { createZigVerifier } from "../../../src/core/toolchains/acquisition/zig-signature.ts";
 import { listNativeTools } from "../../../src/cli/native-tool-output.ts";
 import { resolveNativeTool } from "../../../src/core/toolchains/native/native-installation.ts";
 import { fixtureToolAsset } from "../../fixtures/tool-asset.mjs";
@@ -1008,5 +1010,23 @@ test("every native CI platform resolves the declared native tool pins", () => {
     log.mockRestore();
     Object.defineProperty(process, "platform", required(platform, "Expected fixture value"));
     Object.defineProperty(process, "arch", required(arch, "Expected fixture value"));
+  }
+});
+
+test("Zig pins require exact compiler probes and prehashed publisher proofs on every native host", () => {
+  const distribution = resolve(import.meta.dirname, "../../../..");
+  const tool = { name: "zig", version: "0.17.1", source: ".tool-versions" };
+  expect(toolProbes(tool)).toMatchObject([
+    { executable: "zig", args: ["version"], expected: tool.version, match: "exact" },
+  ]);
+  for (const platform of ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]) {
+    const asset = required(assetFor(distribution, tool, undefined, platform), "Zig archive");
+    const proof = required(asset.minisign, "Zig signature");
+    const verifier = createZigVerifier(proof);
+    verifier.update(Buffer.from("changed download"));
+    expect(() => {
+      verifier.verify();
+    }).toThrow(/signature verification failed/);
+    expect(() => createZigVerifier(proof.slice(1))).toThrow(/signature or publisher/);
   }
 });

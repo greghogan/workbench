@@ -12,7 +12,7 @@ import {
   toolingIgnores,
   type ToolingArtifact,
 } from "../app/src/core/distribution/tooling-artifacts.mts";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { build, transform, version as esbuildVersion } from "esbuild";
 import { format, resolveConfig, version as prettierVersion } from "prettier";
@@ -235,13 +235,10 @@ export async function buildTooling({
   for (const { directory } of !maintainersOnly && existsSync(index) ? bundledLanguageVariants(root) : []) {
     for (const { reference, asset } of bundledStarterFiles(root, directory)) {
       const source = join(root, reference);
-      if (!asset) {
-        if (!lstatSync(source, { throwIfNoEntry: false })?.isFile())
-          throw new Error(`Missing starter file: ${reference}`);
-        continue;
-      }
+      // Read each starter from its validated descriptor, including files shipped without a copy.
+      const contents = readBoundedFile(source, 16 * 1024 * 1024, "starter file");
+      if (!asset) continue;
       const target = join(root, asset);
-      const contents = readFileSync(source);
       if (check) {
         if (!readFileSync(target).equals(contents))
           throw new Error(`${relative(root, target)} is stale; run pnpm run tooling:build`);
