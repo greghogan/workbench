@@ -53,6 +53,7 @@ export function acquisitionProvenance(asset: ToolAsset) {
       windowLog: asset.zstdWindowLogMax ?? artifactLimits.windowLog,
     },
     evidence: {
+      ...(asset.minisign ? { minisign: asset.minisign } : {}),
       ...(signature
         ? {
             signature: {

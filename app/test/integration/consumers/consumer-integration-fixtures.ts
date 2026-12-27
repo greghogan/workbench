@@ -67,6 +67,7 @@ export const consumerStarters: Record<string, ConsumerStarter> = {
     before: "(count + 1, true)",
     after: "(count + 2, true)",
   },
+  zig: { path: "src/root.zig", before: "total += 1;", after: "total += 2;" },
   nim: {
     verifyRelocation: true,
     path: "src/workbench_count.nim",

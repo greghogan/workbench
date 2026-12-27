@@ -138,6 +138,12 @@ const adapters: Record<string, ToolAdapter> = {
     dependencies: [],
     probes: ({ version }) => [{ ...probeFor(version)("opam"), match: "exact" }],
   },
+  zig: {
+    installer: "artifact",
+    environment: "artifact",
+    dependencies: [],
+    probes: ({ version }) => [{ ...probeFor(version)("zig", "Zig"), args: ["version"], match: "exact" }],
+  },
   nim: {
     installer: "artifact",
     environment: "artifact",
