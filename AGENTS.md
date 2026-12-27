@@ -320,6 +320,18 @@ Decision map: [workbench-haskell](examples/languages/haskell/workbench/decision-
 
 Example Haskell application.
 
+## workbench-zig
+
+Applies to: `examples/languages/zig/` and descendants.
+
+Decision map: [workbench-zig](examples/languages/zig/workbench/decision-map.md).
+
+### Charter
+
+# Charter
+
+Example Zig application.
+
 ## Local collections
 
 Before acting, run `./bin/workbench collection context` from the project root to load local instructions, then

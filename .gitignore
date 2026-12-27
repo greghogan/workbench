@@ -219,3 +219,6 @@ __pycache__/
 /examples/languages/ocaml/library/citations/
 /examples/languages/nim/library/citations/
 /examples/languages/haskell/library/citations/
+
+# Local citation documents; bibliographic records remain tracked.
+/examples/languages/zig/library/citations/
