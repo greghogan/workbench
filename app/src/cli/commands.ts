@@ -149,6 +149,7 @@ const commands: Record<string, Admission> = {
   "lua-check-exec": { internal: true, policy: true },
   "haskell-cabal-exec": { internal: true, policy: true },
   "ocaml-package-exec": { internal: true, policy: true },
+  "zig-build-exec": { internal: true, policy: true },
   "nim-package-exec": { internal: true, policy: true },
   "racket-package-exec": { internal: true, policy: true },
   "elixir-mix-exec": { internal: true, policy: true },
