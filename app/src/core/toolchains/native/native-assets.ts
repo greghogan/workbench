@@ -315,8 +315,10 @@ export function assetFor(
       const selected = pinnedAsset(nativeAssetCatalog(distribution), tool, platform);
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
+      if (tool.name === "zig" && !asset.minisign) throw new Error("Zig requires a publisher signature");
       if (asset.format === "tar" && (tool.name === "node" || tool.name === "go")) asset.tarReader = "stream";
       if (
+        !asset.minisign &&
         !asset.signature &&
         !asset.checksums &&
         !asset.attestation &&
@@ -328,7 +330,7 @@ export function assetFor(
         );
       if (
         asset.authenticationUnavailable &&
-        (asset.signature || asset.checksums || asset.attestation || asset.repository)
+        (asset.minisign || asset.signature || asset.checksums || asset.attestation || asset.repository)
       )
         throw new Error(`${tool.name} ${tool.version}: contradictory artifact authentication metadata`);
       const key = (path: string) => readText(ownedPath(distribution, path));
