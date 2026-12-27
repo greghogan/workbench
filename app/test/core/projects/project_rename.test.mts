@@ -453,7 +453,7 @@ test("retries review cleanup after plan deletion changed the Git refs", async ()
   expect(() => deletePlan(root, plan, preview.digest)).toThrow(/deletion changed/);
   const reviewed = planDeletion(root, plan);
   expect(reviewed.reviews[0]?.drafts).toEqual([plan.reference]);
-  const failure = vi.spyOn(DocumentReviewStore.prototype, "retirePlan").mockImplementationOnce(() => {
+  const failure = vi.spyOn(DocumentReviewStore.prototype, "retireTargets").mockImplementationOnce(() => {
     throw new Error("Review storage unavailable");
   });
   try {

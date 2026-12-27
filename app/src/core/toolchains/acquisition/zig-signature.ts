@@ -3,6 +3,7 @@ import { createPublicKey, createHash, verify } from "node:crypto";
 // Zig publishes prehashed Minisign signatures. Pin the publisher separately
 // from each release. The signature covers the BLAKE2b digest of the archive.
 const publisher = Buffer.from("RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U", "base64");
+export const zigPublisherDigest = createHash("sha256").update(publisher).digest("hex");
 const publicKey = createPublicKey({
   format: "der",
   type: "spki",

@@ -47,7 +47,14 @@ test.each(["directory", "archive", "both"])(
         }
         return "";
       });
-      const check = (role: string) => executeZigRole(root, role);
+      const check = (role: Parameters<typeof executeZigRole>[1]) => executeZigRole(root, role);
+      mkdirSync(join(root, "vendor"));
+      rmSync(manifest);
+      await check("format");
+      await expect(check("prepare")).rejects.toThrow(/build.zig.zon/);
+      writeFileSync(manifest, ".{}");
+      expect(run.mock.calls[0]?.[1]).toContain("vendor");
+      run.mockClear();
       await check("prepare");
       await check("prepare");
       expect(run).toHaveBeenCalledTimes(1);
@@ -70,8 +77,14 @@ test.each(["directory", "archive", "both"])(
       vi.stubEnv("WORKBENCH_DIST_DIR", join(root, "dist"));
       vi.stubEnv("WORKBENCH_RELEASE_OUTPUT", stage);
       await check("release");
+      expect(run.mock.calls[2]?.[1]).toContain("--release=safe");
       expect(run.mock.calls[2]?.[1].slice(-2)).toEqual(["--prefix", stage]);
 
+      const child = join(root, "child");
+      mkdirSync(child);
+      writeFileSync(join(child, "build.zig.zon"), ".{}");
+      await expect(check("build")).rejects.toThrow(/missing or damaged/);
+      rmSync(join(child, "build.zig.zon"));
       writeFileSync(join(path, "packages", "locked-source", "lib.zig"), "two");
       await expect(scopedZigInstallation(root, process.env)).rejects.toThrow(/missing or damaged/);
       writeFileSync(manifest, ".{.dependencies=.{}}");

@@ -18,7 +18,7 @@ pkgs.stdenvNoCC.mkDerivation {
   '';
   installPhase = ''
     runHook preInstall
-    zig build --system "$TMPDIR/packages" -j"$NIX_BUILD_CORES" -Doptimize=ReleaseSafe --prefix "$out"
+    zig build --system "$TMPDIR/packages" -j"$NIX_BUILD_CORES" --release=safe --prefix "$out"
     install -Dm644 LICENSE "$out/share/licenses/workbench-zig-reference/LICENSE"
     runHook postInstall
   '';

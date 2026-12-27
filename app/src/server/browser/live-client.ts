@@ -38,6 +38,54 @@ export function startLiveUpdates(
   let revision = document.body.dataset.revision ?? "";
   let readingRevision = document.body.dataset.readingRevision;
   let navigationRevision: string | undefined;
+  const readBatch = async (items: readonly HTMLElement[], cursor?: string) => {
+    const navigationUrl = document.body.dataset.readingNavigationUrl;
+    if (!navigationUrl) throw new Error("Navigation status location is unavailable");
+    const statusUrl = new URL(navigationUrl, browser.location.href);
+    statusUrl.searchParams.set(
+      "documents",
+      JSON.stringify(
+        items.map(({ dataset }) => [
+          dataset.readingStorage,
+          dataset.readingTarget,
+          ...(dataset.documentBaseline ? [dataset.documentBaseline] : []),
+        ]),
+      ),
+    );
+    if (cursor) statusUrl.searchParams.set("navigation_revision", cursor);
+    const response = await browser.fetch(statusUrl, {
+      headers: { Accept: "application/json" },
+      signal: readSignal(session),
+    });
+    if (!response.ok) throw await responseProblem(response);
+    const batch: unknown = await response.json();
+    if (
+      !isRecord(batch) ||
+      typeof batch.navigationRevision !== "string" ||
+      !Array.isArray(batch.documents) ||
+      batch.documents.length !== items.length ||
+      !batch.documents.every(isRecord)
+    )
+      throw new Error("Invalid document status response");
+    const documents: Record<string, unknown>[] = batch.documents;
+    return { documents, navigationRevision: batch.navigationRevision, navigation: batch.navigation };
+  };
+  const publishNavigation = (navigation: Document) => {
+    const active = document.activeElement;
+    const focus = captureFocus(document);
+    let published = false;
+    for (const [selector, previous] of regions) {
+      if (selector === "main") continue;
+      const replacement = navigation.querySelector(selector);
+      const element = document.querySelector(selector);
+      if (!replacement || !element || replacement.outerHTML === previous) continue;
+      element.replaceWith(document.importNode(replacement, true));
+      regions.set(selector, replacement.outerHTML);
+      published = true;
+    }
+    if (published) afterNavigation();
+    if (!active?.isConnected) restoreFocus(document, focus);
+  };
   const refresh = async () => {
     // Keep immutable file contents and expanded context while updating navigation.
     const immutable = document.querySelector('[data-document-source="commit"]') !== null;
@@ -47,9 +95,10 @@ export function startLiveUpdates(
     // A protected editor owns main, but the workflow counts still belong to the server.
     const draft =
       session.protectedView() && !immutable && !reviews.length && !resolutions.length && !liveDocuments.length;
-    if (draft) {
+    // Older forms without a known baseline cannot distinguish a source edit from a queue update.
+    if (draft && !document.body.dataset.readingNavigationUrl) {
       session.preserveDraft();
-      if (!document.body.dataset.readingNavigationUrl) return;
+      return;
     }
     if (!session.claimRead()) {
       session.queueRefresh();
@@ -119,35 +168,20 @@ export function startLiveUpdates(
         if (!document.body.dataset.readingNavigationUrl) return;
       }
       if (liveDocuments.length || immutable || draft || reviews.length || resolutions.length) {
-        const navigationUrl = document.body.dataset.readingNavigationUrl;
-        if (!navigationUrl) throw new Error("Navigation status location is unavailable");
-        const statusUrl = new URL(navigationUrl, browser.location.href);
-        statusUrl.searchParams.set(
-          "documents",
-          JSON.stringify(
-            liveDocuments.map(({ dataset }) => [
-              dataset.readingStorage,
-              dataset.readingTarget,
-              ...(dataset.documentBaseline ? [dataset.documentBaseline] : []),
-            ]),
-          ),
-        );
-        if (navigationRevision) statusUrl.searchParams.set("navigation_revision", navigationRevision);
-        const response = await browser.fetch(statusUrl, {
-          headers: { Accept: "application/json" },
-          signal: readSignal(session),
-        });
-        if (!response.ok) throw await responseProblem(response);
-        const batch: unknown = await response.json();
-        if (
-          !isRecord(batch) ||
-          typeof batch.navigationRevision !== "string" ||
-          !Array.isArray(batch.documents) ||
-          batch.documents.length !== liveDocuments.length ||
-          !batch.documents.every(isRecord)
-        )
-          throw new Error("Invalid document status response");
-        const statuses: Record<string, unknown>[] = batch.documents;
+        // Keep requests within the server limit. Publish only after all pages agree.
+        const limit = 16;
+        const batch = await readBatch(liveDocuments.slice(0, limit), navigationRevision);
+        const statuses = batch.documents;
+        if (session.isStopped()) return;
+        for (let offset = limit; offset < liveDocuments.length; offset += limit) {
+          if (session.isStopped()) return;
+          const next = await readBatch(liveDocuments.slice(offset, offset + limit), batch.navigationRevision);
+          if (expected !== revision || next.navigationRevision !== batch.navigationRevision) {
+            session.queueRefresh();
+            return;
+          }
+          statuses.push(...next.documents);
+        }
         if (session.isStopped()) return;
         if (expected !== revision) {
           session.queueRefresh();
@@ -158,10 +192,14 @@ export function startLiveUpdates(
             (item, index) => (statuses[index]?.digest ?? "") !== item.dataset.liveDocument,
           );
           const sections = new Set(changed.map((item) => item.closest("[data-review-file]")).filter(Boolean));
-          session.reviewChanged(
-            reviews.filter((form) => sections.has(form.closest("[data-review-file]"))),
-            changed.length > 0,
-          );
+          if (session.protection === "editor") {
+            if (changed.length) session.preserveDraft();
+          } else {
+            session.reviewChanged(
+              reviews.filter((form) => sections.has(form.closest("[data-review-file]"))),
+              changed.length > 0,
+            );
+          }
           if (reviews.length) {
             for (const [index, item] of liveDocuments.entries()) {
               const decision = statuses[index]?.decision;
@@ -176,23 +214,11 @@ export function startLiveUpdates(
             }
           }
         }
+        session.clearNotice(Notice.Refresh);
         navigationRevision = batch.navigationRevision;
         if (typeof batch.navigation !== "string") return;
         const navigation = new browser.DOMParser().parseFromString(batch.navigation, "text/html");
-        const active = document.activeElement;
-        const focus = captureFocus(document);
-        let published = false;
-        for (const [selector, previous] of regions) {
-          if (selector === "main") continue;
-          const replacement = navigation.querySelector(selector);
-          const element = document.querySelector(selector);
-          if (!replacement || !element || replacement.outerHTML === previous) continue;
-          element.replaceWith(document.importNode(replacement, true));
-          regions.set(selector, replacement.outerHTML);
-          published = true;
-        }
-        if (published) afterNavigation();
-        if (!active?.isConnected) restoreFocus(document, focus);
+        publishNavigation(navigation);
         return;
       }
       const request = () => browser.fetch(url.href, { headers: { Accept: "text/html" }, signal: readSignal(session) });

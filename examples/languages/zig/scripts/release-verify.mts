@@ -1,5 +1,6 @@
 import { verifyCountRelease } from "../../../../scripts/standalone-count-release.mts";
 
-const artifact = process.argv[2];
-if (!artifact) throw new Error("Pass the Zig release artifact directory.");
-verifyCountRelease("zig", artifact);
+verifyCountRelease(
+  "zig",
+  process.argv[2] ?? process.env.WORKBENCH_RELEASE_OUTPUT ?? process.env.WORKBENCH_DIST_DIR ?? "dist",
+);

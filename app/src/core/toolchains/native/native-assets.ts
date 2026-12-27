@@ -257,6 +257,26 @@ export function availableNativeAssetVersions(distribution: string, name: string)
     .map(([version]) => version);
 }
 
+export function validateArtifactAuthentication(tool: Tool, asset: Partial<ToolAsset>) {
+  if (tool.name === "zig" && !asset.minisign) throw new Error("Zig requires a publisher signature");
+  if (
+    !asset.minisign &&
+    !asset.signature &&
+    !asset.checksums &&
+    !asset.attestation &&
+    !asset.repository &&
+    !asset.authenticationUnavailable
+  )
+    throw new Error(
+      `${tool.name} ${tool.version}: artifact metadata must declare upstream authentication or its absence`,
+    );
+  if (
+    asset.authenticationUnavailable &&
+    (asset.minisign || asset.signature || asset.checksums || asset.attestation || asset.repository)
+  )
+    throw new Error(`${tool.name} ${tool.version}: contradictory artifact authentication metadata`);
+}
+
 export function assetFor(
   distribution: string,
   tool: Tool,
@@ -315,24 +335,8 @@ export function assetFor(
       const selected = pinnedAsset(nativeAssetCatalog(distribution), tool, platform);
       const asset = selected ? structuredClone(selected) : undefined;
       if (!asset) return undefined;
-      if (tool.name === "zig" && !asset.minisign) throw new Error("Zig requires a publisher signature");
+      validateArtifactAuthentication(tool, asset);
       if (asset.format === "tar" && (tool.name === "node" || tool.name === "go")) asset.tarReader = "stream";
-      if (
-        !asset.minisign &&
-        !asset.signature &&
-        !asset.checksums &&
-        !asset.attestation &&
-        !asset.repository &&
-        !asset.authenticationUnavailable
-      )
-        throw new Error(
-          `${tool.name} ${tool.version}: artifact metadata must declare upstream authentication or its absence`,
-        );
-      if (
-        asset.authenticationUnavailable &&
-        (asset.minisign || asset.signature || asset.checksums || asset.attestation || asset.repository)
-      )
-        throw new Error(`${tool.name} ${tool.version}: contradictory artifact authentication metadata`);
       const key = (path: string) => readText(ownedPath(distribution, path));
       if (asset.signature) asset.signature.keys = key(asset.signature.keys);
       if (asset.checksums?.format === "cpan")
@@ -364,6 +368,7 @@ export function sourceBuildHost(): string {
 
 export function toolDirectory(tool: Tool, asset: ToolAsset, platform = `${process.platform}-${process.arch}`): string {
   const sourceBuild = asset.build !== undefined;
+  const policy = sourceBuild || asset.filter || asset.minisign ? acquisitionIdentity(asset).slice(0, 16) : undefined;
   const host = sourceBuild ? createHash("sha256").update(sourceBuildHost()).digest("hex").slice(0, 12) : undefined;
   return join(
     userDirectory("cache"),
@@ -371,6 +376,8 @@ export function toolDirectory(tool: Tool, asset: ToolAsset, platform = `${proces
     tool.name,
     tool.version,
     platform,
-    `${asset.sha256.slice(0, 16)}${sourceBuild ? `-${acquisitionIdentity(asset).slice(0, 16)}-${required(host, "source build host identity")}` : ""}${asset.filter ? `-${filterIdentity(asset.filter).slice(0, 16)}-${acquisitionIdentity(asset).slice(0, 16)}` : ""}`,
+    [asset.sha256.slice(0, 16), asset.filter && filterIdentity(asset.filter).slice(0, 16), policy, host]
+      .filter(Boolean)
+      .join("-"),
   );
 }

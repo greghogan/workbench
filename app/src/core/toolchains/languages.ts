@@ -301,7 +301,7 @@ export function planLanguage(
     const source = asset ? ownedPath(language.directory, asset.source) : ownedPath(reference, file);
     const metadata = lstatSync(source);
     if (!metadata.isFile()) throw new Error(`${source}: starter must be a regular file`);
-    let body: string | Buffer = readBoundedFile(source, metadata.size, "language starter");
+    let body: string | Buffer = readBoundedFile(source, 16 * 1024 * 1024, "language starter");
     if (file === "package.json") {
       const package_ = JSON.parse(body.toString()) as Record<string, unknown>;
       package_.name =
@@ -313,6 +313,7 @@ export function planLanguage(
         "Native build and run",
         "Native use",
         "Starter checks",
+        "Checks",
         "Starter examples",
       ]);
       body = [

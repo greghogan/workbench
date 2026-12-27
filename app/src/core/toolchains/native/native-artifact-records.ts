@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { BoundedState } from "../../storage/bounded-state.js";
 import { userDirectory } from "../../storage/storage.js";
-import type { Tool } from "./native-assets.js";
+import { validateArtifactAuthentication, type Tool } from "./native-assets.js";
 import type { ToolAsset } from "../tool-downloads.js";
 import { isRecord } from "../../runtime/values.mjs";
 
@@ -48,15 +48,10 @@ function store(tool: Tool) {
         !Number.isSafeInteger(asset.strip) ||
         Number(asset.strip) < 0 ||
         typeof asset.bin !== "string" ||
-        /(?:^|[\\/])\.\.(?:[\\/]|$)|^[\\/]/.test(asset.bin) ||
-        (!asset.minisign &&
-          !asset.signature &&
-          !asset.checksums &&
-          !asset.attestation &&
-          !asset.repository &&
-          !asset.authenticationUnavailable)
+        /(?:^|[\\/])\.\.(?:[\\/]|$)|^[\\/]/.test(asset.bin)
       )
         throw new Error(`Incomplete retained artifact metadata for ${tool.name} ${tool.version}`);
+      validateArtifactAuthentication(tool, asset);
       return {
         version: 1,
         tool: tool.name,

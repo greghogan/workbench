@@ -1022,6 +1022,9 @@ test("Zig pins require exact compiler probes and prehashed publisher proofs on e
   for (const platform of ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]) {
     const asset = required(assetFor(distribution, tool, undefined, platform), "Zig archive");
     const proof = required(asset.minisign, "Zig signature");
+    expect(toolDirectory(tool, asset, platform)).not.toBe(
+      toolDirectory(tool, { ...asset, minisign: proof.slice(1) }, platform),
+    );
     const verifier = createZigVerifier(proof);
     verifier.update(Buffer.from("changed download"));
     expect(() => {

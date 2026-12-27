@@ -1,5 +1,7 @@
 # Haskell reference
 
+## Starter checks
+
 `workbench-count` counts whitespace-delimited words in one argument and writes a
 JSON object. The library uses `split` from Hackage. The test suite checks the
 library and starts the compiled executable for success, empty input, and incorrect

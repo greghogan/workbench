@@ -1,5 +1,7 @@
 # OCaml reference
 
+## Starter checks
+
 The Dune library counts words separated by ASCII whitespace. The native command
 uses Yojson to emit the result as JSON.
 

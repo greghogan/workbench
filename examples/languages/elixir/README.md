@@ -1,5 +1,7 @@
 # Elixir reference
 
+## Starter checks
+
 The command counts whitespace-delimited words. Its checked-in Mix lock includes a
 Mix dependency and an Erlang dependency built by Rebar3.
 

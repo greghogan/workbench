@@ -21,6 +21,7 @@ test.skipIf(process.platform === "win32")(
       );
       expect(() => {
         verifyCountRelease("haskell", root);
+        verifyCountRelease("zig", root);
       }).not.toThrow();
       writeFileSync(output, "#!/bin/sh\nexit 4\n");
       expect(() => {

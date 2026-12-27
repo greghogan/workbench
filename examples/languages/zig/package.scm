@@ -20,7 +20,7 @@
                (lambda _
                  (setenv "ZIG_GLOBAL_CACHE_DIR" (string-append (getcwd) "/zig-global"))
                  (mkdir-p "packages")
-                 (invoke "zig" "build" "--system" "packages" "-Doptimize=ReleaseSafe"
+                 (invoke "zig" "build" "--system" "packages" "--release=safe"
                          (string-append "-j" (number->string (parallel-job-count))) "--prefix" #$output)))
              (replace 'check
                (lambda* (#:key tests? #:allow-other-keys)

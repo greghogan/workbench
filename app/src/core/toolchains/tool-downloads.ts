@@ -158,6 +158,7 @@ export async function download(
             source.off("error", failed);
           }
         }
+        const zig = asset.minisign !== undefined ? createZigVerifier(asset.minisign) : undefined;
         const incoming = new DigestStream(options.compressed ?? artifactLimits.compressed, "tool download");
         const output = cached
           ? new Writable({
@@ -166,7 +167,6 @@ export async function download(
               },
             })
           : createWriteStream(temporary, { flags: "wx", mode: 0o600 });
-        const zig = asset.minisign !== undefined ? createZigVerifier(asset.minisign) : undefined;
         if (zig)
           incoming.on("data", (chunk: Buffer) => {
             zig.update(chunk);

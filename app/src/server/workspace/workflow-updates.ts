@@ -78,7 +78,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
         context.index.snapshot.tasks.problem,
         context.projects,
         context.sources,
-        context.selectedRecords.map((record) => record.type).sort(),
+        context.recordCounts,
         visible[page](),
       ]),
     ),

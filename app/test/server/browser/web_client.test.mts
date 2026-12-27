@@ -126,14 +126,16 @@ test("routine freshness events never change the reading view or announce timesta
   expect(web.document.body.textContent).not.toContain("checked at");
 });
 
-test("workflow counts advance without replacing a draft or treating it as a document", async () => {
-  const web = fixture("<form data-editor><textarea>my draft</textarea></form>");
+test("workflow counts preserve a draft and only its own document change marks it stale", async () => {
+  const web = fixture(
+    '<form data-editor><span hidden data-live-document="current" data-reading-storage="working" data-reading-target="source.md"></span><textarea>my draft</textarea></form>',
+  );
   web.document.body.dataset.readingNavigationUrl = "/versions?navigation=work";
   const original = web.document.querySelector("textarea");
-  web.fetch.mockResolvedValue(
+  web.fetch.mockResolvedValueOnce(
     Response.json({
       navigationRevision: "two",
-      documents: [],
+      documents: [{ digest: "current" }],
       navigation: '<nav aria-label="Main navigation">Plans 2 Work 1 Reviews 4</nav>',
     }),
   );
@@ -141,6 +143,36 @@ test("workflow counts advance without replacing a draft or treating it as a docu
   await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Plans 2 Work 1 Reviews 4");
   expect(web.document.querySelector("textarea")).toBe(original);
   expect(original?.value).toBe("my draft");
+  expect(web.document.body.textContent).not.toContain("draft is preserved");
+  web.fetch.mockResolvedValueOnce(Response.json({ navigationRevision: "two", documents: [{ digest: "different" }] }));
+  web.events[0]?.dispatchEvent(new web.window.MessageEvent("revision", { data: "three" }));
+  await expect.poll(() => web.document.body.textContent).toContain("draft is preserved");
+  expect(web.document.querySelector("textarea")).toBe(original);
+  web.close();
+});
+
+test("a long review refreshes navigation once and checks the final document", async () => {
+  const web = fixture(
+    Array.from(
+      { length: 17 },
+      (_, i) =>
+        `<div data-live-document="old" data-reading-storage="working" data-reading-target="file-${String(i)}"></div>`,
+    ).join(""),
+  );
+  web.document.body.dataset.readingNavigationUrl = "/versions?navigation=review";
+  web.fetch
+    .mockResolvedValueOnce(
+      Response.json({
+        navigationRevision: "two",
+        documents: Array.from({ length: 16 }, () => ({ digest: "old" })),
+        navigation: '<nav aria-label="Main navigation">Reviews 1</nav>',
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ navigationRevision: "two", documents: [{ digest: "new" }] }));
+  web.change();
+  await expect.poll(() => web.document.querySelector("nav")?.textContent).toBe("Reviews 1");
+  expect(web.fetch).toHaveBeenCalledTimes(2);
+  expect(web.document.body.textContent).toContain("changed on disk");
   web.close();
 });
 

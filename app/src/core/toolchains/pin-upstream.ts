@@ -55,6 +55,17 @@ const properties = (value: unknown, key: string): unknown[] =>
 
 const sources: ReadonlyMap<string, Source> = new Map([
   [
+    "zig",
+    async (read) => {
+      const index = await read("https://ziglang.org/download/index.json");
+      if (!isRecord(index)) throw new Error("Invalid Zig download index");
+      return {
+        versions: Object.keys(index).filter((key) => /^\d+\.\d+\.\d+$/.test(key)),
+        url: "https://ziglang.org/download/",
+      };
+    },
+  ],
+  [
     "perl",
     async (read) => {
       const url = "https://www.cpan.org/src/";

@@ -6,6 +6,6 @@ reference = "examples/languages/zig"
 manifests = ["build.zig", "build.zig.zon"]
 native_tools = ["zig"]
 starter = [
-  ".tool-versions", ".gitignore", "build.zig", "build.zig.zon", "src/main.zig", "src/root.zig", "README.md", "LICENSE",
+  ".tool-versions", ".gitignore", "build.zig", "build.zig.zon", "src/main.zig", "src/root.zig", "scripts/release-verify.mjs", "README.md", "LICENSE",
 ]
 starter_assets = [{ path = ".gitignore", source = "starter.gitignore" }]

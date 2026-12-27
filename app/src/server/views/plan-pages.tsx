@@ -242,6 +242,7 @@ export function planPage(
       fields: { reference: plan.reference, expected: draft?.expected ?? plan.digest },
       children: (controls) => (
         <>
+          <span hidden {...currentDocument(context, "plan", plan.reference)} />
           {draft && (
             <p class="notice error" role="alert">
               {draft.error} Your draft is preserved below.

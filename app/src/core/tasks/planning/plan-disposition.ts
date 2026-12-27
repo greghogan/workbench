@@ -121,7 +121,7 @@ function finishDeletion(root: string, stored: StoredPlanOperation, checkouts: re
     throw new StateConflict("The saved plan still exists. Reconcile its Git references before resuming deletion.");
   const targets = planReviewTargets(reference, readGitTree(root, operation.payload.tree));
   for (const checkout of checkouts)
-    new DocumentReviewStore(checkout).retirePlan(targets, "retired-plan:" + operation.id);
+    new DocumentReviewStore(checkout).retireTargets(targets, "retired-plan:" + operation.id);
   removePlanOperation(root, stored);
   return recovery;
 }

@@ -237,6 +237,7 @@ export class WorkspaceView {
   private scopedCommits?: ReturnType<WorkspaceView["selectCommitReviews"]>;
   private deliveryIndex?: ReturnType<WorkspaceView["indexDeliveries"]>;
   readonly records: BrowserRecord[];
+  readonly recordCounts: Partial<Record<BrowserRecord["type"], number>> = {};
   readonly selectedRecords: BrowserRecord[];
   readonly reviewGroups: ReviewGroup[];
   readonly comparison: CollectionComparison | undefined;
@@ -249,6 +250,7 @@ export class WorkspaceView {
   ) {
     this.records = [...index.references.values()];
     this.selectedRecords = this.records.filter((record) => !record.id.includes(":plan/") && this.recordInScope(record));
+    for (const { type } of this.selectedRecords) this.recordCounts[type] = (this.recordCounts[type] ?? 0) + 1;
     this.workflowScopes = new Set(
       index.snapshot.projects
         .filter((project) => all || index.hierarchy.lineage(project).some((ancestor) => ancestor.id === scope))

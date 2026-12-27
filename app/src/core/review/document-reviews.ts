@@ -673,15 +673,15 @@ export class DocumentReviewStore {
     });
   }
 
-  retirePlan(targets: readonly ReviewTarget[], archive: string): void {
+  retireTargets(targets: readonly ReviewTarget[], archive: string): void {
     this.rekeyAll(
       targets.map((target) => ({
         before: target,
         after: { ...target, unit: archive, target: archive + "/" + target.target },
         location: (previous, id) => {
           const pathname = new URL(previous, "http://workbench.invalid").pathname;
-          const plans = /\/plans(?:\/|$)/.exec(pathname);
-          const mount = plans ? pathname.slice(0, plans.index) : "";
+          const route = /\/(?:plans|records)(?:\/|$)/.exec(pathname);
+          const mount = route ? pathname.slice(0, route.index) : "";
           return mount + "/reviews#review-" + id;
         },
       })),

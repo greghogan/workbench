@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
+import { gitWorktrees } from "../git/worktrees.js";
+import { DocumentReviewStore } from "../review/document-reviews.js";
 import { gitBytes } from "../git/git-snapshot.js";
 import { withLiveRecordReads } from "../records/record-observation.js";
 import { InvalidInput, StateConflict } from "../runtime/input-errors.js";
@@ -16,7 +19,14 @@ import { readTaskGraph, type TaskRecord } from "./task-model.js";
 import { readTaskQueue, withTaskLock } from "./task-queue.js";
 
 export function retirementHint(task: TaskRecord) {
-  if (task.metadata.status !== "Planned" || !task.previouslyApproved) return;
+  if (
+    task.metadata.status !== "Planned" ||
+    !task.previouslyApproved ||
+    task.approval?.current ||
+    task.archived ||
+    task.implementation
+  )
+    return;
   return `If this task number was reused after rewriting history, inspect workbench task retire-reviews ${task.reference} before requesting another review.`;
 }
 
@@ -45,6 +55,28 @@ export function retireTaskReviews(root: string, reference: string, expected?: st
       if (gitBytes(root, ["log", "-1", "--format=%H", "HEAD", "--", file]).length)
         throw new StateConflict(`${reference}: already present in this branch's history; retain its reviews`);
 
+      // Decisions are shared, even though each checkout owns its own queue.
+      const worktrees = gitWorktrees(root).filter((entry) => !entry.bare);
+      const checkout = realpathSync(root);
+      for (const { directory } of worktrees) {
+        if (!existsSync(directory))
+          throw new StateConflict(`Cannot verify the task history of unavailable checkout ${directory}`);
+        if (realpathSync(directory) === checkout) continue;
+        if (
+          existsSync(join(directory, file)) ||
+          readTaskQueue(directory).entries.some((entry) => entry.reference === reference) ||
+          gitBytes(directory, ["log", "-1", "--format=%H", "HEAD", "--", file]).length
+        )
+          throw new StateConflict(`${reference}: retain the reviews still associated with ${directory}`);
+      }
+      const branch = worktrees.find((entry) => realpathSync(entry.directory) === checkout)?.branch;
+      const head = gitBytes(root, ["rev-parse", "HEAD"]).toString().trim();
+      const unit = "working:" + (branch ?? head);
+      const reviews = new DocumentReviewStore(root);
+      const targets = [{ unit, target: file }];
+      const impact = reviews.planImpact(targets);
+      if (impact.documents.some((document) => document.draft) || impact.submitted.length)
+        throw new StateConflict(`${reference}: finish or clear open document reviews before retiring decisions`);
       const history = prior.decisions.map((decision) => {
         const previous = readPlanApproval(path, decision);
         return {
@@ -58,7 +90,9 @@ export function retireTaskReviews(root: string, reference: string, expected?: st
         };
       });
       const current = task.reviewDigest ?? task.digest;
-      const token = createHash("sha256").update(JSON.stringify({ current, prior })).digest("hex");
+      const token = createHash("sha256")
+        .update(JSON.stringify({ checkout, head, unit, current, prior, impact }))
+        .digest("hex");
       const archive = join(path + ".retired", token + ".json");
       if (expected !== undefined) {
         if (expected !== token)
@@ -72,12 +106,13 @@ export function retireTaskReviews(root: string, reference: string, expected?: st
           () => prior,
         );
         retained.write(prior);
+        reviews.retireTargets(targets, "retired-task:" + token);
         applyTaskDecisionChange(
           root,
           prepareTaskDecisionChange(root, reference, () => [], decisions),
         );
       }
-      return { reference, title: task.title, history, archive, token, retired: expected !== undefined };
+      return { reference, title: task.title, history, impact, archive, token, retired: expected !== undefined };
     }),
   );
 }

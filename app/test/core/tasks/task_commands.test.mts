@@ -184,11 +184,24 @@ test("rewritten history can retire earlier reviews without approving a replaceme
       archive: string;
       retired: boolean;
     };
+  const sibling = root + "-other";
+  git(root, "worktree", "add", "--detach", sibling, "HEAD");
+  try {
+    const copy = join(sibling, "workbench/tasks");
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(join(copy, "TSK-00.md"), prior);
+    await expect(preview()).rejects.toThrow(/still associated/);
+  } finally {
+    git(root, "worktree", "remove", "--force", sibling);
+  }
   const report = await preview();
   expect(report.retired).toBe(false);
   expect(await command("task", "show", "TSK-0", "--json")).toContain("retire-reviews");
   writeFileSync(file, prior.replace("Task 0", "Modified replacement"));
   await expect(command("task", "retire-reviews", "TSK-0", "--apply", report.token)).rejects.toThrow(/changed/);
+  const stale = await preview();
+  git(root, "commit", "--allow-empty", "-m", "Advance the replacement history");
+  await expect(command("task", "retire-reviews", "TSK-0", "--apply", stale.token)).rejects.toThrow(/changed/);
   const current = await preview();
   await command("task", "retire-reviews", "TSK-0", "--apply", current.token);
   const recovered = JSON.parse(readFileSync(current.archive, "utf8")) as { decisions: { status: string }[] };

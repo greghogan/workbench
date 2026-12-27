@@ -366,3 +366,14 @@ test("repeating adoption keeps existing commands and adds new ones once", async 
     ["sh", "-c", "go vet ./..."],
   ]);
 });
+
+test.each(["zig", "elixir", "racket", "ocaml", "nim", "haskell"])(
+  "%s retains its starter usage guidance",
+  async (language) => {
+    const root = join(base, language);
+    await initializeProject(root, { language });
+    const guide = readFileSync(join(root, "README.md"), "utf8");
+    expect(guide).toMatch(/^## (Starter checks|Checks)$/m);
+    expect(guide).toContain("workbench check");
+  },
+);

@@ -1,5 +1,7 @@
 # Racket reference
 
+## Starter checks
+
 `workbench-count` counts whitespace-delimited words and prints one JSON result.
 The Racket CS version is pinned in `.tool-versions`. The library uses
 `threading-lib` from the Racket package catalog.

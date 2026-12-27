@@ -387,6 +387,7 @@ export async function recordPage(
       fields: { id: record.id, expected: draft?.expected ?? context.document(record.id).digest },
       children: (controls) => (
         <>
+          <span hidden {...currentDocument(context, "working", record.path)} />
           {draft && (
             <p class="notice error" role="alert">
               {draft.error} Your draft is preserved below.

@@ -271,14 +271,6 @@ depends_on = ["example-shared"]
 paths = ["examples/languages/zig"]
 depends_on = ["example-shared"]
 
-[input_groups.example-zig-prepare]
-paths = [
-  "examples/languages/zig/.tool-versions",
-  "examples/languages/zig/build.zig",
-  "examples/languages/zig/build.zig.zon",
-]
-depends_on = ["example-shared"]
-
 [input_groups.example-haskell]
 paths = ["examples/languages/haskell"]
 depends_on = ["example-shared"]
@@ -816,7 +808,6 @@ check_inputs.setup = ["example-nim-prepare"]
 language = "zig"
 path = "examples/languages/zig"
 input_groups = ["example-zig"]
-check_inputs.setup = ["example-zig-prepare"]
 
 [[check_suite]]
 language = "haskell"

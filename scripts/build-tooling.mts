@@ -240,7 +240,7 @@ export async function buildTooling({
       if (!asset) continue;
       const target = join(root, asset);
       if (check) {
-        if (!readFileSync(target).equals(contents))
+        if (!readBoundedFile(target, 16 * 1024 * 1024, "starter asset").equals(contents))
           throw new Error(`${relative(root, target)} is stale; run pnpm run tooling:build`);
       } else writeAtomic(target, contents);
     }
