@@ -26,6 +26,8 @@
   cancellable decompression.
 - `src/core/toolchains/acquisition/artifact-streams.ts`: bounds and hashes incoming bytes and checks archive metadata
   before buffering.
+- `src/core/toolchains/acquisition/zig-signature.ts`: verifies each prehashed Zig archive signature with the pinned
+  publisher key, including cached downloads.
 - `src/core/toolchains/acquisition/artifact-signatures.ts`: verifies streamed OpenPGP signatures in independently owned
   temporary homes, retaining their files when process drainage is uncertain.
 - `src/core/toolchains/acquisition/artifact-proofs.ts`: retains authenticated proof bytes for bounded offline

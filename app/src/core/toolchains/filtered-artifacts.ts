@@ -86,7 +86,7 @@ function validateFilter(filter: ArchiveFilter): RegExp[] {
 
 /** Some proof formats bind a locally acquired file or its repository metadata. */
 export function canStreamFilteredArtifact(asset: ToolAsset): boolean {
-  return !asset.repository && asset.attestation?.format !== "message-signature";
+  return asset.minisign === undefined && !asset.repository && asset.attestation?.format !== "message-signature";
 }
 
 /** Each replay extracts privately; only complete verified contents become visible to the installer. */

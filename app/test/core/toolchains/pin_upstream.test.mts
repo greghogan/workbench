@@ -16,6 +16,15 @@ afterEach(() => {
   if (cache) rmSync(cache, { recursive: true, force: true });
 });
 
+test("Zig tracks stable releases independently of the development build", async () => {
+  cache = mkdtempSync(join(tmpdir(), "pin-upstream-"));
+  vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
+  vi.stubEnv("WORKBENCH_OFFLINE", "");
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ master: {}, "0.16.0": {}, "0.17.1": {} }));
+  const result = await refreshPinUpstream(["zig"], { fetcher });
+  expect(result.zig).toMatchObject({ release: { version: "0.17.1" } });
+});
+
 test("automatically observes stable versions and keeps last success offline or after an upstream failure", async () => {
   cache = mkdtempSync(join(tmpdir(), "pin-upstream-"));
   vi.stubEnv("WORKBENCH_CACHE_HOME", cache);
