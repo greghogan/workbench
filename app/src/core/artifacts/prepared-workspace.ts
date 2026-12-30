@@ -73,13 +73,14 @@ type PreparedRun = (command: string[], execution?: PreparedExecution) => Promise
 export async function withPreparedProfile(
   root: string,
   name: string,
-  options: { image?: string; selections?: PreparedSelection[]; timings?: CIPhaseTiming[] },
+  options: { architecture?: string; image?: string; selections?: PreparedSelection[]; timings?: CIPhaseTiming[] },
   action: (run: PreparedRun) => Promise<void>,
 ): Promise<void> {
   const timings = options.timings ?? [];
   const imageStarted = performance.now();
   const profile = offlineProfile(root, name);
-  const inputs = offlineInputs(root, profile);
+  const architecture = options.architecture ?? process.arch;
+  const inputs = offlineInputs(root, profile, architecture);
   const config = await definition(root, profile, root);
   const trustedIdentity = localImageExecution(root, options.image, inputs, config);
   const image =
@@ -88,8 +89,8 @@ export async function withPreparedProfile(
       : await verifyExecutionImage(
           root,
           profile,
-          options.image ?? preparedOfflineProfile(root, profile).image,
-          process.arch,
+          options.image ?? preparedOfflineProfile(root, profile, architecture).image,
+          architecture,
           false,
           inputs,
         );
@@ -117,7 +118,7 @@ export async function withPreparedProfile(
       for (const path of selectedPaths) {
         const directory = await acquireManagedArtifactInputs(
           ownedPath(root, path),
-          `linux-${process.arch}`,
+          `linux-${architecture}`,
           maxJobs,
           signal,
         );
@@ -126,6 +127,7 @@ export async function withPreparedProfile(
     });
   }
   const common = {
+    architecture,
     ...(isAbsolute(inside) || inside === ".." || inside.startsWith("../") || inside.startsWith("..\\")
       ? { distributionMount: distribution }
       : {}),
@@ -152,7 +154,7 @@ export async function withPreparedProfile(
     const identity =
       executionIdentity ??
       (selected === image ? trustedIdentity : undefined) ??
-      (await imageExecutionIdentity(selected, config.remoteUser ?? config.containerUser, process.arch));
+      (await imageExecutionIdentity(selected, config.remoteUser ?? config.containerUser, architecture));
     const storage = process.env.WORKBENCH_STORAGE_ROOT;
     const checkout = process.env.WORKBENCH_CONTAINER_CHECKOUT;
     const target = process.env.WORKBENCH_CI_TARGET;
@@ -265,7 +267,7 @@ export async function withPreparedProfile(
       };
       if (runDirectory && key) await withCacheLock(join(runDirectory, `managed-${key}`), prepare);
       else await prepare();
-      const prepared = await verifyExecutionImage(root, profile, acquired.image, process.arch, false, inputs);
+      const prepared = await verifyExecutionImage(root, profile, acquired.image, architecture, false, inputs);
       if (!imageId.test(prepared)) throw new Error("Managed preparation requires an immutable image ID");
       await execute({ acquired: { ...acquired, image: prepared } });
     } catch (error) {
@@ -291,7 +293,7 @@ export async function withPreparedProfile(
     try {
       const executionIdentity =
         trustedIdentity ??
-        (await imageExecutionIdentity(image, config.remoteUser ?? config.containerUser, process.arch));
+        (await imageExecutionIdentity(image, config.remoteUser ?? config.containerUser, architecture));
       const sharesHostIdentity = executionIdentity === hostExecutionIdentity();
       const tree = runDirectory
         ? (await executeCI("git", ["write-tree"], { cwd: root, capture: true })).trim()

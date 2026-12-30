@@ -269,8 +269,8 @@ export function registerCheckCommands(program: Command, root: string): void {
       },
     );
   const ci = registerCommand(program, "ci")
-    .description("Rehearse configured Linux x64 CI targets and release verification")
-    .option("--path <path>", "Select one configured Linux CI root")
+    .description("Rehearse CI checks on this host and configured workers")
+    .option("--path <path>", "Select one configured CI root")
     .option("--target <ids...>", "Select target IDs from the rehearsal plan")
     .option("--json", "Print the structured rehearsal plan without execution")
     .option("--no-release", "Run CI checks without preparing and verifying release artifacts")
@@ -282,6 +282,29 @@ export function registerCheckCommands(program: Command, root: string): void {
       const { listLocalCI, runLocalCI } = await import("../core/execution/ci/local-ci.js");
       if (options.plan || options.json) listLocalCI(root, options, options.json);
       else await runLocalCI(root, options);
+    });
+  ci.command("workers")
+    .description("Inspect worker storage, prune idle blocks or recover a known request")
+    .argument("<host>", "Authorized SSH alias or local")
+    .option("--prune", "Remove idle worker transfer objects")
+    .option("--cancel <id>", "Request cancellation of a worker job owned by this checkout")
+    .option("--resume <id>", "Collect a previously submitted job without starting it again")
+    .action(async (host: string, options: { resume?: string; cancel?: string; prune?: boolean }) => {
+      if ([options.resume, options.prune, options.cancel].filter(Boolean).length > 1)
+        throw new Error("Choose --prune, --cancel or --resume");
+      const { workerMaintenance } = await import("../core/execution/ci/worker-coordinator.js");
+      await workerMaintenance(root, host, options);
+    });
+  ci.command("worker", { hidden: true })
+    .option("--execute <request>")
+    .action(async (options: { execute?: string }) => {
+      if (options.execute !== undefined) {
+        const { runWorkerJob } = await import("../core/execution/ci/worker-job.js");
+        await runWorkerJob(root, options.execute);
+      } else {
+        const { serveWorker } = await import("../core/execution/ci/worker-server.js");
+        await serveWorker(root);
+      }
     });
   ci.command("setup")
     .description("Configure a GitHub or GitLab CI destination and create its project-owned workflow")

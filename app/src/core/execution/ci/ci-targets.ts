@@ -2,10 +2,12 @@ import { compilerCatalog, isCompilerFamily } from "../../toolchains/compiler-cat
 import { join, relative } from "node:path";
 import { existsSync } from "node:fs";
 import { readToml } from "../../runtime/files.js";
-import { readLanguageRoots } from "../../projects/project-configuration.js";
+import { readConfig, readLanguageRoots } from "../../projects/project-configuration.js";
 import { projectPaths } from "../../projects/project-paths.js";
 import { record, strings } from "../../runtime/values.mjs";
 import { plannedCIJobs } from "./support/ci-operations.mjs";
+import { toolProfiles } from "../../toolchains/tool-profiles.js";
+import { ciToolProfileApplies } from "./support/ci-platforms.mjs";
 import { ciMatrix } from "./ci.js";
 import { targetPhases, type TargetSelection, type CIPhase } from "./support/ci-contract.mjs";
 import { readChecks } from "../checks/check-configuration.js";
@@ -62,11 +64,11 @@ export function ciOperationPlan(root: string, selected: CITarget[]) {
 }
 
 /** One configured target catalog serves hosted matrices and local selection. */
-export function ciTargets(root: string): CITarget[] {
-  return withConfigurationSnapshot(() => configuredTargets(root));
+export function ciTargets(root: string, includeWorkers = false): CITarget[] {
+  return withConfigurationSnapshot(() => configuredTargets(root, includeWorkers));
 }
 
-function configuredTargets(root: string): CITarget[] {
+function configuredTargets(root: string, includeWorkers: boolean): CITarget[] {
   const matrix = ciMatrix(root);
   const configured = readChecks(root);
   const targets: (TargetSelection & { path: string; os: string; architecture: string; environment: string })[] = [
@@ -116,6 +118,25 @@ function configuredTargets(root: string): CITarget[] {
       release: false as const,
     })),
   ];
+  // Worker-only platforms have no hosted runner. Construct them before selecting
+  // applicable checks, so a root never inherits another platform's commands.
+  if (includeWorkers) {
+    const names = new Set(targets.map((t) => JSON.stringify([t.path, t.os, t.architecture])));
+    const profiles = readConfig(root).ci?.toolchains ?? [];
+    for (const entry of readLanguageRoots(root))
+      for (const platform of entry.worker_platforms ?? []) {
+        const [os, architecture] = platform.split("-");
+        if (!os || !architecture || names.has(JSON.stringify([entry.path, os, architecture]))) continue;
+        names.add(JSON.stringify([entry.path, os, architecture]));
+        const template = targets.find((t) => t.kind === "native" && !t.toolchain && t.path === entry.path);
+        if (template?.kind !== "native") throw new Error("Missing native check definition for " + entry.path);
+        const native = { ...template, os, architecture, release: false as const, integration: false };
+        targets.push(native);
+        for (const profile of toolProfiles(root))
+          if (profiles.includes(profile.name) && ciToolProfileApplies(profile, entry.path, platform))
+            targets.push({ ...native, toolchain: profile.name });
+      }
+  }
   return targets.map((target) => {
     const compiler = target.kind === "compatibility" && isCompilerFamily(target.runtime);
     const phases = targetPhases(target);

@@ -32,6 +32,7 @@ export function ciCoverage(root: string, config: Pick<Config, "ci"> = readConfig
           entry.ci_managed_architectures !== undefined ||
           entry.ci_versions !== undefined ||
           entry.ci_platforms !== undefined ||
+          entry.worker_platforms !== undefined ||
           entry.ci_compatibility !== undefined,
       )
     )
