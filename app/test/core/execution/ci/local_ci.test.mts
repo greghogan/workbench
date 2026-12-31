@@ -23,6 +23,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ciJobGroups } from "../../../../src/core/execution/ci/ci-job-plan.ts";
 import { CIOperation } from "../../../../src/core/execution/ci/support/ci-operations.mjs";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
+import { routedPlan } from "../../../../src/core/execution/ci/worker-plan.ts";
 import { localCIPlan, listLocalCI, rehearsalDocker } from "../../../../src/core/execution/ci/local-ci.ts";
 import {
   forkCapturedCIRepository,
@@ -255,23 +256,31 @@ test.skipIf(process.platform !== "linux" || process.arch !== "x64")(
 
 test("plan presentation is read only and exposes commands, provenance, exclusions, and platform limits", () => {
   const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-  listLocalCI(repository, { path: "examples/languages/python" }, true);
-  const json = JSON.parse(
-    String(required(log.mock.calls[0], "Expected fixture value: log.mock.calls[0]")[0]),
-  ) as ReturnType<typeof localCIPlan>;
+  const selection = { path: "examples/languages/python" };
+  const routed = routedPlan(repository, selection);
+  listLocalCI(repository, selection, true);
+  const json = JSON.parse(String(required(log.mock.calls[0], "Expected fixture value: log.mock.calls[0]")[0])) as
+    ReturnType<typeof localCIPlan> | NonNullable<typeof routed>["plan"];
+  const targets = json.selected.map((entry) => ("target" in entry ? entry.target : entry));
   expect(
     required(
-      json.selected.find(({ kind }) => kind === "native"),
+      targets.find(({ kind }) => kind === "native"),
       "Expected fixture value",
     ).checks.some(
       ({ role, source }) =>
-        role === "coverage" && required(source, "Expected fixture value").includes(join("python", "automation.toml")),
+        role === "coverage" &&
+        required(source, "Expected fixture value").replaceAll("\\", "/").includes("python/automation.toml"),
     ),
   ).toBe(true);
   expect(required(json.excluded[0], "Expected fixture value").reason).toBeTruthy();
   log.mockClear();
   listLocalCI(repository, { path: "examples/languages/python" });
   const table = log.mock.calls.flat().join("\n");
+  if (routed) {
+    expect(table).toContain(required(targets[0], "Expected a selected route").id);
+    expect(table).toContain("source=");
+    return;
+  }
   expect(table).toContain("TARGET");
   expect(table).toContain("without emulation");
   expect(table).toContain("registry publication");

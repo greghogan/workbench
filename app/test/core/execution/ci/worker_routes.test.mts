@@ -1,9 +1,13 @@
 import { setUserOption } from "../../../../src/core/configuration/user-config.ts";
 import { afterEach, expect, test, vi } from "vitest";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRouting } from "../../../../src/core/execution/ci/ci-routing.ts";
+import { execFileSync } from "node:child_process";
+import { fixtureToolTable } from "../../../fixtures/project-pin.mts";
+import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
+import { workerPlan } from "../../../../src/core/execution/ci/worker-plan.ts";
 
 const temps: string[] = [];
 function temporary() {
@@ -14,6 +18,73 @@ function temporary() {
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const path of temps.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+const git = (repo: string, ...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+function checkout() {
+  const root = temporary();
+  git(root, "init", "-q");
+  mkdirSync(join(root, "workbench"));
+  writeFileSync(
+    join(root, "workbench/config.toml"),
+    "schema_version=1\n" +
+      fixtureToolTable +
+      '[compatibility]\nrequired=false\n[markdown]\nwrap_width=120\n[citations]\nlibrary_dir="library/citations"\n[ci]\noperating_systems=["linux"]\nenvironments=[]\n[ci.architectures]\nlinux=["x64","arm64"]\n[[check]]\nname="Native test"\npath="."\nrole="test"\ncommand=["node","-e","process.exit(0)"]\n',
+  );
+  writeFileSync(
+    join(root, "workbench/projects.toml"),
+    '[[project]]\nid="demo"\npath="."\n[[language_root]]\nlanguage="typescript"\npath="."\nci_compatibility=false\nworker_platforms=["windows-arm64","macos-x64"]\n',
+  );
+  writeFileSync(join(root, ".node-version"), process.versions.node);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: ">=22.0.0" } }));
+  writeFileSync(join(root, ".gitignore"), "ignored\n");
+  git(root, "add", ".");
+  git(
+    root,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@example.org",
+    "commit",
+    "--no-gpg-sign",
+    "-qm",
+    "initial",
+  );
+  return root;
+}
+test("a Mac can coordinate both Linux CPUs and Windows ARM without altering the hosted matrix", () => {
+  const root = checkout();
+  const hosts = Object.fromEntries(
+    [
+      ["arm", "linux-arm64"],
+      ["vm", "linux-x64"],
+      ["pc", "windows-arm64"],
+    ].map(([key, platform]) => [
+      key ?? "",
+      { platform, projects: [root], operations: platform === "windows-arm64" ? ["checks"] : ["checks", "prepare"] },
+    ]),
+  );
+  const routes = {
+    "linux-x64": { checks: "vm" },
+    "linux-arm64": { prepare: "arm" },
+    "windows-arm64": { checks: "pc" },
+  };
+  const hosted = ciTargets(root).map((t) => t.id);
+  const routing = readRouting(root, { hosts, routes });
+  expect(() => workerPlan(root, { release: true }, routing, "macos-arm64")).toThrow(/omit --release/);
+  expect(() => workerPlan(root, { remote: "other" }, routing, "macos-arm64")).toThrow(/omit --remote/);
+  expect(() => workerPlan(root, { buildImages: true, registryImages: true }, routing, "macos-arm64")).toThrow(
+    /mutually exclusive/,
+  );
+  const plan = workerPlan(root, {}, routing, "macos-arm64");
+  expect(plan.selected.map((c) => c.route.host).sort()).toEqual(["arm", "pc", "vm"]);
+  expect(plan.excluded.map((x) => x.id)).toEqual([expect.stringContaining("macos:x64")]);
+  expect(ciTargets(root).map((t) => t.id)).toEqual(hosted);
+  expect(hosted).toHaveLength(2);
+  const override = readRouting(root, { hosts, routes, checkouts: { [root]: { "linux-arm64": { routine: false } } } });
+  const id = ciTargets(root).find((t) => t.architecture === "arm64")?.id ?? "";
+  expect(workerPlan(root, {}, override, "macos-arm64").selected.some((row) => row.target.id === id)).toBe(false);
+  expect(workerPlan(root, { target: [id] }, override, "macos-arm64").selected[0]?.route.host).toBe("arm");
+  expect(() => workerPlan(root, { target: [id] }, readRouting(root, {}), "macos-arm64")).toThrow(/no emulation/);
 });
 test("a checkout cannot authorize an SSH host or inject a remote command", () => {
   const root = temporary();

@@ -76,7 +76,6 @@ import { registerRecordCommands } from "./records.js";
 import { registerReleaseCommands } from "./releases.js";
 import { registerServerCommands } from "./server.js";
 import { registerSetupCommands } from "./setup.js";
-import { refreshSkillLinks } from "../core/skills/skills.js";
 import { registerSkillCommands } from "./skills.js";
 import { registerTaskCommands } from "./tasks.js";
 import { registerToolInternals } from "./tool-internals.js";
@@ -437,8 +436,6 @@ export function createCLI(root: string = projectRoot()) {
       const requested = isGateCommand(action) || action.name() === "devcontainer-exec" ? action.args[0] : undefined;
       checkExecutionPolicyCompatibility(requested ? resolve(requested) : root);
     }
-    if (admission.project && !admission.inspection && !admission.internal && !["update", "sync"].includes(path))
-      refreshSkillLinks(explicitTree ? resolve(explicitTree) : root, distributionRoot(root));
   });
   // Commander dispatches a subcommand before parsing its options. Most invocations
   // need only one branch. Help and completion also inspect unselected commands.

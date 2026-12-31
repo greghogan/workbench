@@ -33,6 +33,8 @@
   they apply.
 - `src/core/execution/ci/ci.ts`: derives CI targets and installation versions, then checks their prepared image recipes
   against the artifact catalog.
+- `src/core/execution/ci/ci-routing.ts`, `src/core/execution/ci/worker-plan.ts`: Resolve authorized personal routes and
+  derive check selections independently of hosted runner labels.
 - `src/core/execution/ci/ci-targets.ts`: catalogs configured targets and groups shared hosted setup without dropping
   roots.
 - `src/core/execution/ci/ci-packages.ts`: plans distinct release packages and verifies them on the target host.

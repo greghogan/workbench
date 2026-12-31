@@ -269,8 +269,8 @@ export function registerCheckCommands(program: Command, root: string): void {
       },
     );
   const ci = registerCommand(program, "ci")
-    .description("Rehearse configured Linux x64 CI checks")
-    .option("--path <path>", "Select one configured Linux CI root")
+    .description("Rehearse CI checks on this host and configured workers")
+    .option("--path <path>", "Select one configured CI root")
     .option("--target <ids...>", "Select target IDs from the rehearsal plan")
     .option("--json", "Print the structured rehearsal plan without execution")
     .option("--release", "Also prepare and verify release artifacts")

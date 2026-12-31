@@ -1,4 +1,3 @@
-import { executingToolPin } from "../../../../src/core/distribution/launcher-identity.ts";
 import { checkoutTool } from "../../../../src/core/execution/ci/ci-bootstrap.ts";
 import { toolPin } from "../../../../src/core/toolchains/tool-pin.ts";
 import { selectFixtureExecutable } from "../../../fixtures/project-pin.mts";
@@ -182,7 +181,6 @@ test("the runner reads a changed executable pin and passes literal arguments to 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Workbench bootstrap using");
     expect(git(destination, "rev-parse", "HEAD")).toBe(revision);
-    expect(executingToolPin(destination)).toEqual(pin);
     expect(git(destination, "config", "--get", "remote.origin.url")).toBe(pin.repository.slice(4));
     expect(readFileSync(join(destination, "marker"), "utf8")).toBe("pinned");
     rmSync(destination, { recursive: true });

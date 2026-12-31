@@ -422,6 +422,85 @@ behavior. Check jobs have read-only registry access and never publish. Workbench
 which requires successful Checks for the exact source revision. Credentials are supplied at invocation and never
 included in preparation inputs or image layers.
 
+## Running checks on trusted hosts
+
+Use `workbench ci --plan` to see the coordinator, check targets, image preparation hosts, transfer methods and
+exclusions before opening an SSH connection. Choose a target ID from the plan for `workbench ci --target ID`.
+Routed checks use the image profile's configured registry. They reject `--remote` and `--release` during planning.
+Publication requires separate authorization.
+
+Add the following tables to your personal Workbench `config.toml` (under `WORKBENCH_CONFIG_HOME` when set).
+This example routes Linux jobs from a Mac to two SSH aliases. Use known host keys and noninteractive authentication.
+Omit `projects` to use a worker across your projects. To restrict an alias, list absolute canonical checkout paths.
+
+```toml
+[workers.hosts.build-x64]
+platform = "linux-x64"
+operations = ["prepare", "checks", "inspect", "prune"]
+
+[workers.hosts.build-arm]
+platform = "linux-arm64"
+projects = ["/Users/dev/product"]
+operations = ["prepare", "checks", "inspect", "export", "publish"]
+registries = ["ghcr.io/example/product"]
+
+[workers.routes.linux-x64]
+checks = "build-x64"
+
+[workers.routes.linux-arm64]
+checks = "build-arm"
+routine = false
+
+[workers.checkouts."/Users/dev/product".linux-arm64]
+routine = true
+```
+
+Each worker needs the same Workbench revision, a registered project, Git and the prerequisites for its selected checks.
+Linux image operations also need a working Linux container engine. Install the pinned executable where the SSH account
+can run it. Set the SSH command or an authorized-key wrapper to enter the registered project and execute
+`workbench ci worker` with a clean standard output stream. Use a dedicated account on a trusted host. The worker runs
+the submitted project's code, including pending changes. Give it only credentials and cache access appropriate to that
+code. Keep personal files outside the captured source and add private inputs to Git ignore rules.
+
+On the worker, authorize the project and operations in its own user settings. A server with no authorization refuses
+work. Keep the operator's scheduler and the Nix or Guix daemon's offload and trust settings on that host.
+
+```toml
+[workers.serve]
+projects = ["/srv/product"]
+operations = ["prepare", "checks", "inspect", "export", "publish"]
+registries = ["ghcr.io/example/product"]
+```
+
+Use `linux`, `macos` or `windows` followed by `-x64` or `-arm64`. To declare additional native combinations on a
+`[[language_root]]` in `workbench/projects.toml`, set, for example, `worker_platforms = ["windows-arm64"]`. These platforms
+do not add hosted jobs. Choose an alias, `local`, `off` or `emulate` separately for `prepare` and `checks`. When a worker
+permits both operations, selecting the alias for one also supplies the default for the other. For explicit emulation
+use a Linux host with the target's persistent binfmt handler and a compatible prepared container profile. Emulated
+results identify the mode and cannot certify native coverage. Set `routine` to false to require an explicit target.
+Select `prepare = "off"` to allow only existing images. A matching image on the execution host can run checks
+even when its builder is offline. When the hosts differ, Workbench transfers missing content and verifies the image
+where it will run. For a shared cache, set `shared_cache` on the alias and under `workers.serve` to the corresponding
+absolute directories on the two machines. Independently, `shared_source` maps the source transfer area on both hosts.
+Use dedicated, trusted mounts with atomic file publication. The worker verifies content IDs and materializes a private
+checkout. Keep these mounts separate from the editable project.
+
+### Testing one execution host
+
+For a Linux x64 rehearsal, use the same Workbench revision on a trusted worker and set `linux-x64` on both ends.
+Run the worker from the authorized checkout. An SSH forced command can use an absolute launcher path. Give its
+noninteractive shell a PATH containing Node, Git and the host tools for the chosen checks.
+
+```sh
+workbench ci --plan --json
+workbench ci --target native:linux:x64:native:examples%2Flanguages%2Fc
+```
+
+The target above belongs to Workbench's C example. Substitute an ID from the plan. Run it twice to observe reuse.
+Each invocation gets a distinct request ID. Identical inputs keep their content IDs. Evidence records the source tree,
+target IDs, platform, execution mode, runtime and the checks reported for each target. The coordinator validates
+the returned selection and propagates failures. An interrupted session can retrieve the original job on the same machine.
+
 ## Local Linux rehearsal
 
 `workbench ci` or `make ci` runs every configured Linux x64 target by default. It shares target resolution, image

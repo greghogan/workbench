@@ -80,7 +80,7 @@ deletion.
 ## Delivery checklist
 
 - [x] Configure workers once per user with optional project restrictions and checkout overrides.
-- [ ] Resolve preparation and check routes separately and show where each target will run in the local CI plan.
+- [x] Resolve preparation and check routes separately and show where each target will run in the local CI plan.
 - [ ] Run eligible Linux container checks under explicitly selected local emulation and distinguish their results.
 - [ ] Route checks from Linux, macOS and Windows to trusted workers and verify the requested platform and capabilities.
 - [ ] Run checks from transferred or shared snapshots and recover results by request ID.
@@ -234,3 +234,5 @@ required coverage, and the coordinator's checkout, keys and existing caches stay
 ## Implementation account
 
 Personal settings authorize SSH aliases, operations and project paths. A checkout can narrow its own routes.
+
+The local plan resolves each target and its preparation host without opening an SSH connection.

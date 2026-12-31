@@ -396,10 +396,9 @@ workbench project status
 git diff -- workbench/config.toml
 ```
 
-The switch requires a verified local installation. It changes only `tool.revision` in tracked files and refreshes
-managed personal skill links. It preserves hooks, collection pins, and the index. Reopen the project from the project
-list to use the new executable. Save a draft before switching. A form sent to the previous executable is rejected and
-must be opened again.
+The switch requires a verified local installation and edits only `tool.revision`. It leaves hooks, skills, collection
+pins and the index alone. Reopen the project from the project list to use the new executable. Save a draft before
+switching. A form sent to the previous executable is rejected and must be opened again.
 
 For a system rollout, install the pin for each affected account first. Use the system launcher's
 `update --archive FILE --sha256 SHA256` with the authenticated digest, then check the active service and open a

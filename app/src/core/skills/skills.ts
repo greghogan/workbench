@@ -112,8 +112,11 @@ export function refreshSkillLinks(root: string, distribution: string): void {
 // Inspect only links we still own. A fresh checkout has no local discovery requirement.
 export function skillLinkWarning(root: string, distribution: string): string | undefined {
   try {
-    const links = Object.entries(stateAt(root).links);
-    if (!links.length) return undefined;
+    const state = stateAt(root);
+    if (state.distribution && Object.keys(state.links).length > 0 && state.distribution !== realpathSync(distribution))
+      return "Managed skill links point to a previous Workbench installation. Run 'workbench sync'.";
+    const links = Object.entries(state.links);
+    if (!links.length && !existsSync(join(root, "workbench/.skill-links.json"))) return undefined;
     const sources = new Map(skillCatalog(realpathSync(distribution)).map((skill) => [skill.name, skill.source]));
     for (const [name, recorded] of links) {
       const path = skillLinkPath(root, name);

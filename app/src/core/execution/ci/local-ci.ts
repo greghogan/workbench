@@ -42,6 +42,7 @@ import { rehearsalDestination } from "./ci-destinations.js";
 import { writeAtomic } from "../../runtime/file-publication.mjs";
 import type { PreparedCIImage } from "./support/ci-image-contract.mjs";
 import { parseCIWorkerRequest, type CIWorkerRequest } from "./support/ci-worker-request.mjs";
+import { describeRoutes, routedPlan } from "./worker-plan.js";
 import { userDirectory } from "../../storage/storage.js";
 import { quote } from "../../toolchains/toolchains.js";
 import { required } from "../../runtime/invariants.js";
@@ -186,6 +187,11 @@ export function localCIPlan(root: string, options: LocalCIOptions = {}, localRoo
 }
 
 export function listLocalCI(root: string, options: LocalCIOptions, json = false): void {
+  const routed = routedPlan(root, options);
+  if (routed) {
+    describeRoutes(routed.plan, json);
+    return;
+  }
   const plan = localCIPlan(root, options);
   if (json) {
     console.log(JSON.stringify(plan, null, 2));

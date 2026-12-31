@@ -1,4 +1,3 @@
-import { experimentFiles } from "./experiment-files.js";
 import { reviewFields } from "../review/review-request.js";
 import { readingReview, reviewComparison } from "./reading-review.js";
 import { currentDocument } from "./document-freshness.js";
@@ -123,26 +122,16 @@ export function reviewPage(
       </p>,
       { parents: [workflowParent(context, Route.Reviews)] },
     );
-  const { primary, supporting, unchanged, heading, owner, path, batch, grouped } = prepared;
+  const { primary, supporting, unchanged, heading, owner, path } = prepared;
   const origin = primary?.origin;
   const steps = pendingReviewNeighbors(context, `${origin?.commit ?? "working"}:${path}`);
-  const batchForm =
-    batch &&
-    fileConfirmation(context, {
-      path: batch.change.path,
-      digest: batch.digest,
-      charter: false,
-      label: primary?.confirmation ?? "Confirm changes",
-      selection: {},
-      refresh: reviewLocation(context, { path: owner }),
-    });
   return shell(
     context,
     heading,
     "review",
     <>
       {primary ? (
-        fileReview(context, primary, { navigation: steps, supporting: path !== owner, groupForm: batchForm })
+        fileReview(context, primary, { navigation: steps, supporting: path !== owner })
       ) : unchanged !== undefined ? (
         recordPane(
           panel(markdown(unchanged, { directory: context.root, path: owner }, context.index.references, heading)),
@@ -151,22 +140,19 @@ export function reviewPage(
       ) : (
         <p class="notice">The current file is absent.</p>
       )}
-      {!primary && batchForm}
-      {grouped
-        ? experimentFiles(context, owner, prepared.files, parameters.path)
-        : supporting.length > 0 && (
-            <section aria-label="Supporting file reviews">
-              <h2>Supporting files</h2>
-              <ul>
-                {supporting.map((change) => (
-                  <li key={change.path}>
-                    <a href={reviewLocation(context, change)}>{basename(change.path)}</a>{" "}
-                    {badge(change.approved ? "Reviewed" : "Needs review", change.approved ? "approved" : "pending")}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+      {supporting.length > 0 && (
+        <section aria-label="Supporting file reviews">
+          <h2>Supporting files</h2>
+          <ul>
+            {supporting.map((change) => (
+              <li key={change.path}>
+                <a href={reviewLocation(context, change)}>{basename(change.path)}</a>{" "}
+                {badge(change.approved ? "Reviewed" : "Needs review", change.approved ? "approved" : "pending")}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>,
     { parents: [workflowParent(context, Route.Reviews)] },
   );
@@ -177,11 +163,9 @@ function fileReview(
   model: ReturnType<typeof reviewPageModel>,
   {
     supporting = false,
-    groupForm,
     navigation,
   }: {
     supporting?: boolean;
-    groupForm?: ComponentChildren;
     navigation?: Parameters<typeof recordPane>[1];
   } = {},
 ): JSX.Element {
@@ -212,7 +196,7 @@ function fileReview(
     imageSizes: supportingImageSizes(supportingFiles),
     fileSource: sourceQuery(context),
   };
-  const previousText = model.committed?.contents ?? model.plan ?? document.baselineContents ?? before?.toString("utf8");
+  const previousText = model.committed?.contents ?? document.baselineContents ?? before?.toString("utf8");
   const oldOnly = view === "previous";
   const owner = context.index.reviews.byOwner.get(context.index.reviewOwnerPath(path));
   const reading =
@@ -291,7 +275,7 @@ function fileReview(
         before: source ?? previousText ?? "",
         after: after?.toString("utf8") ?? "",
         unchanged,
-        ...(source === undefined && !model.plan ? { comparison: document.reviewed } : {}),
+        ...(source === undefined ? { comparison: document.reviewed } : {}),
         context: {
           record,
           ...(previousRecord ? { previousRecord } : {}),
@@ -311,16 +295,15 @@ function fileReview(
     </div>
   );
   const form =
-    groupForm ??
-    (model.canApprove &&
-      fileConfirmation(context, {
-        path,
-        digest: change.digest,
-        charter: change.charter,
-        label: model.confirmation,
-        selection: { ...(origin ? { fromCommit: origin.commit } : {}) },
-        refresh: base,
-      }));
+    model.canApprove &&
+    fileConfirmation(context, {
+      path,
+      digest: change.digest,
+      charter: change.charter,
+      label: model.confirmation,
+      selection: { ...(origin ? { fromCommit: origin.commit } : {}) },
+      refresh: base,
+    });
   const committedURL = origin && commitLocation(context, { commit: origin.commit, path }, origin.task);
   const documentPanel = reviewPanel(body, reading, {
     fallback: currentDocument(context, "working", path),
@@ -355,10 +338,6 @@ function fileReview(
             "Confirm the working copy to finish reviewing this edit. The agent must fold it into the commit before publication."
           )}
         </p>
-      )}
-      {model.plan && !readingState?.baseline && <p class="notice">Compared with the approved experiment plan.</p>}
-      {!model.plan && owner?.record?.type === "EXP" && document.baseline.kind === "new" && !readingState?.baseline && (
-        <p class="notice">No verified plan is available for comparison. Showing the full experiment.</p>
       )}
       {modeChange}
       {navigation ? recordPane(documentPanel, navigation) : documentPanel}

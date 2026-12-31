@@ -1,5 +1,3 @@
-import { approvedProtocol } from "../../core/experiments/experiment-plans.js";
-import { experimentDigest, presentedReviewDigest } from "../../core/review/review-service.js";
 import { reviewEntry } from "../../core/git/git-snapshot.js";
 import { sourceURL } from "../routes/sources.js";
 import { historyFiles, historyPreviewBlobs } from "../../core/git/history.js";
@@ -66,17 +64,7 @@ export function reviewPageModel(
   const document = context.reviewDocument(change);
   const before = document.before === null ? undefined : Buffer.from(document.before, "base64"),
     after = document.after === null ? undefined : Buffer.from(document.after, "base64"),
-    record = context.index.recordAt(path),
-    plan =
-      record?.type === "EXP" && document.baseline.kind === "new" && after && reviewText(after)
-        ? approvedProtocol(context.root, record.id, after.toString("utf8"))
-        : undefined,
-    previous =
-      plan !== undefined
-        ? Buffer.from(plan)
-        : document.baselineContents === null
-          ? before
-          : Buffer.from(document.baselineContents);
+    previous = document.baselineContents === null ? before : Buffer.from(document.baselineContents);
   const readableBytes = (bytes: Buffer | undefined) => bytes !== undefined && path.endsWith(".md") && reviewText(bytes);
   const primary = context.index.reviewOwnerPath(path) === path;
   const readingTarget = {
@@ -97,8 +85,7 @@ export function reviewPageModel(
     !!committed ||
     (primary &&
       readableBytes(after) &&
-      (((plan !== undefined || hasReviewBaseline(document.baseline)) && readableBytes(previous)) ||
-        readingState?.baseline !== undefined));
+      ((hasReviewBaseline(document.baseline) && readableBytes(previous)) || readingState?.baseline !== undefined));
   const operation = after === undefined ? "deletion" : previous === undefined ? "addition" : "change";
   const confirmation = change.charter
     ? "Confirm authorship"
@@ -145,7 +132,6 @@ export function reviewPageModel(
     committed,
     presentation,
     downloadBefore: presentation.kind === "binary" || presentation.kind === "text",
-    plan,
     operation,
     confirmation,
     heading,
@@ -191,14 +177,8 @@ export function prepareReviewPage(
 ) {
   if (!target) return null;
   const { owner, group } = target;
-  const grouped =
-    group.record?.type === "EXP" &&
-    !target.origin &&
-    (group.changes.some((change) => change.path !== owner) || context.document(group.record.id).files.length > 0);
   const path =
-    !grouped && parameters.path && group.changes.some((change) => change.path === parameters.path)
-      ? parameters.path
-      : owner;
+    parameters.path && group.changes.some((change) => change.path === parameters.path) ? parameters.path : owner;
   const selected = context.index.reviewChange(path);
   const primaryParameters = { ...parameters, path };
   const primary =
@@ -210,28 +190,13 @@ export function prepareReviewPage(
   );
   const unchanged = !primary && group.record ? context.document(group.record.id).contents : undefined;
   const heading = primary?.heading ?? (unchanged !== undefined ? reviewHeading(unchanged, owner) : basename(owner));
-  const anchor = grouped ? group.changes.find((change) => context.index.reviews.needsReview(change)) : undefined;
-  const head = context.index.snapshot.review.head;
-  const experiment = anchor ? experimentDigest(group.changes, head) : undefined;
-  const batch =
-    anchor && experiment && (!primary || primary.canApprove)
-      ? {
-          change: anchor,
-          document: { before: null, after: null, error: "" },
-          experiment,
-          digest: presentedReviewDigest(anchor, head, experiment),
-        }
-      : undefined;
   return {
-    batch,
-    grouped,
-    files: grouped ? group.changes.filter((file) => file.path !== owner) : [],
     primary,
     supporting,
     unchanged,
     heading,
     owner,
     path,
-    presentations: batch ? [batch] : primary?.canApprove ? [primary] : [],
+    presentations: primary?.canApprove ? [primary] : [],
   };
 }

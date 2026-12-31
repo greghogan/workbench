@@ -50,14 +50,6 @@ function* rowSteps(context: WorkspaceView, row: ReviewRow): Generator<ReviewStep
       href: () => workflowRecordURL(context, row.id),
     };
   else if (row.kind === "working") {
-    if (row.group.record?.type === "EXP" && row.group.pending) {
-      yield {
-        id: reviewStepId(row.group.path),
-        title: row.group.record.title,
-        href: () => reviewLocation(context, row.group),
-      };
-      return;
-    }
     for (const change of row.group.changes) {
       if (!context.index.reviews.needsReview(change)) continue;
       yield {
