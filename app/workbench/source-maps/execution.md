@@ -35,6 +35,9 @@
   against the artifact catalog.
 - `src/core/execution/ci/ci-routing.ts`, `src/core/execution/ci/worker-plan.ts`: Resolve authorized personal routes and
   derive check selections independently of hosted runner labels.
+- `src/core/execution/ci/worker-coordinator.ts`, `src/core/execution/ci/worker-channel.ts`,
+  `src/core/execution/ci/worker-server.ts`, `src/core/execution/ci/worker-job.ts`: Negotiate a pinned SSH session, submit
+  requests and collect evidence from isolated jobs.
 - `src/core/execution/ci/worker-snapshot.ts`, `src/core/execution/ci/worker-inputs.ts`,
   `src/core/execution/ci/worker-store.ts`, `test/core/execution/ci/worker_routes.test.mts`: Transfer private source and
   verified images by content identity and test routing, integrity, recovery and pruning.

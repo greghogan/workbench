@@ -283,6 +283,17 @@ export function registerCheckCommands(program: Command, root: string): void {
       if (options.plan || options.json) listLocalCI(root, options, options.json);
       else await runLocalCI(root, options);
     });
+  ci.command("worker", { hidden: true })
+    .option("--execute <request>")
+    .action(async (options: { execute?: string }) => {
+      if (options.execute !== undefined) {
+        const { runWorkerJob } = await import("../core/execution/ci/worker-job.js");
+        await runWorkerJob(root, options.execute);
+      } else {
+        const { serveWorker } = await import("../core/execution/ci/worker-server.js");
+        await serveWorker(root);
+      }
+    });
   ci.command("setup")
     .description("Configure a GitHub or GitLab CI destination and create its project-owned workflow")
     .option("--remote <name>", "Git remote used for publication", "origin")

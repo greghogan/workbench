@@ -306,8 +306,6 @@ export async function runRoutedChecks(
   selection: NonNullable<ReturnType<typeof routedPlan>>,
 ) {
   const { routing, plan } = selection;
-  if (plan.selected.some(({ route }) => routing.hosts.has(route.host) || routing.hosts.has(route.prepare)))
-    throw new Error("This installation supports local execution only");
   const store = retained(root);
   await store.use(async () => {
     const snapshot = await workerSnapshot(root);

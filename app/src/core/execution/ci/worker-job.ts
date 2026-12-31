@@ -48,7 +48,7 @@ import {
 } from "./worker-inputs.js";
 import { acquireProcessLock, inspectProcessLock } from "../../storage/process-lock.js";
 
-export const workerProtocol = 3;
+export const workerProtocol = 4;
 export function runtimeRevision(project: string) {
   const root = distributionRoot(project);
   const revision = executingToolPin(root)?.revision ?? headAt(root);
