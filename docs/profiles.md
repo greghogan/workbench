@@ -138,7 +138,11 @@ Image publication checks key availability before exporting the image. The agent 
 When a scheduler holds resources until every descendant exits, start the signing agent before requesting the hold.
 Use `gpgconf --homedir "$GNUPGHOME" --launch gpg-agent` with the same keyring that will sign the image. For a private
 keyring created for one job, arrange `gpgconf --homedir "$GNUPGHOME" --kill gpg-agent` on exit before removing the
-keyring. Leave shared agents running.
+keyring. Leave shared agents running. On a development host with Benchd, use
+`GNUPGHOME=/absolute/path/to/keyring bash scripts/hold-publication native --architecture arm64` from the Workbench
+source checkout. Run it once per target. It starts the shared agent before asking for resources and never stops it.
+After interruption, rerun with the same target. A verified prepared tag is reusable. Check registry state before
+replacing any conflicting digest. Cleanup of local staging never deletes published content.
 
 Set `PRIMARY_FINGERPRINT` from the first command's output. Record which subkey will sign releases and which will
 sign toolchain imports. Retain the primary key, encrypted backups, and revocation material offline. Provision each

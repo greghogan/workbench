@@ -87,7 +87,7 @@ deletion.
 - [x] Run host checks in worker-local environments and verify offline execution with Nix and Guix.
 - [x] Prepare and verify native, Nix and Guix images on the worker.
 - [x] Transfer images only to execution hosts that need them or to explicitly requested destinations.
-- [ ] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
+- [x] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
 - [ ] Export a verified worker image to a coordinator directory without requiring a local container engine.
 - [ ] Inspect and prune idle transfer blocks while protecting active work.
 - [ ] Unify local and remote measurements, selection and pruning in the Caches page and cache CLI.
@@ -248,3 +248,5 @@ Nix and Guix each passed all six C checks offline on Linux x64 after acquiring d
 The worker qualifies images against the captured inputs and retains them on the preparation host.
 
 The warm ARM64 run reused the verified image without transferring layers.
+
+Publication checks the destination and manifest. Tests used a simulated registry to verify the returned digest.

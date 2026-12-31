@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { assertPublicationAllowed } from "./worker-delivery.js";
 import { qualifiedImage } from "./worker-qualified.js";
 import { join, relative } from "node:path";
 import {
@@ -215,7 +216,8 @@ export async function serveWorker(root: string, link = new Channel(process.stdin
               break;
             }
             case "selection": {
-              if (action !== "checks") throw new Error("Image inventory not authorized");
+              if (action !== "publish" && action !== "export" && action !== "checks")
+                throw new Error("Image inventory not authorized");
               if (data.platform !== platform || !platform.startsWith("linux-")) throw new Error("Wrong image platform");
               const profile = string(data.profile, "Missing image profile");
               if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(profile)) throw new Error("Invalid image profile");
@@ -231,6 +233,7 @@ export async function serveWorker(root: string, link = new Channel(process.stdin
             case "probe": {
               const task = parseTask(data.task);
               if (task.operation !== action) throw new Error("Operation differs from authorization");
+              if (task.publication) assertPublicationAllowed(task.publication, access.registries);
               const capacity = workerCapacity(task, local.directory);
               if ((task.storage === "shared") !== !!hello.sharedCache) throw new Error("Worker cache mapping changed");
               probed.set(task.id, task);
@@ -291,7 +294,9 @@ export async function serveWorker(root: string, link = new Channel(process.stdin
               for (const file of result.reports) for (const id of file.blocks) available.add(id);
               if (result.image) {
                 const task = saved ?? savedTask(directory);
-                if (task.operation !== "prepare") throw new Error("Unexpected worker image result");
+                if (task.operation === "publish") break;
+                if (task.operation !== "prepare" && task.operation !== "export")
+                  throw new Error("Unexpected worker image result");
                 const area = imageStoreFor(task, local, access.sharedCache);
                 for (const file of imageFiles(result.image)) {
                   for (const key of file.blocks) {

@@ -1,6 +1,7 @@
 import { workerRecordLimit } from "./worker-channel.js";
 import { withTransferSpace } from "../../artifacts/transfer-space.js";
 import { maximumBundleBytes } from "../../distribution/bundle-receipt.mts";
+import { deliverImage, parsePublication } from "./worker-delivery.js";
 import { qualifiedImage, saveQualification } from "./worker-qualified.js";
 import { checksOnly } from "./worker-plan.js";
 import { join } from "node:path";
@@ -88,7 +89,8 @@ export interface WorkerTask {
   id: string;
   source: WorkerSource;
   platform: string;
-  operation: "checks" | "prepare";
+  operation: "checks" | "prepare" | "publish" | "export";
+  publication?: { reference: string; replace?: string; manifest: string };
   targets: string[];
   mode: "native" | "emulated";
   profile?: string;
@@ -96,6 +98,7 @@ export interface WorkerTask {
   image?: SavedImage;
   retain: boolean;
   storage?: "shared";
+  expectedManifest?: string;
   engineOnly?: boolean;
   pullOnly?: boolean;
   build: boolean;
@@ -108,6 +111,8 @@ export function parseTask(value: unknown): WorkerTask {
       "source",
       "platform",
       "operation",
+      "publication",
+      "expectedManifest",
       "pullOnly",
       "engineOnly",
       "targets",
@@ -131,14 +136,23 @@ export function parseTask(value: unknown): WorkerTask {
     mode = data.mode;
   if (
     !/^(linux|windows|macos)-(x64|arm64)$/.test(platform) ||
-    (operation !== "checks" && operation !== "prepare") ||
+    (operation !== "checks" && operation !== "prepare" && operation !== "publish" && operation !== "export") ||
     (mode !== "native" && mode !== "emulated")
   )
     throw new Error("Invalid worker operation");
   if (data.pullOnly !== undefined && (data.pullOnly !== true || operation !== "prepare" || data.build))
     throw new Error("Invalid registry-only request");
+  if ((operation === "export") !== (data.expectedManifest !== undefined))
+    throw new Error("Expected export manifest mismatch");
   if (data.engineOnly !== undefined && (data.engineOnly !== true || operation !== "prepare" || data.retain))
     throw new Error("Invalid engine-only preparation");
+  const publication = parsePublication(data.publication);
+  if ((operation === "publish") !== !!publication) throw new Error("Publication request mismatch");
+  if (
+    (operation === "publish" || operation === "export") &&
+    (mode !== "native" || data.build || data.fresh || data.image || data.retain)
+  )
+    throw new Error("Invalid delivery options");
   const targets = strings(data.targets, "Missing worker targets");
   if ((operation === "checks") !== Boolean(targets.length) || new Set(targets).size !== targets.length)
     throw new Error("Invalid check selection");
@@ -161,6 +175,8 @@ export function parseTask(value: unknown): WorkerTask {
     mode,
     ...(data.engineOnly ? { engineOnly: true } : {}),
     ...(data.pullOnly ? { pullOnly: true } : {}),
+    ...(operation === "export" ? { expectedManifest: contentID(data.expectedManifest) } : {}),
+    ...(publication ? { publication } : {}),
     retain: data.retain,
     ...(data.storage === "shared" ? { storage: data.storage } : {}),
     build: data.build,
@@ -325,6 +341,8 @@ export async function executeTask(
         },
         async () => {
           mkdirSync(reports, { recursive: true, mode: 0o700 });
+          if (job.operation === "publish" || job.operation === "export")
+            return deliverImage(workspace, job, images, workerAccess(anchor).registries, anchor);
           if (job.operation === "prepare") return prepareWorkspace(workspace, job, images);
           await checkWorkspace(anchor, workspace, reports, job, images);
           return undefined;

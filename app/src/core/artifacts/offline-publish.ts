@@ -87,10 +87,10 @@ export async function publishOfflineProfile(
   name: string,
   target: string,
   architecture: string = process.arch,
-): Promise<void> {
+) {
   if (!imageReference(target)) throw new Error("Publication requires an explicit registry/repository:tag");
   const path = offlineReceiptPath(root, name, architecture);
-  await withOfflineProfileLock(root, name, architecture, async () => {
+  const result = await withOfflineProfileLock(root, name, architecture, async () => {
     await assertNativeDockerHost();
     const prepared = preparedOfflineProfile(root, offlineProfile(root, name), architecture);
     const receipt = await verifyAcceptedProfile(root, name, prepared.image, true, architecture);
@@ -111,8 +111,10 @@ export async function publishOfflineProfile(
       });
     }
     console.log(`Published and verified ${published}`);
+    return published;
   });
   await maintainPreparedImages(root);
+  return result;
 }
 
 /** Qualify delivery bytes without switching the image used by this or another checkout. */

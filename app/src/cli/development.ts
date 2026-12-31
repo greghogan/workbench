@@ -101,6 +101,7 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
     );
     if (operation === "publish")
       command
+        .option("--worker <alias>", "Publish directly from this authorized worker")
         .option(
           "--replace <digest>",
           "Replace the signed image only if its current manifest matches this SHA-256 digest",
@@ -120,9 +121,10 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
         )
         .option("--pull-only", "Require the configured registry image; never build locally");
     command.action(
-      (
+      async (
         profile: string,
         options: {
+          worker?: string;
           replace?: string;
           image?: string;
           build?: boolean;
@@ -143,6 +145,16 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
               ciDestination(root, options.destination),
             )
           : options.image;
+        if (operation === "publish" && options.worker) {
+          const { workerOutput } = await import("../core/execution/ci/worker-output.js");
+          const architecture = options.architecture ?? process.arch;
+          await workerOutput(root, options.worker, profile, architecture, {
+            operation: "publish",
+            reference: image ?? offlineImageReference(root, profile, architecture),
+            ...(options.replace !== undefined ? { replace: options.replace } : {}),
+          });
+          return;
+        }
         runOfflineOperation(root, operation, profile, { ...options, ...(image ? { image } : {}) });
       },
     );

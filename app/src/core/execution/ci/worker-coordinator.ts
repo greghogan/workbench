@@ -1,6 +1,7 @@
 import { connectWorker } from "./worker-ssh.js";
 import { writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
 import { isDeepStrictEqual } from "node:util";
+import { receiveDelivery, assertPublicationAllowed } from "./worker-delivery.js";
 import { qualifiedImage } from "./worker-qualified.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, rmSync, renameSync } from "node:fs";
@@ -114,6 +115,7 @@ async function receiveOutcome(
   worker: Worker,
   store: WorkerStore,
   message: Message,
+  destination?: string,
 ) {
   const directory = runDirectory(root, task.id);
   const checkpoint = join(directory, "log-offset");
@@ -140,10 +142,11 @@ async function receiveOutcome(
       throw new Error("Invalid worker output name");
     return { path, file: content(file) };
   });
+  const delivery = task.operation === "publish" || task.operation === "export";
   const image = result.image === undefined ? undefined : readImage(result.image);
   if (
     image &&
-    (task.operation !== "prepare" ||
+    ((task.operation !== "prepare" && !delivery) ||
       image.inputs !== task.inputs ||
       image.profile !== task.profile ||
       image.architecture !== task.platform.slice(6))
@@ -186,8 +189,13 @@ async function receiveOutcome(
   }
   if (result.state === "passed" && task.operation === "prepare" && !image && !task.engineOnly)
     throw new Error("Worker has no verified image");
+  const delivered =
+    delivery && result.state === "passed"
+      ? await receiveDelivery(root, worker, link, task, result.image, destination)
+      : undefined;
   const receipt = {
     ...result,
+    ...(delivered ? { image: delivered } : {}),
     host: worker.alias,
     files: Object.fromEntries(files.map((row) => [row.path, row.file])),
     retained: !!image && task.retain,
@@ -198,16 +206,23 @@ async function receiveOutcome(
   );
 
   if (result.state !== "passed") throw new Error(string(result.failure, "Remote check failed"));
-  return image;
+  return delivered ?? image;
 }
-export async function remoteTask(root: string, host: Worker, link: Channel, task: WorkerTask, store: WorkerStore) {
+export async function remoteTask(
+  root: string,
+  host: Worker,
+  link: Channel,
+  task: WorkerTask,
+  store: WorkerStore,
+  destination?: string,
+) {
   if (host.sharedCache) task.storage = "shared";
 
   const dir = runDirectory(root, task.id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeAtomic(
     join(dir, "request.json"),
-    workerRequestRecord({ host: host.alias, revision: runtimeRevision(root), task }),
+    workerRequestRecord({ host: host.alias, revision: runtimeRevision(root), task, destination }),
   );
   writeDiagnosticText(
     "Worker " + host.alias + " request " + task.id + " (" + task.platform + ", " + task.source.snapshot.identity + ")",
@@ -239,7 +254,7 @@ export async function remoteTask(root: string, host: Worker, link: Channel, task
   if (!host.sharedSource) await sendContent(link, store, sourceFiles(task.source));
   if (task.image && !host.sharedCache) await sendContent(link, store, imageFiles(task.image), task.id);
   const result = await link.request({ op: "start", id: task.id, task, wait: true, offset: progressOffset(dir) });
-  return receiveOutcome(root, link, task, host, store, result);
+  return receiveOutcome(root, link, task, host, store, result, destination);
 }
 export function request(source: WorkerSource, platform: string): WorkerTask {
   return {
@@ -491,7 +506,10 @@ export async function workerMaintenance(root: string, name: string, options: { r
       throw new Error("Worker or coordinator changed since submission");
     const { parseTask } = await import("./worker-job.js");
     const task = parseTask(saved.task);
+    if (task.publication) assertPublicationAllowed(task.publication, host.registries);
     if (task.id !== id) throw new Error("Mismatched saved worker request");
+    const destination =
+      saved.destination === undefined ? undefined : string(saved.destination, "Invalid export directory");
     await store.use(() =>
       workerSession(root, host, task.operation, async (link) => {
         if (options.cancel) {
@@ -507,10 +525,10 @@ export async function workerMaintenance(root: string, name: string, options: { r
         // A dropped upload has a local request but no durable start. Only an
         // explicit unknown from the original peer permits resubmission of that ID.
         if (reply.result && record(reply.result, "Missing request status").state === "unknown") {
-          await remoteTask(root, host, link, task, store);
+          await remoteTask(root, host, link, task, store, destination);
           return;
         }
-        await receiveOutcome(root, link, task, host, store, reply);
+        await receiveOutcome(root, link, task, host, store, reply, destination);
       }),
     );
     return;

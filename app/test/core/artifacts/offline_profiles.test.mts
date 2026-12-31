@@ -42,6 +42,10 @@ import {
   verifyStoreArchive,
 } from "../../../src/core/artifacts/offline-profiles.ts";
 import * as preparedImages from "../../../src/core/artifacts/prepared-images.ts";
+import { deliverImage, deliveryEvidence } from "../../../src/core/execution/ci/worker-delivery.ts";
+import { WorkerStore, digest } from "../../../src/core/execution/ci/worker-store.ts";
+import * as workerInputs from "../../../src/core/execution/ci/worker-inputs.ts";
+import type { WorkerTask } from "../../../src/core/execution/ci/worker-job.ts";
 import { imageAcceptanceReceipt } from "../../../src/core/artifacts/image-contract.ts";
 import * as localImages from "../../../src/core/artifacts/local-images.ts";
 import { dockerQuery } from "../../../src/core/artifacts/docker-query.ts";
@@ -138,6 +142,7 @@ vi.mock("../../../src/core/artifacts/buildkit.js", () => ({
 }));
 vi.mock("../../../src/core/toolchains/native/native-tools.js", () => ({
   nativeEnvironment: () => process.env,
+  installContainerTools: () => Promise.resolve(),
 }));
 vi.mock("../../../src/core/artifacts/container-tools.js", () => ({
   containerCLI: () => {
@@ -861,6 +866,53 @@ linuxTest("publication is explicit, verifies a pulled registry digest, and clean
   await publishOfflineProfile(root, "offline", state.target);
   expect(state.calls).toContainEqual(["docker", "pull", state.digest]);
   expect(state.calls).not.toContainEqual(["docker", "push", state.target]);
+});
+
+linuxTest("worker publication reconciles a missing response against the verified registry digest", async () => {
+  await prepareOfflineProfile(root, "offline");
+  const receipt = preparedOfflineProfile(root, profile);
+  const selection = workerInputs.imageSelection(root, "offline", process.arch);
+  const store = new WorkerStore(join(temporary, "worker-images"));
+  const bytes = Buffer.from("retained content");
+  const manifest = digest(bytes);
+  const file = { bytes: bytes.length, blocks: [manifest] };
+  await store.use(() => {
+    store.put(manifest, bytes);
+    workerInputs.retainImage(store, { ...selection, manifest, metadata: file, archive: file });
+  });
+  const job = {
+    operation: "publish",
+    publication: { reference: state.target, manifest },
+    profile: "offline",
+    platform: "linux-" + process.arch,
+    inputs: selection.inputs,
+  } as WorkerTask;
+  const restore = vi.spyOn(workerInputs, "restoreImage").mockResolvedValue(receipt);
+  try {
+    const authorized = ["ghcr.io/example/offline"];
+    await expect(deliverImage(root, job, store, [], root)).rejects.toThrow("authorized");
+    await expect(
+      deliverImage(
+        root,
+        { ...job, publication: { reference: state.target, manifest: digest("different") } },
+        store,
+        authorized,
+        root,
+      ),
+    ).rejects.toThrow("changed before publication");
+    expect(restore).not.toHaveBeenCalled();
+    state.calls = [];
+    await deliverImage(root, job, store, authorized, root);
+    expect(state.calls.filter((call) => call[1] === "push")).toHaveLength(1);
+    // Lose the response after the registry accepted the push.
+    state.calls = [];
+    const recovered = await deliverImage(root, job, store, authorized, root);
+    expect(deliveryEvidence(job, recovered)).toMatchObject({ published: state.digest, imageID: state.image, manifest });
+    expect(state.calls).toContainEqual(["docker", "pull", state.digest]);
+    expect(state.calls.some((call) => call[1] === "push")).toBe(false);
+  } finally {
+    restore.mockRestore();
+  }
 });
 
 linuxTest("immutable image delivery resumes matching uploads and preserves a conflicting registry tag", async () => {

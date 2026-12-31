@@ -61,6 +61,7 @@ import {
   configureProfile,
 } from "./artifact-prompts.js";
 interface Options extends ArtifactSelection {
+  worker?: string;
   kind?: string[];
   profilesFile?: string;
   toolchain?: string;
@@ -333,6 +334,7 @@ async function publish(
   if (selected.digest && (!image || !selected.signatures))
     throw new InvalidInput("--digest requires an OCI image and --signatures");
   if (!image) {
+    if (selected.worker) throw new InvalidInput("Select a verified OCI image for worker publication");
     if (!configured || !selected.tag) throw new InvalidInput("Supply the publication destination and version tag");
     const result = await publishArtifactFiles(root, [row], {
       destination: configured,
@@ -345,6 +347,15 @@ async function publish(
     return;
   }
   const destination = imageDestination(image, configured);
+  if (selected.worker) {
+    const { workerOutput } = await import("../core/execution/ci/worker-output.js");
+    const result = await workerOutput(root, selected.worker, image.profile.name, image.architecture, {
+      operation: "publish",
+      reference: destination,
+    });
+    if (selected.json) console.log(JSON.stringify(result, null, 2));
+    return;
+  }
   if (selected.signatures) {
     const reference = await publishSignedOciImage(
       root,
@@ -843,6 +854,7 @@ export function registerArtifactCommands(program: Command, root: string): void {
     ),
   )
     .option("--destination <name>", "Select a configured destination")
+    .addOption(new Option("--worker <alias>", "Publish a verified worker image").conflicts(["signatures", "digest"]))
     .option("--signatures <directory>", "Read detached release signatures or a signed OCI export")
     .option("--digest <sha256:digest>", "Attach the supplied proof to an image already at the configured registry tag")
     .action((profile: string, selected: Options & { destination?: string; tag?: string; digest?: string }) =>

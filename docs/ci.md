@@ -486,7 +486,7 @@ Use dedicated, trusted mounts with atomic file publication. The worker verifies 
 checkout. Keep these mounts separate from the editable project.
 
 Use `workbench development prepare PROFILE --architecture arm64` to prepare an image on the configured worker. It
-stays there.
+stays there. To publish it, use `workbench development publish PROFILE --worker build-arm --architecture arm64`.
 
 Workbench compresses source and result blocks with Zstandard level 3 when that reduces their size. The receiver
 bounds decompression to the declared block length and verifies the original bytes before caching them. Progress
