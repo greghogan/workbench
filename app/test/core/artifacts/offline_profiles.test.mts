@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { promised } from "../../fixtures/promised.mjs";
 import { configFromData } from "../../../src/core/projects/project-configuration.ts";
 import { required } from "../../../src/core/runtime/invariants.ts";
@@ -1484,6 +1485,17 @@ linuxTest("an exported candidate preserves the accepted image until authenticate
   );
   const archive = join(transfer.directory, "image.tar");
   const original = readFileSync(archive);
+  const metadata = readFileSync(join(transfer.directory, "workbench-image.json"));
+  const fromWorker = (chunks: Buffer[]) =>
+    importPreparedImage(
+      root,
+      "offline",
+      process.arch,
+      { metadata, archive: Readable.from(chunks) },
+      transfer.manifestSha256,
+    );
+  await expect(fromWorker([original, Buffer.from("extra")])).rejects.toThrow(/manifest size/);
+  expect(transferCalls.mock.calls.every(([args]) => args[1] !== "load")).toBe(true);
   await writeImageArchive(archive, ["unrelated:latest"]);
   await expect(exported()).rejects.toThrow(/byte limit|untagged image/);
   await expect(receiving()).rejects.toThrow(/authenticated manifest size|one untagged image/);
@@ -1500,12 +1512,18 @@ linuxTest("an exported candidate preserves the accepted image until authenticate
     ),
   ).toBe(true);
   state.fail = "";
-  expect((await receiving()).receipt.image).toBe(state.image);
+  expect((await fromWorker([original.subarray(0, 17), original.subarray(17)])).receipt.image).toBe(state.image);
+  expect(readFileSync(archive)).toEqual(original);
   expect(state.calls).toContainEqual(["docker", "tag", state.image, reference]);
 });
 
 linuxTest("an untagged Docker OCI archive binds both image-store identities to the same config", async () => {
-  const config = JSON.stringify({ architecture: "arm64", os: "linux" });
+  // Managed images can exceed 64 KiB just from store paths in build history.
+  const config = JSON.stringify({
+    architecture: "arm64",
+    os: "linux",
+    history: [{ created_by: "a".repeat(80 * 1024) }],
+  });
   const configDigest = createHash("sha256").update(config).digest("hex");
   const configPath = `blobs/sha256/${configDigest}`;
   const mediaType = "application/vnd.oci.image.manifest.v1+json";

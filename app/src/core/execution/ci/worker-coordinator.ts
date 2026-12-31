@@ -1,6 +1,7 @@
 import { connectWorker } from "./worker-ssh.js";
 import { writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
 import { isDeepStrictEqual } from "node:util";
+import { qualifiedImage } from "./worker-qualified.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, rmSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -328,6 +329,13 @@ export async function runRoutedChecks(
       const cache = retained(root, prepareHost ?? checkHost);
       const key = JSON.stringify([selection, route.prepare, checkHost?.alias]);
       if (!options.buildImages && !options.registryImages) {
+        // An execution host with usable inputs should work even if its builder is offline.
+        if (checkHost) {
+          const inventory = await workerSession(root, checkHost, "checks", (link) =>
+            link.request({ op: "selection", platform: route.platform, ...selection }),
+          );
+          if (inventory.qualified === true || inventory.image !== undefined) return;
+        } else if (await qualifiedImage(root, selection)) return;
         const prior = prepared.get(key) ?? findImage(cache, selection) ?? findImage(store, selection);
         if (prior) return prior;
         if (route.prepare === "off") return;
@@ -341,6 +349,7 @@ export async function runRoutedChecks(
             operation: "prepare",
             profile: selection.profile,
             inputs: selection.inputs,
+            ...(prepareHost.alias === route.host ? { engineOnly: true } : {}),
             build: !!options.buildImages,
             fresh: false,
             ...(options.registryImages ? { pullOnly: true } : {}),

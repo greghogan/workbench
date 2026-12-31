@@ -86,7 +86,7 @@ deletion.
 - [x] Run checks from transferred or shared snapshots and recover results by request ID.
 - [x] Run host checks in worker-local environments and verify offline execution with Nix and Guix.
 - [x] Prepare and verify native, Nix and Guix images on the worker.
-- [ ] Transfer images only to execution hosts that need them or to explicitly requested destinations.
+- [x] Transfer images only to execution hosts that need them or to explicitly requested destinations.
 - [ ] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
 - [ ] Export a verified worker image to a coordinator directory without requiring a local container engine.
 - [ ] Inspect and prune idle transfer blocks while protecting active work.
@@ -246,3 +246,5 @@ An interrupted session recovered the original compiler error by request ID. Canc
 Nix and Guix each passed all six C checks offline on Linux x64 after acquiring dependencies with network access.
 
 The worker qualifies images against the captured inputs and retains them on the preparation host.
+
+The warm ARM64 run reused the verified image without transferring layers.
