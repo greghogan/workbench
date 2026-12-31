@@ -15,6 +15,7 @@ shipped-browser workflows exercise the assembled interface separately from domai
 - `src/server/views/task-history.tsx`, `src/server/views/history-page.tsx`, `src/server/views/code-difference.tsx`:
   Present task-linked deliveries and immutable file comparisons during outcome acceptance, sharing exact-version
   document review rendering without granting acknowledgment through inspection.
+- `src/server/cache/host-cache-pages.tsx`: Show saved host measurements and review a combined cleanup preview.
 - `src/server/projects/project-hub.ts`, `src/server/projects/hub-polling.ts`, `src/server/projects/hub-lifecycle.ts`, `src/server/views/hub-pages.tsx`,
   `src/server/routes/project-paths.ts`, `src/server/projects/project-mounts.ts`: Serve project navigation and cache
   maintenance through one local origin, with scoped routes, typed renderers, resource admission, idle view eviction, and

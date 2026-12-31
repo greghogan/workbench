@@ -1,5 +1,5 @@
 ---
-status: Approved
+status: Accepted
 ---
 
 # TSK-V: Run checks and prepare images on other hosts
@@ -90,7 +90,7 @@ deletion.
 - [x] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
 - [x] Export a verified worker image to a coordinator directory without requiring a local container engine.
 - [x] Inspect and prune idle transfer blocks while protecting active work.
-- [ ] Unify local and remote measurements, selection and pruning in the Caches page and cache CLI.
+- [x] Unify local and remote measurements, selection and pruning in the Caches page and cache CLI.
 
 ## Implementing-agent detail
 
@@ -233,24 +233,31 @@ required coverage, and the coordinator's checkout, keys and existing caches stay
 
 ## Implementation account
 
-Personal settings authorize SSH aliases, operations and project paths. A checkout can narrow its own routes.
+The personal worker tables in `config.toml` authorize SSH aliases independently of the project's hosted CI jobs. Local
+CI resolves the builder and execution host for each target before connecting. It captures one source snapshot, runs
+independent hosts concurrently and serializes routes that share a host. Requests bind the source, target, execution mode
+and actual Workbench CLI bundle. The coordinator can reconnect by request ID without starting another build.
 
-The local plan resolves each target and its preparation host without opening an SSH connection.
+Checks reuse a qualified image on the execution host before contacting a builder. Preparing and checking on the same
+worker leaves the image in its engine. Separate hosts exchange missing content by digest. A shared directory can supply
+the same blocks. Each importer verifies its own private copy and qualifies the image locally.
 
-QEMU ran the ARM64 Lua and Zig checks on Linux x64. Their reports distinguish emulation from native execution.
+Publication and export require separate permissions. Both ends restrict publication to named repositories. The worker
+returns an immutable registry reference or delivers a verified archive to the requested directory. Tests exercised
+publication against a simulated registry, interrupted export and preservation of an existing destination.
 
-The SSH handshake verifies the worker platform and runtime. A native ARM64 worker ran the Zig example twice.
+The cache CLI and Caches page use the same host inventory and cleanup preview. A confirmation applies only to the
+reviewed objects on the same host. Protocol tests exercised changed previews, active storage, inspection-only access and
+repeated requests. A local worker process returned measurements for builds, tools, builders, images and transfer blocks.
 
-An interrupted session recovered the original compiler error by request ID. Cancellation stopped an active job.
+On Linux x64, the native C example passed all eight checks. An ARM64 worker qualified a transferred image and ran the
+Zig example twice. The second run reused the image. Cancellation, a mismatched architecture and recovery of a compiler
+error after a disconnect were also exercised. Under QEMU, ARM64 Lua reused an existing image with preparation disabled
+and Zig prepared its own image. Both examples passed. Their emulated results leave native coverage separate.
 
-Nix and Guix each passed all six C checks offline on Linux x64 after acquiring dependencies with network access.
+Nix and Guix each offloaded a derivation to a separate x64 builder. The coordinator reused the returned outputs offline.
+The rehearsal used isolated stores and temporary builder settings.
 
-The worker qualifies images against the captured inputs and retains them on the preparation host.
-
-The warm ARM64 run reused the verified image without transferring layers.
-
-Publication checks the destination and manifest. Tests used a simulated registry to verify the returned digest.
-
-Export tests verified delivery without a coordinator engine and preserved the destination after an interruption.
-
-Cache measurements and cleanup share a preview. An isolated worker removed exactly the selected transfer block.
+With a local SSH substitute on Linux x64, separate worker processes reused existing Nix and Guix toolchain images. Each
+acquired the C project's dependencies over the Docker bridge, then passed all six checks with networking disabled. The
+runs took 15.7 seconds with Nix and 13.8 seconds with Guix.

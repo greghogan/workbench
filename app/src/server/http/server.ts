@@ -545,6 +545,8 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
         case Route.Save:
         case Route.ComparisonChoice:
         case Route.WorkspaceRetry:
+        case Route.CacheHosts:
+        case Route.CacheHostAction:
         case Route.Caches:
         case Route.ToolchainPins:
         case Route.ToolchainUpstream:

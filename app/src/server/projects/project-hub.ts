@@ -1,3 +1,4 @@
+import { HostCachePages } from "../cache/host-cache-pages.js";
 import { hubPolling } from "./hub-polling.js";
 import { projectDispatch } from "./project-dispatch.js";
 import { eventStream } from "../http/event-stream.js";
@@ -162,6 +163,7 @@ export async function startProjectHub(
   const pinnedRevision = options.pinned && workbenchInstallation(options.pinned).identity;
   const idleMilliseconds = Number(preferences["server.project_idle_seconds"]) * 1000;
   const pinnedWorkers = options.pinned ? undefined : new PinnedWorkers(distribution, idleMilliseconds);
+  const hostCaches = new HostCachePages(csrf);
   const tasks = new CacheTasks(distribution, undefined, generation.workerPath);
   const views = new ProjectViews(
       16,
@@ -360,6 +362,11 @@ export async function startProjectHub(
         redirect(response, `/cleanup?token=${token}`);
         return;
       }
+      case Route.CacheHostAction: {
+        const page = await hostCaches.update(form, invalidate);
+        send(response, 200, "text/html", page);
+        return;
+      }
       case Route.CacheUnused: {
         const plan = await tasks.run({ kind: "assets" });
         const token = cleanup.prepare({
@@ -486,6 +493,10 @@ export async function startProjectHub(
       );
       return;
     }
+    if (decoded?.route === Route.CacheHosts) {
+      send(response, 200, "text/html", hostCaches.read(decoded.query));
+      return;
+    }
     if (decoded?.route === Route.Caches) {
       const query = decoded.query;
       const project = decoded.query.project;
@@ -517,6 +528,7 @@ export async function startProjectHub(
           ),
           {
             active: "caches",
+            ...(project ? { cacheProject: project } : {}),
             ...(owner ? { buildOwner: owner } : {}),
             builds: await builds.read(owner ? imageHash(owner) : undefined),
           },

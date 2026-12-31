@@ -42,7 +42,8 @@ export const hubLayout = (
     systemSignOut?: boolean;
     builds?: string[];
     buildOwner?: string;
-    cacheSection?: "pins";
+    cacheSection?: "pins" | "hosts";
+    cacheProject?: string;
     project?: string;
   } = {},
 ): string =>
@@ -85,6 +86,12 @@ export const hubLayout = (
           <nav class="cache-navigation" aria-label="Caches">
             <a href={Route.Caches} aria-current={options.cacheSection === undefined ? "page" : undefined}>
               Storage
+            </a>
+            <a
+              href={routeURL(Route.CacheHosts, options.cacheProject ? { project: options.cacheProject } : {})}
+              aria-current={options.cacheSection === "hosts" ? "page" : undefined}
+            >
+              Hosts
             </a>
             <a href={Route.ToolchainPins} aria-current={options.cacheSection === "pins" ? "page" : undefined}>
               Toolchains

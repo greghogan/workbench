@@ -36,6 +36,7 @@ interface EditableFields {
   [Route.CreateCharter]: { contents: "area"; human_written: "confirmation" };
   [Route.Preview]: { id: "select"; source: "text"; commit: "text"; collection: "text"; visibility: "select" };
   [Route.ProjectAdd]: { path: "text" };
+  [Route.CacheHostAction]: { reviewed: "confirmation" };
   [Route.CleanupApply]: { reviewed: "confirmation" };
 }
 type FieldName<R, K extends string> = R extends keyof EditableFields

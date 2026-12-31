@@ -14,6 +14,8 @@ export const toolchainSortFields = ["tool", "pins", "projects", "size"] as const
 export const Route = {
   Projects: "/projects",
   Caches: "/caches",
+  CacheHosts: "/caches/hosts",
+  CacheHostAction: "/caches/hosts/action",
   ToolchainPins: "/caches/toolchains",
   ToolchainUpstream: "/caches/toolchains/upstream",
   Inventory: "/inventory",
@@ -249,6 +251,7 @@ export interface RouteQueries {
     order?: "asc" | "desc";
   };
   [Route.ToolchainUpstream]: { tools?: string };
+  [Route.CacheHosts]: { project?: string; host?: string; dependencies?: "1" };
   [Route.Caches]: CacheWindowQuery & { project?: string; owner?: string; refresh?: "1"; "refresh-sizes"?: "1" };
 }
 interface CacheWindowQuery {
@@ -306,6 +309,9 @@ export interface MutationFields {
   [Route.ProjectRemove]: { project: string };
   [Route.CachePrepare]: CacheTarget & { root?: string };
   [Route.CacheKeep]: { identity: string; keep: "yes" | "no" };
+  [Route.CacheHostAction]:
+    | { mode: "refresh" | "preview"; project: string; host: string; dependencies: string }
+    | { mode: "apply"; token: string };
   [Route.CacheUnused]: EmptyFields;
   [Route.CacheRecover]: { directory: string };
   [Route.CleanupApply]: { token: string };
@@ -520,6 +526,12 @@ const contracts = {
     methods: ["GET"],
     query: { refresh: oneOf(["1"]), "refresh-sizes": oneOf(["1"]) },
   },
+  [Route.CacheHosts]: {
+    scope: "global",
+    methods: ["GET"],
+    query: { project: bounded(1024), host: bounded(1024), dependencies: oneOf(["1"]) },
+  },
+  [Route.CacheHostAction]: { operation: "cache.hosts", scope: "global", methods: ["POST"], query: {} },
   [Route.Caches]: {
     scope: "global",
     methods: ["GET"],
