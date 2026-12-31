@@ -7,8 +7,7 @@ import {
   lstatSync,
   realpathSync,
   readdirSync,
-  fstatSync,
-  constants,
+  statSync,
   statfsSync,
   readSync,
   openSync,
@@ -18,7 +17,7 @@ import { availableParallelism, freemem } from "node:os";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { Channel, encodeBlock, receiveContent, workerRequestRecord } from "./worker-channel.js";
+import { Channel, receiveContent, workerRequestRecord } from "./worker-channel.js";
 import { workerAccess, hostPlatform, type WorkerOperation } from "./ci-routing.js";
 import { WorkerStore, workerStorePath, contentID, type Content } from "./worker-store.js";
 import { readImage, imageFiles, sourceFiles, findImage, checkSpace } from "./worker-inputs.js";
@@ -114,46 +113,30 @@ async function dispatch(root: string, task: ReturnType<typeof parseTask>, revisi
     if (log !== undefined) closeSync(log);
   }
 }
-// The job can append while we read. Size and read the same regular file and
-// release its descriptor before waiting for the network.
-function readProgress(path: string, offset: number): Buffer | undefined {
-  let fd;
-  try {
-    fd = openSync(
-      path,
-      constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    if (offset) throw new Error("Worker log was truncated", { cause: error });
-    return undefined;
-  }
-  try {
-    const file = fstatSync(fd);
-    if (!file.isFile() || file.nlink !== 1) throw new Error("Invalid worker log");
-    if (file.size < offset) throw new Error("Worker log was truncated");
-    if (file.size === offset) return undefined;
-    const bytes = Buffer.allocUnsafe(Math.min(64 * 1024, file.size - offset));
-    const length = readSync(fd, bytes, 0, bytes.length, offset);
-    if (!length) throw new Error("Worker log was truncated");
-    return bytes.subarray(0, length);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 async function results(directory: string, store: WorkerStore, link: Channel, wait: boolean, offset: unknown) {
   if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)
     throw new Error("Invalid worker log offset");
   let sent = offset;
   const log = join(directory, "job.log");
+  if (sent > 0 && (!existsSync(log) || statSync(log).size < sent)) throw new Error("Worker log was truncated");
   for (;;) {
     const result = workerOutcome(directory);
-    const chunk = readProgress(log, sent);
-    if (chunk) {
-      sent += chunk.length;
-      await link.send({ progress: chunk.toString("base64") });
-      continue;
+    if (existsSync(log)) {
+      const bytes = statSync(log).size;
+      if (bytes > sent) {
+        const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, bytes - sent));
+        const fd = openSync(log, "r");
+        try {
+          const n = readSync(fd, buffer, 0, buffer.length, sent);
+          if (n > 0) {
+            sent += n;
+            await link.send({ progress: buffer.subarray(0, n).toString("base64") });
+            continue;
+          }
+        } finally {
+          closeSync(fd);
+        }
+      }
     }
     if (wait && (result.state === "running" || result.state === "starting")) {
       await delay(600);
@@ -210,7 +193,7 @@ export async function serveWorker(root: string, link = new Channel(process.stdin
             case "fetch": {
               for (const id of strings(data.ids, "Invalid result block request")) {
                 if (!available.has(contentID(id))) throw new Error("Block is not part of this worker result");
-                await link.send({ id, ...encodeBlock((output.get(id) ?? local).read(id)) });
+                await link.send({ id, data: (output.get(id) ?? local).read(id).toString("base64") });
               }
               break;
             }

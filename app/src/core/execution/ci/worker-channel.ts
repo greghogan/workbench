@@ -1,4 +1,3 @@
-import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { type Readable, type Writable } from "node:stream";
@@ -175,32 +174,6 @@ function transferProgress(
     }
   });
 }
-
-// Hashes and transfer reservations describe original bytes in both directions.
-// Keep the raw frame for incompressible blocks, including compressed image layers.
-export function encodeBlock(block: Buffer) {
-  const compressed = zstdCompressSync(block, { params: { [constants.ZSTD_c_compressionLevel]: 3 } });
-  return compressed.length < block.length
-    ? { codec: "zstd", data: compressed.toString("base64") }
-    : { data: block.toString("base64") };
-}
-
-function storeBlock(store: WorkerStore, id: string, frame: Message, sizes: ReadonlyMap<string, number>) {
-  const expected = sizes.get(id);
-  if (!expected || expected > blockBytes) throw new Error("Invalid worker block size");
-  const data = Buffer.from(string(frame.data, "Missing worker block"), "base64");
-  if (frame.codec !== undefined && frame.codec !== "zstd") throw new Error("Unknown worker block codec");
-  const block =
-    frame.codec === "zstd"
-      ? zstdDecompressSync(data, {
-          maxOutputLength: expected,
-          params: { [constants.ZSTD_d_windowLogMax]: Math.log2(blockBytes) },
-        })
-      : data;
-  store.put(id, block, expected);
-  return block.length;
-}
-
 export async function sendContent(link: Channel, store: WorkerStore, files: Content[], imageFor?: string) {
   const reply = await link.request({ op: "missing", files, imageFor });
   const sizes = blockSizes(files);
@@ -211,7 +184,7 @@ export async function sendContent(link: Channel, store: WorkerStore, files: Cont
     for (const key of ids) {
       if (!sizes.delete(key)) throw new Error("Worker requested a duplicate block");
       const block = store.read(key);
-      await link.send({ op: "block", id: key, ...encodeBlock(block) });
+      await link.send({ op: "block", id: key, data: block.toString("base64") });
       sent += block.length;
       progress(sent);
     }
@@ -227,7 +200,7 @@ export async function receiveContent(link: Channel, store: WorkerStore, body: un
     for (const id of ids) {
       const frame = await link.receive();
       if (frame.op !== "block" || frame.id !== id) throw new Error("Unexpected source block");
-      storeBlock(store, id, frame, sizes);
+      store.put(id, Buffer.from(string(frame.data, "Empty input"), "base64"), sizes.get(id));
     }
     if ((await link.receive()).op !== "received") throw new Error("Unfinished transfer");
     await link.send({ complete: store.missing(files).length === 0 });
@@ -243,7 +216,9 @@ export async function getContent(link: Channel, store: WorkerStore, files: Conte
         for (const id of batch) {
           const reply = await link.receive();
           if (reply.id !== id) throw new Error("Unexpected result block");
-          received += storeBlock(store, id, reply, sizes);
+          const block = Buffer.from(string(reply.data, "Missing result bytes"), "base64");
+          store.put(id, block, sizes.get(id));
+          received += block.length;
           progress(received);
         }
       }

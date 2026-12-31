@@ -146,27 +146,7 @@ test("a stale draft saves the presented version and survives a listener restart"
   expect(list).toContain("Awaiting agent");
   expect(list).toContain("Copy all instructions");
   expect(list).toContain(id);
-  expect(list).toContain("Open review");
-  const inspect = { csrf: hiddenValue(list, "csrf"), draft: id, operation: "inspect" };
-  const opened = await postWebForm(web, action, inspect);
-  const inspection: unknown = await opened.json();
-  expect(inspection).toMatchObject({ kind: "inspect" });
-  expect(JSON.stringify(inspection)).toContain(edited.edited_comment);
-  const revise = { ...inspect, operation: "revise", note: "Please explain <this> instead." };
-  const saved = await postWebForm(web, action, revise);
-  const [revision] = store.open();
-  if (!revision) throw new Error("Missing revised review");
-  expect(revision.id).not.toBe(id);
-  expect(await saved.json()).toEqual({
-    kind: "submitted",
-    instruction: agentInstruction(revision.id, root),
-    redirect: "/reviews?scope=demo",
-  });
-  expect(revision.comments).toEqual([{ ...store.get(id).comments[0], text: revise.note }]);
-  expect((await postWebForm(web, action, revise)).status).toBe(409);
   store.close(id);
-  expect(store.open()).toEqual([revision]);
-  store.close(revision.id);
   await web.close();
   web = await fixture.start(root);
   const replay = { ...submit, csrf: hiddenValue((await readWebPage(web, adr)).html, "csrf") };

@@ -15,6 +15,7 @@ import { readConfig } from "../../../../src/core/projects/project-configuration.
 import { acquireCIImage } from "../../../../src/core/execution/ci/ci-images.ts";
 import { installContainerTools } from "../../../../src/core/toolchains/native/native-tools.ts";
 import { withPreparedProfile } from "../../../../src/core/artifacts/offline-profiles.ts";
+import { withExecutionEnvironment } from "../../../../src/core/execution/environments/execution-context.ts";
 import { executeCITargets } from "../../../../src/core/execution/ci/support/ci-execution.mjs";
 import {
   createRunReport,
@@ -90,6 +91,22 @@ test("unknown and foreign platform selections cannot start target work", async (
   await expect(runHostedCITarget(root, target.id, "gitlab", "reports")).rejects.toThrow(/native OS and architecture/);
   expect(executeCITargets).not.toHaveBeenCalled();
   expect(acquireCIImage).not.toHaveBeenCalled();
+});
+test("native worker phases inherit the authorized snapshot runtime and checkout owner", async () => {
+  const environment = {
+    WORKBENCH_EPHEMERAL_CHECKOUT: "1",
+    WORKBENCH_LOCAL_CONFIG_ROOT: "/registered",
+    WORKBENCH_DISTRIBUTION_ROOT: root,
+  };
+  const run = createRunReport([target.id], join(root, "reports"));
+  vi.mocked(executeCITargets).mockResolvedValueOnce(run);
+
+  await expect(
+    withExecutionEnvironment(environment, () =>
+      executeHostedCISelection(root, [target], "reports", { operation: CIOperation.Checks }),
+    ),
+  ).rejects.toThrow(/CI target failed/);
+  expect(vi.mocked(executeCITargets).mock.calls[0]?.[0].env).toEqual(environment);
 });
 test("native targets retain all selected phases and fail when their shared execution report fails", async () => {
   vi.mocked(executeCITargets).mockImplementation((options) => {
@@ -180,7 +197,7 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
-test("mixed network checks send each guest only the roots it can execute", async () => {
+test("worker partitions reuse the prepared runtime and send each guest only its selected roots", async () => {
   const check = { name: "test", role: "test", command: ["test"], source: undefined };
   const selection = (["offline", "online"] as const).map((ciNetwork) => ({
     ...target,
@@ -191,6 +208,8 @@ test("mixed network checks send each guest only the roots it can execute", async
   executePreparedProfile.mockImplementation((_command, options) => {
     const reports = required(options?.reports, "Expected guest reports");
     const network = required(options?.env?.WORKBENCH_CI_CHECK_NETWORK, "Expected guest network");
+    expect(options?.network).toBe(network === "offline" ? "none" : "host");
+    expect(options?.env?.WORKBENCH_CHECK_SCOPED).toBe("1");
     const sent = JSON.parse(readFileSync(join(reports, "targets.json"), "utf8")) as CITarget[];
     expect(sent.map(({ id }) => id)).toEqual([network]);
     const report = createRunReport([network], reports);
@@ -204,6 +223,7 @@ test("mixed network checks send each guest only the roots it can execute", async
   });
   const run = await executePreparedCISelection(root, selection, join(root, "reports"), {
     operation: CIOperation.Checks,
+    preparedRuntime: true,
     profile: "native",
     image: image.image,
   });

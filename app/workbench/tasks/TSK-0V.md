@@ -84,7 +84,7 @@ deletion.
 - [x] Run eligible Linux container checks under explicitly selected local emulation and distinguish their results.
 - [x] Route checks from Linux, macOS and Windows to trusted workers and verify the requested platform and capabilities.
 - [x] Run checks from transferred or shared snapshots and recover results by request ID.
-- [ ] Run host checks in worker-local environments and verify offline execution with Nix and Guix.
+- [x] Run host checks in worker-local environments and verify offline execution with Nix and Guix.
 - [ ] Prepare and verify native, Nix and Guix images on the worker.
 - [ ] Transfer images only to execution hosts that need them or to explicitly requested destinations.
 - [ ] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
@@ -242,3 +242,5 @@ QEMU ran the ARM64 Lua and Zig checks on Linux x64. Their reports distinguish em
 The SSH handshake verifies the worker platform and runtime. A native ARM64 worker ran the Zig example twice.
 
 An interrupted session recovered the original compiler error by request ID. Cancellation stopped an active job.
+
+Nix and Guix each passed all six C checks offline on Linux x64 after acquiring dependencies with network access.

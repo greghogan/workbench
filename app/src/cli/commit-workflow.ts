@@ -1,7 +1,6 @@
 import { existsSync, mkdtempSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finishCommit } from "./agent-review.js";
 import { settleCleanup } from "../core/diagnostics/diagnostic-errors.mjs";
 import { launchProcess } from "../core/distribution/launcher-runtime.js";
 import {
@@ -82,19 +81,6 @@ export async function createCommit(
         cwd: root,
       },
     );
-    // Only a consumer hook requests this handoff. Finish before signing can replace HEAD.
-    const request = gateResult + ".finish";
-    if (process.exitCode === 0 && existsSync(request)) {
-      const saved = readBoundedFile(request, 128, "post-commit request").toString("utf8").trim();
-      try {
-        await finishCommit(root, saved);
-      } catch (error) {
-        writeDiagnosticText(
-          `Commit ${saved.slice(0, 12)} saved. Review bookkeeping failed: ${error instanceof Error ? error.message : String(error)}. Do not repeat the commit. Verify HEAD is ${saved} and run 'workbench review finish-commit'.`,
-        );
-        process.exitCode = 1;
-      }
-    }
     if (process.exitCode === 0) {
       const [verified, fresh, reused] = existsSync(gateResult)
         ? readBoundedFile(gateResult, 128, "commit gate result").toString("utf8").trimEnd().split("\n")

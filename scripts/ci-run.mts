@@ -39,7 +39,9 @@ function run(command: string, args: string[], cwd = workspace, env = process.env
   return capturedText(result.stdout);
 }
 const cli = (...args: string[]) => run(process.execPath, [join(distribution, "bin/workbench.mjs"), ...args]);
-cli("project", "add", workspace);
+// Disposable snapshots use their authorized checkout's identity in the private CI registry.
+const owner = process.env.WORKBENCH_EPHEMERAL_CHECKOUT === "1" ? process.env.WORKBENCH_LOCAL_CONFIG_ROOT : undefined;
+cli("project", "add", owner ?? workspace);
 const toolchain = process.env.CHECK_TOOLCHAIN ? ["--toolchain", process.env.CHECK_TOOLCHAIN] : [];
 let failed = false;
 const successful = [];

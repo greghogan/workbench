@@ -75,9 +75,10 @@ test("record listing review links include supporting changes and disappear only 
   expect(reviewLink(document, "TSK-0")).toBeNull();
   expect(reviewLink(document, "CHARTER")).toBeNull();
   const review = parseDOM((await readWebPage(web, link?.getAttribute("href") ?? "")).html).window.document;
-  expect(review.querySelectorAll("form[data-review]")).toHaveLength(1);
-  expect(review.querySelector('form[data-review] input[name="path"]')?.getAttribute("value")).toBe(note);
-  expect(review.querySelector(".experiment-files")?.textContent).toContain("notes.txt");
+  expect(review.querySelector("form[data-review]")).toBeNull();
+  const noteLink = review.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
+  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
+  expect(evidence.querySelector('input[name="path"]')?.getAttribute("value")).toBe(note);
   const status = await fetch(new URL(review.body.dataset.reviewStatusUrl ?? "", web.url));
   const refresh = new URL(review.body.dataset.readingNavigationUrl ?? "", web.url);
   refresh.searchParams.set("documents", "[]");
@@ -197,8 +198,11 @@ test("record and supporting-file review always show current contents regardless 
   expect(current.querySelectorAll("h1")).toHaveLength(1);
   expect(current.querySelector("h1")?.textContent).toBe("EXP-0: Current protocol title");
   expect(current.querySelector("main")?.textContent).not.toContain("Staged evidence.");
-  expect(current.querySelector(".experiment-files pre")?.textContent).toBe("Current evidence.\n");
+  const noteLink = current.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
+  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
+  expect(evidence.querySelector("pre.source")?.textContent).toBe("Current evidence.\n");
   expect(current.querySelectorAll("form[data-review]")).toHaveLength(1);
+  expect(evidence.querySelectorAll("form[data-review]")).toHaveLength(1);
 });
 
 test("current-file approval ignores invalid staged declarations while the commit gate still rejects them", async () => {
@@ -294,9 +298,10 @@ test("completed files leave the queue and later edits return them without losing
   approve(root, experiment);
   await web.monitor.reconcile(true);
   const remaining = parseDOM((await readWebPage(web, "/records/demo:EXP-0/review")).html).window.document;
-  expect(remaining.querySelectorAll("form[data-review]")).toHaveLength(1);
-  expect(remaining.querySelector('form[data-review] input[name="path"]')?.getAttribute("value")).toBe(note);
-  expect(remaining.querySelector(".experiment-files")?.textContent).toContain("notes.txt");
+  expect(remaining.querySelector("form[data-review]")).toBeNull();
+  const noteLink = remaining.querySelector('[aria-label="Supporting file reviews"] a')?.getAttribute("href") ?? "";
+  const evidence = parseDOM((await readWebPage(web, noteLink)).html).window.document;
+  expect(evidence.querySelector<HTMLInputElement>('form[data-review] input[name="path"]')?.value).toBe(note);
   approve(root, note);
   await web.monitor.reconcile(true);
   const empty = await queue();

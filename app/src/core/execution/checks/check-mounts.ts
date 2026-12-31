@@ -191,9 +191,6 @@ export function prepareCheckMounts(options: {
       throw new Error(`Prepared dependency storage overlaps captured check source: ${path}`);
     return source;
   };
-  // Offline commands may consume verified fixtures, never the entire checkout cache.
-  const fixtures = env.WORKBENCH_FIXTURES_DIR;
-  if (fixtures && existsSync(fixtures)) tools.push({ source: cacheSource(fixtures), destination: fixtures });
   const mavenRepository = env.WORKBENCH_MAVEN_REPOSITORY;
   if (
     mavenRepository &&

@@ -6,7 +6,6 @@ import { policyExecutionEnvironment } from "../collections/policy-compatibility.
 import { setConfiguration } from "../configuration/config-command.js";
 import { gitHookFiles, matchesReleasedHook } from "../projects/projects.js";
 import { distributionRoot } from "../projects/project-context.js";
-import { refreshSkillLinks } from "../skills/skills.js";
 import { parseSkillIdentities, skillCatalog, skillChanges } from "../skills/skill-catalog.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { sameToolPin, toolSpecification } from "../toolchains/tool-pin.js";
@@ -37,18 +36,17 @@ export async function updateWorkbench(
   const lock = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "workbench/update"]).trim();
   mkdirSync(join(lock, ".."), { recursive: true });
   await withCacheLock(lock, async () => {
-    // Preserve pending project edits. Refresh only disposable personal discovery links.
+    // A pin-only switch may happen while a developer is reviewing uncommitted
+    // work. It must use an existing installation and never prepare or sync files.
     if (pinOnly) {
       if (plan || diff) throw new Error("Choose --pin-only or a managed update preview");
-      const installed = managedWorkbench(next);
-      if (!installed)
+      if (!managedWorkbench(next))
         throw new Error(
           "Install the target with workbench install --pin --revision " +
             revision +
             " --archive FILE before switching the executable pin",
         );
       setConfiguration(root, "tool.revision", revision, "project", snapshot.source);
-      refreshSkillLinks(root, installed.directory);
       console.log(
         `Selected Workbench ${revision}. Only the project executable pin was updated. Review the unstaged configuration change.`,
       );

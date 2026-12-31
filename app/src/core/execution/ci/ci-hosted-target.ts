@@ -8,6 +8,7 @@ import { type ImageBuilder } from "./ci-hosting.js";
 import { readConfig } from "../../projects/project-configuration.js";
 import { acquireCIImage } from "./ci-images.js";
 import { withPreparedProfile } from "../../artifacts/offline-profiles.js";
+import { currentExecutionEnvironment } from "../environments/execution-context.js";
 import { distributionRoot } from "../../projects/project-context.js";
 import { executeCITargets } from "./support/ci-execution.mjs";
 import {
@@ -370,7 +371,10 @@ export async function executeHostedCISelection(
     resultFile: join(directory, "results.json"),
     ...(options.nativeCheck ? { nativeCheck: options.nativeCheck } : {}),
     ...(options.setupOnly ? { setupOnly: true } : {}),
-    ...(options.browserFocus ? { env: { ...process.env, WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } } : {}),
+    env: {
+      ...currentExecutionEnvironment(),
+      ...(options.browserFocus ? { WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } : {}),
+    },
     ...(options.operation ? { operation: options.operation, installPrerequisites: true } : {}),
   });
   if (!runSucceeded(result)) throw new Error("CI target failed; inspect retained reports");

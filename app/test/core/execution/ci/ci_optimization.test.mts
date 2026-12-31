@@ -97,6 +97,32 @@ process.exitCode=2;\n`,
   expect(readFileSync(join(root, "blocked-reports"), "utf8")).toBe("user file");
 });
 
+test("a worker registers its owning project while running phases in the transferred tree", () => {
+  const owner = fixture();
+  const snapshot = fixture();
+  mkdirSync(join(snapshot, "bin"));
+  writeFileSync(
+    join(snapshot, "bin/workbench.mjs"),
+    `import { writeFileSync } from "node:fs";
+     if (process.argv[2] === "project") writeFileSync("registered", process.argv[4]);
+     else if (process.argv[2] === "ci-checks") writeFileSync("checked", process.cwd());`,
+  );
+  const run = spawnSync(process.execPath, [join(repository, "scripts/ci-run.mjs"), "native-check"], {
+    cwd: snapshot,
+    env: {
+      ...process.env,
+      CHECK_ROOTS: '["."]',
+      WORKBENCH_DISTRIBUTION_ROOT: snapshot,
+      WORKBENCH_EPHEMERAL_CHECKOUT: "1",
+      WORKBENCH_LOCAL_CONFIG_ROOT: owner,
+    },
+    encoding: "utf8",
+  });
+  expect(run.status, run.stdout + run.stderr).toBe(0);
+  expect(readFileSync(join(snapshot, "registered"), "utf8")).toBe(owner);
+  expect(readFileSync(join(snapshot, "checked"), "utf8")).toBe(snapshot);
+});
+
 test("grouped execution continues checking other roots after one fails", () => {
   const root = fixture();
   mkdirSync(join(root, "bin"));
