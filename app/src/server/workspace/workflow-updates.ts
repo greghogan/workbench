@@ -58,7 +58,7 @@ export function workflowUpdates(context: WorkspaceView, page?: "plans" | "work" 
       context.taskQueue.entries,
       context.taskQueue.digest,
       context.taskQueue.ready,
-      context.workflowWork.map((task) => [task.reference, task.title, task.parent, context.taskState(task.reference)]),
+      context.workflowWork.map(({ reference }) => [reference, context.taskState(reference)]),
     ],
     reviews: () => [
       ...readingQueues(),

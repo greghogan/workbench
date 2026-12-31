@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readRouting } from "../../../../src/core/execution/ci/ci-routing.ts";
+import { readRouting, resolveCheckRoute } from "../../../../src/core/execution/ci/ci-routing.ts";
 import { execFileSync } from "node:child_process";
 import { fixtureToolTable } from "../../../fixtures/project-pin.mts";
 import { ciTargets } from "../../../../src/core/execution/ci/ci-targets.ts";
@@ -104,6 +104,21 @@ test("a checkout cannot authorize an SSH host or inject a remote command", () =>
   expect(() =>
     readRouting(root, { hosts: { vm: worker }, checkouts: { [root]: { "linux-arm64": { checks: "unknown" } } } }),
   ).toThrow();
+});
+test("emulation is explicit, check-only and restricted to prepared Linux containers", () => {
+  const root = checkout();
+  const arm = ciTargets(root).find((t) => t.architecture === "arm64");
+  if (!arm) throw new Error("Missing target");
+  const policy = readRouting(root, { routes: { "linux-arm64": { checks: "emulate", prepare: "local" } } });
+  const choose = (host: string, profiles: { native?: string }) => resolveCheckRoute(arm, policy, profiles, true, host);
+  expect(choose("linux-x64", { native: "tools" })).toMatchObject({
+    mode: "emulated",
+    profile: "tools",
+    platform: "linux-arm64",
+  });
+  expect(choose("macos-arm64", { native: "tools" })).toMatch(/Linux/);
+  expect(choose("linux-x64", {})).toMatch(/prepared/);
+  expect(choose("linux-arm64", {})).toMatch(/different/);
 });
 test("a personal worker spans checkouts, survives config edits and respects project restrictions", () => {
   const home = temporary(),

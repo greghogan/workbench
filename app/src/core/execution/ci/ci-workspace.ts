@@ -226,9 +226,13 @@ export async function snapshotCIProject(
     if (!base) throw new Error(`The repository gained its first commit during source capture: ${root}`);
     await workspaceGit(["update-ref", "--no-deref", "HEAD", base, clonedBase], { cwd: destination });
   }
-  const [alternates] = gitPaths(root, ["objects/info/alternates"]);
-  if (process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES || (alternates && existsSync(alternates))) {
-    // A dissociated clone packs reachable history. The captured tree can reference additional alternate objects.
+  const [alternates, shallow] = gitPaths(root, ["objects/info/alternates", "shallow"]);
+  if (
+    process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES ||
+    (alternates && existsSync(alternates)) ||
+    (shallow && existsSync(shallow))
+  ) {
+    // Dissociation can repack a shallow clone and discard its pending working tree. The captured tree can reference additional alternate objects.
     const objects = join(destination, ".git", "objects", "pack");
     await executeCI("git", ["pack-objects", "--quiet", "--revs", join(objects, "workbench-capture")], {
       cwd: root,

@@ -265,6 +265,11 @@ export function rehearsalDocker(path: string, docker: string): void {
 }
 
 export async function runLocalCI(root: string, options: LocalCIOptions = {}): Promise<void> {
+  const routed = routedPlan(root, options);
+  if (routed) {
+    const { runRoutedChecks } = await import("./worker-coordinator.js");
+    return runRoutedChecks(root, options, routed);
+  }
   if (process.platform !== "linux" || process.arch !== "x64")
     throw new Error("Local CI requires a native Linux x64 host; emulation is not selected");
   const distribution = distributionRoot(root);

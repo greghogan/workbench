@@ -467,7 +467,9 @@ async function runAdmittedSession({
   );
   const id = String(index);
   const path = relative(root, session.directory).replaceAll("\\", "/") || ".";
-  const label = `${path} (${session.environment})`;
+  const cpu = process.env.WORKBENCH_CI_EMULATED;
+  const mode = cpu === "arm64" || cpu === "x64" ? ", emulated " + cpu : "";
+  const label = `${path} (${session.environment}${mode})`;
   const logPath = join(logs, `group-${id}.log`);
   progress.startGroup(id, label);
   const errorPath = join(logs, `group-${id}.stderr.log`);

@@ -81,7 +81,7 @@ deletion.
 
 - [x] Configure workers once per user with optional project restrictions and checkout overrides.
 - [x] Resolve preparation and check routes separately and show where each target will run in the local CI plan.
-- [ ] Run eligible Linux container checks under explicitly selected local emulation and distinguish their results.
+- [x] Run eligible Linux container checks under explicitly selected local emulation and distinguish their results.
 - [ ] Route checks from Linux, macOS and Windows to trusted workers and verify the requested platform and capabilities.
 - [ ] Run checks from transferred or shared snapshots and recover results by request ID.
 - [ ] Run host checks in worker-local environments and verify offline execution with Nix and Guix.
@@ -236,3 +236,5 @@ required coverage, and the coordinator's checkout, keys and existing caches stay
 Personal settings authorize SSH aliases, operations and project paths. A checkout can narrow its own routes.
 
 The local plan resolves each target and its preparation host without opening an SSH connection.
+
+QEMU ran the ARM64 Lua and Zig checks on Linux x64. Their reports distinguish emulation from native execution.

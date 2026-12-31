@@ -418,15 +418,15 @@ export function buildPaths(
   };
   const { roots, dependencyRoots } = buildStorageRoots(storageRoot, identity);
   const dependencies = ownedPath(dependencyRoots, `${environment}-${fingerprint}`);
-  // Package trees survive an acquisition snapshot; its mutable outputs still belong to the snapshot.
+  // Verified packages and project fixtures belong to the checkout. Keep generated
+  // outputs in the snapshot, even when the language has no built-in package store.
   let packageDependencies: BuildPaths["packageDependencies"];
   if (
     storage.external &&
     environment === "native" &&
     compilerSelection.compilerUse !== "none" &&
     execution.WORKBENCH_PREPARED !== "1" &&
-    execution.WORKBENCH_DEVCONTAINER !== "1" &&
-    languages.some((language) => ["haskell", "nim", "ocaml", "racket"].includes(language))
+    execution.WORKBENCH_DEVCONTAINER !== "1"
   ) {
     const owner = execution.WORKBENCH_LOCAL_CONFIG_ROOT;
     const packageCheckout = !execution.WORKBENCH_CONTAINER_CHECKOUT && owner ? realpathSync(owner) : checkout;
@@ -549,7 +549,12 @@ export function buildEnvironment(
     WORKBENCH_STORAGE_EXTERNAL: String(paths.external),
     WORKBENCH_STORAGE_ROOT: paths.storageRoot,
     WORKBENCH_STORAGE_PROJECT: paths.projectDirectory,
-    ...(paths.packageDependencies ? { WORKBENCH_PACKAGE_DEPENDENCIES_DIR: paths.packageDependencies.directory } : {}),
+    ...(paths.packageDependencies
+      ? {
+          WORKBENCH_PACKAGE_DEPENDENCIES_DIR: paths.packageDependencies.directory,
+          WORKBENCH_FIXTURES_DIR: join(paths.packageDependencies.directory, "fixtures"),
+        }
+      : {}),
     ...(paths.maven ? { WORKBENCH_MAVEN_REPOSITORY: ownedPath(paths.storageRoot, "downloads/maven") } : {}),
     ...(paths.languages.includes("php")
       ? { WORKBENCH_COMPOSER_CACHE: ownedPath(paths.storageRoot, "downloads/composer") }

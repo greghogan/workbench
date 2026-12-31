@@ -1,20 +1,22 @@
 import { ReviewInventory } from "../../../src/server/projects/review-inventory.ts";
 import * as queue from "../../../src/core/tasks/task-queue.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
 import { webServers, readReconciledWebPage, postWebForm } from "../../fixtures/web.mjs";
 import { git } from "../../fixtures/adoption.mjs";
 import { parseDOM } from "../../fixtures/dom.mjs";
 import { changeExperimentStatus, readExperiment } from "../../../src/core/experiments/experiment-workflow.ts";
 import {
+  approvedExperiments as queueExperiments,
   discardExperimentDraft,
   approveExperimentProtocol,
+  approvedProtocol,
   createExperimentDraft,
   readExperimentProtocol,
   saveExperimentDraft,
 } from "../../../src/core/experiments/experiment-plans.ts";
-import { readTaskQueue } from "../../../src/core/tasks/task-queue.ts";
+import { taskQueuePath, readTaskQueue } from "../../../src/core/tasks/task-queue.ts";
 import { taskDigest } from "../../../src/core/tasks/task-model.ts";
 import { requiredExperimentProtocol } from "../../../src/core/records/record-content.ts";
 import { reviewStatus, ReviewSource } from "../../../src/core/review/review-service.ts";
@@ -39,6 +41,63 @@ const evidence =
 const changes = (source: ReviewSource = ReviewSource.Working) =>
   reviewStatus(root, source).changes.filter((change) => change.path.includes("/experiments/"));
 const approve = () => approveExperimentProtocol(root, "demo:EXP-0", readExperimentProtocol(root, "demo:EXP-0").digest);
+
+test("approved experiments keep queue order through execution and reapproval, then leave Work for outcome review", async () => {
+  const web = await servers.start(root);
+  const work = async () => parseDOM((await readReconciledWebPage(web, "/work")).html).window.document;
+  expect((await work()).querySelector(".task-queue-row")).toBeNull();
+  approve();
+  const other = await createExperimentDraft(root, "A second experiment", undefined, readFileSync(path, "utf8"));
+  approveExperimentProtocol(root, other, readExperimentProtocol(root, other).digest);
+  const order = () => queue.inspectTaskQueue(root, queueExperiments(root)).entries.map((item) => item.reference);
+  expect(order()).toEqual(["demo:EXP-0", "demo:EXP-1"]);
+  queue.changeTaskQueue(root, { action: "move", reference: "demo:EXP-0", after: "demo:EXP-1" });
+  expect(order()).toEqual(["demo:EXP-1", "demo:EXP-0"]);
+  const first = await work();
+  const row = first.querySelector('[data-task-node="demo:EXP-0"]');
+  expect(row?.textContent).toContain("Protocol approved");
+  expect(row?.querySelector("a")?.getAttribute("href")).toContain("/records/demo:EXP-0?workflow=1");
+  const submitted = readTaskQueue(root);
+  expect(submitted.entries.map((entry) => entry.reference)).toEqual(order());
+  expect(first.querySelector(".task-queue-row")?.getAttribute("data-task-node")).toBe("demo:EXP-1");
+  writeFileSync(path, readFileSync(path, "utf8").replace("Declared protocol.", "Changed protocol."));
+  expect(order()).toEqual(["demo:EXP-1"]);
+  expect((await work()).querySelector('[data-task-node="demo:EXP-0"]')).toBeNull();
+  expect((await readReconciledWebPage(web, "/reviews")).html).toContain("Compare parsers");
+  approve();
+  expect(readTaskQueue(root)).toEqual(submitted);
+  changeExperimentStatus(root, "EXP-0", "Running");
+  expect((await work()).querySelector('[data-task-node="demo:EXP-0"]')?.textContent).toContain("Running");
+  writeFileSync(path, readFileSync(path, "utf8") + evidence);
+  changeExperimentStatus(root, "EXP-0", "Inconclusive");
+  expect((await work()).querySelector('[data-task-node="demo:EXP-0"]')).toBeNull();
+  expect(order()).toEqual(["demo:EXP-1"]);
+}, 30000);
+
+test("older protocol approvals reconstruct only a digest-matched plan", () => {
+  approve();
+  const { digest } = readExperimentProtocol(root, "demo:EXP-0");
+  const original = readFileSync(path, "utf8");
+  const queuePath = taskQueuePath(root);
+  if (!queuePath) throw new Error("Missing experiment queue");
+  const snapshot = join(dirname(queuePath), "experiment-protocols", digest + ".json");
+  unlinkSync(snapshot);
+  const completed = original.replace("status: Planned", "status: Accepted") + evidence;
+  expect(approvedProtocol(root, "demo:EXP-0", completed)).toContain("Declared protocol.");
+  expect(
+    approvedProtocol(root, "demo:EXP-0", completed.replace("Declared protocol.", "Revised protocol.")),
+  ).toBeUndefined();
+});
+
+test("completed evidence opens against the approved protocol without a Git baseline", async () => {
+  approve();
+  writeFileSync(path, readFileSync(path, "utf8").replace("status: Planned", "status: Accepted") + evidence);
+  const web = await servers.start(root);
+  const page = await readReconciledWebPage(web, "/review?path=workbench/experiments/EXP-00.md");
+  expect(page.html).toContain("Compared with the approved experiment plan");
+  expect(page.html).toContain("Inconclusive");
+  expect(page.html).toContain("Document differences");
+});
 
 test("protocol approval and review of completed evidence are separate decisions", () => {
   const queue = readTaskQueue(root);
@@ -86,7 +145,7 @@ test("protocol approval and review of completed evidence are separate decisions"
   expect(() => {
     checkReview(root);
   }).toThrow(/human review/);
-  expect(readTaskQueue(root)).toEqual(queue);
+  expect(readTaskQueue(root).entries).toEqual(queue.entries);
 });
 
 test("execution validates protocol completeness and stale requests cannot overwrite a newer record", () => {

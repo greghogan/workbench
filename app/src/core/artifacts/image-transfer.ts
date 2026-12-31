@@ -1,7 +1,7 @@
+import { withTransferSpace } from "./transfer-space.js";
 import { withTransferProgress } from "./artifact-transfer-progress.js";
-import { constants, createWriteStream, existsSync, lstatSync, mkdirSync, realpathSync, renameSync } from "node:fs";
+import { constants, existsSync, lstatSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { diagnostic, DiagnosticOperation, DiagnosticOutcome, LogLevel } from "../diagnostics/diagnostics.mjs";
@@ -45,8 +45,15 @@ interface ImageTransferManifest {
 }
 
 function readManifest(source: string, expected: string, name: string, architecture: string): ImageTransferManifest {
-  if (!sha256.test(expected)) throw new InvalidInput("Supply the trusted manifest SHA-256");
-  const contents = readBoundedFile(ownedPath(source, manifestName), 4096, "image transfer manifest");
+  return parseManifest(
+    readBoundedFile(ownedPath(source, manifestName), 4096, "image transfer manifest"),
+    expected,
+    name,
+    architecture,
+  );
+}
+function parseManifest(contents: Buffer, expected: string, name: string, architecture: string): ImageTransferManifest {
+  if (contents.length > 4096 || !sha256.test(expected)) throw new InvalidInput("Supply the trusted manifest SHA-256");
   if (createHash("sha256").update(contents).digest("hex") !== expected)
     throw new StateConflict("Image transfer manifest does not match the supplied SHA-256");
   const value = record(JSON.parse(contents.toString("utf8")) as unknown, "Invalid image transfer manifest");
@@ -138,6 +145,51 @@ async function verifyImageExport(
     throw new StateConflict(`Image export differs from its manifest: ${directory}`);
 }
 
+/** Accept a worker export without adding it to the engine or prepared-image inventory. */
+export async function receivePreparedExport(
+  name: string,
+  architecture: string,
+  inputs: string,
+  source: ImageBlocks,
+  expected: string,
+  parent: string,
+) {
+  const manifest = parseManifest(source.metadata, expected, name, architecture);
+  if (manifest.inputs !== inputs || manifest.verification !== "verified")
+    throw new StateConflict("Export differs from the verified worker selection");
+  const directory = ownedPath(parent, "image-" + expected);
+  return withProcessCancellation(async (signal) =>
+    withCacheLock(
+      directory,
+      async () => {
+        if (existsSync(directory)) {
+          const existing = readManifest(directory, expected, name, architecture);
+          await verifyImageExport(directory, existing, signal);
+        } else {
+          const scratch = createOwnedScratch(parent, ".workbench-image-export");
+          try {
+            const stage = join(scratch.directory, "payload");
+            mkdirSync(stage, { mode: 0o700 });
+            const blocks = stageArchive(join(stage, archiveName), source.archive, manifest.bytes, signal);
+            const observed = await checkImageTransferArchive(blocks, manifest.image, manifest.bytes, signal);
+            if (observed.bytes !== manifest.bytes || observed.sha256 !== manifest.sha256)
+              throw new StateConflict("Worker archive differs from the verified manifest");
+            writeAtomic(join(stage, manifestName), source.metadata, 0o600);
+            signal.throwIfAborted();
+            renameSync(stage, directory);
+          } finally {
+            scratch.release();
+          }
+        }
+        return { directory, manifestSha256: expected, verification: manifest.verification };
+      },
+      undefined,
+      signal,
+      { mutable: false },
+    ),
+  );
+}
+
 /** Save an immutable image without registry tags, preserving the accepted profile during transfer. */
 export async function exportPreparedImage(
   root: string,
@@ -218,19 +270,54 @@ export async function exportPreparedImage(
   });
 }
 
+// Both sources write into importer-owned scratch. Only this private file reaches the
+// engine, even if the caller modifies a supplied directory during verification.
+interface ImageBlocks {
+  metadata: Buffer;
+  archive: AsyncIterable<Buffer>;
+}
+async function* fileBlocks(path: string, bytes: number, signal: AbortSignal) {
+  const source = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await source.stat();
+    if (!info.isFile() || info.size !== bytes)
+      throw new StateConflict("Image archive does not match the authenticated manifest size");
+    yield* source.createReadStream({ signal, end: bytes - 1 }) as AsyncIterable<Buffer>;
+  } finally {
+    await source.close();
+  }
+}
+async function* stageArchive(path: string, blocks: AsyncIterable<Buffer>, maximum: number, signal: AbortSignal) {
+  const file = await open(path, "wx", 0o600);
+  try {
+    let remaining = maximum;
+    for await (const block of blocks) {
+      signal.throwIfAborted();
+      remaining -= block.length;
+      if (remaining < 0) throw new StateConflict("Image archive exceeds the authenticated manifest size");
+      await file.writeFile(block);
+      yield block;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 /** The trusted digest authenticates the archive; only local qualification activates it. */
 export async function importPreparedImage(
   root: string,
   name: string,
   architecture: string,
-  source: string,
+  source: string | ImageBlocks,
   expected: string,
 ) {
-  const from = realpathSync(source);
-  const manifest = readManifest(from, expected, name, architecture);
+  const input = typeof source === "string" ? realpathSync(source) : source;
+  const manifest =
+    typeof input === "string"
+      ? readManifest(input, expected, name, architecture)
+      : parseManifest(input.metadata, expected, name, architecture);
   if (offlineInputs(root, offlineProfile(root, name), architecture) !== manifest.inputs)
     throw new StateConflict("Image transfer inputs differ from the current profile; transfer a matching image");
-  const file = ownedPath(from, archiveName);
   const directory = ownedPath(userDirectory("cache"), "image-transfers");
   const scratch = createOwnedScratch(directory, "import");
   return withProcessCancellation(async (signal) => {
@@ -239,25 +326,12 @@ export async function importPreparedImage(
     let failure: unknown;
     try {
       const archive = join(scratch.directory, archiveName);
-      const source = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      try {
-        const opened = await source.stat();
-        if (!opened.isFile() || opened.size !== manifest.bytes)
-          throw new StateConflict("Image archive does not match the authenticated manifest size");
-        await withTransferProgress("stage image", manifest.bytes, async (progress) => {
-          const stream = source.createReadStream({ end: manifest.bytes - 1 });
-          const copying = pipeline(stream, createWriteStream(archive, { flags: "wx", mode: 0o600 }), {
-            signal,
-          });
-          stream.on("data", () => {
-            progress(stream.bytesRead);
-          });
-          await copying;
-        });
-      } finally {
-        await source.close();
-      }
-      const digest = await checkImageTransferArchive(archive, manifest.image, manifest.bytes, signal);
+      const blocks =
+        typeof input === "string" ? fileBlocks(ownedPath(input, archiveName), manifest.bytes, signal) : input.archive;
+      const staged = stageArchive(archive, blocks, manifest.bytes, signal);
+      const digest = await withTransferSpace(scratch.directory, manifest.bytes, "Staging the image archive", () =>
+        checkImageTransferArchive(staged, manifest.image, manifest.bytes, signal),
+      );
       if (digest.bytes !== manifest.bytes || digest.sha256 !== manifest.sha256)
         throw new StateConflict("Image archive does not match the authenticated manifest digest");
       await verifyOfflineProfile(root, name, manifest.image, architecture, {

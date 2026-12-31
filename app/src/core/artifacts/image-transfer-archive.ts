@@ -1,7 +1,7 @@
 import { withTransferProgress } from "./artifact-transfer-progress.js";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import tar from "tar-stream";
 import { archivePath } from "../toolchains/acquisition/archive-paths.js";
@@ -11,17 +11,28 @@ import { InvalidInput } from "../runtime/input-errors.js";
 import { dockerQuery } from "./docker-query.js";
 import { imageDigest } from "./image-contract.js";
 
+const metadataBudget = 8 * 1024 ** 2;
 const metadata = new Set(["manifest.json", "index.json", "oci-layout", "repositories"]);
 const blob = /^(?:blobs\/sha256\/)?[a-f0-9]{64}$/;
 const legacy = /^[a-f0-9]{64}(?:\.(?:json|tar)|\/(?:layer\.tar|json|VERSION))?$/;
 
 /** Workbench transfers one image by immutable ID. Reject archives that could install tags before verification. */
-export async function checkImageTransferArchive(path: string, image: string, maximum: number, signal: AbortSignal) {
+export async function checkImageTransferArchive(
+  input: string | AsyncIterable<Buffer>,
+  image: string,
+  maximum: number,
+  signal: AbortSignal,
+) {
   if (!imageDigest.test(image)) throw new InvalidInput("Invalid prepared image ID");
   const parser = tar.extract();
   const digest = new DigestStream(maximum, "prepared image archive");
   const reading = withTransferProgress("verify image archive", maximum, (progress) => {
-    const result = pipeline(createReadStream(path), digest, parser, { signal });
+    const result = pipeline(
+      typeof input === "string" ? createReadStream(input) : Readable.from(input),
+      digest,
+      parser,
+      { signal },
+    );
     digest.on("data", () => {
       progress(digest.bytes);
     });
@@ -31,6 +42,7 @@ export async function checkImageTransferArchive(path: string, image: string, max
   const seen = new Set<string>();
   const files = new Set<string>();
   const documents = new Map<string, Buffer>();
+  const configDigests = new Map<string, string>();
   let metadataBytes = 0;
   try {
     for await (const entry of parser) {
@@ -46,33 +58,33 @@ export async function checkImageTransferArchive(path: string, image: string, max
           throw new InvalidInput("Unexpected prepared image archive member");
         files.add(name);
       }
-      if (
-        entry.header.type === "file" &&
-        (metadata.has(name) ||
-          /^[a-f0-9]{64}\.json$/.test(name) ||
-          (blob.test(name) && entry.header.size <= artifactLimits.metadata))
-      ) {
+      const candidate = entry.header.type === "file" && (blob.test(name) || /^[a-f0-9]{64}\.json$/.test(name));
+      const document = metadata.has(name);
+      if (document && entry.header.size > artifactLimits.metadata)
+        throw new InvalidInput("Prepared image metadata is too large");
+      if (document || (candidate && entry.header.size <= artifactLimits.metadata)) {
         const chunks: Buffer[] = [];
-        let size = 0;
         for await (const chunk of entry as AsyncIterable<Buffer>) {
-          size += chunk.length;
           metadataBytes += chunk.length;
-          if (size > artifactLimits.metadata || metadataBytes > 8 * 1024 ** 2)
-            throw new InvalidInput("Prepared image metadata is too large");
+          if (metadataBytes > metadataBudget) throw new InvalidInput("Prepared image metadata is too large");
           chunks.push(chunk);
         }
         documents.set(name, Buffer.concat(chunks));
       } else {
-        // Consume the entire entry to verify the complete archive digest without unpacking any layers.
+        // Store paths in Docker history can push configs past 64 KiB. The tar order is arbitrary,
+        // so keep only digests of larger candidates until the manifest identifies the config.
+        const hash = candidate && entry.header.size <= metadataBudget ? createHash("sha256") : undefined;
         await pipeline(
           entry,
           new Writable({
-            write(_chunk, _encoding, done) {
+            write(chunk: Buffer, _encoding, done) {
+              hash?.update(chunk);
               done();
             },
           }),
           { signal },
         );
+        if (hash) configDigests.set(name, hash.digest("hex"));
       }
     }
     await reading;
@@ -87,6 +99,8 @@ export async function checkImageTransferArchive(path: string, image: string, max
     return JSON.parse(value.toString("utf8")) as unknown;
   };
   const digestOf = (name: string) => {
+    const saved = configDigests.get(name);
+    if (saved) return saved;
     const bytes = documents.get(name);
     if (!bytes) throw new InvalidInput(`Prepared image archive is missing metadata for ${name}`);
     return createHash("sha256").update(bytes).digest("hex");

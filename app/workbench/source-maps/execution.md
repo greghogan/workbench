@@ -35,6 +35,9 @@
   against the artifact catalog.
 - `src/core/execution/ci/ci-routing.ts`, `src/core/execution/ci/worker-plan.ts`: Resolve authorized personal routes and
   derive check selections independently of hosted runner labels.
+- `src/core/execution/ci/worker-snapshot.ts`, `src/core/execution/ci/worker-inputs.ts`,
+  `src/core/execution/ci/worker-store.ts`, `test/core/execution/ci/worker_routes.test.mts`: Transfer private source and
+  verified images by content identity and test routing, integrity, recovery and pruning.
 - `src/core/execution/ci/ci-targets.ts`: catalogs configured targets and groups shared hosted setup without dropping
   roots.
 - `src/core/execution/ci/ci-packages.ts`: plans distinct release packages and verifies them on the target host.

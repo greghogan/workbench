@@ -61,7 +61,14 @@ export async function executePreparedCISelection(
   root: string,
   targets: CITarget[],
   directory: string,
-  options: FocusedCIExecution & { profile: string; image: string; operation?: CIOperation; candidate?: string },
+  options: FocusedCIExecution & {
+    architecture?: string;
+    preparedRuntime?: boolean;
+    profile: string;
+    image: string;
+    operation?: CIOperation;
+    candidate?: string;
+  },
 ): Promise<RunReport> {
   const lifecycle = new CILifecycle();
   try {
@@ -110,7 +117,11 @@ export async function executePreparedCISelection(
     const candidateRepository = candidate ? process.env.WORKBENCH_CI_REPOSITORY : undefined;
     const env = {
       RUNNER_TEMP: "/reports",
+      ...(options.architecture && options.architecture !== process.arch
+        ? { WORKBENCH_CI_EMULATED: options.architecture }
+        : {}),
       WORKBENCH_CI_TARGETS: "/reports/targets.json",
+      ...(options.preparedRuntime ? { WORKBENCH_CHECK_SCOPED: "1" } : {}),
       ...(options.nativeCheck ? { WORKBENCH_CI_NAMED_CHECK: options.nativeCheck } : {}),
       ...(options.setupOnly ? { WORKBENCH_CI_SETUP_ONLY: "1" } : {}),
       ...(options.browserFocus ? { WORKBENCH_CI_BROWSER_FOCUS: options.browserFocus } : {}),
@@ -135,7 +146,12 @@ export async function executePreparedCISelection(
       await withPreparedProfile(
         root,
         options.profile,
-        { image: options.image, selections, timings },
+        {
+          image: options.image,
+          selections,
+          timings,
+          ...(options.architecture ? { architecture: options.architecture } : {}),
+        },
         async (execute) => {
           recordCIPhase(timings, "dependency preparation", preparation);
           for (const network of networks) {

@@ -34,7 +34,8 @@
                    (invoke "elixir" "-pa" hex "scripts/locked-hex.exs" "install-repository" repository)
                    (invoke "mix" "compile" "--warnings-as-errors" "--all-warnings")
                    (invoke "mix" "release" "--path" #$output)))))))
-  (native-inputs (append (map specification->package '("elixir@1.19" "erlang@28")) (list inputs)))
+  (native-inputs
+   (list (load (string-append root "/runtime.scm")) (specification->package "erlang@28") inputs))
   (synopsis "Workbench Elixir reference")
   (description "An independently packaged Workbench language example.")
   (home-page "https://github.com/greghogan/workbench")
