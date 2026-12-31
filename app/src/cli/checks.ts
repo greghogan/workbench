@@ -283,6 +283,16 @@ export function registerCheckCommands(program: Command, root: string): void {
       if (options.plan || options.json) listLocalCI(root, options, options.json);
       else await runLocalCI(root, options);
     });
+  ci.command("workers")
+    .description("Cancel or recover a known worker request")
+    .argument("<host>", "Authorized SSH alias")
+    .option("--cancel <id>", "Request cancellation of a worker job owned by this checkout")
+    .option("--resume <id>", "Collect a previously submitted job without starting it again")
+    .action(async (host: string, options: { resume?: string; cancel?: string }) => {
+      if (Boolean(options.resume) === Boolean(options.cancel)) throw new Error("Choose --cancel or --resume");
+      const { workerMaintenance } = await import("../core/execution/ci/worker-coordinator.js");
+      await workerMaintenance(root, host, options);
+    });
   ci.command("worker", { hidden: true })
     .option("--execute <request>")
     .action(async (options: { execute?: string }) => {

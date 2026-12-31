@@ -485,6 +485,14 @@ absolute directories on the two machines. Independently, `shared_source` maps th
 Use dedicated, trusted mounts with atomic file publication. The worker verifies content IDs and materializes a private
 checkout. Keep these mounts separate from the editable project.
 
+Workbench compresses source and result blocks with Zstandard level 3 when that reduces their size. The receiver
+bounds decompression to the declared block length and verifies the original bytes before caching them. Progress
+and space estimates count the original bytes. Guix and Nix use their own transfer formats.
+
+Each request prints an ID. After a disconnect use `workbench ci workers build-x64 --resume ID` to retrieve progress
+and reports without repeating execution. Use `--cancel ID` to request cancellation on the execution host. If the
+host has been lost, explicitly select another authorized route and run a new request. Retain the source and qualified
+inputs until result retrieval has completed.
 
 #### Preparing a Guix builder
 
