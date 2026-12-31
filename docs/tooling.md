@@ -750,6 +750,10 @@ workbench cache --checkout images       # Locally prepared Docker images
 workbench cache --registry              # Published images through configured registry management
 workbench cache --json                  # Ownership, paths, versions, and protection reasons
 workbench cache --fresh                 # Remeasure selected filesystem caches
+workbench cache --local                 # Coordinator only
+workbench cache --all --local           # All coordinator checkouts
+workbench cache --worker build-arm      # One authorized SSH alias
+workbench cache prune --worker build-arm # Preview idle transfer blocks and other eligible caches
 workbench cache prune                   # Select projects and confirm; preview outside a terminal
 workbench cache prune --dependencies    # Also select installed project dependencies
 workbench cache prune --checkout tools  # Select and confirm shared-tool cleanup
@@ -757,6 +761,15 @@ workbench cache prune --checkout images # Select local images; preserves GHCR co
 workbench cache prune --registry        # Explicitly select registry deletion; preserves local images
 workbench cache prune --all --apply     # Delete all preview candidates, including unprotected shared tools
 ```
+
+The ordinary cache commands include workers authorized for inspection in the current checkout.
+`--all` selects all configured workers within their authorized scope. Each SSH account independently
+authorizes inspection and cleanup. `--local` skips SSH. A named worker excludes coordinator storage.
+Compare each host's measured and reclaimable bytes, protected items and unknown sizes. A shared block
+store appears once. The grouped preview uses the same selection as the Caches page. Confirm once in
+a terminal or use `--apply` to execute a fresh preview. If a worker disconnects, review a new preview
+before retrying. Cleanup reports cache bytes separately from changes in free space. Dedicated checkout,
+registry and cache-type commands target the coordinator.
 
 Use `workbench cache prune --buildkit-cache` to preview unused data in running, owned BuildKit builders.
 `--apply` frees that cache while keeping the daemon and its volume registration. Use

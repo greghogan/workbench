@@ -59,6 +59,9 @@ function reportSnapshots(root: string | undefined, options: CacheSelectionOption
 }
 
 interface CacheSelectionOptions {
+  local?: boolean;
+  worker?: string;
+
   collections?: boolean;
   verify?: boolean;
   apply?: boolean;
@@ -284,6 +287,69 @@ export async function chooseCachePrune(
   return selected === undefined ? undefined : model.report(selected);
 }
 
+async function hostCommand(
+  root: string,
+  options: CacheSelectionOptions & { dependencies?: boolean; buildkitCache?: boolean; abandonedPreparations?: boolean },
+  prune: boolean,
+) {
+  if (options.registry || options.path || options.checkout || options.buildkitCache || options.abandonedPreparations) {
+    if (options.worker || (options.local && options.registry))
+      throw new Error("Select a host or a specialized cache group");
+    return false;
+  }
+  const { cacheHosts, inspectHostCaches, applyHostCaches } = await import("../core/execution/ci/cache-hosts.js");
+  const selection = { ...options, all: options.all ?? !hasCollectionProject(root), fresh: prune || !!options.fresh };
+  if (!options.worker && !options.local && cacheHosts(root, selection).length === 1) {
+    const { existsSync, realpathSync } = await import("node:fs");
+    const { workerStorePath, workerRoot } = await import("../core/execution/ci/worker-store.js");
+    if (!existsSync(selection.all ? workerRoot() : workerStorePath(realpathSync(root)))) return false;
+  }
+  const preview = await inspectHostCaches(root, selection);
+  function print(hosts: typeof preview) {
+    for (const host of hosts) {
+      console.log(host.host + "   " + (host.measured ?? "") + "   available " + formatBytes(host.freeBytes));
+      for (const group of host.groups ?? [])
+        console.log(
+          "  " +
+            group.type +
+            "   " +
+            formatBytes(group.bytes) +
+            " measured   " +
+            formatBytes(group.reclaimable) +
+            " reclaimable   " +
+            String(group.protected) +
+            " protected   " +
+            String(group.unknown) +
+            " unknown sizes" +
+            (group.reason ? "   " + group.reason : ""),
+        );
+      if (host.removedBytes !== undefined) console.log("  Removed " + formatBytes(host.removedBytes));
+      if (host.freeChange !== undefined)
+        console.log("  Available space changed by " + String(host.freeChange) + " bytes");
+      if (host.error || host.skipped) console.log("  " + (host.error ?? host.skipped ?? ""));
+    }
+  }
+  if (!options.json) print(preview);
+  let applied = prune && !!options.apply;
+  if (prune && !applied && !options.json && terminalAvailable() && preview.some((item) => item.token)) {
+    const { prompt } = await import("./terminal/project-prompt.js");
+    applied = /^(y|yes)$/i.test(await prompt("Remove eligible caches on the listed hosts?", "no"));
+  }
+  const hosts = applied ? await applyHostCaches(root, selection, preview) : preview;
+  if (options.json)
+    console.log(
+      JSON.stringify(
+        { schema_version: 3, applied, hosts: hosts.map((host) => ({ ...host, token: undefined })) },
+        null,
+        2,
+      ),
+    );
+  else if (applied) print(hosts);
+  else if (prune) console.log("Preview only. Add --apply to remove the eligible caches.");
+  if (hosts.some((host) => host.error !== undefined || (applied && host.skipped !== undefined))) process.exitCode = 1;
+  return true;
+}
+
 export function registerCacheCommands(program: Command, root: string): void {
   const project = () => (hasCollectionProject(root) ? root : undefined);
   const selectRoot = (report: CacheReport, path?: string) => {
@@ -329,7 +395,9 @@ export function registerCacheCommands(program: Command, root: string): void {
     )
     .option("--collections", "Select shared original collection snapshots only")
     .option("--verify", "Verify snapshot contents with --collections")
-    .option("--all", "Select all checkouts, Tools, and Builders")
+    .option("--all", "Select all checkouts and authorized workers")
+    .option("--local", "Select the coordinator only")
+    .option("--worker <alias>", "Select one authorized SSH worker")
     .option("--checkout <path|tools|builders|images>", "Select a checkout or the Tools, Builders, or Images group")
     .option("--registry", "Inspect Prepared registry images for the current project instead of local caches")
     .option("--json", "Print ownership, locations, installed versions, and file sizes as JSON")
@@ -341,6 +409,7 @@ export function registerCacheCommands(program: Command, root: string): void {
         return;
       }
       if (options.verify) throw new Error("--verify requires --collections");
+      if (await hostCommand(root, options, false)) return;
       const report = await inspect(options);
       if (report.entries.length) report.owners = cacheOwners(report.entries);
       if (options.json) console.log(JSON.stringify({ schema_version: 2, ...report }, null, 2));
@@ -372,7 +441,9 @@ export function registerCacheCommands(program: Command, root: string): void {
     .command("prune")
     .description("Select and confirm cache cleanup in a terminal; otherwise preview until --apply")
     .option("--collections", "Select shared original collection snapshots only")
-    .option("--all", "Select all checkouts, Tools, and Builders")
+    .option("--all", "Select all checkouts and authorized workers")
+    .option("--local", "Select the coordinator only")
+    .option("--worker <alias>", "Select one authorized SSH worker")
     .option("--checkout <path|tools|builders|images>", "Select a checkout or the Tools, Builders, or Images group")
     .option("--registry", "Explicitly select registry image deletion instead of any local cleanup")
     .option("--dependencies", "Also remove installed project dependencies")
@@ -381,6 +452,7 @@ export function registerCacheCommands(program: Command, root: string): void {
     .option("--buildkit-cache", "Prune unused data in running Workbench-owned BuildKit builders")
     .option("--abandoned-preparations", "Preview or prune verified partial managed image preparations")
     .option("--path <path>", "Select one build root; shared workspace roots are cleared together")
+    .option("--fresh", "Remeasure selected caches")
     .option("--apply", "Delete the previewed selection instead of prompting")
     .option("--json", "Print the preview or completed deletion set as JSON")
     .addHelpText(
@@ -398,6 +470,11 @@ export function registerCacheCommands(program: Command, root: string): void {
           abandonedPreparations?: boolean;
         },
       ) => {
+        if (
+          (options.worker || options.local) &&
+          (options.rust || options.browser || options.buildkitCache || options.abandonedPreparations)
+        )
+          throw new Error("Select ordinary cache cleanup with a host selector");
         if (options.collections) {
           reportSnapshots(project(), options, true);
           return;
@@ -476,6 +553,7 @@ export function registerCacheCommands(program: Command, root: string): void {
           await pruneRustCommand(root, options);
           return;
         }
+        if (await hostCommand(root, options, true)) return;
         if (!options.registry) {
           withToolCacheAdmission(() => {
             inspectToolCacheActivity(true);

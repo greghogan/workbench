@@ -501,6 +501,12 @@ and reports without repeating execution. Use `--cancel ID` to request cancellati
 host has been lost, explicitly select another authorized route and run a new request. Retain the source and qualified
 inputs until result retrieval has completed.
 
+Use `workbench cache` to inspect authorized hosts. Preview cleanup with `workbench cache prune`.
+Use `--local` to avoid SSH, `--worker build-x64` for one host or `--all` to include all authorized projects. Grant
+`inspect` to view measurements and `prune` separately to allow cleanup. For an alias restricted by checkout path,
+`--all` requires matching checkout registrations on the two hosts. Independent clones have separate registrations.
+If Workbench cannot match them, use the project-specific command without `--all`.
+
 #### Preparing a Guix builder
 
 When the worker realizes its own environment, its Guix daemon already checks the local store and configured

@@ -89,7 +89,7 @@ deletion.
 - [x] Transfer images only to execution hosts that need them or to explicitly requested destinations.
 - [x] Publish a qualified image from an explicitly authorized worker and confirm its registry digest.
 - [x] Export a verified worker image to a coordinator directory without requiring a local container engine.
-- [ ] Inspect and prune idle transfer blocks while protecting active work.
+- [x] Inspect and prune idle transfer blocks while protecting active work.
 - [ ] Unify local and remote measurements, selection and pruning in the Caches page and cache CLI.
 
 ## Implementing-agent detail
@@ -252,3 +252,5 @@ The warm ARM64 run reused the verified image without transferring layers.
 Publication checks the destination and manifest. Tests used a simulated registry to verify the returned digest.
 
 Export tests verified delivery without a coordinator engine and preserved the destination after an interruption.
+
+Cache measurements and cleanup share a preview. An isolated worker removed exactly the selected transfer block.

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { serveWorkerCache } from "./worker-cache.js";
 import { assertPublicationAllowed } from "./worker-delivery.js";
 import { qualifiedImage } from "./worker-qualified.js";
 import { join, relative } from "node:path";
@@ -184,7 +185,15 @@ export async function serveWorker(root: string, link = new Channel(process.stdin
     const images = hello.sharedCache ? new WorkerStore(workerStorePath(root, access.sharedCache)) : local;
     const revision = runtimeRevision(root);
     await link.send({ platform, revision, version: workerProtocol, operations: access.actions });
-    if (action === "inspect" || action === "prune") throw new Error("Unsupported worker operation");
+    if (action === "inspect" || action === "prune") {
+      await serveWorkerCache(
+        root,
+        link,
+        action,
+        [source, images].filter((s) => s.shared),
+      );
+      return;
+    }
     // Protect mapped stores for the entire exchange, including the interval
     // between publishing a result and the coordinator fetching its final block.
     await local.use(() =>
