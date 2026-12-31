@@ -318,14 +318,20 @@ export function validateUserOption(key: string, value: unknown): asserts key is 
     throw new Error(`${key} requires ${boolean ? "true or false" : "an absolute path"}`);
 }
 
-export function readUserConfig(): Values {
+export function personalSettings(): Record<string, unknown> {
   const path = userConfigPath();
   if (!existsSync(path)) return {};
   if (!lstatSync(path).isFile() || lstatSync(path).isSymbolicLink())
     throw new Error(`${path}: expected a regular global configuration file`);
-  const document = readToml(path) as Record<string, unknown>;
+  return readToml(path) as Record<string, unknown>;
+}
+
+export function readUserConfig(document = personalSettings()): Values {
+  const path = userConfigPath();
   const values: Values = {};
   for (const [section, fields] of Object.entries(document)) {
+    // Worker tables have dynamic SSH aliases and canonical checkout paths.
+    if (section === "workers") continue;
     if (!userSections.includes(section)) {
       const distribution = process.env.WORKBENCH_DISTRIBUTION_ROOT;
       const revision = distribution ? readDistributionSource(distribution)?.revision : undefined;
@@ -400,7 +406,8 @@ export function updateUserOption(key: string, update: (current: UserValue | unde
   withCacheLockSync(
     userConfigPath(),
     () => {
-      const values = readUserConfig();
+      const document = personalSettings();
+      const values = readUserConfig(document);
       const source = existsSync(userConfigPath()) ? readText(userConfigPath()) : "";
       const value = update(values[key as UserOption]);
       if (value === undefined) Reflect.deleteProperty(values, key);
@@ -410,9 +417,9 @@ export function updateUserOption(key: string, update: (current: UserValue | unde
       }
       writeAtomic(
         userConfigPath(),
-        editToml(
-          source,
-          Object.fromEntries(
+        editToml(source, {
+          workers: document.workers,
+          ...Object.fromEntries(
             userSections.map((section) => {
               const fields = Object.fromEntries(
                 Object.entries(values)
@@ -422,7 +429,7 @@ export function updateUserOption(key: string, update: (current: UserValue | unde
               return [section, Object.keys(fields).length ? fields : undefined];
             }),
           ),
-        ),
+        }),
       );
     },
     10000,

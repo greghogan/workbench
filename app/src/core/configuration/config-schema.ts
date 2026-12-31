@@ -428,6 +428,10 @@ export const validateRegistry = table({
         "nix-docker": selection(["x64", "arm64"], true),
         devcontainer: selection(["x64"], true),
       }),
+      worker_platforms: selection(
+        ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"],
+        true,
+      ),
       ci_platforms: selection(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"], true),
       ci_compatibility: boolean,
       standard: text,

@@ -17,13 +17,13 @@ the temporary remote branches retain their commit IDs. An authorized push to a t
 unsigned commits. Ordinary remote branches and published tags protect shared history. Pushes to ordinary branches and
 tags require the usual publication checks.
 
-Promised native platform support requires native execution evidence. Derive prepared environments from the artifact
-catalog in ADR-S. CI can use verified host tools or prepared toolchain images and restore locked project dependencies
-separately. Qualify toolchain images for their target before using them in CI. Verify restored and reacquired tools
-against the declared pins and host ABI.
+Derive prepared environments from the artifact catalog in ADR-S. CI can use verified host tools or prepared toolchain
+images and restore locked project dependencies separately. Qualify toolchain images for their target before using them
+in CI. Verify restored and reacquired tools against the declared pins and host ABI.
 
 Preserve distinct platforms, toolchains, and build settings in CI coverage. Equivalent variants can share source checks.
-Verify each packaged format on its promised target.
+Require native execution of platform-dependent checks before claiming support for a target. Verify each packaged format
+on its promised target.
 
 Pin external workflow components immutably, grant minimum permissions, bound job durations, and expose independent
 failures. Restrict publication credentials to authorized publication jobs and source revisions. Use explicit publication
@@ -31,12 +31,15 @@ by default. Projects may separately enable publication on selected branch pushes
 requires matching verification.
 
 Provide local rehearsal sharing checks, profiles, images, and artifact verification with hosted CI. Preserve the
-checkout and index, isolate outputs, coordinate shared caches, and avoid implicit emulation.
+checkout and index, isolate outputs, and coordinate shared caches. Run local checks under emulation only when the
+developer explicitly selects it. Identify emulated results in reports and keep them separate from required native
+evidence.
 
 Use the same diagnostic evidence format for local rehearsal and hosted CI. Retain failed check transcripts and relevant
 subprocess diagnostics before runner cleanup. References printed by hosted CI identify evidence accessible after the job
 ends.
 
 Rationale: Shared execution definitions keep local and hosted verification consistent. Focused diagnostics shorten
-feedback and reduce hosted runner use during iteration. Native execution supports platform claims; publication
-authorization and credential isolation limit which code can publish artifacts.
+feedback and reduce hosted runner use during iteration. Emulation makes other architectures accessible during
+development but can change how programs interact with the kernel or CPU. Native checks verify behavior on the promised
+platform. Publication authorization and credential isolation limit which code can publish artifacts.

@@ -21,6 +21,7 @@ export interface LanguageRoot {
   ci_environments?: string[];
   ci_versions?: string[];
   ci_platforms?: string[];
+  worker_platforms?: string[];
   ci_managed_architectures?: Record<string, string[]>;
   ci_compatibility?: boolean;
   standard?: string;
