@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finishCommit } from "./agent-review.js";
 import { settleCleanup } from "../core/diagnostics/diagnostic-errors.mjs";
 import { launchProcess } from "../core/distribution/launcher-runtime.js";
 import {
@@ -34,6 +35,28 @@ function stdinMessage(): string {
   throw new InvalidInput("Commit text must be at most 1 MiB");
 }
 
+// A private directory isolates each Git invocation. Either hook may be
+// absent, and post-commit may be called after Git has already saved HEAD.
+function commitReceipt(path: string, tree: string) {
+  const request = path + ".finish";
+  const saved = existsSync(request)
+    ? readBoundedFile(request, 128, "post-commit request").toString("utf8").trim()
+    : undefined;
+  const result = existsSync(path)
+    ? readBoundedFile(path, 128, "commit gate result").toString("utf8").trimEnd().split("\n")
+    : [];
+  const [verified, fresh, reused] = result;
+  const gate =
+    verified === tree &&
+    fresh !== undefined &&
+    reused !== undefined &&
+    /^\d+$/.test(fresh) &&
+    /^\d+$/.test(reused) &&
+    result.length === 3
+      ? { fresh, reused }
+      : undefined;
+  return { saved, gate };
+}
 export async function createCommit(
   root: string,
   options: { message: string[]; file?: string; provisional?: boolean; amend?: boolean },
@@ -81,18 +104,26 @@ export async function createCommit(
         cwd: root,
       },
     );
+    // Only a consumer hook requests this handoff. Finish before signing can replace HEAD.
+    const { saved, gate } = process.exitCode === 0 ? commitReceipt(gateResult, tree) : {};
+    if (saved !== undefined) {
+      try {
+        if (
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(saved) ||
+          gitRevision(root, "HEAD^{commit}") !== saved ||
+          gitRevision(root, "HEAD^{tree}") !== tree
+        )
+          throw new Error("Post-commit receipt does not match HEAD and the checked tree");
+        await finishCommit(root, saved);
+      } catch (error) {
+        writeDiagnosticText(
+          `Commit ${/^[a-f0-9]{40,64}$/.test(saved) ? saved.slice(0, 12) : "on disk"} saved. Review bookkeeping failed: ${error instanceof Error ? error.message : String(error)}. Do not repeat the commit. Verify HEAD and run 'workbench review finish-commit'.`,
+        );
+        process.exitCode = 1;
+      }
+    }
     if (process.exitCode === 0) {
-      const [verified, fresh, reused] = existsSync(gateResult)
-        ? readBoundedFile(gateResult, 128, "commit gate result").toString("utf8").trimEnd().split("\n")
-        : [];
-      if (
-        verified === tree &&
-        fresh !== undefined &&
-        reused !== undefined &&
-        /^\d+$/.test(fresh) &&
-        /^\d+$/.test(reused)
-      )
-        writeDiagnosticText(`Commit gate passed (${fresh} fresh, ${reused} reused).`);
+      if (gate) writeDiagnosticText(`Commit gate passed (${gate.fresh} fresh, ${gate.reused} reused).`);
       else
         writeDiagnosticText(
           "No Workbench commit gate result for this commit. Check that the hook is installed and run 'workbench pre-commit' to verify.",

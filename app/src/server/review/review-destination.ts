@@ -2,7 +2,7 @@ import type { WorkspaceIndex } from "../workspace/workspace-service.js";
 import { Route, type ActionResult } from "../routes/routes.js";
 import { sourceURL } from "../routes/sources.js";
 import type { sourceSelection } from "../routes/routes.js";
-import { afterReviewAcknowledgment, reviewLocation } from "./review-navigation.js";
+import { nextDecision, afterReviewAcknowledgment, reviewLocation } from "./review-navigation.js";
 
 export function destinationAfterRefresh(
   index: WorkspaceIndex | undefined,
@@ -28,9 +28,7 @@ export function destinationAfterRefresh(
     }
     case "policy":
       if (current.pendingCompatibilityFindings.length) return redirect;
-      return current.reviewQueue[0]
-        ? reviewLocation(current, current.reviewQueue[0])
-        : sourceURL(current, Route.Reviews);
+      return nextDecision(current);
     case "workflow":
       return sourceURL(
         current,

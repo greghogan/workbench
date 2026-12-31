@@ -25,6 +25,10 @@ export interface ReviewChange {
   charter: boolean;
   merge?: { tree: string; parents: readonly { tree: string; file: string }[] };
 }
+export function experimentOwner(path: string) {
+  const owner = recordOwnerPath(path, [], []);
+  return owner && /\/experiments\/EXP-[0-9A-Z]+\.md$/.test(owner) ? owner : undefined;
+}
 export const changesDigest = (changes: unknown[]): string =>
   createHash("sha256").update(JSON.stringify(changes)).digest("hex");
 export function reviewGit(root: string, args: string[], input?: string): string {
@@ -46,7 +50,7 @@ export function reviewHead(root: string): string {
   return result.stdout.trim();
 }
 /** Hash raw bytes in bounded memory; reading a workspace must never run Git clean filters. */
-function workingBlob(file: string, algorithm: string): string {
+export function workingBlob(file: string, algorithm: string, observe?: (chunk: Buffer) => void): string {
   const descriptor = openSync(file, "r");
   try {
     const before = fstatSync(descriptor);
@@ -56,7 +60,9 @@ function workingBlob(file: string, algorithm: string): string {
     while (offset < before.size) {
       const count = readSync(descriptor, buffer, 0, Math.min(buffer.length, before.size - offset), offset);
       if (!count) throw new StateConflict("working file changed while reading; refresh the review");
-      hash.update(buffer.subarray(0, count));
+      const chunk = buffer.subarray(0, count);
+      hash.update(chunk);
+      observe?.(chunk);
       offset += count;
     }
     const after = fstatSync(descriptor);
@@ -67,11 +73,16 @@ function workingBlob(file: string, algorithm: string): string {
     closeSync(descriptor);
   }
 }
+export type HashWorkspaceFile = (
+  path: string,
+  algorithm: string,
+  read: (observe?: (chunk: Buffer) => void) => string,
+) => string;
 export function proposedReview(
   root: string,
   source: ReviewSource = ReviewSource.Staged,
   snapshot = new GitSnapshot(root, { staged: source === ReviewSource.Staged }),
-  hashWorking: (file: string, algorithm: string, read: () => string) => string = (_file, _algorithm, read) => read(),
+  hashWorking: HashWorkspaceFile = (_file, _algorithm, read) => read(),
 ) {
   return inspectReview(root, source, snapshot, hashWorking);
 }
@@ -86,7 +97,7 @@ export function inspectReview(
   root: string,
   source: ReviewSource,
   snapshot: GitSnapshot,
-  hashWorking: (file: string, algorithm: string, read: () => string) => string,
+  hashWorking: HashWorkspaceFile,
   merge?: { tree: string; parents: readonly string[] },
   paths?: readonly string[],
 ) {
@@ -187,7 +198,7 @@ export function inspectReview(
             ? "100755"
             : "100644"
           : (trees[0]?.entries.get(path)?.mode ?? previous?.mode ?? "100644");
-        after = `${mode}:${hashWorking(file, algorithm, () => workingBlob(file, algorithm))}`;
+        after = `${mode}:${hashWorking(file, algorithm, (observer) => workingBlob(file, algorithm, observer))}`;
       }
       const archived = currentArchive?.files.get(path);
       if (archived) {

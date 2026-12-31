@@ -623,6 +623,8 @@ async function observeCheckInputs(
       for (const [location, label] of [
         [path.directory, `<build:${scope}>`],
         [path.dependencies, `<dependencies:${scope}>`],
+        // A staged check can read the owner's verified inputs while retaining private outputs.
+        [path.packageDependencies?.directory ?? path.dependencies, `<dependencies:${scope}>`],
       ] as const)
         value = value.replaceAll(location, label).replaceAll(JSON.stringify(location).slice(1, -1), label);
     }

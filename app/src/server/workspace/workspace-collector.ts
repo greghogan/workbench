@@ -106,7 +106,14 @@ export class WorkspaceCollector {
         supportInputs: Map<string, ReadonlySet<string>>;
         catalogInputs: Set<string>;
         taskComparisons: Map<string, string>;
-        hashes: Map<string, { algorithm: string; hash: string }>;
+        hashes: Map<
+          string,
+          {
+            algorithm: string;
+            hash: string;
+            sample?: import("../../core/review/attachment-sample.js").AttachmentSample;
+          }
+        >;
         policy?: ObservedPolicy;
         git: ObservedGit;
         acquiredAt: number;
@@ -535,7 +542,7 @@ export class WorkspaceCollector {
         .filter(
           (record) =>
             record.type === "EXP" &&
-            record.status === "Planned" &&
+            (record.status === "Planned" || record.status === "Running") &&
             !record.local &&
             !record.collection &&
             !record.archive &&

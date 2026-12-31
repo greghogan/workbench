@@ -26,7 +26,13 @@ export function visitComments(
   read: (review: SubmittedDocumentReview) => void,
 ) {
   if ("ids" in selected) {
-    store.visit(selected.ids, false, read);
+    store.visit(selected.ids, false, (review) => {
+      if (review.supersededBy)
+        throw new InvalidInput(
+          "Review " + review.id + " was revised. Read workbench review comments " + review.supersededBy,
+        );
+      read(review);
+    });
     return;
   }
   const selection = selected.all;

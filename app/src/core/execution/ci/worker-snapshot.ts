@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdirSync, existsSync, writeFileSync, createReadStream, createWriteStream } from "node:fs";
+import { mkdirSync, existsSync, writeFileSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { gitBytes, headAt, readGitTree } from "../../git/git-snapshot.js";
 import { gitEnvironment } from "../../distribution/update-git.js";
 import { captureCIWorkingTree } from "./ci-workspace.js";
@@ -67,21 +66,28 @@ export async function workerSnapshot(root: string): Promise<WorkerSnapshot> {
 
 // Pack tree objects only. Sending a clone would expose unrelated history, remote URLs
 // and private refs. Keep the base commit and its source for diff-based checks.
-async function pack(root: string, args: string[], file: string, input?: string) {
-  const child = spawn("git", args, { cwd: root, env: gitEnvironment(), stdio: ["pipe", "pipe", "inherit"] });
-  const done = new Promise<void>((ok, fail) => {
-    child.once("error", fail);
-    child.once("close", (code) => {
-      if (code === 0) ok();
-      else fail(new Error("Git snapshot transfer failed: " + String(code)));
-    });
-  });
-  child.stdin.on("error", () => child.kill());
-  child.stdin.end(input);
+function transferPack(root: string, args: string[], file: string, revisions?: string) {
+  // Git can finish consuming a pack before a JS pipeline receives its final
+  // write callback. Give Git the file descriptor and rely on its exit status.
+  const reading = revisions === undefined;
+  const fd = reading ? openSync(file, "r") : openSync(file, "wx", 0o600);
   try {
-    await Promise.all([done, pipeline(child.stdout, createWriteStream(file, { flags: "wx", mode: 0o600 }))]);
+    const child = spawn("git", args, {
+      cwd: root,
+      env: gitEnvironment(),
+      stdio: reading ? [fd, "ignore", "inherit"] : ["pipe", fd, "inherit"],
+    });
+    return new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(reading ? "Invalid snapshot pack" : "Git snapshot transfer failed: " + String(code)));
+      });
+      child.stdin?.on("error", () => child.kill());
+      child.stdin?.end(revisions);
+    });
   } finally {
-    if (child.exitCode === null) child.kill();
+    closeSync(fd);
   }
 }
 export async function packSnapshot(root: string, entry: SnapshotTree, directory: string) {
@@ -92,7 +98,7 @@ export async function packSnapshot(root: string, entry: SnapshotTree, directory:
         .trim()
     : undefined;
   const packFile = join(directory, "source.pack");
-  await pack(
+  await transferPack(
     from,
     ["pack-objects", "--stdout", "--revs", "--threads=1", "--no-reuse-delta"],
     packFile,
@@ -126,19 +132,7 @@ export async function restoreSnapshot(root: string, entry: SnapshotTree, directo
   const env = gitEnvironment();
   const git = (...args: string[]) => executeCI("git", args, { capture: true, cwd: repo, env });
   await git("init", "-q", "--object-format=" + (entry.tree.length === 64 ? "sha256" : "sha1"));
-  const child = spawn("git", ["unpack-objects", "--strict", "-q"], {
-    cwd: repo,
-    env,
-    stdio: ["pipe", "ignore", "inherit"],
-  });
-  const done = new Promise<void>((ok, fail) => {
-    child.once("error", fail);
-    child.once("close", (code) => {
-      if (code === 0) ok();
-      else fail(new Error("Invalid snapshot pack"));
-    });
-  });
-  await Promise.all([done, pipeline(createReadStream(join(directory, "source.pack")), child.stdin)]);
+  await transferPack(repo, ["unpack-objects", "--strict", "-q"], join(directory, "source.pack"));
   if (entry.base) {
     const oid = (await git("hash-object", "-w", "-t", "commit", join(directory, "head"))).trim();
     if (oid !== entry.base) throw new Error("Snapshot HEAD mismatch");

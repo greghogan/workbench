@@ -7,6 +7,8 @@ import { taskDisposition, applyTaskDisposition } from "../core/tasks/task-dispos
 import { changeWorkQueue } from "../core/tasks/planning/plan-transfer.js";
 import { createPatch } from "diff";
 import { InvalidInput } from "../core/runtime/input-errors.js";
+import { approvedExperiments } from "../core/experiments/experiment-plans.js";
+import { experimentReference } from "../core/experiments/experiment-workflow.js";
 import { workReference } from "../core/tasks/planning/work-plans.js";
 import { retireTaskReviews, retirementHint } from "../core/tasks/task-review-retirement.js";
 import { registerTaskPlanCommands } from "./task-plans.js";
@@ -247,7 +249,7 @@ export function registerTaskCommands(program: Command, root: string): void {
     .option("--project <id>", "Resolve short references in this project scope")
     .option("--ready", "Show approved tasks with satisfied prerequisites");
   const inspect = (options: TaskOptions, startedReference?: string) => {
-    const state = inspectTaskQueue(root);
+    const state = inspectTaskQueue(root, approvedExperiments(root));
     const { path } = state;
     const byReference = new Map(state.entries.map((entry) => [entry.reference, entry]));
     const entries = options.ready
@@ -278,7 +280,7 @@ export function registerTaskCommands(program: Command, root: string): void {
     }
   };
   const queueReference = (value: string, command: Command) =>
-    workReference(
+    (command.name() === "move" && /^(?:[^:]+:)?EXP-/.test(value) ? experimentReference : workReference)(
       root,
       value,
       command.optsWithGlobals<TaskOptions>().project ?? (value.includes(":") ? undefined : currentProject(root)),
@@ -299,7 +301,7 @@ export function registerTaskCommands(program: Command, root: string): void {
     });
   queue
     .command("move")
-    .description("Reorder a selected task without changing its progress")
+    .description("Reorder a task or experiment without changing its progress")
     .argument("<reference>")
     .option("--before <reference>", "Place before another queued task")
     .option("--after <reference>", "Place after another queued task")

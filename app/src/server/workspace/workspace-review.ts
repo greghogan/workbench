@@ -1,8 +1,9 @@
+import { sample, type AttachmentSample } from "../../core/review/attachment-sample.js";
 import { checkoutReviewUnits } from "../review/task-review-groups.js";
 import { retainedDeliveries } from "./task-state.js";
 import { workerFailure } from "../http/error-response.js";
 import { reviewText } from "../../core/review/review-snapshot.js";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { citationDocumentSources } from "../../core/citations/citations.js";
 import { contentDigest, previewLimit, supportingFiles } from "../../core/records/record-service.js";
 import {
@@ -41,7 +42,14 @@ export function acquireReview(
   const { indexPath: gitIndex, receiptPath } = gitInputs.layout;
   const { collections, git, oldDocument, captureBody, records, reuse } = catalog;
   const primaryReviewPaths = new Set(records.map((record) => record.path));
-  const hashes = new Map<string, { algorithm: string; hash: string }>();
+  const hashes = new Map<string, { algorithm: string; hash: string; sample?: AttachmentSample }>();
+  // Share the review hash pass. Keep counts for every file, with a byte
+  // budget across the checkout for preview text. Never cache confirmation.
+  let remaining = 1024 * 1024;
+  const evidence = new Set(
+    records.filter((record) => record.type === "EXP").map((record) => join(root, record.path.slice(0, -3))),
+  );
+
   // Supporting files discovered by Git may be outside the rendered catalog.
   if (reuse) for (const path of reuse.hashes.keys()) observe(path);
   const approvals = readReviewApprovals(receiptPath);
@@ -58,14 +66,29 @@ export function acquireReview(
         (path, algorithm, read) => {
           observe(path);
           const old = previous?.hashes.get(path);
-          const hash = old?.algorithm === algorithm && unchanged(path) ? old.hash : read();
-          hashes.set(path, { algorithm, hash });
+          const stable = old?.algorithm === algorithm && unchanged(path);
+          const preview = !stable && evidence.has(dirname(path)) ? sample(16384) : undefined;
+          const hash = stable ? old.hash : read(preview?.observe);
+          let data = stable ? old.sample : preview?.finish();
+          if (data?.preview) {
+            const cost = Buffer.byteLength(data.preview);
+            if (cost <= remaining) remaining -= cost;
+            else data = { ...data, preview: undefined };
+          }
+          hashes.set(path, { algorithm, hash, ...(data ? { sample: data } : {}) });
           return hash;
         },
         statusFor,
       );
+  const samples = new Map<string, AttachmentSample & { oid: string }>();
+  for (const change of status.changes) {
+    const entry = (reuse?.hashes ?? hashes).get(join(root, change.path));
+    if (entry?.sample && change.after.endsWith(":" + entry.hash))
+      samples.set(change.path, { ...entry.sample, oid: entry.hash });
+  }
   const review = {
     ...status,
+    samples,
     changes: status.changes.map((change) => ({ ...change, digest: presentedReviewDigest(change, status.head) })),
   };
   git.prefetch([

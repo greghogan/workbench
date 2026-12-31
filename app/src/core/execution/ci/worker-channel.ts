@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { once } from "node:events";
 import { type Readable, type Writable } from "node:stream";
 import { record, string, strings } from "../../runtime/values.mjs";
@@ -43,6 +43,28 @@ async function* frames(input: Readable) {
 }
 
 export class Channel {
+  private operation = "handshake";
+  private transferred = 0;
+  private submitted = false;
+  private task: string | undefined;
+  private resultReceived = false;
+  describe() {
+    return (
+      this.operation +
+      " after " +
+      String(this.transferred) +
+      " payload bytes" +
+      (this.resultReceived
+        ? ". The worker returned a result; inspect the retained report before retrying"
+        : this.submitted
+          ? ". Check worker status" + (this.task ? " for " + this.task : "") + " before resubmitting the job"
+          : "")
+    );
+  }
+  progress(direction: string, bytes: number) {
+    this.operation = direction;
+    this.transferred = bytes;
+  }
   private readonly input: AsyncGenerator<Message>;
   constructor(
     source: Readable,
@@ -54,15 +76,23 @@ export class Channel {
     if (!this.output.write(line + "\n")) await once(this.output, "drain");
   }
   async send(message: Message) {
+    if (typeof message.op === "string" && !["block", "fetch", "received", "close"].includes(message.op))
+      this.progress(message.op, 0);
+    if (message.op === "start") {
+      this.submitted = true;
+      if (typeof message.id === "string" && /^[a-f0-9]{64}$/.test(message.id)) this.task = message.id;
+    }
     const line = JSON.stringify(message);
     const bytes = Buffer.byteLength(line);
     if (bytes <= limit) return this.write(line);
     if (bytes > inventoryLimit) throw new Error("Worker inventory too large");
     // Large probe, start and report inventories must reach the recipient as a
     // single validated request. Split on bytes, including inside UTF-8 text.
-    const body = Buffer.from(line);
+    // Most inventories contain only paths and hexadecimal IDs. Slice them
+    // directly. Non-ASCII offsets are wire bytes, not JS string positions.
+    const body = bytes === line.length ? undefined : Buffer.from(line);
     for (let offset = 0; offset < bytes; offset += blockBytes) {
-      const part = body.subarray(offset, offset + blockBytes);
+      const part = body?.subarray(offset, offset + blockBytes) ?? Buffer.from(line.slice(offset, offset + blockBytes));
       await this.write(JSON.stringify({ offset, bytes, part: part.toString("base64") }));
     }
   }
@@ -95,63 +125,12 @@ export class Channel {
   }
   async request(message: Message) {
     await this.send(message);
-    return this.receive();
+    const response = await this.receive();
+    if (message.op === "start") this.resultReceived = true;
+    return response;
   }
 }
 
-export async function connectWorker<T>(alias: string, action: (link: Channel) => Promise<T>) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(alias)) throw new Error("Invalid SSH host alias");
-  // Only the SSH config name crosses argv. No project path, command, or job
-  // option is ever interpolated into the shell command received by the server.
-  const child = spawn(
-    "ssh",
-    [
-      "-T",
-      "-oBatchMode=yes",
-      "-oStrictHostKeyChecking=yes",
-      "-oForwardAgent=no",
-      "-oClearAllForwardings=yes",
-      "-oConnectTimeout=15",
-      "-oServerAliveInterval=15",
-      "-oServerAliveCountMax=3",
-      "--",
-      alias,
-      "workbench ci worker",
-    ],
-    { stdio: ["pipe", "pipe", "inherit"], windowsHide: true },
-  );
-  const done = new Promise<void>((ok, reject) => {
-    child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) ok();
-      else reject(new Error("Worker " + alias + " disconnected (SSH " + String(code) + ")"));
-    });
-  });
-  void done.catch(() => undefined);
-  child.stdin.on("error", () => child.kill());
-  const cancel = () => {
-    child.kill();
-  };
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
-  try {
-    const link = new Channel(child.stdout, child.stdin);
-    const result = await Promise.race([
-      action(link),
-      done.then(() => {
-        throw new Error("Worker " + alias + " exited before responding");
-      }),
-    ]);
-    await link.send({ op: "close" });
-    child.stdin.end();
-    await done;
-    return result;
-  } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
-    if (child.exitCode === null) child.kill();
-  }
-}
 function transferProgress(
   operation: string,
   bytes: number,
@@ -174,6 +153,39 @@ function transferProgress(
     }
   });
 }
+
+// Hashes and transfer reservations describe original bytes in both directions.
+// Keep the raw frame for incompressible blocks, including compressed image layers.
+export function encodeBlock(block: Buffer) {
+  const compress = (bytes: Buffer) => zstdCompressSync(bytes, { params: { [constants.ZSTD_c_compressionLevel]: 3 } });
+  // Sample large blocks only. A compressed layer is usually incompressible at
+  // arbitrary offsets, where there is no file header to identify the format.
+  if (block.length >= 256 * 1024) {
+    const sample = block.subarray(0, 64 * 1024);
+    if (compress(sample).length >= sample.length) return { data: block.toString("base64") };
+  }
+  const compressed = compress(block);
+  return compressed.length < block.length
+    ? { codec: "zstd", data: compressed.toString("base64") }
+    : { data: block.toString("base64") };
+}
+
+function storeBlock(store: WorkerStore, id: string, frame: Message, sizes: ReadonlyMap<string, number>) {
+  const expected = sizes.get(id);
+  if (!expected || expected > blockBytes) throw new Error("Invalid worker block size");
+  const data = Buffer.from(string(frame.data, "Missing worker block"), "base64");
+  if (frame.codec !== undefined && frame.codec !== "zstd") throw new Error("Unknown worker block codec");
+  const block =
+    frame.codec === "zstd"
+      ? zstdDecompressSync(data, {
+          maxOutputLength: expected,
+          params: { [constants.ZSTD_d_windowLogMax]: Math.log2(blockBytes) },
+        })
+      : data;
+  store.put(id, block, expected);
+  return block.length;
+}
+
 export async function sendContent(link: Channel, store: WorkerStore, files: Content[], imageFor?: string) {
   const reply = await link.request({ op: "missing", files, imageFor });
   const sizes = blockSizes(files);
@@ -181,13 +193,16 @@ export async function sendContent(link: Channel, store: WorkerStore, files: Cont
   const bytes = transferBytes(ids, sizes);
   await transferProgress("upload", bytes, async (progress) => {
     let sent = 0;
+    link.progress("upload", 0);
     for (const key of ids) {
       if (!sizes.delete(key)) throw new Error("Worker requested a duplicate block");
       const block = store.read(key);
-      await link.send({ op: "block", id: key, data: block.toString("base64") });
+      await link.send({ op: "block", id: key, ...encodeBlock(block) });
       sent += block.length;
+      link.progress("upload", sent);
       progress(sent);
     }
+    link.progress("verifying upload", sent);
     const ack = await link.request({ op: "received" });
     if (ack.complete !== true) throw new Error("Worker has incomplete inputs");
   });
@@ -200,7 +215,7 @@ export async function receiveContent(link: Channel, store: WorkerStore, body: un
     for (const id of ids) {
       const frame = await link.receive();
       if (frame.op !== "block" || frame.id !== id) throw new Error("Unexpected source block");
-      store.put(id, Buffer.from(string(frame.data, "Empty input"), "base64"), sizes.get(id));
+      storeBlock(store, id, frame, sizes);
     }
     if ((await link.receive()).op !== "received") throw new Error("Unfinished transfer");
     await link.send({ complete: store.missing(files).length === 0 });
@@ -210,15 +225,15 @@ export async function getContent(link: Channel, store: WorkerStore, files: Conte
   await store.receive(files, "Downloading worker results", (ids, bytes, sizes) =>
     transferProgress("download", bytes, async (progress) => {
       let received = 0;
+      link.progress("download", 0);
       for (let start = 0; start < ids.length; start += batchSize) {
         const batch = ids.slice(start, start + batchSize);
         await link.send({ op: "fetch", ids: batch });
         for (const id of batch) {
           const reply = await link.receive();
           if (reply.id !== id) throw new Error("Unexpected result block");
-          const block = Buffer.from(string(reply.data, "Missing result bytes"), "base64");
-          store.put(id, block, sizes.get(id));
-          received += block.length;
+          received += storeBlock(store, id, reply, sizes);
+          link.progress("download", received);
           progress(received);
         }
       }

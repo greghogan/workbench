@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repository_root=$(git rev-parse --show-toplevel)
+# Git ignores the exit status of this hook. Tell direct callers how to recover.
+trap 'printf "%s\n" "workbench: Commit saved. Do not repeat the commit. Run workbench review finish-commit to finish bookkeeping." >&2' ERR
 if ! git -C "$repository_root" cat-file -e HEAD:bin/workbench.mjs 2>/dev/null; then
+    # The initiating CLI can finish in-process, using the already resolved pin.
+    # Leave self-hosted commits on the committed snapshot path below.
+    if [[ -n "${WORKBENCH_COMMIT_GATE_RESULT:-}" ]]; then
+        (set -C; git rev-parse --verify HEAD > "$WORKBENCH_COMMIT_GATE_RESULT.finish")
+        exit 0
+    fi
     export WORKBENCH_PROJECT_ROOT="$repository_root" WORKBENCH_LOCAL_CONFIG_ROOT="$repository_root"
     if ! command -v workbench >/dev/null 2>&1; then
         printf '%s\n' 'workbench: commit saved. Install Workbench to finish review bookkeeping.' \
@@ -9,7 +17,8 @@ if ! git -C "$repository_root" cat-file -e HEAD:bin/workbench.mjs 2>/dev/null; t
             '  Then run workbench review finish-commit.' >&2
         exit 1
     fi
-    exec workbench review finish-commit
+    workbench review finish-commit
+    exit 0
 fi
 if ! command -v node >/dev/null 2>&1; then
     printf '%s\n' 'workbench: commit saved. Node.js is required to finish review bookkeeping.' \
@@ -18,7 +27,17 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 snapshot=$(mktemp -d)
 trap 'rm -rf -- "$snapshot"' EXIT
-git -C "$repository_root" archive HEAD | tar -xf - -C "$snapshot"
+# Resolve once so a concurrent ref movement cannot mix launcher versions.
+commit=$(git rev-parse --verify HEAD)
+paths=()
+if git -C "$repository_root" cat-file -e "$commit:app/src/core/distribution/bundle-inputs.mts" 2>/dev/null; then
+    # A source installation needs the committed build inputs. Test suites, sample
+    # projects and task evidence dominate archive I/O but never enter the launcher.
+    paths=(app/src app/test/integration/consumers app/test/fixtures app/test/integration/browser
+        .githooks scripts bin workbench/config.toml package.json pnpm-lock.yaml pnpm-workspace.yaml
+        .pnpmfile.cjs .npmrc tsconfig.json .node-version .prettierrc.json)
+fi
+git -C "$repository_root" archive "$commit" -- ${paths[@]+"${paths[@]}"} | tar -xf - -C "$snapshot"
 if [[ -f "$snapshot/.githooks/prepare-source" ]]; then
     bash "$snapshot/.githooks/prepare-source" "$repository_root" "$snapshot"
 fi

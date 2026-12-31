@@ -1,3 +1,4 @@
+import { connectWorker } from "./worker-ssh.js";
 import { writeDiagnosticText } from "../../diagnostics/diagnostics.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -25,7 +26,6 @@ import { runtimeRevision, workerProtocol, executeTask, type WorkerTask } from ".
 import {
   workerRecordLimit,
   workerRequestRecord,
-  connectWorker,
   sendContent,
   getContent,
   type Channel,

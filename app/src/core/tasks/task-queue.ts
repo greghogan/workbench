@@ -16,7 +16,15 @@ export {
 import { hasCurrentAcceptance } from "./task-decision-state.js";
 import { withConfigurationSnapshot } from "../configuration/configuration-snapshot.js";
 import { withRepositoryReads } from "../git/repository-reads.js";
-import { TaskExecution, decodeQueue, type TaskQueueEntry, type TaskQueue } from "./task-queue-state.js";
+import { type ExperimentProtocolSummary, approvedWork, workForExperiment } from "../experiments/experiment-plans.js";
+import { parseReference } from "../records/record-files.js";
+import {
+  isExperimentEntry,
+  TaskExecution,
+  decodeQueue,
+  type TaskQueueEntry,
+  type TaskQueue,
+} from "./task-queue-state.js";
 export { TaskExecution, decodeQueue, type TaskQueueEntry, type TaskQueue } from "./task-queue-state.js";
 import { planTransferMessage, readWorkGraph, workReference } from "./planning/work-plans.js";
 import { parsePlanReference, type PlanIdentity } from "./planning/plan-model.js";
@@ -269,9 +277,49 @@ export class TaskReadiness {
     return undefined;
   }
 }
-export function inspectQueue(readiness: TaskReadiness) {
+function orderedEntries(queue: TaskQueue, experiments: readonly ExperimentProtocolSummary[]) {
+  const allowed = new Set(experiments.filter(approvedWork).map((entry) => entry.reference));
+  const entries = queue.entries.filter((entry) => !isExperimentEntry(entry.reference) || allowed.has(entry.reference));
+  const known = new Set(entries.map((entry) => entry.reference));
+  // Older approvals have no position. Display them at the end until the next reorder.
+  for (const experiment of experiments.filter(approvedWork)) {
+    const { reference } = experiment;
+    if (!known.has(reference))
+      entries.push({ reference, state: TaskExecution.Queued, updated: new Date(0).toISOString() });
+  }
+  return entries;
+}
+
+interface WorkRow extends TaskQueueEntry {
+  position: number;
+  title: string;
+  status: string | undefined;
+  nextAction: string;
+  ready: boolean;
+  blockers: TaskBlocker[];
+  verificationProblem?: string;
+  acceptanceReady?: boolean;
+  acceptanceBlockers?: TaskBlocker[];
+}
+
+export function inspectQueue(readiness: TaskReadiness, experiments: readonly ExperimentProtocolSummary[] = []) {
   const queue = readiness.queue;
-  const entries = queue.entries.map((entry, index) => {
+  const authorized = new Map(experiments.filter(approvedWork).map((item) => [item.reference, item]));
+  const entries = orderedEntries(queue, experiments).map((entry, index): WorkRow => {
+    const experiment = authorized.get(entry.reference);
+    if (experiment) {
+      const work = workForExperiment(experiment);
+      return {
+        ...entry,
+        position: index + 1,
+        title: experiment.title,
+        status: work.status,
+        state: work.active ? TaskExecution.Active : TaskExecution.Queued,
+        ready: true,
+        blockers: [],
+        nextAction: work.nextAction,
+      };
+    }
     const task = readiness.graph.byReference.get(entry.reference);
     const evaluation = task && readiness.evaluate(task);
     const blockers = evaluation?.blockers ?? [{ kind: TaskBlockerKind.Missing, message: "Task record is missing" }];
@@ -303,8 +351,8 @@ export function inspectQueue(readiness: TaskReadiness) {
     .map((entry) => entry.reference);
   return { ...queue, digest: queueDigest(queue), entries, ready };
 }
-export function inspectTaskQueue(root: string) {
-  return { ...inspectQueue(TaskReadiness.inspect(root, readWorkGraph(root))), path: taskQueuePath(root) };
+export function inspectTaskQueue(root: string, experiments: readonly ExperimentProtocolSummary[] = []) {
+  return { ...inspectQueue(TaskReadiness.inspect(root, readWorkGraph(root)), experiments), path: taskQueuePath(root) };
 }
 export function clearApprovalRequest(queue: TaskQueue, reference: string) {
   if (!queue.approvalRequests?.includes(reference)) return;
@@ -341,7 +389,17 @@ export type QueueChange =
   | { action: "remove" | "start" | "block" | "release"; reference: string; detail?: string }
   | { action: "implemented"; reference: string; detail?: string; checks?: TaskCheckEvidence }
   | { action: "move"; reference: string; before?: string; after?: string };
-export function changeTaskQueue(root: string, change: QueueChange, expected?: string): TaskQueue {
+function moveReference(root: string, value: string) {
+  if (!isExperimentEntry(value)) return workReference(root, value);
+  const parsed = parseReference(root, value);
+  return parsed.project.id + ":EXP-" + parsed.number;
+}
+export function changeTaskQueue(
+  root: string,
+  change: QueueChange,
+  expected?: string,
+  experiments: readonly ExperimentProtocolSummary[] = [],
+): TaskQueue {
   return withTaskLock(root, () => {
     const queue = readTaskQueue(root);
     if (expected !== undefined && expected !== queueDigest(queue))
@@ -365,15 +423,17 @@ export function changeTaskQueue(root: string, change: QueueChange, expected?: st
         appendTask(queue, reference, now);
       }
     } else {
-      const reference = workReference(root, change.reference),
+      if (change.action === "move" && experiments.length) queue.entries = orderedEntries(queue, experiments);
+      const reference =
+          change.action === "move" ? moveReference(root, change.reference) : workReference(root, change.reference),
         index = queue.entries.findIndex((entry) => entry.reference === reference),
         entry = queue.entries[index];
       if (!entry) throw new InvalidInput(`${reference}: task is not in the local queue`);
       if (change.action === "move") {
         if (!!change.before === !!change.after) throw new InvalidInput("Supply exactly one of before or after");
-        const target = workReference(root, change.before ?? change.after ?? "");
+        const target = moveReference(root, change.before ?? change.after ?? "");
         if (target === reference || !queue.entries.some((entry) => entry.reference === target))
-          throw new InvalidInput("Choose a different queued task as the move target");
+          throw new InvalidInput("Choose a different queued task or experiment as the move target");
         queue.entries.splice(index, 1);
         const position = queue.entries.findIndex((entry) => entry.reference === target);
         queue.entries.splice(position + (change.after ? 1 : 0), 0, entry);

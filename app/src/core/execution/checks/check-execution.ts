@@ -1,3 +1,4 @@
+import { withCheckFixtures } from "./fixture-storage.js";
 import { ciCoverageOutput } from "../ci/support/ci-reports.mjs";
 import { coverageCheckout } from "./coverage-summary.mjs";
 import { ownDisposableBuild } from "../../storage/disposable-builds.js";
@@ -601,7 +602,17 @@ export async function runConfiguredChecks(
                 group.some(({ role }) => role === "distclean"),
               );
             }
-            await cancellation.execute(execution, directory, prepared.env, false, owner);
+            const invoke = () => cancellation.execute(execution, directory, prepared.env, false, owner);
+            if (cleanup || credentialOnly || group.every((check) => check.role === "setup") || environment !== "native")
+              await invoke();
+            else
+              await withCheckFixtures(
+                directory,
+                prepared.env,
+                group.some((check) => check.role === "acquire"),
+                invoke,
+                cancellation.signal,
+              );
           } finally {
             clearInterval(heartbeat);
           }

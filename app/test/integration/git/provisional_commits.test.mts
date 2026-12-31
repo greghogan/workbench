@@ -6,7 +6,7 @@ import {
   committedReview,
   pendingCommitReviews,
 } from "../../../src/core/review/review-units.ts";
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, renameSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { delimiter, join } from "node:path";
@@ -19,6 +19,7 @@ import {
   ReviewSource,
   reviewedBaselines,
 } from "../../../src/core/review/review-service.ts";
+import { receiptPath } from "../../../src/core/review/agent-review.ts";
 import { GitSnapshot } from "../../../src/core/git/git-snapshot.ts";
 import {
   checkProvisionalPush,
@@ -34,6 +35,85 @@ import { provisionalFixtures } from "../../fixtures/provisional-commits.mjs";
 import { configureGitHooks } from "../../../src/core/projects/projects.ts";
 
 const { fixture, project } = provisionalFixtures();
+
+test.skipIf(process.platform === "win32")(
+  "a pinned commit finishes its own review while direct Git uses PATH",
+  async () => {
+    const f = await fixture();
+    f.run("config", "set", "--scope", "project", "checks.allow_empty", "true");
+    f.run("sync");
+    configureGitHooks(f.root, f.runtime);
+    git(f.root, "add", ".");
+    f.review();
+    const marker = join(f.state, "wrong-launcher");
+    const cli = join(f.runtime, "bin/workbench.mjs");
+    writeFileSync(
+      join(f.state, "workbench"),
+      `#!/bin/sh
+if [ "$1 $2" = "review finish-commit" ]; then
+  : > "$WRONG_LAUNCHER"
+  exit 17
+fi
+exec node "$PINNED_CLI" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const env = [
+      `PATH=${f.state}${delimiter}${process.env.PATH ?? ""}`,
+      `WRONG_LAUNCHER=${marker}`,
+      `PINNED_CLI=${cli}`,
+    ];
+    const saved = f.invoke("env", [...env, process.execPath, cli, "commit", "--provisional", "-m", "feat: save draft"]);
+    expect(saved.status, saved.stdout + saved.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(git(f.root, "log", "-1", "--format=%B")).toContain("Workbench-Provisional: true");
+
+    const direct = f.invoke("env", [...env, "git", "hook", "run", "post-commit"]);
+    expect(existsSync(marker)).toBe(true);
+    expect(direct.status).not.toBe(0);
+    expect(direct.stderr).toMatch(/Commit saved.*workbench review finish-commit/);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a failed handoff reports the saved commit and can be retried without committing again",
+  async () => {
+    const { f } = await project();
+    f.review();
+    // A chained hook damages the review state after Git has advanced HEAD.
+    const post = join(f.root, ".githooks", "post-commit");
+    renameSync(post, post + ".original");
+    writeFileSync(
+      post,
+      `#!/bin/sh
+set -eu
+bash "$ORIGINAL_HOOK"
+mv "$RECEIPTS" "$RECEIPTS.before"
+printf 'invalid' > "$RECEIPTS"
+`,
+      { mode: 0o755 },
+    );
+    const receipts = receiptPath(f.root);
+    const result = f.invoke("env", [
+      `ORIGINAL_HOOK=${post}.original`,
+      `RECEIPTS=${receipts}`,
+      process.execPath,
+      join(f.runtime, "bin/workbench.mjs"),
+      "commit",
+      "--provisional",
+      "-m",
+      "feat: persist before bookkeeping",
+    ]);
+    const saved = git(f.root, "rev-parse", "HEAD");
+    expect(git(f.root, "log", "-1", "--format=%s")).toBe("feat: persist before bookkeeping");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(saved.slice(0, 12));
+    expect(result.stderr.replace(/\s+/g, " ")).toContain("workbench review finish-commit");
+    renameSync(receipts + ".before", receipts);
+    f.run("review", "finish-commit");
+    expect(git(f.root, "rev-parse", "HEAD")).toBe(saved);
+  },
+);
 
 test.skipIf(process.platform !== "linux")(
   "records-only commit hooks run with a machine jobserver socket present",

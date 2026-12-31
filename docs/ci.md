@@ -485,10 +485,36 @@ absolute directories on the two machines. Independently, `shared_source` maps th
 Use dedicated, trusted mounts with atomic file publication. The worker verifies content IDs and materializes a private
 checkout. Keep these mounts separate from the editable project.
 
+Use `workbench development prepare PROFILE --architecture arm64` to prepare an image on the configured worker. It
+stays there.
+
+Workbench compresses source and result blocks with Zstandard level 3 when that reduces their size. The receiver
+bounds decompression to the declared block length and verifies the original bytes before caching them. Progress
+and space estimates count the original bytes. Guix and Nix use their own transfer formats.
+
 Each request prints an ID. After a disconnect use `workbench ci workers build-x64 --resume ID` to retrieve progress
 and reports without repeating execution. Use `--cancel ID` to request cancellation on the execution host. If the
 host has been lost, explicitly select another authorized route and run a new request. Retain the source and qualified
 inputs until result retrieval has completed.
+
+#### Preparing a Guix builder
+
+When the worker realizes its own environment, its Guix daemon already checks the local store and configured
+substitutes. When a separate coordinator supplies an input closure, prefetch on the builder before copying.
+Run the following in the trusted Workbench checkout on the builder, with one exact store path per line in
+`inputs` including the dependencies needed by the derivation.
+
+```sh
+guix repl scripts/guix-worker-inputs.scm < inputs > missing
+```
+
+Use the remaining paths only after the command succeeds. The helper asks the daemon for substitutes for concrete
+inputs and leaves missing derivations for transfer. It never runs a build. A warm store needs no substitute query.
+Use the worker's authorized substitute servers and verify connectivity before relying on them. An unavailable path
+stays on the transfer list. A failed download or verification stops preparation. For ordinary Guix offload, the
+daemon checks the store again before sending inputs. A signed coordinator cache can also supply missing paths with
+`guix publish --compression=zstd:3` over a private tunnel. Authorize the public key on the builder using the
+operator's trust policy. Keep each private key on the signing host.
 
 ### Testing one execution host
 

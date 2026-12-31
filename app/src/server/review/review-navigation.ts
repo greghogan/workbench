@@ -50,6 +50,14 @@ function* rowSteps(context: WorkspaceView, row: ReviewRow): Generator<ReviewStep
       href: () => workflowRecordURL(context, row.id),
     };
   else if (row.kind === "working") {
+    if (row.group.record?.type === "EXP" && row.group.pending) {
+      yield {
+        id: reviewStepId(row.group.path),
+        title: row.group.record.title,
+        href: () => reviewLocation(context, row.group),
+      };
+      return;
+    }
     for (const change of row.group.changes) {
       if (!context.index.reviews.needsReview(change)) continue;
       yield {
@@ -192,8 +200,13 @@ export function afterReviewAcknowledgment(
     const prior = previous.steps[position];
     if (prior) next = surviving(prior.id);
   }
-  next ??= task ? current.firstByTask.get(task) : current.steps[0];
-  return next?.href() ?? sourceURL(after, Route.Reviews);
+  if (next) return next.href();
+  if (task) return current.firstByTask.get(task)?.href() ?? sourceURL(after, Route.Reviews);
+  return nextDecision(after);
+}
+
+export function nextDecision(context: WorkspaceView) {
+  return reviewSteps(context).steps[0]?.href() ?? sourceURL(context, Route.Reviews);
 }
 
 export function reviewLocation(

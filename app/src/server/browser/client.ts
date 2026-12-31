@@ -62,6 +62,7 @@ function startPage(
     },
     sources.refresh,
   );
+  const closeAttachments = startAttachments(session);
   const closeReferences = startReferencePreviews(session);
   const closeCards = startCardNavigation(session);
   return () => {
@@ -77,6 +78,7 @@ function startPage(
     forms.close();
     closeReading();
     gutters.close();
+    closeAttachments();
     closeReferences();
     closeCards();
     diagrams.close();
@@ -102,3 +104,53 @@ export function startBrowser(browser: Browser): () => void {
   };
 }
 if (typeof window !== "undefined") startBrowser(window);
+
+function startAttachments({ browser, document }: BrowserSession) {
+  let pending: AbortController | undefined;
+  async function load(button: HTMLButtonElement, pane: HTMLElement, url: string) {
+    const request = new browser.AbortController();
+    pending = request;
+    const cell = pane.querySelector("td");
+    if (!cell) return;
+    cell.textContent = "Loading preview…";
+    try {
+      const response = await browser.fetch(url, { signal: request.signal });
+      if (!response.ok) throw new Error("Unable to preview evidence");
+      const page = new browser.DOMParser().parseFromString(await response.text(), "text/html");
+      if (request.signal.aborted) return;
+      const active = page.querySelector<HTMLButtonElement>(".experiment-files button[aria-expanded=true]");
+      const preview = page.getElementById(active?.getAttribute("aria-controls") ?? "")?.querySelector("td");
+      if (!active || !preview || active.dataset.evidence !== button.dataset.evidence)
+        throw new Error("Evidence changed");
+      cell.replaceChildren(...preview.childNodes);
+      const lines = active.closest("tr")?.children[2]?.textContent;
+      const count = button.closest("tr")?.children[2];
+      if (count && lines) count.textContent = lines;
+      delete button.dataset.preview;
+    } catch {
+      if (!request.signal.aborted) cell.textContent = "Preview unavailable. Refresh the experiment review.";
+    }
+  }
+  const toggleAttachment = (event: MouseEvent) => {
+    if (!(event.target instanceof browser.Element)) return;
+    const row = event.target.closest<HTMLElement>("[data-attachment-row]");
+    const pane = row?.nextElementSibling;
+    if (!row || !(pane instanceof browser.HTMLElement)) return;
+    pending?.abort();
+    const open = pane.hidden;
+    const button = row.querySelector("button");
+    if (open && button?.dataset.preview) void load(button, pane, button.dataset.preview);
+    const top = row.getBoundingClientRect().top;
+    for (const other of document.querySelectorAll<HTMLElement>("[data-attachment-row]")) {
+      const preview = other.nextElementSibling;
+      if (preview instanceof browser.HTMLElement) preview.hidden = other !== row || !open;
+      other.querySelector("button")?.setAttribute("aria-expanded", String(other === row && open));
+    }
+    browser.scrollBy(0, row.getBoundingClientRect().top - top);
+  };
+  document.addEventListener("click", toggleAttachment);
+  return () => {
+    pending?.abort();
+    document.removeEventListener("click", toggleAttachment);
+  };
+}

@@ -1,11 +1,12 @@
 import { checkUpdateRecords } from "./update-records.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { cacheScratchRoot } from "../storage/storage.js";
 import { join } from "node:path";
 import { policyExecutionEnvironment } from "../collections/policy-compatibility.js";
 import { setConfiguration } from "../configuration/config-command.js";
 import { gitHookFiles, matchesReleasedHook } from "../projects/projects.js";
 import { distributionRoot } from "../projects/project-context.js";
+import { skillLinkWarning, syncSkills } from "../skills/skills.js";
 import { parseSkillIdentities, skillCatalog, skillChanges } from "../skills/skill-catalog.js";
 import { withCacheLock } from "../storage/cache-lock.js";
 import { sameToolPin, toolSpecification } from "../toolchains/tool-pin.js";
@@ -36,17 +37,37 @@ export async function updateWorkbench(
   const lock = git(root, ["rev-parse", "--path-format=absolute", "--git-path", "workbench/update"]).trim();
   mkdirSync(join(lock, ".."), { recursive: true });
   await withCacheLock(lock, async () => {
-    // A pin-only switch may happen while a developer is reviewing uncommitted
-    // work. It must use an existing installation and never prepare or sync files.
+    // Resolving an installation can take time. Do not overwrite a concurrent
+    // pin selection, including one made before this process acquired the lock.
+    const live = launcherConfiguration(root);
+    const found = live && readToolPin(root, live);
+    if (!found || !sameToolPin(found, previous))
+      throw new Error("The Workbench pin changed. Inspect the current revision and retry.");
+    // Preserve pending project edits. Refresh only disposable personal discovery links.
     if (pinOnly) {
       if (plan || diff) throw new Error("Choose --pin-only or a managed update preview");
-      if (!managedWorkbench(next))
+      const installed = managedWorkbench(next);
+      if (!installed)
         throw new Error(
           "Install the target with workbench install --pin --revision " +
             revision +
             " --archive FILE before switching the executable pin",
         );
-      setConfiguration(root, "tool.revision", revision, "project", snapshot.source);
+      if (revision !== previous.revision) setConfiguration(root, "tool.revision", revision, "project", snapshot.source);
+      // The pin is authoritative. A failed personal link update is recoverable
+      // by repeating the same command, even when the revision already matches.
+      if (existsSync(join(root, "workbench/.skill-links.json"))) {
+        try {
+          if (skillLinkWarning(root, installed.directory)) syncSkills(root, installed.directory);
+          const warning = skillLinkWarning(root, installed.directory);
+          if (warning) throw new Error(warning);
+        } catch (error) {
+          throw new Error(
+            `Workbench ${revision} is selected. Skill refresh incomplete. Retry workbench update --pin-only ${revision} or run workbench sync.`,
+            { cause: error },
+          );
+        }
+      }
       console.log(
         `Selected Workbench ${revision}. Only the project executable pin was updated. Review the unstaged configuration change.`,
       );

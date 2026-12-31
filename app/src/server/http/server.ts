@@ -56,7 +56,8 @@ import { serveAsset } from "./asset-response.js";
 import { citationInputsCurrent } from "../documents/citation-freshness.js";
 import { CitationDocuments } from "../documents/citation-documents.js";
 import { isSvg, sendSandboxedSvg } from "../documents/document-image.js";
-import { sendDownload, sendArchivedDownload, sendGitDownload } from "./downloads.js";
+import { inspectAttachment } from "../views/experiment-files.js";
+import { sendReviewedDownload, sendDownload, sendArchivedDownload, sendGitDownload } from "./downloads.js";
 import { WebError } from "./errors.js";
 import { readForm, requestOrigin, secureResponse, send } from "./http.js";
 import {
@@ -182,7 +183,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
       });
     }
 
-    function serveProjectFile({ route, query }: DecodedRoute, url: URL, response: ServerResponse) {
+    async function serveProjectFile({ route, query }: DecodedRoute, url: URL, response: ServerResponse) {
       if (route === Route.ReviewFile) {
         const retained = actions.reviews.get(query.path ?? "", query.digest ?? "");
         const side = query.side;
@@ -254,6 +255,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
         if (!files.some((file) => file.path === path)) throw new WebError(404, "supporting file not found");
         if (query.download === "1") {
           if (record.archive) sendArchivedDownload(response, record.archive, path);
+          else if (query.blob) await sendReviewedDownload(response, record.directory, path, query.blob);
           else sendDownload(response, record.directory, path);
           return;
         }
@@ -506,7 +508,12 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             break;
           }
           const prepared = prepareReviewPage(selected, query, target);
-          page = reviewPage(selected, query, prepared);
+          const attachment = query.attachment ?? query.path;
+          const inspection =
+            prepared?.grouped && attachment && attachment !== prepared.owner
+              ? await inspectAttachment(selected, prepared.owner, prepared.files, attachment)
+              : undefined;
+          page = reviewPage(selected, query, prepared, inspection);
           actions.reviews.retainBatch(prepared?.presentations ?? [], selected.index.snapshot.review.head);
           break;
         }
@@ -809,7 +816,7 @@ export async function startWebServer(root: string, options: WebOptions = {}) {
             return;
           }
           if (route === Route.ReviewFile || route === Route.File) {
-            serveProjectFile(decoded, url, response);
+            await serveProjectFile(decoded, url, response);
             return;
           }
           await renderProjectPage(decoded, url, response, timings);

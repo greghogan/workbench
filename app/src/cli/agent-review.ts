@@ -87,21 +87,7 @@ export function registerAgentReviewCommands(review: Command, root: string): void
         },
       );
   review.command("finish-commit", { hidden: true }).action(async () => {
-    finishAgentCommit(root);
-    try {
-      const { finishPlanTransfers } = await import("../core/tasks/planning/plan-retirement.js");
-      finishPlanTransfers(root);
-    } catch (error) {
-      diagnostic(
-        LogLevel.Warn,
-        DiagnosticOperation.Command,
-        DiagnosticOutcome.Degraded,
-        {},
-        error,
-        `Commit saved; finish the planning handoff with ${workbenchCommand(root)} task plan recover`,
-      );
-    }
-    await wakeFinalization(root);
+    await finishCommit(root);
   });
   review
     .command("check-push", { hidden: true })
@@ -114,4 +100,22 @@ export function registerAgentReviewCommands(review: Command, root: string): void
       const trusted = trustedPreviousRef(repository, endpoint, ref, tip, remote);
       checkAgentPush(repository, tip, trusted, () => publishedReceiverCommits(repository, endpoint, tip, remote));
     });
+}
+
+export async function finishCommit(root: string, expected?: string): Promise<void> {
+  finishAgentCommit(root, expected);
+  try {
+    const { finishPlanTransfers } = await import("../core/tasks/planning/plan-retirement.js");
+    finishPlanTransfers(root);
+  } catch (error) {
+    diagnostic(
+      LogLevel.Warn,
+      DiagnosticOperation.Command,
+      DiagnosticOutcome.Degraded,
+      {},
+      error,
+      `Commit saved; finish the planning handoff with ${workbenchCommand(root)} task plan recover`,
+    );
+  }
+  await wakeFinalization(root);
 }

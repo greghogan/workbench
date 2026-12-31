@@ -64,7 +64,9 @@ export interface WorkspaceSnapshot {
   collectedAt: string;
   records: BrowserRecord[];
   collections: { pin: CollectionPin; local: boolean; directory: string; localScope?: LocalCollectionScope }[];
-  review: ReturnType<typeof reviewStatus>;
+  review: ReturnType<typeof reviewStatus> & {
+    samples?: ReadonlyMap<string, import("../../core/review/attachment-sample.js").AttachmentSample & { oid: string }>;
+  };
   branch?: string;
   commitReviews: {
     revision: string;

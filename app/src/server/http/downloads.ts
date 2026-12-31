@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+import { open, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { readArchiveIndex } from "../../core/records/archive-store.js";
 import { closeSync, constants, createReadStream, fstatSync, openSync } from "node:fs";
 import type { ServerResponse } from "node:http";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { DiagnosticOperation } from "../../core/diagnostics/diagnostics.mjs";
 import { ownedPath } from "../../core/runtime/paths.js";
 import { WebError } from "./errors.js";
@@ -87,4 +90,54 @@ export function sendGitDownload(
     ...(size === undefined ? {} : { "content-length": size }),
   });
   child.stdout.pipe(response, { end: false });
+}
+
+// A reviewed download must survive edits after the comparison. Never publish a
+// prefix of the wrong version. Keep the temporary copy only until HTTP closes.
+export async function sendReviewedDownload(response: ServerResponse, directory: string, path: string, oid: string) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid)) throw new WebError(400, "Invalid attachment version");
+  const source = ownedPath(directory, path);
+  const scratch = await mkdtemp(join(tmpdir(), "workbench-evidence-"));
+  const filename = basename(path);
+  const cleanup = () => rm(scratch, { force: true, recursive: true });
+  try {
+    const input = await open(source, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW));
+    try {
+      const stat = await input.stat();
+      if (!stat.isFile()) throw new WebError(404, "Invalid attachment");
+      const hash = createHash(oid.length === 64 ? "sha256" : "sha1").update("blob " + String(stat.size) + "\0");
+      const output = await open(join(scratch, filename), "wx", 0o600);
+      try {
+        const buffer = Buffer.allocUnsafe(65536);
+        for (let offset = 0; offset < stat.size;) {
+          if (response.destroyed) throw new WebError(409, "Download cancelled");
+          const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length, stat.size - offset), offset);
+          if (!bytesRead) throw new WebError(409, "Attachment truncated");
+          const chunk = buffer.subarray(0, bytesRead);
+          hash.update(chunk);
+          await output.writeFile(chunk);
+          offset += bytesRead;
+        }
+        if (hash.digest("hex") !== oid || (await input.stat()).size !== stat.size)
+          throw new WebError(409, "Attachment changed. Refresh the experiment review.");
+      } finally {
+        await output.close();
+      }
+    } finally {
+      await input.close();
+    }
+    if (response.destroyed) {
+      await cleanup();
+      return;
+    }
+    response.once("close", () => {
+      void cleanup().catch((error: unknown) => {
+        streamFailure(response, DiagnosticOperation.SupportingFile, error);
+      });
+    });
+    sendDownload(response, scratch, filename);
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 }

@@ -117,10 +117,28 @@ test("migrates prior reviews and recovers a partially published submission", asy
   const missing = "00000000-0000-4000-8000-000000000000";
   await expect(writeReviews(restored, { ids: [id, missing] }, sink)).rejects.toThrow(JSON.stringify(root));
   expect(output).toEqual([]);
-  const original = join(directory, draft.id + ".json");
+  // Replay each durable boundary of a revision. Closing the superseded
+  // request later must leave the replacement open.
+  const replacement = {
+    ...restored.get(draft.id),
+    id: "bc212975-a05c-41c1-a368-114ac5d385b6",
+    comments: review.comments,
+  };
+  const closed = { ...restored.get(draft.id), closed: new Date().toISOString(), supersededBy: replacement.id };
+  for (const partial of [false, true, true]) {
+    writeFileSync(journal, JSON.stringify({ closed, replacement }));
+    if (partial) writeFileSync(join(directory, replacement.id + ".json"), JSON.stringify(replacement));
+    const recovered = new DocumentReviewStore(root);
+    expect(recovered.open().map((row) => row.id)).toEqual([replacement.id]);
+    expect(recovered.get(draft.id).supersededBy).toBe(replacement.id);
+    expect(() => recovered.editable(draft.id)).toThrow(replacement.id);
+    recovered.close(draft.id);
+    expect(recovered.get(replacement.id).comments).toEqual(replacement.comments);
+  }
+  const original = join(directory, replacement.id + ".json");
   writeFileSync(original, "incomplete");
-  rmSync(join(directory, draft.id + ".summary"));
-  expect(() => new DocumentReviewStore(root).openSummaries()).toThrow(draft.id);
+  rmSync(join(directory, replacement.id + ".summary"));
+  expect(() => new DocumentReviewStore(root).openSummaries()).toThrow(replacement.id);
   expect(readFileSync(original, "utf8")).toBe("incomplete");
   await expect(writeReviews(restored, { ids: [id, draft.id] }, sink)).rejects.toThrow();
   expect(output).toEqual([]);

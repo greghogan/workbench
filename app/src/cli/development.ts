@@ -177,8 +177,13 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
       ) => {
         if (operation === "prepare" || operation === "verify" || operation === "publish") {
           offlineProfile(root, profile);
-          await installContainerTools(root);
         }
+        if (operation === "prepare") {
+          const { prepareOnWorker } = await import("../core/execution/ci/worker-coordinator.js");
+          if (await prepareOnWorker(root, profile, options)) return;
+        }
+        if (operation === "prepare" || operation === "verify" || operation === "publish")
+          await installContainerTools(root);
         if (operation === "prepare") await prepareOfflineProfile(root, profile, options);
         else if (operation === "verify") await verifyOfflineProfile(root, profile, image, options.architecture);
         else if (operation === "publish") {

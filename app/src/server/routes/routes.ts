@@ -223,6 +223,7 @@ export interface RouteQueries {
     compatibility?: "1";
     fromCommit?: string;
     id?: string;
+    attachment?: string;
     path?: string;
     view?: ReviewView;
   };
@@ -233,7 +234,14 @@ export interface RouteQueries {
   [Route.CitationDocument]: { id: string; source: string; download?: "1" | "0" };
   [Route.CitationOriginal]: { id: string; source: string; download?: "1" | "0"; images?: "1" | "0" };
   [Route.CitationOriginalContent]: { id: string; source: string; images?: "1" | "0" };
-  [Route.File]: SourceQuery & { workflow?: "1"; id: string; path: string; download?: "1" | "0"; image?: string };
+  [Route.File]: SourceQuery & {
+    workflow?: "1";
+    id: string;
+    path: string;
+    download?: "1" | "0";
+    blob?: string;
+    image?: string;
+  };
   [Route.ReviewFile]: { path: string; digest: string; side?: "before" | "after" };
   [Route.ToolchainPins]: {
     expand?: string;
@@ -631,6 +639,7 @@ const contracts = {
     query: {
       compatibility: oneOf(["1"]),
       id: bounded(1024),
+      attachment: bounded(4096),
       path: bounded(4096),
       fromCommit: bounded(64),
       view: oneOf(["diff", "previous", "current"]),
@@ -684,6 +693,7 @@ const contracts = {
       id: bounded(1024),
       path: bounded(4096),
       download: oneOf(["1", "0"]),
+      blob: bounded(64),
       image: bounded(64),
     },
   },
