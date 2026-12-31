@@ -88,3 +88,17 @@ Present the migration branch and ledger to the developer. Leave signing to the d
 the signatures, reviewed trees, messages, and parent chain. Require explicit developer confirmation before
 replacing the original branch, including `main`. Check that the original tip still matches the recorded starting
 point before moving it. Obtain separate authorization before publishing.
+
+### Compare the proposed series before signing
+
+From the repository root run `node PATH/compare-deliveries.mjs ORIGINAL CANDIDATE`, using the helper beside this
+skill. Save its JSON with the migration ledger. Compare the resolved tips, final delta, affected paths, record changes,
+and paths shared across deliveries. A changed subject or series length requires aligning the series with the ledger
+before comparing individual commits. For a pure squash, compare the candidate tree to the reviewed snapshot, including
+any previously untracked files. Use the project's serialized-delivery validation for checklist progression.
+
+For each generator identified in an affected snapshot, verify its output at the first changed input and each later
+change to the inputs, generator, tool pin, or outputs until the trees converge. Include both sides of file moves and
+splits. Use each snapshot's own declared generation check in its isolated migration worktree. Record the revision,
+command, and result alongside the commit check. Reuse a passing result only for identical inputs and generator.
+Check the signature report again after signing. A file list alone cannot establish the correctness of a delivery.

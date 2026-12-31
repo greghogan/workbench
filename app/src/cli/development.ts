@@ -82,6 +82,20 @@ export function registerDevelopmentCommands(program: Command, root: string): voi
       recoverDevelopmentLock(root, profile, options.lock, options.expect, options.architecture);
       console.log(`Recovered ${options.lock} lock for ${profile}.`);
     });
+  development
+    .command("export")
+    .description("Export a verified worker image into a local directory")
+    .argument("<profile>")
+    .argument("<directory>")
+    .requiredOption("--worker <alias>", "Worker retaining the verified image")
+    .addOption(new Option("--architecture <architecture>", "Linux target architecture").choices(["x64", "arm64"]))
+    .action(async (profile: string, directory: string, options: { worker: string; architecture?: string }) => {
+      const { workerOutput } = await import("../core/execution/ci/worker-output.js");
+      await workerOutput(root, options.worker, profile, options.architecture ?? process.arch, {
+        operation: "export",
+        directory,
+      });
+    });
   for (const operation of ["prepare", "verify", "publish"] as const) {
     const command = development
       .command(operation)

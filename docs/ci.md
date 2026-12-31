@@ -486,7 +486,11 @@ Use dedicated, trusted mounts with atomic file publication. The worker verifies 
 checkout. Keep these mounts separate from the editable project.
 
 Use `workbench development prepare PROFILE --architecture arm64` to prepare an image on the configured worker. It
-stays there. To publish it, use `workbench development publish PROFILE --worker build-arm --architecture arm64`.
+stays there. To keep a copy before terminating the machine, use
+`workbench development export PROFILE DIRECTORY --worker build-arm --architecture arm64`. To publish directly,
+use `workbench development publish PROFILE --worker build-arm --architecture arm64`. The worker needs credentials for
+the selected repository. Authorize publication independently on both ends. An ordinary check does neither. Nix and
+Guix daemons manage their own package stores and builder transfers.
 
 Workbench compresses source and result blocks with Zstandard level 3 when that reduces their size. The receiver
 bounds decompression to the declared block length and verifies the original bytes before caching them. Progress

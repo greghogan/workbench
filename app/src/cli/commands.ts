@@ -91,6 +91,7 @@ const commands: Record<string, Admission> = {
       use: { policy: true },
       prepare: { policy: true },
       verify: { policy: true },
+      export: { policy: true },
       publish: { policy: true },
     },
   },

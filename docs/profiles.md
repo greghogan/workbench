@@ -55,6 +55,13 @@ the pinned Dev Container CLI, and the project checkout. Workbench verifies the i
 selecting it for the profile. For a build that needs qualification on the destination, add `--unverified` when
 exporting. The receiver follows the same import procedure.
 
+To export an already verified profile from a Linux worker, run
+`workbench development export native DIRECTORY --worker build-arm --architecture arm64`.
+For an OCI artifact selection, append `--worker build-arm` to `artifact export`. The coordinator verifies the manifest,
+archive digest and image contents before making the directory visible. It needs no container engine. Use
+`workbench ci workers build-arm --resume REQUEST` after a dropped connection. The transfer reuses completed blocks. Import reads the
+export into private scratch and leaves the exported files in place.
+
 A native toolchain or development archive recipe declares `owner` and `native_profile`. Linux recipes also need a
 digest-pinned `bootstrap_image` loaded on each host. It supplies OS prerequisites and the Workbench startup runtime.
 macOS and Windows ZIP recipes use the matching host's system tools and runtime prerequisites.
@@ -778,3 +785,13 @@ separate publishing job. That job authenticates and qualifies the transferred by
 The workflow retains receipts and can run before Checks, which needs its configured images to exist. The separate
 `release.yml` workflow publishes the exact Workbench archive from a successful complete Checks run.
 See [release publication](contributing.md#hosted-ci-operations-and-publication).
+
+### Publishing prepared images from a worker
+
+After preparation, select a worker explicitly with
+`workbench development publish native --worker build-arm --architecture arm64 --destination gitlab` or use
+`artifact publish` with the matching OCI selection and `--worker build-arm`. The coordinator and serving account both
+need to authorize `publish` and list the exact registry repository in `registries`. Export requires its own `export`
+operation. The worker checks the selected manifest, verifies the image and publishes with its local registry and signing
+credentials. The result includes the immutable registry reference and qualification evidence. Resume the original
+request ID after a disconnect so Workbench retrieves the original outcome before attempting another publication.

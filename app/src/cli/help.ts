@@ -47,7 +47,9 @@ const layouts: Readonly<Record<string, Groups>> = {
   language: [["Commands:", ["init", "roots"]]],
   citation: [["Commands:", ["add", "fetch", "import"]]],
   feedback: [["Commands:", ["add", "show", "export", "import", "resolve"]]],
-  development: [["Commands:", ["profiles", "use", "images", "locks", "recover", "prepare", "verify", "publish"]]],
+  development: [
+    ["Commands:", ["profiles", "use", "images", "locks", "recover", "prepare", "verify", "publish", "export"]],
+  ],
   artifact: [
     ["Commands:", ["list", "add", "edit", "remove", "build", "inspect", "verify", "export", "import", "publish"]],
   ],

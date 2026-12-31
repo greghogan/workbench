@@ -1,4 +1,11 @@
+import { createWriteStream, mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import tar from "tar-stream";
 import { test, expect } from "vitest";
+import { receivePreparedExport } from "../../../../src/core/artifacts/image-transfer.ts";
 import {
   parsePublication,
   assertPublicationAllowed,
@@ -63,4 +70,52 @@ test("a resumed publication must have verification and an immutable digest in th
   expect(() => deliveryEvidence({ ...task, operation: "export", expectedManifest: digest("changed") }, result)).toThrow(
     "export",
   );
+});
+
+test("an engine-free worker export validates and publishes only complete archives and preserves existing files", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "worker-export-"));
+  try {
+    const path = join(parent, "fixture.tar");
+    const config = JSON.stringify({ os: "linux", architecture: "amd64" });
+    const configName = digest(config) + ".json";
+    const pack = tar.pack();
+    const saved = pipeline(pack, createWriteStream(path));
+    pack.entry({ name: configName }, config);
+    pack.entry({ name: "manifest.json" }, JSON.stringify([{ Config: configName, Layers: [] }]));
+    pack.finalize();
+    await saved;
+    const archive = readFileSync(path);
+    const metadata = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        profile: "native",
+        inputs,
+        platform: "linux-x64",
+        image: "sha256:" + digest(config),
+        bytes: archive.length,
+        sha256: digest(archive),
+        verification: "verified",
+      }),
+    );
+    const receive = (bytes: Buffer) =>
+      receivePreparedExport(
+        "native",
+        "x64",
+        inputs,
+        { metadata, archive: Readable.from([bytes]) as AsyncIterable<Buffer> },
+        digest(metadata),
+        parent,
+      );
+    await expect(receive(archive.subarray(0, 256))).rejects.toThrow();
+    expect(readdirSync(parent)).toEqual(["fixture.tar"]);
+    const delivered = await receive(archive);
+    expect(readFileSync(join(delivered.directory, "workbench-image.json"))).toEqual(metadata);
+    expect(readFileSync(join(delivered.directory, "image.tar")).equals(archive)).toBe(true);
+    expect(await receive(archive)).toEqual(delivered);
+    writeFileSync(join(delivered.directory, "image.tar"), "preserve");
+    await expect(receive(archive)).rejects.toThrow();
+    expect(readFileSync(join(delivered.directory, "image.tar"), "utf8")).toBe("preserve");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

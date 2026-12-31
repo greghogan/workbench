@@ -715,6 +715,13 @@ export function registerArtifactCommands(program: Command, root: string): void {
         .argument("<directory>"),
     ),
   )
+    .addOption(
+      new Option("--worker <alias>", "Export a verified worker image").conflicts([
+        "unverified",
+        "sign",
+        "fromRegistry",
+      ]),
+    )
     .option("--unverified", "Explicitly transfer a candidate before target verification")
     .addOption(
       new Option("--sign", "Sign a verified native input archive or OCI image for export").conflicts([
@@ -731,6 +738,16 @@ export function registerArtifactCommands(program: Command, root: string): void {
     .action(async (profile: string, directory: string, selected: Options) => {
       const row = one(root, profile, selected);
       const image = imageOperation(root, row, selected.toolchain, selected.generation);
+      if (selected.worker) {
+        if (!image) throw new InvalidInput("Select a verified OCI image for worker export");
+        const { workerOutput } = await import("../core/execution/ci/worker-output.js");
+        const result = await workerOutput(root, selected.worker, image.profile.name, image.architecture, {
+          operation: "export",
+          directory,
+        });
+        if (selected.json) console.log(JSON.stringify(result, null, 2));
+        return;
+      }
       if (!image && selected.fromRegistry) throw new InvalidInput("Select an OCI image to export from the registry");
       if (!image && selected.sign && (row.builder !== "native" || row.kind === "release" || row.format !== "archive"))
         throw new InvalidInput("Select a native toolchain or development archive to sign");
